@@ -51,9 +51,9 @@ on:
         default: false
         type: boolean
       run_auto_resolve_duplicates:
-        description: 'Run heuristic auto-resolver on high-confidence duplicates in needs_verification'
+        description: 'Run heuristic auto-resolver right after duplicate check (always enabled on daily schedule)'
         required: false
-        default: false
+        default: true
         type: boolean
 
 concurrency:
@@ -113,7 +113,7 @@ jobs:
           MAX_SSSMC_ITEMS: ${{ inputs.max_sssmediacentre_items || '200' }}
           RUN_DUPLICATE_CHECK: ${{ github.event_name == 'schedule' && 'true' || inputs.run_duplicate_check }}
           CLASSIFY_SPECIAL_TRACKS: ${{ inputs.classify_special_tracks || 'false' }}
-          RUN_AUTO_RESOLVE_DUPLICATES: ${{ inputs.run_auto_resolve_duplicates || 'false' }}
+          RUN_AUTO_RESOLVE_DUPLICATES: ${{ github.event_name == 'schedule' && 'true' || inputs.run_auto_resolve_duplicates }}
         run: |
           if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
             echo "FIREBASE_SERVICE_ACCOUNT_JSON secret not configured; skipping cloud sync steps."
@@ -189,21 +189,23 @@ jobs:
               --source firestore \
               --publish-firestore \
               --min-score 0.78 \
-              --max-candidates 400 \
-              --max-firestore-writes 800
+              --max-candidates 600 \
+              --max-firestore-writes 1200
           else
             echo "Duplicate checker skipped (run_duplicate_check=false)."
           fi
 
-          if [ "$RUN_AUTO_RESOLVE_DUPLICATES" = "true" ]; then
+          if [ "$RUN_AUTO_RESOLVE_DUPLICATES" != "false" ]; then
             echo "Running heuristic duplicate auto-resolver..."
             python3 tools/catalog-pipeline/auto_resolve_duplicates.py \
               --source firestore \
               --apply \
               --publish-firestore \
-              --max-writes 2000 \
+              --max-writes 2500 \
               --sample 20 \
               --format json
+          else
+            echo "Auto-resolver skipped (run_auto_resolve_duplicates=false)."
           fi
 
           echo "Rebuilding bounded Firestore search shards and catalogMeta/latest..."
