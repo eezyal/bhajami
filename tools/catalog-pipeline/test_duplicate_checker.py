@@ -554,6 +554,126 @@ class DuplicateCheckerTests(unittest.TestCase):
         self.assertEqual(res_repeat["action"], ar.ACTION_AUTO_MERGE)
         self.assertEqual(res_repeat["defaultRecordingId"], "yt_sss")
 
+        # Second-pass checks: language guard + high-lyrics truncated title + near-exact title >=0.70 lyrics
+        self.assertFalse(ar._are_languages_compatible("Spanish", "Sanskrit / Hindi"))  # noqa: SLF001
+        self.assertTrue(ar._are_languages_compatible("", "Sanskrit / Hindi"))  # noqa: SLF001
+        self.assertTrue(ar._are_languages_compatible("Sanskrit / Hindi", "Hindi"))  # noqa: SLF001
+
+        shared_5_lines = [
+            "Dum Dum Dum Dum Damaru Bajay",
+            "Hara Hara Bhola Natha Shambho",
+            "Gowri Natha Bhola Natha",
+            "Parvati Pathey Hara Pashupathey",
+            "Sai Natha Shambho Shiva Shankara",
+        ]
+        tgt_hindi = {
+            "id": "dum-damaru-hindi",
+            "slug": "dum-damaru-hindi",
+            "title": "Dum Dum Dum Dum Damaru",
+            "language": "Sanskrit / Hindi",
+            "metadataSource": "sairhythms_verified",
+            "matchStatus": "verified",
+            "raga": {"name": "Shankarabharanam / Bilawal"},
+            "lyricsSets": [{"language": "Roman", "script": "roman", "lines": shared_5_lines}],
+            "recordings": [recs[2]],
+        }
+        src_spanish = {
+            "id": "dum-damaru-spanish",
+            "slug": "dum-damaru-spanish",
+            "title": "Dum Dum Dum Dum Toca Tu Tambor",
+            "language": "Spanish",
+            "metadataSource": "sairhythms_verified",
+            "matchStatus": "needs_verification",
+            "raga": {"name": "Shankarabharanam / Bilawal"},
+            "lyricsSets": [{"language": "Roman", "script": "roman", "lines": shared_5_lines}],
+            "recordings": [recs[2]],
+            "matchCandidates": [
+                {"targetBhajanId": "dum-damaru-hindi", "score": 1.0, "reason": "proximity+lyrics"}
+            ],
+        }
+        src_trunc_title = {
+            "id": "yt_gangadhara_trunc",
+            "slug": "yt_gangadhara_trunc",
+            "title": "Gangadhara Hara Gangadhara",
+            "metadataSource": "youtube_sss_bhajans",
+            "matchStatus": "needs_verification",
+            "lyricsSets": [
+                {
+                    "language": "Roman",
+                    "script": "roman",
+                    "lines": [
+                        "Gangadhara Hara Gangadhara Hara Kailasa",
+                        "Gowri Manohara Shiva Shankara",
+                        "Nandi Vahana Nagabharana",
+                    ],
+                }
+            ],
+            "recordings": [recs[4]],
+            "matchCandidates": [
+                {"targetBhajanId": "gangadhara-kailasa", "score": 0.90, "reason": "proximity+lyrics"}
+            ],
+        }
+        tgt_full_title = {
+            "id": "gangadhara-kailasa",
+            "slug": "gangadhara-kailasa",
+            "title": "Gangadhara Hara Gangadhara Hara Kailasa Natha Bhava Shankara",
+            "language": "Sanskrit / Hindi",
+            "metadataSource": "sairhythms_verified",
+            "matchStatus": "verified",
+            "lyricsSets": [
+                {
+                    "language": "Roman",
+                    "script": "roman",
+                    "lines": [
+                        "Gangadhara Hara Gangadhara Hara Kailasa",
+                        "Gowri Manohara Shiva Shankara",
+                        "Nandi Vahana Nagabharana",
+                    ],
+                }
+            ],
+            "recordings": [recs[2]],
+        }
+        src_pass2_72 = {
+            "id": "src_pass2_72",
+            "slug": "src_pass2_72",
+            "title": "Veera Dheera Shoora Hanuman Ki Jai",
+            "metadataSource": "youtube_sss_bhajans",
+            "matchStatus": "needs_verification",
+            "lyricsSets": [
+                {
+                    "language": "Roman",
+                    "script": "roman",
+                    "lines": [
+                        "Veera Dheera Shoora Hanuman Ki Jai",
+                        "Rama Dootha Pavana Kumara Hanuman Ki Jai",
+                        "Sankata Harana Mangala Karana",
+                        "Jai Bolo Bajranga Bali Ki Jai",
+                    ],
+                }
+            ],
+            "recordings": [recs[4]],
+            "matchCandidates": [
+                {"targetBhajanId": "veera-dheera-hanuman", "score": 0.96, "reason": "proximity+lyrics"}
+            ],
+        }
+        pass2_map = {
+            **docs_map,
+            "dum-damaru-hindi": tgt_hindi,
+            "dum-damaru-spanish": src_spanish,
+            "gangadhara-kailasa": tgt_full_title,
+            "yt_gangadhara_trunc": src_trunc_title,
+            "src_pass2_72": src_pass2_72,
+        }
+        res_lang = ar.evaluate_queue_item(src_spanish, pass2_map)
+        self.assertEqual(res_lang["action"], ar.ACTION_MANUAL_REVIEW)
+        self.assertEqual(res_lang["reason"], "different_language_edition")
+
+        res_trunc = ar.evaluate_queue_item(src_trunc_title, pass2_map)
+        self.assertEqual(res_trunc["action"], ar.ACTION_AUTO_MERGE)
+
+        res_p2 = ar.evaluate_queue_item(src_pass2_72, pass2_map)
+        self.assertEqual(res_p2["action"], ar.ACTION_AUTO_MERGE)
+
 
 if __name__ == "__main__":
     unittest.main()

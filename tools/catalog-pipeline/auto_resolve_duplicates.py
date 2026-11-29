@@ -425,6 +425,15 @@ def _summarize_sources(doc: Mapping[str, Any]) -> str:
     return ", ".join(parts) if parts else "None"
 
 
+def _are_languages_compatible(lang_a: str, lang_b: str) -> bool:
+    """Return False when both bhajans explicitly specify disjoint languages (e.g. Spanish vs Sanskrit / Hindi)."""
+    toks_a = {t.strip().lower() for t in re.split(r"[,;/]+", lang_a or "") if t.strip()}
+    toks_b = {t.strip().lower() for t in re.split(r"[,;/]+", lang_b or "") if t.strip()}
+    if not toks_a or not toks_b:
+        return True
+    return bool(toks_a & toks_b)
+
+
 def evaluate_queue_item(
     source_doc: Mapping[str, Any],
     docs_by_id: Mapping[str, Mapping[str, Any]],
@@ -591,6 +600,7 @@ def evaluate_queue_item(
 
     metrics = _compute_lyrics_and_title_metrics(prep_src, prep_tgt)
     lyr_sim = metrics["lyricsSim"]
+    body_sim = metrics["bodyLyricsSim"]
     title_prox = metrics["titleProx"]
     shared_rec = metrics["sharedRecording"]
     src_cnt = metrics["srcLinesCount"]
@@ -721,10 +731,12 @@ def evaluate_queue_item(
             "resolutionSummary": f"Manual Review (different raga: {src_raga_raw} vs {tgt_raga_raw})",
         }
 
-    if lyr_sim < 0.75:
+    src_lang = str(source_doc.get("language") or "").strip()
+    tgt_lang = str(target_doc.get("language") or "").strip()
+    if not _are_languages_compatible(src_lang, tgt_lang):
         return {
             "action": ACTION_MANUAL_REVIEW,
-            "reason": "moderate_or_low_lyrics",
+            "reason": "different_language_edition",
             "sourceId": src_id,
             "sourceTitle": src_title,
             "targetId": tgt_id,
@@ -733,14 +745,24 @@ def evaluate_queue_item(
             "targetSources": _summarize_sources(target_doc),
             "lyricsCheck": lyr_label,
             "ragaCheck": raga_label,
-            "resolutionSummary": f"Manual Review (lyrics overlap {lyr_sim:.2f} < 0.75)",
+            "resolutionSummary": f"Manual Review (different language: {src_lang} vs {tgt_lang})",
         }
 
-    title_ok = title_prox >= 0.90 or (shared_rec and title_prox >= 0.85)
-    if not title_ok:
+    body_ok = (body_sim is None) or (body_sim >= 0.45)
+    tier1_ok = lyr_sim >= 0.75 and (title_prox >= 0.90 or (shared_rec and title_prox >= 0.85))
+    pass2_high_lyrics_ok = lyr_sim >= 0.85 and title_prox >= 0.50 and body_ok
+    pass2_exact_title_ok = lyr_sim >= 0.70 and title_prox >= 0.96 and body_ok
+
+    if not (tier1_ok or pass2_high_lyrics_ok or pass2_exact_title_ok):
+        if lyr_sim < 0.75:
+            reason_code = "moderate_or_low_lyrics"
+            summary = f"Manual Review (lyrics overlap {lyr_sim:.2f} < 0.75)"
+        else:
+            reason_code = "low_title_proximity"
+            summary = f"Manual Review (title proximity {title_prox:.2f} < 0.90)"
         return {
             "action": ACTION_MANUAL_REVIEW,
-            "reason": "low_title_proximity",
+            "reason": reason_code,
             "sourceId": src_id,
             "sourceTitle": src_title,
             "targetId": tgt_id,
@@ -749,7 +771,7 @@ def evaluate_queue_item(
             "targetSources": _summarize_sources(target_doc),
             "lyricsCheck": lyr_label,
             "ragaCheck": raga_label,
-            "resolutionSummary": f"Manual Review (title proximity {title_prox:.2f} < 0.90)",
+            "resolutionSummary": summary,
         }
 
     canon_doc, _ = cd.choose_canonical_target(source_doc, target_doc)
