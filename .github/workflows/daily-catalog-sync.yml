@@ -50,6 +50,11 @@ on:
         required: false
         default: false
         type: boolean
+      run_auto_resolve_duplicates:
+        description: 'Run heuristic auto-resolver on high-confidence duplicates in needs_verification'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: daily-catalog-sync
@@ -108,6 +113,7 @@ jobs:
           MAX_SSSMC_ITEMS: ${{ inputs.max_sssmediacentre_items || '200' }}
           RUN_DUPLICATE_CHECK: ${{ github.event_name == 'schedule' && 'true' || inputs.run_duplicate_check }}
           CLASSIFY_SPECIAL_TRACKS: ${{ inputs.classify_special_tracks || 'false' }}
+          RUN_AUTO_RESOLVE_DUPLICATES: ${{ inputs.run_auto_resolve_duplicates || 'false' }}
         run: |
           if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
             echo "FIREBASE_SERVICE_ACCOUNT_JSON secret not configured; skipping cloud sync steps."
@@ -187,6 +193,17 @@ jobs:
               --max-firestore-writes 800
           else
             echo "Duplicate checker skipped (run_duplicate_check=false)."
+          fi
+
+          if [ "$RUN_AUTO_RESOLVE_DUPLICATES" = "true" ]; then
+            echo "Running heuristic duplicate auto-resolver..."
+            python3 tools/catalog-pipeline/auto_resolve_duplicates.py \
+              --source firestore \
+              --apply \
+              --publish-firestore \
+              --max-writes 2000 \
+              --sample 20 \
+              --format json
           fi
 
           echo "Rebuilding bounded Firestore search shards and catalogMeta/latest..."

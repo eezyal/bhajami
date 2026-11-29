@@ -257,6 +257,303 @@ class DuplicateCheckerTests(unittest.TestCase):
         self.assertEqual(report["flaggedPairs"], 0)
         self.assertGreaterEqual(report["vetoedDifferentLyrics"], 2)
 
+    def test_raga_normalization_and_shared_recording_different_bhajan_veto(self) -> None:
+        # Space/tilde variants are compatible; genuinely distinct ragas are not
+        self.assertTrue(dc._are_ragas_compatible("Shankara Bharanam", "~ Shankarabharanam / Bilawal"))  # noqa: SLF001
+        self.assertTrue(dc._are_ragas_compatible("Nata Bhairavi", "~ Natabhairavi"))  # noqa: SLF001
+        self.assertFalse(dc._are_ragas_compatible("Chakravakam", "Charukeshi"))  # noqa: SLF001
+        self.assertFalse(dc._are_ragas_compatible("Desh", "Miyan ki Malhar"))  # noqa: SLF001
+
+        shared_vid = {
+            "id": "yt_multi_session",
+            "collection": "youtube_prasanthi_mandir_live",
+            "youtubeVideoId": "multiSess123",
+            "label": "Mandir Live Session",
+            "embeddable": True,
+        }
+        doc_a = _make_doc(
+            "daya-nidhey",
+            "Daya Nidhey Hari Narayana",
+            lines=[
+                "Daya Nidhey Hari Narayana",
+                "Karuna Sagara Sai Narayana",
+                "Bhava Bhaya Harana Sai Narayana",
+            ],
+            recordings=[shared_vid],
+        )
+        doc_b = _make_doc(
+            "om-bhagawan",
+            "Om Bhagawan Sri Sathya Sai",
+            lines=[
+                "Om Bhagawan Sri Sathya Sai",
+                "Prasanthi Nilaya Deva Deva",
+                "Parthi Pureeshwara Sai Deva",
+            ],
+            recordings=[shared_vid],
+        )
+        pa = dc.prepare_bhajan(doc_a)
+        pb = dc.prepare_bhajan(doc_b)
+        assert pa is not None and pb is not None
+        res = dc.evaluate_duplicate_pair(pa, pb, min_score=0.78)
+        self.assertEqual(res["status"], "vetoed")
+        self.assertEqual(res["reason"], "shared_recording_different_bhajans")
+
+    def test_auto_resolver_preferences_and_safety_gates(self) -> None:
+        import auto_resolve_duplicates as ar
+
+        # Recording priority: sss_audio > sss_video > mandir_video > sairhythms_audio > sairhythms_video (skipping karaoke)
+        recs = [
+            {
+                "id": "sair_karaoke",
+                "collection": "sairhythms_ref",
+                "label": "Sai Rhythms Gents_Karaoke_C.mp3",
+                "externalUrl": "https://sairhythms.sathyasai.org/audio/k.mp3",
+            },
+            {
+                "id": "sair_yt",
+                "collection": "sairhythms_ref",
+                "label": "Sai Rhythms Reference Video",
+                "youtubeVideoId": "sharedVid1",
+                "embeddable": True,
+            },
+            {
+                "id": "sair_mp3",
+                "collection": "sairhythms_ref",
+                "label": "Sai Rhythms Reference MP3",
+                "externalUrl": "https://sairhythms.sathyasai.org/audio/ref.mp3",
+            },
+            {
+                "id": "yt_mandir",
+                "collection": "youtube_prasanthi_mandir_live",
+                "youtubeVideoId": "mandir1",
+                "label": "Mandir Video",
+                "embeddable": True,
+            },
+            {
+                "id": "yt_sss",
+                "collection": "youtube_sss_bhajans",
+                "youtubeVideoId": "sharedVid1",
+                "label": "SSS Bhajans Video",
+                "embeddable": True,
+            },
+            {
+                "id": "sssmc_1",
+                "collection": "sssmediacentre_bhajan_a_day",
+                "externalUrl": "https://content.sssmediacentre.org/audio/a.mp3",
+                "label": "SSS Media Centre Audio",
+            },
+        ]
+        self.assertEqual(ar.pick_default_recording(recs), ("sssmc_1", "sss_audio"))
+        self.assertEqual(
+            ar.pick_default_recording([r for r in recs if r["id"] != "sssmc_1"]),
+            ("yt_sss", "sss_video"),
+        )
+        self.assertEqual(
+            ar.pick_default_recording([r for r in recs if r["id"] not in ("sssmc_1", "yt_sss")]),
+            ("yt_mandir", "mandir_video"),
+        )
+        self.assertEqual(
+            ar.pick_default_recording([r for r in recs if r["collection"] == "sairhythms_ref"]),
+            ("sair_mp3", "sairhythms_audio"),
+        )
+        self.assertEqual(
+            ar.pick_default_recording([recs[0], recs[1]]),
+            ("sair_yt", "sairhythms_video"),
+        )
+        # Deduplicating same youtubeVideoId replaces sairhythms_ref with higher-tier youtube_sss_bhajans
+        deduped_recs, chosen_id, chosen_tier = ar.dedupe_and_order_recordings([recs[1], recs[2]], [recs[4]])
+        self.assertEqual(chosen_id, "yt_sss")
+        self.assertEqual(chosen_tier, "sss_video")
+        self.assertEqual(len(deduped_recs), 2)
+
+        # Evaluate high-confidence vocal duplicate -> AUTO_MERGE with sss_video over sair_mp3
+        base_lines = [
+            "Veera Dheera Shoora Hanuman Ki Jai",
+            "Rama Dootha Pavana Kumara Hanuman Ki Jai",
+            "Sankata Harana Mangala Karana Hanuman Ki Jai",
+        ]
+        tgt_vocal = {
+            "id": "veera-dheera-hanuman",
+            "slug": "veera-dheera-hanuman",
+            "title": "Veera Dheera Shoora Hanuman Ki",
+            "deity": "Anjaneya",
+            "metadataSource": "sairhythms_verified",
+            "matchStatus": "verified",
+            "raga": {"name": "Shankarabharanam / Bilawal"},
+            "lyricsSets": [{"language": "Roman", "script": "roman", "lines": base_lines}],
+            "recordings": [recs[1], recs[2]],
+        }
+        src_dup = {
+            "id": "yt_hanuman_dup",
+            "slug": "yt_hanuman_dup",
+            "title": "Veera Dheera Shoora Hanuman Ki Jai",
+            "deity": "Rama",
+            "metadataSource": "youtube_sss_bhajans",
+            "matchStatus": "needs_verification",
+            "raga": {"name": "Shankara Bharanam"},
+            "lyricsSets": [{"language": "Roman", "script": "roman", "lines": base_lines}],
+            "recordings": [recs[4]],
+            "matchCandidates": [
+                {"targetBhajanId": "veera-dheera-hanuman", "score": 1.0, "reason": "proximity+lyrics"}
+            ],
+        }
+        # Instrumental source targeting vocal bhajan -> KEEP_DISTINCT_SPECIAL
+        src_inst = {
+            "id": "yt_inst_veena",
+            "slug": "yt_inst_veena",
+            "title": "Veera Dheera Shoora Hanuman Ki (Instrumental Veena)",
+            "trackType": "instrumental",
+            "matchStatus": "needs_verification",
+            "lyricsMissing": True,
+            "lyricsSets": [],
+            "recordings": [{"id": "yt_v", "collection": "youtube_sss_bhajans", "youtubeVideoId": "v1"}],
+            "matchCandidates": [
+                {"targetBhajanId": "veera-dheera-hanuman", "score": 0.99, "reason": "title_proximity"}
+            ],
+        }
+        # Genuine different raga -> MANUAL_REVIEW
+        tgt_charukeshi = {
+            **tgt_vocal,
+            "id": "lambodara-charukeshi",
+            "slug": "lambodara-charukeshi",
+            "title": "Lambodhara Gananatha Gajanana",
+            "raga": {"name": "Charukeshi"},
+        }
+        src_chakravakam = {
+            **src_dup,
+            "id": "src-chakravakam",
+            "title": "Lambodara Gananatha Gajanana",
+            "raga": {"name": "Chakravakam"},
+            "matchCandidates": [
+                {"targetBhajanId": "lambodara-charukeshi", "score": 0.99, "reason": "proximity+lyrics"}
+            ],
+        }
+        # Lyrics-less source -> MANUAL_REVIEW
+        src_nolyrics = {
+            "id": "src-nolyrics",
+            "slug": "src-nolyrics",
+            "title": "Veera Dheera Shoora Hanuman Ki",
+            "matchStatus": "needs_verification",
+            "lyricsMissing": True,
+            "lyricsSets": [],
+            "recordings": [recs[3]],
+            "matchCandidates": [
+                {"targetBhajanId": "veera-dheera-hanuman", "score": 1.0, "reason": "title_proximity"}
+            ],
+        }
+        # Multi-candidate -> MANUAL_REVIEW
+        src_multi = {
+            **src_dup,
+            "id": "src-multi",
+            "matchCandidates": [
+                {"targetBhajanId": "veera-dheera-hanuman", "score": 1.0, "reason": "proximity+lyrics"},
+                {"targetBhajanId": "lambodara-charukeshi", "score": 0.98, "reason": "proximity+lyrics"},
+            ],
+        }
+        # Shared recording unrelated bhajans -> AUTO_KEEP_DISTINCT
+        shared_rec = {"id": "shared_sess", "collection": "youtube_prasanthi_mandir_live", "youtubeVideoId": "sess99"}
+        tgt_unrelated = {
+            "id": "tgt-unrelated",
+            "slug": "tgt-unrelated",
+            "title": "Om Bhagawan Sri Sathya Sai",
+            "metadataSource": "sairhythms_verified",
+            "matchStatus": "verified",
+            "lyricsSets": [{"language": "Roman", "script": "roman", "lines": ["Om Bhagawan Sri Sathya Sai", "Prasanthi Nilaya Deva Deva"]}],
+            "recordings": [shared_rec],
+        }
+        src_unrelated = {
+            "id": "src-unrelated",
+            "slug": "src-unrelated",
+            "title": "Daya Nidhey Hari Narayana",
+            "metadataSource": "sairhythms_verified",
+            "matchStatus": "needs_verification",
+            "lyricsSets": [{"language": "Roman", "script": "roman", "lines": ["Daya Nidhey Hari Narayana", "Karuna Sagara Sai Narayana"]}],
+            "recordings": [shared_rec],
+            "matchCandidates": [
+                {"targetBhajanId": "tgt-unrelated", "score": 1.0, "reason": "shared_recording_and_proximity"}
+            ],
+        }
+
+        docs_map = {
+            d["id"]: d
+            for d in (
+                tgt_vocal,
+                src_dup,
+                src_inst,
+                tgt_charukeshi,
+                src_chakravakam,
+                src_nolyrics,
+                src_multi,
+                tgt_unrelated,
+                src_unrelated,
+            )
+        }
+
+        res_merge = ar.evaluate_queue_item(src_dup, docs_map)
+        self.assertEqual(res_merge["action"], ar.ACTION_AUTO_MERGE)
+        self.assertEqual(res_merge["defaultRecordingId"], "yt_sss")
+        self.assertEqual(res_merge["targetPatch"]["deity"], "Hanuman")
+
+        res_inst = ar.evaluate_queue_item(src_inst, docs_map)
+        self.assertEqual(res_inst["action"], ar.ACTION_KEEP_DISTINCT_SPECIAL)
+        self.assertEqual(res_inst["sourcePatch"]["trackType"], "instrumental")
+        self.assertFalse(res_inst["sourcePatch"]["lyricsMissing"])
+
+        res_raga = ar.evaluate_queue_item(src_chakravakam, docs_map)
+        self.assertEqual(res_raga["action"], ar.ACTION_MANUAL_REVIEW)
+        self.assertEqual(res_raga["reason"], "different_raga")
+
+        res_nolyr = ar.evaluate_queue_item(src_nolyrics, docs_map)
+        self.assertEqual(res_nolyr["action"], ar.ACTION_MANUAL_REVIEW)
+        self.assertEqual(res_nolyr["reason"], "source_missing_lyrics")
+
+        res_multi = ar.evaluate_queue_item(src_multi, docs_map)
+        self.assertEqual(res_multi["action"], ar.ACTION_MANUAL_REVIEW)
+        self.assertEqual(res_multi["reason"], "multiple_competing_targets")
+
+        # One-line repeat chant ("...(4)") vs wrapped 4-line repeat -> AUTO_MERGE;
+        # vs multi-stanza bhajan -> AUTO_KEEP_DISTINCT
+        tgt_repeat = {
+            "id": "rama-lakshmana-repeat",
+            "slug": "rama-lakshmana-repeat",
+            "title": "Rama Lakshmana Janaki Jai Bolo",
+            "metadataSource": "sairhythms_verified",
+            "matchStatus": "verified",
+            "lyricsSets": [{"language": "Roman", "script": "roman", "lines": ["Rama Lakshmana Janaki Jai Bolo Hanuman Ki (4)"]}],
+            "recordings": [recs[2]],
+        }
+        src_repeat = {
+            "id": "yt_repeat_4",
+            "slug": "yt_repeat_4",
+            "title": "Rama Lakshmana Janaki Jai Bolo Hanuman Ki",
+            "metadataSource": "youtube_sss_bhajans",
+            "matchStatus": "needs_verification",
+            "lyricsSets": [
+                {
+                    "language": "Roman",
+                    "script": "roman",
+                    "lines": [
+                        "Rama Lakshmana Janaki",
+                        "Jai Bolo Hanuman Ki",
+                        "Rama Lakshmana Janaki",
+                        "Jai Bolo Hanuman Ki",
+                    ],
+                }
+            ],
+            "recordings": [recs[4]],
+            "matchCandidates": [
+                {"targetBhajanId": "rama-lakshmana-repeat", "score": 0.96, "reason": "title_proximity"}
+            ],
+        }
+        res_shared = ar.evaluate_queue_item(src_unrelated, docs_map)
+        self.assertEqual(res_shared["action"], ar.ACTION_AUTO_KEEP_DISTINCT)
+        self.assertEqual(res_shared["reason"], "shared_recording_different_bhajans")
+
+        repeat_map = {**docs_map, "rama-lakshmana-repeat": tgt_repeat, "yt_repeat_4": src_repeat}
+        res_repeat = ar.evaluate_queue_item(src_repeat, repeat_map)
+        self.assertEqual(res_repeat["action"], ar.ACTION_AUTO_MERGE)
+        self.assertEqual(res_repeat["defaultRecordingId"], "yt_sss")
+
 
 if __name__ == "__main__":
     unittest.main()

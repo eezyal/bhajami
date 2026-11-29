@@ -167,9 +167,7 @@ _GENERIC_NON_BHAJAN_CANONICALS = {
 }
 
 
-def _normalize_raga_key(doc: Mapping[str, Any]) -> str:
-    raga = doc.get("raga")
-    raw = str(raga.get("name") if isinstance(raga, Mapping) else raga or "").strip()
+def _normalize_raga_str(raw: str) -> str:
     if not raw:
         return ""
     cleaned = raw.lower()
@@ -180,21 +178,29 @@ def _normalize_raga_key(doc: Mapping[str, Any]) -> str:
     return "" if cleaned in _IGNORED_RAGA_KEYS else cleaned
 
 
+def _normalize_raga_key(doc: Mapping[str, Any]) -> str:
+    raga = doc.get("raga")
+    raw = str(raga.get("name") if isinstance(raga, Mapping) else raga or "").strip()
+    return _normalize_raga_str(raw)
+
+
 def _are_ragas_compatible(raga_a: str, raga_b: str) -> bool:
-    if not raga_a or not raga_b:
+    norm_a = _normalize_raga_str(raga_a)
+    norm_b = _normalize_raga_str(raga_b)
+    if not norm_a or not norm_b:
         return True
-    if raga_a == raga_b or raga_a in raga_b or raga_b in raga_a:
+    if norm_a == norm_b or norm_a in norm_b or norm_b in norm_a:
         return True
-    ca = raga_a.replace(" ", "")
-    cb = raga_b.replace(" ", "")
+    ca = norm_a.replace(" ", "")
+    cb = norm_b.replace(" ", "")
     if ca in cb or cb in ca:
         return True
-    toks_a = [t for t in raga_a.split() if len(t) >= 3]
-    toks_b = [t for t in raga_b.split() if len(t) >= 3]
+    toks_a = [t for t in norm_a.split() if len(t) >= 3]
+    toks_b = [t for t in norm_b.split() if len(t) >= 3]
     for ta in toks_a:
         if any(phonetics.normalized_word_sim(ta, tb) >= 0.78 for tb in toks_b):
             return True
-    return phonetics.compute_title_similarity(raga_a, raga_b) >= 0.72
+    return phonetics.compute_title_similarity(norm_a, norm_b) >= 0.72
 
 
 @dataclass(frozen=True)
@@ -464,7 +470,8 @@ def evaluate_duplicate_pair(
             "ragaB": prep_b.raga_key,
         }
 
-    if not shared_recording and (
+    namavali_tok_sim = _fast_jaccard(prep_a.lyrics_tokens, prep_b.lyrics_tokens)
+    if not shared_recording and namavali_tok_sim < 0.85 and (
         (len(prep_a.roman_lines) == 1 and len(prep_b.roman_lines) >= 3)
         or (len(prep_b.roman_lines) == 1 and len(prep_a.roman_lines) >= 3)
     ):
@@ -547,6 +554,12 @@ def evaluate_duplicate_pair(
 
     if has_both_lyrics:
         assert lyrics_sim is not None
+        if shared_recording and lyrics_sim < 0.40 and best_title_prox < 0.70:
+            return {
+                "status": "vetoed",
+                "reason": "shared_recording_different_bhajans",
+                "lyricsSim": round(lyrics_sim, 4),
+            }
         if lyrics_sim >= 0.55:
             composite = max(
                 best_title_prox,

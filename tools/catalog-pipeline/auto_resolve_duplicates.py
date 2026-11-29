@@ -1,0 +1,1192 @@
+#!/usr/bin/env python3
+"""Auto-resolve high-confidence duplicate candidates using learned admin preferences.
+
+Default behavior is read-only (`--dry-run`). Live mutations to Firestore and
+`apps/web/data/duplicate-clearance-log.jsonl` require explicit `--apply --publish-firestore`.
+
+Default recording preference priority (for vocal bhajan merges):
+  1. SSS Media Centre Audio (`sssmediacentre_bhajan_a_day`, non-karaoke/non-instrumental)
+  2. SSS Bhajans YouTube Video (`youtube_sss_bhajans`, embeddable, non-karaoke/non-instrumental)
+  3. Prasanthi Mandir Live Video (`youtube_prasanthi_mandir_live`, embeddable, non-karaoke/non-instrumental)
+  4. Sai Rhythms default first non-karaoke/non-instrumental video or audio (`sairhythms_ref`)
+  5. Fallback first remaining non-karaoke/non-instrumental recording
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import random
+import re
+import sys
+import urllib.parse
+import urllib.request
+from typing import Any, Mapping, Sequence
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parent.parent
+SHARED_DATA_DIR = REPO_ROOT / "packages" / "shared" / "data"
+DEFAULT_CLEARANCE_LOG_PATH = REPO_ROOT / "apps" / "web" / "data" / "duplicate-clearance-log.jsonl"
+DEFAULT_FIRESTORE_PROJECT_ID = "saibhajanverse"
+DEFAULT_MAX_WRITES = 800
+AUTO_REVIEWER_EMAIL = "auto-resolver@bhajami"
+
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import check_duplicates as cd  # noqa: E402
+import crawl_sairhythms as crawler  # noqa: E402
+import phonetics  # noqa: E402
+import sync_sssmediacentre as sssmc  # noqa: E402
+import sync_youtube as yt_sync  # noqa: E402
+
+_SPECIAL_RECORDING_RE = re.compile(
+    r"(?:^|[\s_\-/|])(?:karaoke|gents_karaoke|ladies_karaoke|instrumental|nadasudha|nada_sudha|on_veena|on\s+veena|violin\s+instrumental)(?:$|[\s_\-./|])",
+    re.I,
+)
+
+ACTION_AUTO_MERGE = "AUTO_MERGE"
+ACTION_AUTO_KEEP_DISTINCT = "AUTO_KEEP_DISTINCT"
+ACTION_KEEP_DISTINCT_SPECIAL = "KEEP_DISTINCT_SPECIAL"
+ACTION_CLEAR_STALE = "CLEAR_STALE"
+ACTION_MANUAL_REVIEW = "MANUAL_REVIEW"
+
+
+def is_karaoke_or_instrumental_recording(rec: Mapping[str, Any] | None) -> bool:
+    """Return True when an individual recording entry is karaoke or instrumental."""
+    if not isinstance(rec, Mapping):
+        return False
+    text = f"{rec.get('label') or ''} {rec.get('externalUrl') or ''} {rec.get('localPath') or ''}"
+    return bool(_SPECIAL_RECORDING_RE.search(text))
+
+
+def _recording_tier(rec: Mapping[str, Any]) -> tuple[int, str]:
+    col = str(rec.get("collection") or "").strip()
+    has_yt = bool(str(rec.get("youtubeVideoId") or "").strip()) and rec.get("embeddable") is not False
+    has_ext = bool(str(rec.get("externalUrl") or rec.get("localPath") or "").strip())
+
+    if col == "sssmediacentre_bhajan_a_day" and has_ext:
+        return 1, "sss_audio"
+    if col == "youtube_sss_bhajans" and has_yt:
+        return 2, "sss_video"
+    if col == "youtube_prasanthi_mandir_live" and has_yt:
+        return 3, "mandir_video"
+    if col == "sairhythms_ref":
+        if not has_yt and has_ext:
+            return 4, "sairhythms_audio"
+        return 5, "sairhythms_video"
+    return 6, "other_vocal"
+
+
+def pick_default_recording(recordings: Sequence[Mapping[str, Any]]) -> tuple[str | None, str]:
+    """Select default recording ID & tier label strictly following the 5-tier preference."""
+    recs = [dict(r) for r in recordings if isinstance(r, Mapping) and str(r.get("id") or "").strip()]
+    if not recs:
+        return None, "none"
+
+    vocal_recs = [r for r in recs if not is_karaoke_or_instrumental_recording(r)]
+    pool = vocal_recs if vocal_recs else recs
+
+    best_idx = 0
+    best_rank = (99, 99)
+    best_tier = "other_vocal"
+    for idx, rec in enumerate(pool):
+        tier_num, tier_name = _recording_tier(rec)
+        rank = (tier_num, idx)
+        if rank < best_rank:
+            best_rank = rank
+            best_idx = idx
+            best_tier = tier_name if vocal_recs else f"{tier_name}_fallback_nonvocal"
+
+    return str(pool[best_idx]["id"]), best_tier
+
+
+def _recording_dedupe_key(rec: Mapping[str, Any]) -> list[str]:
+    keys: list[str] = []
+    vid = str(rec.get("youtubeVideoId") or "").strip()
+    if vid:
+        keys.append(f"yt:{vid}")
+    ext = str(rec.get("externalUrl") or "").strip().lower()
+    if ext and not vid:
+        keys.append(f"url:{ext}")
+    rid = str(rec.get("id") or "").strip()
+    if rid:
+        keys.append(f"id:{rid}")
+    return keys
+
+
+def _rec_priority_rank(rec: Mapping[str, Any]) -> tuple[int, int]:
+    return (1 if is_karaoke_or_instrumental_recording(rec) else 0, _recording_tier(rec)[0])
+
+
+def dedupe_and_order_recordings(
+    target_recs: Sequence[Mapping[str, Any]],
+    source_recs: Sequence[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], str | None, str]:
+    """Merge recordings uniquely, promoting higher-tier collections on identical video/URL collisions."""
+    combined: list[dict[str, Any]] = []
+    key_to_idx: dict[str, int] = {}
+    for raw in list(target_recs) + list(source_recs):
+        if not isinstance(raw, Mapping):
+            continue
+        rec = dict(raw)
+        rid = str(rec.get("id") or "").strip()
+        if not rid:
+            continue
+        keys = _recording_dedupe_key(rec)
+        colliding_idxs = {key_to_idx[k] for k in keys if k in key_to_idx}
+        if colliding_idxs:
+            if len(colliding_idxs) == 1:
+                idx = next(iter(colliding_idxs))
+                if _rec_priority_rank(rec) < _rec_priority_rank(combined[idx]):
+                    combined[idx] = rec
+                    for k in keys:
+                        key_to_idx[k] = idx
+            continue
+        idx = len(combined)
+        combined.append(rec)
+        for k in keys:
+            key_to_idx[k] = idx
+
+    if not combined:
+        return [], None, "none"
+
+    default_id, tier_label = pick_default_recording(combined)
+    ordered: list[dict[str, Any]] = []
+    chosen_rec: dict[str, Any] | None = None
+    for rec in combined:
+        clean_rec = {k: v for k, v in rec.items() if k != "isDefault"}
+        if default_id and str(clean_rec.get("id") or "") == default_id and chosen_rec is None:
+            clean_rec["isDefault"] = True
+            chosen_rec = clean_rec
+        else:
+            ordered.append(clean_rec)
+
+    final_list = ([chosen_rec] + ordered) if chosen_rec is not None else ordered
+    return final_list, default_id, tier_label
+
+
+def _resolve_track_type(doc: Mapping[str, Any]) -> str:
+    explicit = str(doc.get("trackType") or "").strip().lower()
+    if explicit in ("instrumental", "karaoke", "special"):
+        return explicit
+    raw_title = str(doc.get("title") or "").strip()
+    recs = list(doc.get("recordings") or []) + list(doc.get("addedRecordings") or [])
+    rec_labels = " ".join(str(r.get("label") or "") for r in recs if isinstance(r, Mapping))
+    inferred = yt_sync.classify_track_type(raw_title, "", rec_labels)
+    if inferred != "bhajan":
+        return inferred
+    if sssmc._is_instrumental_text(f"{raw_title} {rec_labels}"):  # noqa: SLF001
+        return "instrumental"
+    return "bhajan"
+
+
+def _compute_lyrics_and_title_metrics(
+    prep_src: cd.PreparedBhajan,
+    prep_tgt: cd.PreparedBhajan,
+) -> dict[str, Any]:
+    shared_recording = bool(prep_src.recording_keys & prep_tgt.recording_keys)
+    edit_prox, char_dist = cd.edit_proximity(prep_src.canonical, prep_tgt.canonical)
+    phonetic_sim = phonetics.compute_title_similarity(prep_src.cleaned_title, prep_tgt.cleaned_title)
+    title_prox = 0.55 * phonetic_sim + 0.45 * edit_prox
+
+    first_line_prox = 0.0
+    if prep_src.first_line_canon and prep_tgt.canonical and prep_src.first_line_canon != prep_src.canonical:
+        fl_ep, _ = cd.edit_proximity(prep_src.first_line_canon, prep_tgt.canonical)
+        if fl_ep >= 0.50 or prep_src.first_line_canon == prep_tgt.canonical:
+            fl_ph = phonetics.compute_title_similarity(prep_src.roman_lines[0], prep_tgt.cleaned_title)
+            first_line_prox = 0.55 * fl_ph + 0.45 * fl_ep
+    if prep_tgt.first_line_canon and prep_src.canonical and prep_tgt.first_line_canon != prep_tgt.canonical:
+        fl_ep2, _ = cd.edit_proximity(prep_tgt.first_line_canon, prep_src.canonical)
+        if fl_ep2 >= 0.50 or prep_tgt.first_line_canon == prep_src.canonical:
+            fl_ph2 = phonetics.compute_title_similarity(prep_tgt.roman_lines[0], prep_src.cleaned_title)
+            first_line_prox = max(first_line_prox, 0.55 * fl_ph2 + 0.45 * fl_ep2)
+
+    best_title_prox = max(title_prox, first_line_prox)
+
+    src_lines_count = len(prep_src.roman_lines)
+    tgt_lines_count = len(prep_tgt.roman_lines)
+    tok_jaccard = cd._fast_jaccard(prep_src.lyrics_tokens, prep_tgt.lyrics_tokens)  # noqa: SLF001
+    lyrics_sim: float | None = None
+    body_sim: float | None = None
+    one_line_repeat_match = False
+
+    if src_lines_count >= 2 and tgt_lines_count >= 2:
+        flat_4g = cd._fast_jaccard(prep_src.lyrics_full_4grams, prep_tgt.lyrics_full_4grams)  # noqa: SLF001
+        fast_flat_sim = 0.55 * flat_4g + 0.45 * tok_jaccard
+        if fast_flat_sim < 0.65:
+            line_sim = phonetics.compute_lyrics_overlap(
+                prep_src.roman_lines[:24], prep_tgt.roman_lines[:24]
+            )
+            lyrics_sim = max(fast_flat_sim, line_sim)
+        else:
+            lyrics_sim = fast_flat_sim
+
+        body_a = prep_src.body_tokens - set(prep_tgt.tokens)
+        body_b = prep_tgt.body_tokens - set(prep_src.tokens)
+        if len(body_a) >= 3 and len(body_b) >= 3:
+            body_sim = len(body_a & body_b) / max(1, len(body_a | body_b))
+    elif (src_lines_count == 1 and tgt_lines_count >= 2) or (tgt_lines_count == 1 and src_lines_count >= 2):
+        # Match repeated 1-line chants like "Rama Lakshmana Janaki Jai Bolo Hanuman Ki (4)"
+        # against multi-line wrapped repeats when tokens match nearly 100%.
+        if tok_jaccard >= 0.85:
+            lyrics_sim = tok_jaccard
+            one_line_repeat_match = True
+
+    return {
+        "sharedRecording": shared_recording,
+        "charDist": int(char_dist),
+        "titleProx": round(float(best_title_prox), 4),
+        "lyricsSim": round(float(lyrics_sim), 4) if lyrics_sim is not None else None,
+        "bodyLyricsSim": round(float(body_sim), 4) if body_sim is not None else None,
+        "srcLinesCount": src_lines_count,
+        "tgtLinesCount": tgt_lines_count,
+        "oneLineRepeatMatch": one_line_repeat_match,
+    }
+
+
+def _pick_str(*vals: Any) -> str | None:
+    for v in vals:
+        s = str(v or "").strip()
+        if s:
+            return s
+    return None
+
+
+def _build_merged_target_patch(
+    source_doc: Mapping[str, Any],
+    target_doc: Mapping[str, Any],
+    *,
+    now_iso: str,
+) -> tuple[dict[str, Any], str | None, str, dict[str, Any] | None]:
+    source_recs = list(source_doc.get("recordings") or []) + list(source_doc.get("addedRecordings") or [])
+    target_recs = list(target_doc.get("recordings") or []) + list(target_doc.get("addedRecordings") or [])
+    ordered_recs, default_rec_id, rec_tier = dedupe_and_order_recordings(target_recs, source_recs)
+
+    src_id = str(source_doc.get("id") or source_doc.get("slug") or "")
+    src_slug = str(source_doc.get("slug") or src_id)
+    tgt_id = str(target_doc.get("id") or target_doc.get("slug") or "")
+    tgt_slug = str(target_doc.get("slug") or tgt_id)
+
+    alias_slugs: list[str] = []
+    seen_slug: set[str] = set()
+    for s in (
+        list(target_doc.get("slugAliases") or [])
+        + [src_id, src_slug]
+        + list(source_doc.get("slugAliases") or [])
+    ):
+        clean_s = str(s or "").strip()
+        if clean_s and clean_s not in (tgt_id, tgt_slug) and clean_s not in seen_slug:
+            seen_slug.add(clean_s)
+            alias_slugs.append(clean_s)
+
+    target_cands = [
+        c
+        for c in (target_doc.get("matchCandidates") or [])
+        if isinstance(c, Mapping) and str(c.get("targetBhajanId") or "") != src_id
+    ]
+
+    tgt_lsets = list(target_doc.get("lyricsSets") or [])
+    src_lsets = list(source_doc.get("lyricsSets") or [])
+    next_lsets = tgt_lsets if tgt_lsets else src_lsets
+
+    tgt_raga = target_doc.get("raga") if isinstance(target_doc.get("raga"), Mapping) else {}
+    src_raga = source_doc.get("raga") if isinstance(source_doc.get("raga"), Mapping) else {}
+    raga_name = _pick_str(tgt_raga.get("name"), src_raga.get("name"))
+    arohanam = _pick_str(tgt_raga.get("arohanam"), src_raga.get("arohanam"))
+    avarohanam = _pick_str(tgt_raga.get("avarohanam"), src_raga.get("avarohanam"))
+    western_c = _pick_str(tgt_raga.get("westernInC"), src_raga.get("westernInC"))
+    next_raga: dict[str, Any] | None = None
+    if raga_name or arohanam or avarohanam or western_c:
+        next_raga = {"name": raga_name or "Unspecified"}
+        if arohanam:
+            next_raga["arohanam"] = arohanam
+        if avarohanam:
+            next_raga["avarohanam"] = avarohanam
+        if western_c:
+            next_raga["westernInC"] = western_c
+
+    tgt_fln = target_doc.get("firstLineNotes") if isinstance(target_doc.get("firstLineNotes"), Mapping) else {}
+    src_fln = source_doc.get("firstLineNotes") if isinstance(source_doc.get("firstLineNotes"), Mapping) else {}
+    sargam = _pick_str(tgt_fln.get("sargam"), src_fln.get("sargam"))
+    western_fln = _pick_str(tgt_fln.get("westernInC"), src_fln.get("westernInC"))
+    next_fln: dict[str, Any] | None = None
+    if sargam or western_fln:
+        next_fln = {}
+        if sargam:
+            next_fln["sargam"] = sargam
+        if western_fln:
+            next_fln["westernInC"] = western_fln
+
+    raw_deity = _pick_str(target_doc.get("deity"), source_doc.get("deity"))
+    norm_deity = crawler.normalize_deity(raw_deity) if raw_deity else ""
+
+    gents_raw = _pick_str(
+        target_doc.get("gentsPitchRaw"),
+        (target_doc.get("gentsPitch") or {}).get("raw") if isinstance(target_doc.get("gentsPitch"), Mapping) else None,
+        source_doc.get("gentsPitchRaw"),
+        (source_doc.get("gentsPitch") or {}).get("raw") if isinstance(source_doc.get("gentsPitch"), Mapping) else None,
+    )
+    ladies_raw = _pick_str(
+        target_doc.get("ladiesPitchRaw"),
+        (target_doc.get("ladiesPitch") or {}).get("raw") if isinstance(target_doc.get("ladiesPitch"), Mapping) else None,
+        source_doc.get("ladiesPitchRaw"),
+        (source_doc.get("ladiesPitch") or {}).get("raw") if isinstance(source_doc.get("ladiesPitch"), Mapping) else None,
+    )
+
+    patch: dict[str, Any] = {
+        "title": _pick_str(target_doc.get("title"), source_doc.get("title")) or tgt_id,
+        "recordings": ordered_recs,
+        "addedRecordings": [],
+        "slugAliases": alias_slugs,
+        "lyricsSets": next_lsets,
+        "lyricsMissing": len(next_lsets) == 0,
+        "isEstimated": False,
+        "bhajamiOverride": True,
+        "matchStatus": "verified",
+        "trackType": "bhajan",
+        "updatedAt": now_iso,
+    }
+    if default_rec_id:
+        patch["defaultRecordingId"] = default_rec_id
+    if target_doc.get("matchCandidates") is not None:
+        patch["matchCandidates"] = target_cands
+    if norm_deity:
+        patch["deity"] = norm_deity
+    for k in ("language", "beat", "tala", "tempo", "meaning", "notesRange", "sheetMusicUrl"):
+        val = _pick_str(target_doc.get(k), source_doc.get(k))
+        if val:
+            patch[k] = val
+    if next_raga:
+        patch["raga"] = next_raga
+    if next_fln:
+        patch["firstLineNotes"] = next_fln
+    if gents_raw:
+        patch["gentsPitchRaw"] = gents_raw
+        parsed_gp = crawler.parse_pitch_info_optional(gents_raw)
+        if parsed_gp:
+            patch["gentsPitch"] = parsed_gp
+    if ladies_raw:
+        patch["ladiesPitchRaw"] = ladies_raw
+        parsed_lp = crawler.parse_pitch_info_optional(ladies_raw)
+        if parsed_lp:
+            patch["ladiesPitch"] = parsed_lp
+
+    preview_target = {**target_doc, **patch}
+    patch["missingFields"] = crawler.compute_missing_bhajan_fields(preview_target)
+
+    alias_doc: dict[str, Any] | None = None
+    src_title = str(source_doc.get("title") or "").strip()
+    canon_alias = phonetics.canonicalize_phrase(src_title) if src_title else ""
+    if src_title and canon_alias:
+        alias_id = hashlib.sha1(canon_alias.encode("utf-8")).hexdigest()[:16]
+        alias_doc = {
+            "id": alias_id,
+            "variantTitle": src_title,
+            "canonicalPhrase": canon_alias,
+            "targetBhajanId": tgt_id,
+            "source": "admin_merge",
+            "createdAt": now_iso,
+            "approvedBy": AUTO_REVIEWER_EMAIL,
+        }
+
+    return patch, default_rec_id, rec_tier, alias_doc
+
+
+def _summarize_sources(doc: Mapping[str, Any]) -> str:
+    parts: list[str] = []
+    seen_cols: set[str] = set()
+    recs = list(doc.get("recordings") or []) + list(doc.get("addedRecordings") or [])
+    for rec in recs:
+        if not isinstance(rec, Mapping):
+            continue
+        col = str(rec.get("collection") or "other")
+        prefix = (
+            "SSS Audio"
+            if col == "sssmediacentre_bhajan_a_day"
+            else "SSS Video"
+            if col == "youtube_sss_bhajans"
+            else "Mandir Video"
+            if col == "youtube_prasanthi_mandir_live"
+            else "SaiRhythms"
+            if col == "sairhythms_ref"
+            else col
+        )
+        if is_karaoke_or_instrumental_recording(rec):
+            prefix += " (Karaoke/Inst)"
+        if prefix not in seen_cols:
+            seen_cols.add(prefix)
+            parts.append(prefix)
+    return ", ".join(parts) if parts else "None"
+
+
+def evaluate_queue_item(
+    source_doc: Mapping[str, Any],
+    docs_by_id: Mapping[str, Mapping[str, Any]],
+    do_not_merge_set: set[str] | frozenset[str] = frozenset(),
+    *,
+    now_iso: str | None = None,
+) -> dict[str, Any]:
+    """Evaluate one `needs_verification` document and determine its safe resolution."""
+    ts_now = now_iso or crawler.utc_now_iso()
+    src_id = str(source_doc.get("id") or source_doc.get("slug") or "").strip()
+    src_title = str(source_doc.get("title") or src_id).strip()
+    src_track_type = _resolve_track_type(source_doc)
+    src_lines = sssmc._extract_roman_lines(source_doc)  # noqa: SLF001
+
+    raw_cands = [c for c in (source_doc.get("matchCandidates") or []) if isinstance(c, Mapping)]
+    active_cands: list[tuple[Mapping[str, Any], Mapping[str, Any]]] = []
+    for c in raw_cands:
+        tid = str(c.get("targetBhajanId") or "").strip()
+        if not tid or tid == src_id or tid not in docs_by_id:
+            continue
+        if phonetics.make_do_not_merge_key(src_id, tid) in do_not_merge_set:
+            continue
+        active_cands.append((c, docs_by_id[tid]))
+
+    # Track-type protection: never leave or merge instrumental/karaoke/special tracks with vocal bhajans
+    if src_track_type != "bhajan":
+        src_patch: dict[str, Any] = {
+            "trackType": src_track_type,
+            "matchStatus": "verified",
+            "matchCandidates": [],
+            "updatedAt": ts_now,
+        }
+        if src_track_type in ("instrumental", "karaoke"):
+            src_patch["lyricsMissing"] = False
+        src_patch["missingFields"] = crawler.compute_missing_bhajan_fields({**source_doc, **src_patch})
+        dnm_docs = []
+        for _, tgt_doc in active_cands:
+            tid = str(tgt_doc.get("id") or tgt_doc.get("slug") or "")
+            dnm_key = phonetics.make_do_not_merge_key(src_id, tid)
+            a, b = (src_id, tid) if src_id <= tid else (tid, src_id)
+            dnm_docs.append(
+                {
+                    "id": dnm_key,
+                    "entityA": a,
+                    "entityB": b,
+                    "createdBy": AUTO_REVIEWER_EMAIL,
+                    "createdAt": ts_now,
+                    "note": f"Auto-kept distinct: source classified as {src_track_type} (excluded from random bhajan stream)",
+                }
+            )
+        return {
+            "action": ACTION_KEEP_DISTINCT_SPECIAL,
+            "reason": f"source_track_type_{src_track_type}",
+            "sourceId": src_id,
+            "sourceTitle": src_title,
+            "targetId": active_cands[0][1].get("id") if active_cands else "",
+            "targetTitle": str(active_cands[0][1].get("title") or "") if active_cands else "",
+            "sourceSources": _summarize_sources(source_doc),
+            "targetSources": _summarize_sources(active_cands[0][1]) if active_cands else "None",
+            "lyricsCheck": f"src={len(src_lines)} lines ({src_track_type})",
+            "ragaCheck": "-",
+            "resolutionSummary": f"Keep Distinct & Tag `{src_track_type}` (off Random Stream)",
+            "sourcePatch": src_patch,
+            "doNotMergeDocs": dnm_docs,
+        }
+
+    if not active_cands:
+        reset_status = "verified" if src_lines and not bool(source_doc.get("lyricsMissing")) else "unmatched"
+        return {
+            "action": ACTION_CLEAR_STALE,
+            "reason": "no_active_candidates",
+            "sourceId": src_id,
+            "sourceTitle": src_title,
+            "targetId": "",
+            "targetTitle": "",
+            "sourceSources": _summarize_sources(source_doc),
+            "targetSources": "None",
+            "lyricsCheck": f"src={len(src_lines)} lines",
+            "ragaCheck": "-",
+            "resolutionSummary": f"Clear stale queue flag -> `{reset_status}`",
+            "sourcePatch": {
+                "matchStatus": reset_status,
+                "matchCandidates": [],
+                "updatedAt": ts_now,
+            },
+        }
+
+    # Check if any candidate target is non-bhajan
+    non_bhajan_targets = [
+        (c, t, _resolve_track_type(t))
+        for c, t in active_cands
+        if _resolve_track_type(t) != "bhajan"
+    ]
+    if non_bhajan_targets and len(active_cands) == 1:
+        _, tgt_doc, tgt_type = non_bhajan_targets[0]
+        tid = str(tgt_doc.get("id") or tgt_doc.get("slug") or "")
+        reset_status = "verified" if src_lines and not bool(source_doc.get("lyricsMissing")) else "unmatched"
+        dnm_key = phonetics.make_do_not_merge_key(src_id, tid)
+        a, b = (src_id, tid) if src_id <= tid else (tid, src_id)
+        tgt_patch: dict[str, Any] = {
+            "trackType": tgt_type,
+            "matchStatus": "verified",
+            "matchCandidates": [],
+            "updatedAt": ts_now,
+        }
+        if tgt_type in ("instrumental", "karaoke"):
+            tgt_patch["lyricsMissing"] = False
+        return {
+            "action": ACTION_KEEP_DISTINCT_SPECIAL,
+            "reason": f"target_track_type_{tgt_type}",
+            "sourceId": src_id,
+            "sourceTitle": src_title,
+            "targetId": tid,
+            "targetTitle": str(tgt_doc.get("title") or tid),
+            "sourceSources": _summarize_sources(source_doc),
+            "targetSources": _summarize_sources(tgt_doc),
+            "lyricsCheck": f"tgt is {tgt_type}",
+            "ragaCheck": "-",
+            "resolutionSummary": f"Keep Distinct: target is `{tgt_type}` (off Random Stream)",
+            "sourcePatch": {
+                "matchStatus": reset_status,
+                "matchCandidates": [],
+                "updatedAt": ts_now,
+            },
+            "targetIdToPatch": tid,
+            "targetPatch": tgt_patch,
+            "doNotMergeDocs": [
+                {
+                    "id": dnm_key,
+                    "entityA": a,
+                    "entityB": b,
+                    "createdBy": AUTO_REVIEWER_EMAIL,
+                    "createdAt": ts_now,
+                    "note": f"Auto-kept distinct: target classified as {tgt_type}",
+                }
+            ],
+        }
+
+    if len(active_cands) > 1:
+        cand_names = ", ".join(str(t.get("title") or c.get("targetBhajanId")) for c, t in active_cands[:3])
+        return {
+            "action": ACTION_MANUAL_REVIEW,
+            "reason": "multiple_competing_targets",
+            "sourceId": src_id,
+            "sourceTitle": src_title,
+            "targetId": str(active_cands[0][1].get("id") or ""),
+            "targetTitle": cand_names,
+            "sourceSources": _summarize_sources(source_doc),
+            "targetSources": " | ".join(_summarize_sources(t) for _, t in active_cands[:2]),
+            "lyricsCheck": f"{len(active_cands)} targets; src={len(src_lines)} lines",
+            "ragaCheck": "-",
+            "resolutionSummary": f"Manual Review ({len(active_cands)} competing targets)",
+        }
+
+    cand_meta, target_doc = active_cands[0]
+    tgt_id = str(target_doc.get("id") or target_doc.get("slug") or "")
+    tgt_title = str(target_doc.get("title") or tgt_id).strip()
+    cand_score = float(cand_meta.get("score") or 0.0)
+    cand_reason = str(cand_meta.get("reason") or "")
+
+    prep_src = cd.prepare_bhajan(source_doc)
+    prep_tgt = cd.prepare_bhajan(target_doc)
+    assert prep_src is not None and prep_tgt is not None
+
+    metrics = _compute_lyrics_and_title_metrics(prep_src, prep_tgt)
+    lyr_sim = metrics["lyricsSim"]
+    title_prox = metrics["titleProx"]
+    shared_rec = metrics["sharedRecording"]
+    src_cnt = metrics["srcLinesCount"]
+    tgt_cnt = metrics["tgtLinesCount"]
+
+    src_raga_raw = str((source_doc.get("raga") or {}).get("name") or "").strip() if isinstance(source_doc.get("raga"), Mapping) else ""
+    tgt_raga_raw = str((target_doc.get("raga") or {}).get("name") or "").strip() if isinstance(target_doc.get("raga"), Mapping) else ""
+    raga_ok = cd._are_ragas_compatible(prep_src.raga_key, prep_tgt.raga_key)  # noqa: SLF001
+    raga_label = (
+        f"OK ({tgt_raga_raw or src_raga_raw or 'Unspecified'})"
+        if raga_ok
+        else f"DIFF: {src_raga_raw} vs {tgt_raga_raw}"
+    )
+
+    lyr_label = (
+        f"lyrics={lyr_sim:.2f} ({src_cnt}L/{tgt_cnt}L), title={title_prox:.2f}"
+        if lyr_sim is not None
+        else f"src={src_cnt}L / tgt={tgt_cnt}L, title={title_prox:.2f}"
+    )
+    both_sources = f"Src:[{_summarize_sources(source_doc)}] + Tgt:[{_summarize_sources(target_doc)}]"
+
+    # Auto-Keep-Distinct false positives learned from clearance log
+    is_shared_diff_bhajan = (
+        shared_rec
+        and lyr_sim is not None
+        and lyr_sim < 0.40
+        and title_prox < 0.70
+    )
+    is_namavali_vs_stanza = (
+        not metrics.get("oneLineRepeatMatch")
+        and ((src_cnt == 1 and tgt_cnt >= 3) or (tgt_cnt == 1 and src_cnt >= 3))
+    )
+    if is_shared_diff_bhajan or is_namavali_vs_stanza:
+        dnm_reason = (
+            "shared_recording_different_bhajans"
+            if is_shared_diff_bhajan
+            else "namavali_vs_multi_stanza"
+        )
+        reset_status = "verified" if src_lines and not bool(source_doc.get("lyricsMissing")) else "unmatched"
+        dnm_key = phonetics.make_do_not_merge_key(src_id, tgt_id)
+        a, b = (src_id, tgt_id) if src_id <= tgt_id else (tgt_id, src_id)
+        return {
+            "action": ACTION_AUTO_KEEP_DISTINCT,
+            "reason": dnm_reason,
+            "sourceId": src_id,
+            "sourceTitle": src_title,
+            "targetId": tgt_id,
+            "targetTitle": tgt_title,
+            "sourceSources": _summarize_sources(source_doc),
+            "targetSources": _summarize_sources(target_doc),
+            "lyricsCheck": lyr_label,
+            "ragaCheck": raga_label,
+            "resolutionSummary": f"Auto Keep Distinct (`{dnm_reason}`)",
+            "sourcePatch": {
+                "matchStatus": reset_status,
+                "matchCandidates": [],
+                "updatedAt": ts_now,
+            },
+            "doNotMergeDocs": [
+                {
+                    "id": dnm_key,
+                    "entityA": a,
+                    "entityB": b,
+                    "createdBy": AUTO_REVIEWER_EMAIL,
+                    "createdAt": ts_now,
+                    "note": f"Auto-kept distinct ({dnm_reason})",
+                }
+            ],
+            "logEntry": {
+                "id": f"auto_distinct_{src_id}_{tgt_id}",
+                "decision": "kept_distinct",
+                "sourceBhajanId": src_id,
+                "sourceTitle": src_title,
+                "targetBhajanId": tgt_id,
+                "targetTitle": tgt_title,
+                "candidateScore": cand_score,
+                "candidateReason": cand_reason,
+                "adminNote": f"Auto-kept distinct ({dnm_reason})",
+                "reviewerEmail": AUTO_REVIEWER_EMAIL,
+                "decidedAt": ts_now,
+                "storageSource": "auto_resolver",
+            },
+        }
+
+    # Manual review safety gates
+    if src_cnt == 0:
+        return {
+            "action": ACTION_MANUAL_REVIEW,
+            "reason": "source_missing_lyrics",
+            "sourceId": src_id,
+            "sourceTitle": src_title,
+            "targetId": tgt_id,
+            "targetTitle": tgt_title,
+            "sourceSources": _summarize_sources(source_doc),
+            "targetSources": _summarize_sources(target_doc),
+            "lyricsCheck": lyr_label,
+            "ragaCheck": raga_label,
+            "resolutionSummary": "Manual Review (source missing lyrics)",
+        }
+
+    if lyr_sim is None or ((src_cnt < 2 or tgt_cnt < 2) and not metrics.get("oneLineRepeatMatch")):
+        return {
+            "action": ACTION_MANUAL_REVIEW,
+            "reason": "too_few_lyric_lines",
+            "sourceId": src_id,
+            "sourceTitle": src_title,
+            "targetId": tgt_id,
+            "targetTitle": tgt_title,
+            "sourceSources": _summarize_sources(source_doc),
+            "targetSources": _summarize_sources(target_doc),
+            "lyricsCheck": lyr_label,
+            "ragaCheck": raga_label,
+            "resolutionSummary": "Manual Review (too few lyric lines to confirm)",
+        }
+
+    if not raga_ok:
+        return {
+            "action": ACTION_MANUAL_REVIEW,
+            "reason": "different_raga",
+            "sourceId": src_id,
+            "sourceTitle": src_title,
+            "targetId": tgt_id,
+            "targetTitle": tgt_title,
+            "sourceSources": _summarize_sources(source_doc),
+            "targetSources": _summarize_sources(target_doc),
+            "lyricsCheck": lyr_label,
+            "ragaCheck": raga_label,
+            "resolutionSummary": f"Manual Review (different raga: {src_raga_raw} vs {tgt_raga_raw})",
+        }
+
+    if lyr_sim < 0.75:
+        return {
+            "action": ACTION_MANUAL_REVIEW,
+            "reason": "moderate_or_low_lyrics",
+            "sourceId": src_id,
+            "sourceTitle": src_title,
+            "targetId": tgt_id,
+            "targetTitle": tgt_title,
+            "sourceSources": _summarize_sources(source_doc),
+            "targetSources": _summarize_sources(target_doc),
+            "lyricsCheck": lyr_label,
+            "ragaCheck": raga_label,
+            "resolutionSummary": f"Manual Review (lyrics overlap {lyr_sim:.2f} < 0.75)",
+        }
+
+    title_ok = title_prox >= 0.90 or (shared_rec and title_prox >= 0.85)
+    if not title_ok:
+        return {
+            "action": ACTION_MANUAL_REVIEW,
+            "reason": "low_title_proximity",
+            "sourceId": src_id,
+            "sourceTitle": src_title,
+            "targetId": tgt_id,
+            "targetTitle": tgt_title,
+            "sourceSources": _summarize_sources(source_doc),
+            "targetSources": _summarize_sources(target_doc),
+            "lyricsCheck": lyr_label,
+            "ragaCheck": raga_label,
+            "resolutionSummary": f"Manual Review (title proximity {title_prox:.2f} < 0.90)",
+        }
+
+    canon_doc, _ = cd.choose_canonical_target(source_doc, target_doc)
+    canon_id = str(canon_doc.get("id") or canon_doc.get("slug") or "")
+    if canon_id != tgt_id:
+        return {
+            "action": ACTION_MANUAL_REVIEW,
+            "reason": "reversed_canonical_priority",
+            "sourceId": src_id,
+            "sourceTitle": src_title,
+            "targetId": tgt_id,
+            "targetTitle": tgt_title,
+            "sourceSources": _summarize_sources(source_doc),
+            "targetSources": _summarize_sources(target_doc),
+            "lyricsCheck": lyr_label,
+            "ragaCheck": raga_label,
+            "resolutionSummary": "Manual Review (source outranks target priority)",
+        }
+
+    target_patch, default_rec_id, rec_tier, alias_doc = _build_merged_target_patch(
+        source_doc, target_doc, now_iso=ts_now
+    )
+    tier_human = {
+        "sss_audio": "SSS Audio MP3",
+        "sss_video": "SSS Bhajans Video",
+        "mandir_video": "Prasanthi Mandir Video",
+        "sairhythms_audio": "Sai Rhythms Audio",
+        "sairhythms_video": "Sai Rhythms Video",
+        "other_vocal": "Other Vocal Recording",
+        "none": "No Recording",
+    }.get(rec_tier, rec_tier)
+
+    return {
+        "action": ACTION_AUTO_MERGE,
+        "reason": "high_confidence_vocal_match",
+        "sourceId": src_id,
+        "sourceTitle": src_title,
+        "targetId": tgt_id,
+        "targetTitle": str(target_patch.get("title") or tgt_title),
+        "sourceSources": both_sources,
+        "targetSources": _summarize_sources(target_doc),
+        "lyricsCheck": lyr_label,
+        "ragaCheck": raga_label,
+        "defaultRecordingId": default_rec_id,
+        "defaultRecordingTier": rec_tier,
+        "resolutionSummary": f"Auto-Merge -> `{tgt_id}` | Default: {tier_human} (`{default_rec_id}`)",
+        "targetPatch": target_patch,
+        "aliasDoc": alias_doc,
+        "logEntry": {
+            "id": f"auto_merge_{src_id}_{tgt_id}",
+            "decision": "merged",
+            "sourceBhajanId": src_id,
+            "sourceTitle": src_title,
+            "targetBhajanId": tgt_id,
+            "targetTitle": str(target_patch.get("title") or tgt_title),
+            "candidateScore": cand_score,
+            "candidateReason": cand_reason,
+            "defaultRecordingId": default_rec_id,
+            "combinedRecordingCount": len(target_patch.get("recordings") or []),
+            "adminNote": f"Auto-merged ({lyr_label}; default={rec_tier})",
+            "reviewerEmail": AUTO_REVIEWER_EMAIL,
+            "decidedAt": ts_now,
+            "storageSource": "auto_resolver",
+        },
+    }
+
+
+def _fetch_do_not_merge_pairs_rest(project_id: str) -> set[str]:
+    base = f"https://firestore.googleapis.com/v1/projects/{project_id}/databases/(default)/documents"
+    keys: set[str] = set()
+    page_token = ""
+    while True:
+        q = f"{base}/doNotMergePairs?pageSize=300" + (
+            f"&pageToken={urllib.parse.quote(page_token)}" if page_token else ""
+        )
+        try:
+            req = urllib.request.Request(q, headers={"User-Agent": sssmc.USER_AGENT})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            break
+        for raw_doc in payload.get("documents") or []:
+            f = raw_doc.get("fields") or {}
+            a = str((f.get("entityA") or {}).get("stringValue") or "").strip()
+            b = str((f.get("entityB") or {}).get("stringValue") or "").strip()
+            if a and b:
+                keys.add(phonetics.make_do_not_merge_key(a, b))
+        page_token = str(payload.get("nextPageToken") or "")
+        if not page_token:
+            break
+    return keys
+
+
+def select_review_sample(
+    decisions: Sequence[Mapping[str, Any]],
+    *,
+    sample_size: int = 20,
+    mode: str = "stratified",
+) -> list[Mapping[str, Any]]:
+    """Select either the first `N` items or a representative stratified sample covering all tiers/rules."""
+    if sample_size <= 0 or sample_size >= len(decisions):
+        return list(decisions)
+    if mode == "head":
+        return list(decisions[:sample_size])
+
+    rng = random.Random(42)
+    buckets: dict[str, list[Mapping[str, Any]]] = {}
+    for item in decisions:
+        act = str(item.get("action") or "")
+        if act == ACTION_AUTO_MERGE:
+            key = f"MERGE:{item.get('defaultRecordingTier') or 'other'}"
+        elif act == ACTION_MANUAL_REVIEW:
+            key = f"MANUAL:{item.get('reason') or 'other'}"
+        else:
+            key = f"{act}:{item.get('reason') or 'other'}"
+        buckets.setdefault(key, []).append(item)
+
+    desired_order = [
+        ("MERGE:sss_audio", 4),
+        ("MERGE:sss_video", 3),
+        ("MERGE:mandir_video", 2),
+        ("MERGE:sairhythms_audio", 1),
+        ("MERGE:sairhythms_video", 1),
+        ("AUTO_KEEP_DISTINCT:shared_recording_different_bhajans", 2),
+        ("AUTO_KEEP_DISTINCT:namavali_vs_multi_stanza", 1),
+        ("MANUAL:different_raga", 2),
+        ("MANUAL:multiple_competing_targets", 2),
+        ("MANUAL:source_missing_lyrics", 2),
+        ("MANUAL:moderate_or_low_lyrics", 2),
+    ]
+
+    chosen: list[Mapping[str, Any]] = []
+    chosen_ids: set[str] = set()
+
+    def _take(pool: Sequence[Mapping[str, Any]], count: int) -> None:
+        shuffled = list(pool)
+        rng.shuffle(shuffled)
+        for cand in shuffled:
+            if len(chosen) >= sample_size or count <= 0:
+                break
+            sid = str(cand.get("sourceId") or "")
+            if sid and sid not in chosen_ids:
+                chosen_ids.add(sid)
+                chosen.append(cand)
+                count -= 1
+
+    for bkey, quota in desired_order:
+        if len(chosen) >= sample_size:
+            break
+        if bkey in buckets:
+            _take(buckets[bkey], quota)
+
+    # Fill any remaining slots across any leftover buckets in round-robin
+    if len(chosen) < sample_size:
+        for bkey, pool in sorted(buckets.items()):
+            if len(chosen) >= sample_size:
+                break
+            _take(pool, 1)
+
+    if len(chosen) < sample_size:
+        _take(decisions, sample_size - len(chosen))
+
+    return chosen
+
+
+def format_markdown_table(items: Sequence[Mapping[str, Any]]) -> str:
+    lines = [
+        "| # | Source Bhajan | Target Bhajan | Lyrics & Raga Check | Available Audio/Video | Resolution |",
+        "| :---: | :--- | :--- | :--- | :--- | :--- |",
+    ]
+
+    def _esc(val: Any, max_len: int = 90) -> str:
+        s = re.sub(r"\s+", " ", str(val or "").replace("|", "/")).strip()
+        if len(s) > max_len:
+            s = s[: max_len - 1] + "…"
+        return s
+
+    for idx, item in enumerate(items, start=1):
+        src_disp = f"**{_esc(item.get('sourceTitle'), 42)}**<br>`{_esc(item.get('sourceId'), 28)}`"
+        tgt_title = _esc(item.get("targetTitle") or "-", 42)
+        tgt_id = _esc(item.get("targetId") or "", 28)
+        tgt_disp = f"**{tgt_title}**<br>`{tgt_id}`" if tgt_id else tgt_title
+        check_disp = f"{_esc(item.get('lyricsCheck'), 48)}<br>Raga: {_esc(item.get('ragaCheck'), 42)}"
+        src_avail = _esc(item.get("sourceSources"), 70)
+        res_disp = _esc(item.get("resolutionSummary"), 110)
+        lines.append(f"| {idx} | {src_disp} | {tgt_disp} | {check_disp} | {src_avail} | {res_disp} |")
+
+    return "\n".join(lines)
+
+
+def apply_resolutions_to_firestore(
+    fs_client: Any,
+    decisions: Sequence[Mapping[str, Any]],
+    *,
+    max_writes: int = DEFAULT_MAX_WRITES,
+    clearance_log_path: Path = DEFAULT_CLEARANCE_LOG_PATH,
+) -> dict[str, int]:
+    """Execute AUTO_MERGE, AUTO_KEEP_DISTINCT, KEEP_DISTINCT_SPECIAL, and CLEAR_STALE live."""
+    writes = 0
+    merged = 0
+    kept_distinct = 0
+    special_tagged = 0
+    cleared_stale = 0
+    log_entries: list[dict[str, Any]] = []
+
+    # Avoid double-merging if a source appears as another merge's target in edge cases
+    merged_source_ids = {
+        str(d["sourceId"]) for d in decisions if d.get("action") == ACTION_AUTO_MERGE
+    }
+
+    batch = fs_client.batch()
+    batch_ops = 0
+
+    def _commit_if_needed(force: bool = False) -> None:
+        nonlocal batch, batch_ops
+        if batch_ops >= 350 or (force and batch_ops > 0):
+            batch.commit()
+            batch = fs_client.batch()
+            batch_ops = 0
+
+    for item in decisions:
+        if writes >= max_writes:
+            break
+        action = str(item.get("action") or "")
+        src_id = str(item.get("sourceId") or "")
+        if action == ACTION_AUTO_MERGE:
+            tgt_id = str(item.get("targetId") or "")
+            if not tgt_id or tgt_id in merged_source_ids:
+                continue
+            batch.set(
+                fs_client.collection("bhajans").document(tgt_id),
+                dict(item["targetPatch"]),
+                merge=True,
+            )
+            batch_ops += 1
+            writes += 1
+            alias_doc = item.get("aliasDoc")
+            if isinstance(alias_doc, Mapping) and alias_doc.get("id"):
+                batch.set(
+                    fs_client.collection("entityAliases").document(str(alias_doc["id"])),
+                    dict(alias_doc),
+                    merge=True,
+                )
+                batch_ops += 1
+                writes += 1
+            batch.delete(fs_client.collection("bhajans").document(src_id))
+            batch_ops += 1
+            writes += 1
+            merged += 1
+            if isinstance(item.get("logEntry"), Mapping):
+                log_entries.append(dict(item["logEntry"]))
+        elif action in (ACTION_AUTO_KEEP_DISTINCT, ACTION_KEEP_DISTINCT_SPECIAL):
+            if isinstance(item.get("sourcePatch"), Mapping):
+                batch.set(
+                    fs_client.collection("bhajans").document(src_id),
+                    dict(item["sourcePatch"]),
+                    merge=True,
+                )
+                batch_ops += 1
+                writes += 1
+            if item.get("targetIdToPatch") and isinstance(item.get("targetPatch"), Mapping):
+                batch.set(
+                    fs_client.collection("bhajans").document(str(item["targetIdToPatch"])),
+                    dict(item["targetPatch"]),
+                    merge=True,
+                )
+                batch_ops += 1
+                writes += 1
+            for dnm in item.get("doNotMergeDocs") or []:
+                if isinstance(dnm, Mapping) and dnm.get("id"):
+                    batch.set(
+                        fs_client.collection("doNotMergePairs").document(str(dnm["id"])),
+                        dict(dnm),
+                        merge=True,
+                    )
+                    batch_ops += 1
+                    writes += 1
+            if action == ACTION_KEEP_DISTINCT_SPECIAL:
+                special_tagged += 1
+            else:
+                kept_distinct += 1
+                if isinstance(item.get("logEntry"), Mapping):
+                    log_entries.append(dict(item["logEntry"]))
+        elif action == ACTION_CLEAR_STALE and isinstance(item.get("sourcePatch"), Mapping):
+            batch.set(
+                fs_client.collection("bhajans").document(src_id),
+                dict(item["sourcePatch"]),
+                merge=True,
+            )
+            batch_ops += 1
+            writes += 1
+            cleared_stale += 1
+
+        _commit_if_needed(False)
+
+    _commit_if_needed(True)
+
+    if log_entries and clearance_log_path is not None:
+        clearance_log_path.parent.mkdir(parents=True, exist_ok=True)
+        with clearance_log_path.open("a", encoding="utf-8") as fh:
+            for row in log_entries:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+    return {
+        "firestoreWrites": writes,
+        "merged": merged,
+        "keptDistinct": kept_distinct,
+        "specialTagged": special_tagged,
+        "clearedStale": cleared_stale,
+    }
+
+
+def resolve_queue(
+    docs: Sequence[Mapping[str, Any]],
+    do_not_merge_set: set[str] | frozenset[str] = frozenset(),
+    *,
+    now_iso: str | None = None,
+) -> dict[str, Any]:
+    docs_by_id = {
+        str(d.get("id") or d.get("slug") or ""): d
+        for d in docs
+        if str(d.get("id") or d.get("slug") or "")
+    }
+    queue_docs = [
+        d for d in docs if str(d.get("matchStatus") or "").strip() == "needs_verification"
+    ]
+    queue_docs.sort(key=lambda d: str(d.get("id") or d.get("slug") or ""))
+
+    decisions = [
+        evaluate_queue_item(d, docs_by_id, do_not_merge_set, now_iso=now_iso)
+        for d in queue_docs
+    ]
+
+    action_counts = Counter(d["action"] for d in decisions)
+    reason_counts = Counter(f"{d['action']}:{d['reason']}" for d in decisions)
+    tier_counts = Counter(
+        str(d.get("defaultRecordingTier") or "")
+        for d in decisions
+        if d["action"] == ACTION_AUTO_MERGE
+    )
+
+    return {
+        "totalDocs": len(docs),
+        "queueCount": len(queue_docs),
+        "actionCounts": dict(action_counts),
+        "reasonCounts": dict(reason_counts),
+        "mergeDefaultTierCounts": dict(tier_counts),
+        "decisions": decisions,
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Auto-resolve high-confidence duplicates using learned admin clearance rules"
+    )
+    parser.add_argument(
+        "--source",
+        choices=("firestore", "firestore-rest", "local"),
+        default="firestore",
+    )
+    parser.add_argument("--project-id", default=DEFAULT_FIRESTORE_PROJECT_ID)
+    parser.add_argument("--local-json", type=Path, default=SHARED_DATA_DIR / "catalog.json")
+    parser.add_argument("--dry-run", action="store_true", help="Read-only preview (default if --apply not passed)")
+    parser.add_argument("--apply", action="store_true", help="Apply safe auto-resolutions (requires --publish-firestore)")
+    parser.add_argument("--publish-firestore", action="store_true")
+    parser.add_argument("--max-writes", type=int, default=DEFAULT_MAX_WRITES)
+    parser.add_argument("--sample", type=int, default=20, help="Number of preview rows to include (0 = all)")
+    parser.add_argument("--sample-mode", choices=("stratified", "head"), default="stratified")
+    parser.add_argument("--format", choices=("markdown", "json"), default="markdown")
+    args = parser.parse_args()
+
+    is_dry_run = args.dry_run or not args.apply
+    source = args.source
+    if is_dry_run and source == "firestore" and not (
+        os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+        or os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON")
+    ):
+        source = "firestore-rest"
+
+    docs, _, fs_client = sssmc.load_catalog_docs(
+        source,
+        project_id=args.project_id,
+        local_json_path=args.local_json,
+    )
+    if fs_client is not None:
+        dnm_set = cd.load_do_not_merge_pairs(fs_client)
+    elif source == "firestore-rest":
+        dnm_set = _fetch_do_not_merge_pairs_rest(args.project_id)
+    else:
+        dnm_set = set()
+
+    report = resolve_queue(docs, dnm_set)
+    sample_rows = select_review_sample(
+        report["decisions"], sample_size=args.sample, mode=args.sample_mode
+    )
+
+    apply_stats: dict[str, int] | None = None
+    if not is_dry_run:
+        if not args.publish_firestore or fs_client is None:
+            raise RuntimeError(
+                "--apply requires --publish-firestore and --source firestore with Admin credentials."
+            )
+        apply_stats = apply_resolutions_to_firestore(
+            fs_client, report["decisions"], max_writes=args.max_writes
+        )
+
+    if args.format == "json":
+        print(
+            json.dumps(
+                {
+                    "dryRun": is_dry_run,
+                    "totalDocs": report["totalDocs"],
+                    "queueCount": report["queueCount"],
+                    "actionCounts": report["actionCounts"],
+                    "reasonCounts": report["reasonCounts"],
+                    "mergeDefaultTierCounts": report["mergeDefaultTierCounts"],
+                    "applyStats": apply_stats,
+                    "sampleRows": [
+                        {k: v for k, v in row.items() if k not in ("targetPatch", "sourcePatch", "aliasDoc", "doNotMergeDocs")}
+                        for row in sample_rows
+                    ],
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        return
+
+    print(f"Queue Summary: {report['queueCount']} `needs_verification` entries out of {report['totalDocs']} docs")
+    print(f"Action Counts: {json.dumps(report['actionCounts'])}")
+    print(f"Reason Breakdown: {json.dumps(report['reasonCounts'])}")
+    print(f"Auto-Merge Default Recording Tiers: {json.dumps(report['mergeDefaultTierCounts'])}")
+    if apply_stats is not None:
+        print(f"Apply Stats: {json.dumps(apply_stats)}")
+    print()
+    print(format_markdown_table(sample_rows))
+
+
+if __name__ == "__main__":
+    main()
