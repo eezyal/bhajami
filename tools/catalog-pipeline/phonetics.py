@@ -6,7 +6,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 _SPEC_PATH = Path(__file__).resolve().parents[2] / "packages/shared/data/indic-phonetics.json"
 with _SPEC_PATH.open("r", encoding="utf-8") as _f:
@@ -34,6 +34,15 @@ _VOWEL_CONSONANT_RES = [
     (re.compile(pat), repl) for pat, repl in _SPEC["vowelAndConsonantRules"]
 ]
 _COLLAPSE_CONSONANT_RE = re.compile(_SPEC["collapseDoubledConsonantsRegex"])
+_INDIC_SKELETON_SPEC: Mapping[str, Any] = _SPEC.get("indicSkeleton", {})
+_REFRAIN_CUE_RE = re.compile(
+    str(_INDIC_SKELETON_SPEC.get("refrainCueRegex", r"\[[^\]]*\.\.\.[^\]]*\]")),
+    re.IGNORECASE,
+)
+_LEARNED_SKELETON_EQUIV: dict[str, str] = {
+    str(k): str(v)
+    for k, v in (_INDIC_SKELETON_SPEC.get("learnedWordEquivalences") or {}).items()
+}
 
 _INTERIOR_VOWEL_COSTS: dict[tuple[str, str], float] = {}
 for _a, _b, _c in _SPEC["substitutionCosts"]["interiorVowelPairs"]:
@@ -514,3 +523,109 @@ def evaluate_match_candidate(
         "reason": "below_threshold",
         "matchCandidates": [],
     }
+
+
+def strip_refrain_cues(raw_text: str) -> str:
+    """Strip inline bracketed refrain cues (`[ Rama Naama ... ]`) and repetition markers (`(4)`)."""
+    s = _REFRAIN_CUE_RE.sub(" ", str(raw_text or ""))
+    s = _REPETITION_RE.sub(" ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def indic_phonetic_skeleton(raw_word: str) -> str:
+    """Fold Romanized Indic spelling/aspiration/diphthong variants to a phonetic skeleton."""
+    w = re.sub(r"\s+", "", _fold_diacritics_and_punct(raw_word))
+    if not w:
+        return ""
+    w = re.sub(r"(?:ow|ou)", "au", w)
+    w = re.sub(r"(?:ayee+|ayi)", "ai", w)
+    if w in ("rey", "dey") or (len(w) > 3 and w.endswith("ey")):
+        w = w[:-1]
+    w = re.sub(r"aa+", "a", w)
+    w = re.sub(r"(?:ee+|ii+)", "i", w)
+    w = re.sub(r"(?:oo+|uu+)", "u", w)
+    w = w.replace("w", "v").replace("x", "ksh").replace("z", "j")
+    w = re.sub(r"([bcdfghjklmnpqrstv])r[ui]", r"\1ri", w)
+    w = _COLLAPSE_CONSONANT_RE.sub(r"\1", w)
+    w = w.replace("sh", "s").replace("ch", "c")
+    w = re.sub(r"([kgcjtdpbr])h+", r"\1", w)
+    w = re.sub(r"([a-z])\1+", r"\1", w)
+    if len(w) > 3 and w.endswith("a") and w[-2] not in "aeiou":
+        w = w[:-1]
+    return _LEARNED_SKELETON_EQUIV.get(w, w)
+
+
+def indic_phrase_skeleton_tokens(raw_text: str) -> list[str]:
+    """Return ordered Indic phonetic skeleton tokens for a title or lyric line."""
+    cleaned = _fold_diacritics_and_punct(strip_refrain_cues(sanitize_title(raw_text)))
+    if not cleaned:
+        return []
+    return [tok for tok in (indic_phonetic_skeleton(w) for w in cleaned.split()) if tok]
+
+
+def _spaceless_4grams(text: str) -> set[str]:
+    if not text:
+        return set()
+    if len(text) < 4:
+        return {text}
+    return {text[i : i + 4] for i in range(len(text) - 3)}
+
+
+def _plain_edit_distance(a: str, b: str) -> int:
+    m, n = len(a), len(b)
+    if m == 0:
+        return n
+    if n == 0:
+        return m
+    prev = list(range(n + 1))
+    for i, ca in enumerate(a, start=1):
+        cur = [i] + [0] * n
+        for j, cb in enumerate(b, start=1):
+            cost = 0 if ca == cb else 1
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+        prev = cur
+    return prev[n]
+
+
+def compute_indic_lyrics_similarity(lines_a: Sequence[str], lines_b: Sequence[str]) -> float:
+    """Compute Indic-skeleton token + spaceless 4-gram Jaccard similarity across lyrics."""
+    toks_a: list[str] = []
+    toks_b: list[str] = []
+    for ln in lines_a:
+        cleaned = _fold_diacritics_and_punct(strip_refrain_cues(ln))
+        toks_a.extend(tok for tok in (indic_phonetic_skeleton(w) for w in cleaned.split()) if tok)
+    for ln in lines_b:
+        cleaned = _fold_diacritics_and_punct(strip_refrain_cues(ln))
+        toks_b.extend(tok for tok in (indic_phonetic_skeleton(w) for w in cleaned.split()) if tok)
+    if not toks_a and not toks_b:
+        return 1.0
+    if not toks_a or not toks_b:
+        return 0.0
+    set_a = set(toks_a)
+    set_b = set(toks_b)
+    adj_a = {toks_a[i] + toks_a[i + 1] for i in range(len(toks_a) - 1)}
+    adj_b = {toks_b[i] + toks_b[i + 1] for i in range(len(toks_b) - 1)}
+    matched_compounds = (set_a & adj_b) | (set_b & adj_a)
+    raw_matches = len(set_a & set_b) + len(matched_compounds)
+    union_sz = max(1, len(set_a | set_b) - len(matched_compounds))
+    tok_jaccard = min(1.0, raw_matches / union_sz)
+    flat_a = "".join(toks_a)
+    flat_b = "".join(toks_b)
+    gram_jaccard = _jaccard_similarity(_spaceless_4grams(flat_a), _spaceless_4grams(flat_b))
+    return 0.5 * gram_jaccard + 0.5 * tok_jaccard
+
+
+def compute_indic_title_similarity(title_a: str, title_b: str) -> float:
+    """Compute spaceless Indic-skeleton title similarity handling compound splits and transliteration."""
+    toks_a = indic_phrase_skeleton_tokens(title_a)
+    toks_b = indic_phrase_skeleton_tokens(title_b)
+    if not toks_a and not toks_b:
+        return 1.0
+    if not toks_a or not toks_b:
+        return 0.0
+    flat_a = "".join(toks_a)
+    flat_b = "".join(toks_b)
+    dist = _plain_edit_distance(flat_a, flat_b)
+    edit_prox = max(0.0, 1.0 - dist / max(len(flat_a), len(flat_b), 1))
+    tok_jaccard = _jaccard_similarity(set(toks_a), set(toks_b))
+    return max(edit_prox, 0.55 * edit_prox + 0.45 * tok_jaccard)

@@ -6,9 +6,12 @@ from pathlib import Path
 
 from phonetics import (
     canonicalize_sanskrit_word_detailed,
+    compute_indic_lyrics_similarity,
+    compute_indic_title_similarity,
     compute_lyrics_overlap,
     compute_title_similarity,
     evaluate_match_candidate,
+    indic_phonetic_skeleton,
     normalized_word_sim,
     sanitize_title,
 )
@@ -105,6 +108,50 @@ class TestPhoneticsGoldenParity(unittest.TestCase):
                     PARITY_EPSILON,
                     f"{v['name']} expected {v['expectedScore']}, got {result['bestScore']}",
                 )
+
+    def test_indic_skeleton_and_learned_equivalences(self) -> None:
+        self.assertEqual(indic_phonetic_skeleton("Gowri"), indic_phonetic_skeleton("Gauri"))
+        self.assertEqual(indic_phonetic_skeleton("Paahi"), indic_phonetic_skeleton("Pahi"))
+        self.assertEqual(indic_phonetic_skeleton("Harey"), indic_phonetic_skeleton("Hare"))
+        self.assertEqual(indic_phonetic_skeleton("Bhajorey"), indic_phonetic_skeleton("Bhajore"))
+        self.assertEqual(indic_phonetic_skeleton("Merey"), indic_phonetic_skeleton("Meri"))
+        self.assertEqual(indic_phonetic_skeleton("Prabho"), indic_phonetic_skeleton("Prabhu"))
+        self.assertEqual(indic_phonetic_skeleton("Kishora"), indic_phonetic_skeleton("Kishore"))
+        self.assertNotEqual(indic_phonetic_skeleton("Shankara"), indic_phonetic_skeleton("Sundara"))
+        self.assertNotEqual(indic_phonetic_skeleton("Hare"), indic_phonetic_skeleton("Hari"))
+
+        self.assertGreaterEqual(
+            compute_indic_title_similarity("Gauri Manohara Hey Nataraja", "Gowri Manohara Hey Nataraja"),
+            0.99,
+        )
+        self.assertGreaterEqual(
+            compute_indic_title_similarity("Nandagopal Nandagopal", "Nanda Gopal Nanda Gopal"),
+            0.88,
+        )
+        self.assertGreaterEqual(
+            compute_indic_lyrics_similarity(
+                [
+                    "Gauri Manohara Hey Nataraja",
+                    "Shiva Shiva Shankara Hey Shiva Raja",
+                    "Pavana Charita Pahi Mahesha",
+                    "Karunamaya Prabhu Hey Jagadeesha",
+                ],
+                [
+                    "Gowri Manohara Hey Nataraja",
+                    "Shiva Shiva Shankara Hey Shiva Raja",
+                    "Pavana Charitha Paahi Mahesha",
+                    "Karunamaya Prabho Hey Jagadeesha [ Shiva Shiva ... ]",
+                ],
+            ),
+            0.99,
+        )
+        self.assertGreaterEqual(
+            compute_indic_lyrics_similarity(
+                ["Sada Bhajore Sada Japore", "Kalyana Rama"],
+                ["Sada Bhajorey Sada Japo Rey [ Rama Naama ... ]", "Kalyana Rama"],
+            ),
+            0.90,
+        )
 
 
 if __name__ == "__main__":

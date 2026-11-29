@@ -207,11 +207,34 @@ def _compute_lyrics_and_title_metrics(
             fl_ph2 = phonetics.compute_title_similarity(prep_tgt.roman_lines[0], prep_src.cleaned_title)
             first_line_prox = max(first_line_prox, 0.55 * fl_ph2 + 0.45 * fl_ep2)
 
-    best_title_prox = max(title_prox, first_line_prox)
+    best_title_prox = max(
+        title_prox,
+        first_line_prox,
+        phonetics.compute_indic_title_similarity(prep_src.cleaned_title, prep_tgt.cleaned_title),
+    )
+    if prep_src.roman_lines and prep_tgt.cleaned_title:
+        best_title_prox = max(
+            best_title_prox,
+            phonetics.compute_indic_title_similarity(prep_src.roman_lines[0], prep_tgt.cleaned_title),
+        )
+    if prep_tgt.roman_lines and prep_src.cleaned_title:
+        best_title_prox = max(
+            best_title_prox,
+            phonetics.compute_indic_title_similarity(prep_tgt.roman_lines[0], prep_src.cleaned_title),
+        )
 
     src_lines_count = len(prep_src.roman_lines)
     tgt_lines_count = len(prep_tgt.roman_lines)
     tok_jaccard = cd._fast_jaccard(prep_src.lyrics_tokens, prep_tgt.lyrics_tokens)  # noqa: SLF001
+    src_skel_all = frozenset(
+        tok for ln in prep_src.roman_lines[:24] for tok in phonetics.indic_phrase_skeleton_tokens(ln)
+    )
+    tgt_skel_all = frozenset(
+        tok for ln in prep_tgt.roman_lines[:24] for tok in phonetics.indic_phrase_skeleton_tokens(ln)
+    )
+    indic_tok_jaccard = cd._fast_jaccard(src_skel_all, tgt_skel_all)  # noqa: SLF001
+    effective_tok_jaccard = max(tok_jaccard, indic_tok_jaccard)
+
     lyrics_sim: float | None = None
     body_sim: float | None = None
     one_line_repeat_match = False
@@ -219,23 +242,34 @@ def _compute_lyrics_and_title_metrics(
     if src_lines_count >= 2 and tgt_lines_count >= 2:
         flat_4g = cd._fast_jaccard(prep_src.lyrics_full_4grams, prep_tgt.lyrics_full_4grams)  # noqa: SLF001
         fast_flat_sim = 0.55 * flat_4g + 0.45 * tok_jaccard
-        if fast_flat_sim < 0.65:
+        indic_lyrics_sim = phonetics.compute_indic_lyrics_similarity(
+            prep_src.roman_lines[:24], prep_tgt.roman_lines[:24]
+        )
+        base_sim = max(fast_flat_sim, indic_lyrics_sim)
+        if base_sim < 0.65:
             line_sim = phonetics.compute_lyrics_overlap(
                 prep_src.roman_lines[:24], prep_tgt.roman_lines[:24]
             )
-            lyrics_sim = max(fast_flat_sim, line_sim)
+            lyrics_sim = max(base_sim, line_sim)
         else:
-            lyrics_sim = fast_flat_sim
+            lyrics_sim = base_sim
 
-        body_a = prep_src.body_tokens - set(prep_tgt.tokens)
-        body_b = prep_tgt.body_tokens - set(prep_src.tokens)
-        if len(body_a) >= 3 and len(body_b) >= 3:
-            body_sim = len(body_a & body_b) / max(1, len(body_a | body_b))
+        title_skel_src = set(phonetics.indic_phrase_skeleton_tokens(prep_src.cleaned_title))
+        title_skel_tgt = set(phonetics.indic_phrase_skeleton_tokens(prep_tgt.cleaned_title))
+        body_skel_a = src_skel_all - title_skel_tgt - title_skel_src
+        body_skel_b = tgt_skel_all - title_skel_src - title_skel_tgt
+        if len(body_skel_a) >= 3 and len(body_skel_b) >= 3:
+            body_sim = len(body_skel_a & body_skel_b) / max(1, len(body_skel_a | body_skel_b))
+        else:
+            body_a = prep_src.body_tokens - set(prep_tgt.tokens)
+            body_b = prep_tgt.body_tokens - set(prep_src.tokens)
+            if len(body_a) >= 3 and len(body_b) >= 3:
+                body_sim = len(body_a & body_b) / max(1, len(body_a | body_b))
     elif (src_lines_count == 1 and tgt_lines_count >= 2) or (tgt_lines_count == 1 and src_lines_count >= 2):
         # Match repeated 1-line chants like "Rama Lakshmana Janaki Jai Bolo Hanuman Ki (4)"
         # against multi-line wrapped repeats when tokens match nearly 100%.
-        if tok_jaccard >= 0.85:
-            lyrics_sim = tok_jaccard
+        if effective_tok_jaccard >= 0.85:
+            lyrics_sim = effective_tok_jaccard
             one_line_repeat_match = True
 
     return {
@@ -1120,7 +1154,69 @@ def resolve_queue(
         "reasonCounts": dict(reason_counts),
         "mergeDefaultTierCounts": dict(tier_counts),
         "decisions": decisions,
+        "docsById": docs_by_id,
     }
+
+
+def mine_doubtful_word_pairs(
+    decisions: Sequence[Mapping[str, Any]],
+    docs_by_id: Mapping[str, Mapping[str, Any]],
+    *,
+    min_sim: float = 0.65,
+    limit: int = 30,
+) -> list[dict[str, Any]]:
+    """Surface recurring borderline Indic skeleton word mismatches for human lexicon learning."""
+    pair_counts: Counter[tuple[str, str, str, str, float]] = Counter()
+    for item in decisions:
+        if item.get("action") != ACTION_MANUAL_REVIEW or item.get("reason") not in (
+            "moderate_or_low_lyrics",
+            "low_title_proximity",
+        ):
+            continue
+        sd = docs_by_id.get(str(item.get("sourceId") or ""))
+        td = docs_by_id.get(str(item.get("targetId") or ""))
+        if not sd or not td:
+            continue
+        sl = sssmc._extract_roman_lines(sd)[:24]  # noqa: SLF001
+        tl = sssmc._extract_roman_lines(td)[:24]  # noqa: SLF001
+        if len(sl) < 2 or len(tl) < 2:
+            continue
+        s_map: dict[str, str] = {}
+        t_map: dict[str, str] = {}
+        for ln in sl:
+            for w in phonetics._fold_diacritics_and_punct(phonetics.strip_refrain_cues(ln)).split():  # noqa: SLF001
+                if len(w) >= 3:
+                    sk = phonetics.indic_phonetic_skeleton(w)
+                    if sk:
+                        s_map.setdefault(sk, w)
+        for ln in tl:
+            for w in phonetics._fold_diacritics_and_punct(phonetics.strip_refrain_cues(ln)).split():  # noqa: SLF001
+                if len(w) >= 3:
+                    sk = phonetics.indic_phonetic_skeleton(w)
+                    if sk:
+                        t_map.setdefault(sk, w)
+        for ks in set(s_map) - set(t_map):
+            best: tuple[float, str] | None = None
+            for kt in set(t_map) - set(s_map):
+                sim = phonetics.normalized_word_sim(ks, kt)
+                if min_sim <= sim < 0.99 and (best is None or sim > best[0]):
+                    best = (sim, kt)
+            if best is not None:
+                kt = best[1]
+                wa, wb = sorted([s_map[ks], t_map[kt]])
+                pair_counts[(wa, wb, ks, kt, round(best[0], 2))] += 1
+
+    return [
+        {
+            "wordA": wa,
+            "wordB": wb,
+            "skelA": ks,
+            "skelB": kt,
+            "sim": sim,
+            "freq": freq,
+        }
+        for (wa, wb, ks, kt, sim), freq in pair_counts.most_common(limit)
+    ]
 
 
 def main() -> None:
@@ -1141,6 +1237,11 @@ def main() -> None:
     parser.add_argument("--sample", type=int, default=20, help="Number of preview rows to include (0 = all)")
     parser.add_argument("--sample-mode", choices=("stratified", "head"), default="stratified")
     parser.add_argument("--format", choices=("markdown", "json"), default="markdown")
+    parser.add_argument(
+        "--mine-word-pairs",
+        action="store_true",
+        help="Include recurring doubtful Indic word pairs from remaining MANUAL_REVIEW items",
+    )
     args = parser.parse_args()
 
     is_dry_run = args.dry_run or not args.apply
@@ -1178,26 +1279,29 @@ def main() -> None:
             fs_client, report["decisions"], max_writes=args.max_writes
         )
 
+    mined_pairs = (
+        mine_doubtful_word_pairs(report["decisions"], report["docsById"])
+        if args.mine_word_pairs
+        else None
+    )
+
     if args.format == "json":
-        print(
-            json.dumps(
-                {
-                    "dryRun": is_dry_run,
-                    "totalDocs": report["totalDocs"],
-                    "queueCount": report["queueCount"],
-                    "actionCounts": report["actionCounts"],
-                    "reasonCounts": report["reasonCounts"],
-                    "mergeDefaultTierCounts": report["mergeDefaultTierCounts"],
-                    "applyStats": apply_stats,
-                    "sampleRows": [
-                        {k: v for k, v in row.items() if k not in ("targetPatch", "sourcePatch", "aliasDoc", "doNotMergeDocs")}
-                        for row in sample_rows
-                    ],
-                },
-                indent=2,
-                ensure_ascii=False,
-            )
-        )
+        payload_out: dict[str, Any] = {
+            "dryRun": is_dry_run,
+            "totalDocs": report["totalDocs"],
+            "queueCount": report["queueCount"],
+            "actionCounts": report["actionCounts"],
+            "reasonCounts": report["reasonCounts"],
+            "mergeDefaultTierCounts": report["mergeDefaultTierCounts"],
+            "applyStats": apply_stats,
+            "sampleRows": [
+                {k: v for k, v in row.items() if k not in ("targetPatch", "sourcePatch", "aliasDoc", "doNotMergeDocs")}
+                for row in sample_rows
+            ],
+        }
+        if mined_pairs is not None:
+            payload_out["minedWordPairs"] = mined_pairs
+        print(json.dumps(payload_out, indent=2, ensure_ascii=False))
         return
 
     print(f"Queue Summary: {report['queueCount']} `needs_verification` entries out of {report['totalDocs']} docs")
@@ -1208,6 +1312,10 @@ def main() -> None:
         print(f"Apply Stats: {json.dumps(apply_stats)}")
     print()
     print(format_markdown_table(sample_rows))
+    if mined_pairs:
+        print("\nTop Doubtful Word Pairs for Review:")
+        for mp in mined_pairs:
+            print(f"  {mp['freq']:3d}x  {mp['wordA']} <-> {mp['wordB']} (skel: {mp['skelA']} vs {mp['skelB']}, sim={mp['sim']})")
 
 
 if __name__ == "__main__":

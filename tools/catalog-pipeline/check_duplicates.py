@@ -504,24 +504,48 @@ def evaluate_duplicate_pair(
         if len(body_a) >= 3 and len(body_b) >= 3:
             body_sim = len(body_a & body_b) / max(1, len(body_a | body_b))
 
+        if body_sim is not None and body_sim < 0.45:
+            t_skel_a = set(phonetics.indic_phrase_skeleton_tokens(prep_a.cleaned_title))
+            t_skel_b = set(phonetics.indic_phrase_skeleton_tokens(prep_b.cleaned_title))
+            l_skel_a = {
+                tok
+                for ln in prep_a.roman_lines[:24]
+                for tok in phonetics.indic_phrase_skeleton_tokens(ln)
+            } - t_skel_a - t_skel_b
+            l_skel_b = {
+                tok
+                for ln in prep_b.roman_lines[:24]
+                for tok in phonetics.indic_phrase_skeleton_tokens(ln)
+            } - t_skel_a - t_skel_b
+            if len(l_skel_a) >= 3 and len(l_skel_b) >= 3:
+                body_sim = max(body_sim, len(l_skel_a & l_skel_b) / max(1, len(l_skel_a | l_skel_b)))
+
+        if fast_flat_sim < 0.80:
+            indic_sim = phonetics.compute_indic_lyrics_similarity(
+                prep_a.roman_lines[:24], prep_b.roman_lines[:24]
+            )
+            effective_flat_sim = max(fast_flat_sim, indic_sim)
+        else:
+            effective_flat_sim = fast_flat_sim
+
         # Instant full-lyrics + verse-body veto without running heavy line-by-line DP
         if not shared_recording and (
-            fast_flat_sim < 0.32 or (body_sim is not None and body_sim < 0.25)
+            effective_flat_sim < 0.32 or (body_sim is not None and body_sim < 0.25)
         ):
             return {
                 "status": "vetoed",
                 "reason": "different_lyrics",
-                "lyricsSim": round(fast_flat_sim, 4),
+                "lyricsSim": round(effective_flat_sim, 4),
                 "bodyLyricsSim": round(body_sim, 4) if body_sim is not None else None,
             }
 
-        if fast_flat_sim < 0.65:
+        if effective_flat_sim < 0.65:
             line_sim = phonetics.compute_lyrics_overlap(
                 prep_a.roman_lines[:24], prep_b.roman_lines[:24]
             )
-            lyrics_sim = max(fast_flat_sim, line_sim)
+            lyrics_sim = max(effective_flat_sim, line_sim)
         else:
-            lyrics_sim = fast_flat_sim
+            lyrics_sim = effective_flat_sim
 
         if not shared_recording and lyrics_sim < 0.45:
             return {
@@ -533,19 +557,29 @@ def evaluate_duplicate_pair(
 
     edit_prox, char_dist = edit_proximity(prep_a.canonical, prep_b.canonical)
     phonetic_sim = phonetics.compute_title_similarity(prep_a.cleaned_title, prep_b.cleaned_title)
-    title_prox = 0.55 * phonetic_sim + 0.45 * edit_prox
+    title_prox = max(
+        0.55 * phonetic_sim + 0.45 * edit_prox,
+        phonetics.compute_indic_title_similarity(prep_a.cleaned_title, prep_b.cleaned_title),
+    )
 
     first_line_title_prox = 0.0
     if prep_a.first_line_canon and prep_b.canonical and prep_a.first_line_canon != prep_a.canonical:
         fl_ep, _ = edit_proximity(prep_a.first_line_canon, prep_b.canonical)
         if fl_ep >= 0.50 or prep_a.first_line_canon == prep_b.canonical:
             fl_ph = phonetics.compute_title_similarity(prep_a.roman_lines[0], prep_b.cleaned_title)
-            first_line_title_prox = 0.55 * fl_ph + 0.45 * fl_ep
+            first_line_title_prox = max(
+                0.55 * fl_ph + 0.45 * fl_ep,
+                phonetics.compute_indic_title_similarity(prep_a.roman_lines[0], prep_b.cleaned_title),
+            )
     if prep_b.first_line_canon and prep_a.canonical and prep_b.first_line_canon != prep_b.canonical:
         fl_ep2, _ = edit_proximity(prep_b.first_line_canon, prep_a.canonical)
         if fl_ep2 >= 0.50 or prep_b.first_line_canon == prep_a.canonical:
             fl_ph2 = phonetics.compute_title_similarity(prep_b.roman_lines[0], prep_a.cleaned_title)
-            first_line_title_prox = max(first_line_title_prox, 0.55 * fl_ph2 + 0.45 * fl_ep2)
+            first_line_title_prox = max(
+                first_line_title_prox,
+                0.55 * fl_ph2 + 0.45 * fl_ep2,
+                phonetics.compute_indic_title_similarity(prep_b.roman_lines[0], prep_a.cleaned_title),
+            )
 
     best_title_prox = max(title_prox, first_line_title_prox)
     _, matched_core_count = sssmc._is_prefix_subset_match(  # noqa: SLF001

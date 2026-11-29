@@ -3,9 +3,12 @@ import { describe, it } from 'node:test';
 import golden from './phonetic-golden.json';
 import {
   canonicalizeSanskritWordDetailed,
+  computeIndicLyricsSimilarity,
+  computeIndicTitleSimilarity,
   computeLyricsOverlap,
   computeTitleSimilarity,
   evaluateMatchCandidate,
+  indicPhoneticSkeleton,
   normalizedWordSim,
   sanitizeTitle,
   type MatchIndexRecord,
@@ -148,5 +151,47 @@ describe('Module 0 Sanskrit phonetic golden parity suite (TypeScript)', () => {
         );
       }
     }
+  });
+
+  it('folds Roman Indic diphthong, -ey, aspiration, compound splits, and learned equivalences accurately', () => {
+    assert.equal(indicPhoneticSkeleton('Gowri'), indicPhoneticSkeleton('Gauri'));
+    assert.equal(indicPhoneticSkeleton('Paahi'), indicPhoneticSkeleton('Pahi'));
+    assert.equal(indicPhoneticSkeleton('Harey'), indicPhoneticSkeleton('Hare'));
+    assert.equal(indicPhoneticSkeleton('Bhajorey'), indicPhoneticSkeleton('Bhajore'));
+    assert.equal(indicPhoneticSkeleton('Merey'), indicPhoneticSkeleton('Meri'));
+    assert.equal(indicPhoneticSkeleton('Prabho'), indicPhoneticSkeleton('Prabhu'));
+    assert.equal(indicPhoneticSkeleton('Kishora'), indicPhoneticSkeleton('Kishore'));
+    assert.notEqual(indicPhoneticSkeleton('Shankara'), indicPhoneticSkeleton('Sundara'));
+    assert.notEqual(indicPhoneticSkeleton('Hare'), indicPhoneticSkeleton('Hari'));
+
+    assert.ok(
+      computeIndicTitleSimilarity('Gauri Manohara Hey Nataraja', 'Gowri Manohara Hey Nataraja') >=
+        0.99,
+    );
+    assert.ok(
+      computeIndicTitleSimilarity('Nandagopal Nandagopal', 'Nanda Gopal Nanda Gopal') >= 0.88,
+    );
+    assert.ok(
+      computeIndicLyricsSimilarity(
+        [
+          'Gauri Manohara Hey Nataraja',
+          'Shiva Shiva Shankara Hey Shiva Raja',
+          'Pavana Charita Pahi Mahesha',
+          'Karunamaya Prabhu Hey Jagadeesha',
+        ],
+        [
+          'Gowri Manohara Hey Nataraja',
+          'Shiva Shiva Shankara Hey Shiva Raja',
+          'Pavana Charitha Paahi Mahesha',
+          'Karunamaya Prabho Hey Jagadeesha [ Shiva Shiva ... ]',
+        ],
+      ) >= 0.99,
+    );
+    assert.ok(
+      computeIndicLyricsSimilarity(
+        ['Sada Bhajore Sada Japore', 'Kalyana Rama'],
+        ['Sada Bhajorey Sada Japo Rey [ Rama Naama ... ]', 'Kalyana Rama'],
+      ) >= 0.9,
+    );
   });
 });

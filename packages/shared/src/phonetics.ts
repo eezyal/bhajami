@@ -55,6 +55,20 @@ const VOWEL_CONSONANT_RES: Array<[RegExp, string]> = spec.vowelAndConsonantRules
   ([pattern, repl]) => [new RegExp(pattern, 'g'), repl],
 );
 const COLLAPSE_CONSONANT_RE = new RegExp(spec.collapseDoubledConsonantsRegex, 'g');
+const INDIC_SKELETON_SPEC = (
+  spec as typeof spec & {
+    indicSkeleton?: {
+      refrainCueRegex?: string;
+      learnedWordEquivalences?: Record<string, string>;
+    };
+  }
+).indicSkeleton;
+const REFRAIN_CUE_RE = new RegExp(
+  INDIC_SKELETON_SPEC?.refrainCueRegex ?? '\\[[^\\]]*\\.\\.\\.[^\\]]*\\]',
+  'gi',
+);
+const LEARNED_SKELETON_EQUIV: Record<string, string> =
+  INDIC_SKELETON_SPEC?.learnedWordEquivalences ?? {};
 
 const INTERIOR_VOWEL_COSTS = new Map<string, number>();
 for (const [a, b, cost] of spec.substitutionCosts.interiorVowelPairs) {
@@ -636,4 +650,154 @@ export function evaluateMatchCandidate(input: EvaluateMatchInput): EvaluateMatch
     reason: 'below_threshold',
     matchCandidates: [],
   };
+}
+
+/**
+ * Strips inline bracketed refrain cues (`[ Rama Naama ... ]`) and repetition markers (`(4)`).
+ */
+export function stripRefrainCues(rawText: string): string {
+  return String(rawText || '')
+    .replace(REFRAIN_CUE_RE, ' ')
+    .replace(REPETITION_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Folds Romanized Indic spelling, aspiration, and diphthong variants into a deterministic skeleton.
+ */
+export function indicPhoneticSkeleton(rawWord: string): string {
+  let w = foldDiacriticsAndPunct(rawWord).replace(/\s+/g, '');
+  if (!w) return '';
+  w = w.replace(/(?:ow|ou)/g, 'au');
+  w = w.replace(/(?:ayee+|ayi)/g, 'ai');
+  if (w === 'rey' || w === 'dey' || (w.length > 3 && w.endsWith('ey'))) {
+    w = w.slice(0, -1);
+  }
+  w = w.replace(/aa+/g, 'a');
+  w = w.replace(/(?:ee+|ii+)/g, 'i');
+  w = w.replace(/(?:oo+|uu+)/g, 'u');
+  w = w.replace(/w/g, 'v').replace(/x/g, 'ksh').replace(/z/g, 'j');
+  w = w.replace(/([bcdfghjklmnpqrstv])r[ui]/g, '$1ri');
+  w = w.replace(COLLAPSE_CONSONANT_RE, '$1');
+  w = w.replace(/sh/g, 's').replace(/ch/g, 'c');
+  w = w.replace(/([kgcjtdpbr])h+/g, '$1');
+  w = w.replace(/([a-z])\1+/g, '$1');
+  if (w.length > 3 && w.endsWith('a') && !'aeiou'.includes(w[w.length - 2])) {
+    w = w.slice(0, -1);
+  }
+  return LEARNED_SKELETON_EQUIV[w] ?? w;
+}
+
+/**
+ * Extracts ordered Indic phonetic skeleton tokens for a title or lyric line.
+ */
+export function indicPhraseSkeletonTokens(rawText: string): string[] {
+  const cleaned = foldDiacriticsAndPunct(stripRefrainCues(sanitizeTitle(rawText)));
+  if (!cleaned) return [];
+  return cleaned
+    .split(' ')
+    .map((w) => indicPhoneticSkeleton(w))
+    .filter((tok) => tok.length > 0);
+}
+
+function spaceless4Grams(text: string): Set<string> {
+  const grams = new Set<string>();
+  if (!text) return grams;
+  if (text.length < 4) {
+    grams.add(text);
+    return grams;
+  }
+  for (let i = 0; i <= text.length - 4; i++) {
+    grams.add(text.slice(i, i + 4));
+  }
+  return grams;
+}
+
+function plainEditDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = new Array<number>(n + 1);
+    cur[0] = i;
+    const ca = a[i - 1];
+    for (let j = 1; j <= n; j++) {
+      const cost = ca === b[j - 1] ? 0 : 1;
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+    }
+    prev = cur;
+  }
+  return prev[n];
+}
+
+/**
+ * Computes Indic-skeleton token + spaceless 4-gram Jaccard similarity across lyric lines.
+ */
+export function computeIndicLyricsSimilarity(
+  linesA: readonly string[],
+  linesB: readonly string[],
+): number {
+  const toksA: string[] = [];
+  const toksB: string[] = [];
+  for (const ln of linesA) {
+    const cleaned = foldDiacriticsAndPunct(stripRefrainCues(ln));
+    for (const w of cleaned.split(' ')) {
+      const s = indicPhoneticSkeleton(w);
+      if (s) toksA.push(s);
+    }
+  }
+  for (const ln of linesB) {
+    const cleaned = foldDiacriticsAndPunct(stripRefrainCues(ln));
+    for (const w of cleaned.split(' ')) {
+      const s = indicPhoneticSkeleton(w);
+      if (s) toksB.push(s);
+    }
+  }
+  if (toksA.length === 0 && toksB.length === 0) return 1.0;
+  if (toksA.length === 0 || toksB.length === 0) return 0.0;
+  const setA = new Set(toksA);
+  const setB = new Set(toksB);
+  const adjA = new Set<string>();
+  for (let i = 0; i < toksA.length - 1; i++) adjA.add(toksA[i] + toksA[i + 1]);
+  const adjB = new Set<string>();
+  for (let i = 0; i < toksB.length - 1; i++) adjB.add(toksB[i] + toksB[i + 1]);
+
+  let directMatches = 0;
+  for (const t of setA) {
+    if (setB.has(t)) directMatches++;
+  }
+  const unionSet = new Set<string>([...setA, ...setB]);
+  const matchedCompounds = new Set<string>();
+  for (const t of setA) {
+    if (!setB.has(t) && adjB.has(t)) matchedCompounds.add(t);
+  }
+  for (const t of setB) {
+    if (!setA.has(t) && adjA.has(t)) matchedCompounds.add(t);
+  }
+  const unionSz = Math.max(1, unionSet.size - matchedCompounds.size);
+  const tokJaccard = Math.min(1.0, (directMatches + matchedCompounds.size) / unionSz);
+
+  const flatA = toksA.join('');
+  const flatB = toksB.join('');
+  const gramJaccard = jaccardSimilarity(spaceless4Grams(flatA), spaceless4Grams(flatB));
+  return 0.5 * gramJaccard + 0.5 * tokJaccard;
+}
+
+/**
+ * Computes spaceless Indic-skeleton title similarity handling compound splits and transliteration.
+ */
+export function computeIndicTitleSimilarity(titleA: string, titleB: string): number {
+  const toksA = indicPhraseSkeletonTokens(titleA);
+  const toksB = indicPhraseSkeletonTokens(titleB);
+  if (toksA.length === 0 && toksB.length === 0) return 1.0;
+  if (toksA.length === 0 || toksB.length === 0) return 0.0;
+  const flatA = toksA.join('');
+  const flatB = toksB.join('');
+  const dist = plainEditDistance(flatA, flatB);
+  const editProx = Math.max(0.0, 1.0 - dist / Math.max(flatA.length, flatB.length, 1));
+  const tokJaccard = jaccardSimilarity(new Set(toksA), new Set(toksB));
+  return Math.max(editProx, 0.55 * editProx + 0.45 * tokJaccard);
 }

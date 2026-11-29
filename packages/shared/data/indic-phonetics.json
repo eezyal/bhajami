@@ -134,5 +134,24 @@
   "lyricsWeights": {
     "lineJaccard": 0.6,
     "char4gramJaccard": 0.4
+  },
+  "indicSkeleton": {
+    "refrainCueRegex": "\\[[^\\]]*\\.\\.\\.[^\\]]*\\]",
+    "learnedWordEquivalences": {
+      "aum": "om",
+      "prabo": "prabu",
+      "sindo": "sindu",
+      "johrastr": "joroastr",
+      "hain": "hai",
+      "jay": "jai",
+      "esvar": "isvar",
+      "baraso": "barso",
+      "maulah": "maul",
+      "kisore": "kisor",
+      "apat": "apad",
+      "hrday": "hriday",
+      "candasekar": "candrasekar",
+      "meri": "mere"
+    }
   }
 }

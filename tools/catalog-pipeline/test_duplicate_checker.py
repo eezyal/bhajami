@@ -674,6 +674,65 @@ class DuplicateCheckerTests(unittest.TestCase):
         res_p2 = ar.evaluate_queue_item(src_pass2_72, pass2_map)
         self.assertEqual(res_p2["action"], ar.ACTION_AUTO_MERGE)
 
+        # Regression test: yt_PtB-HTmV2bA ("Gauri Manohara Hey Nataraja" vs "Gowri Manohara Hey Nataraja")
+        tgt_gowri = {
+            "id": "gowri-manohara-hey-nataraja",
+            "slug": "gowri-manohara-hey-nataraja",
+            "title": "Gowri Manohara Hey Nataraja",
+            "language": "Sanskrit / Hindi",
+            "metadataSource": "sairhythms_verified",
+            "matchStatus": "verified",
+            "raga": {"name": "Nata Bhairavi"},
+            "lyricsSets": [
+                {
+                    "language": "Roman",
+                    "script": "roman",
+                    "lines": [
+                        "Gowri Manohara Hey Nataraja",
+                        "Shiva Shiva Shankara Hey Shiva Raja",
+                        "Pavana Charitha Paahi Mahesha",
+                        "Paahi Mahesha Hey Jagadeesha",
+                        "Karunamaya Prabho Hey Jagadeesha",
+                    ],
+                }
+            ],
+            "recordings": [recs[2]],
+        }
+        src_gauri = {
+            "id": "yt_PtB-HTmV2bA",
+            "slug": "yt_PtB-HTmV2bA",
+            "title": "Gauri Manohara Hey Nataraja",
+            "metadataSource": "youtube_prasanthi_mandir_live",
+            "matchStatus": "needs_verification",
+            "lyricsSets": [
+                {
+                    "language": "Roman",
+                    "script": "roman",
+                    "lines": [
+                        "Gauri Manohara Hey Nataraja",
+                        "Shiva Shiva Shankara Hey Shiva Raja",
+                        "Pavana Charita Pahi Mahesha",
+                        "Pahi Mahesha Hey Jagadeesha",
+                        "Karunamaya Prabhu Hey Jagadeesha",
+                    ],
+                }
+            ],
+            "recordings": [recs[3]],
+            "matchCandidates": [
+                {
+                    "targetBhajanId": "gowri-manohara-hey-nataraja",
+                    "score": 0.899,
+                    "reason": "proximity+lyrics (dist=2, prox=0.90, lyrics=0.74)",
+                }
+            ],
+        }
+        res_gauri = ar.evaluate_queue_item(
+            src_gauri, {"gowri-manohara-hey-nataraja": tgt_gowri, "yt_PtB-HTmV2bA": src_gauri}
+        )
+        self.assertEqual(res_gauri["action"], ar.ACTION_AUTO_MERGE)
+        self.assertIn("lyrics=1.00", res_gauri["lyricsCheck"])
+        self.assertIn("title=1.00", res_gauri["lyricsCheck"])
+
 
 if __name__ == "__main__":
     unittest.main()
