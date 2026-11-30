@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { flushPendingCatalogIndexIfQuiet } from '@/lib/catalog-index-sync';
 import { verifyAdminBearerToken } from '@/lib/firebase-admin';
 import { hasCloudConfig } from '@/lib/firestore-rest';
 import {
@@ -47,6 +48,7 @@ export async function GET(request: NextRequest) {
   const limit = limitParam ? Number(limitParam) : 25;
 
   try {
+    void flushPendingCatalogIndexIfQuiet({ idToken });
     const result = await listCurationView({
       view: rawView,
       cursor,
@@ -74,10 +76,21 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const body = (await request.json()) as Partial<CurationActionPayload>;
-    if (!body || !body.action) {
+    const rawBody = (await request.json()) as Record<string, unknown> | null;
+    const rawAction = typeof rawBody?.action === 'string' ? rawBody.action : '';
+    if (!rawBody || !rawAction) {
       return NextResponse.json({ error: 'Missing curation action.' }, { status: 400 });
     }
+
+    if (rawAction === 'flush_search_index') {
+      const indexSync = await flushPendingCatalogIndexIfQuiet({
+        idToken,
+        forceFlush: true,
+      });
+      return NextResponse.json({ ok: true, action: 'flush_search_index', indexSync });
+    }
+
+    const body = rawBody as Partial<CurationActionPayload>;
 
     if (body.action === 'approve_merge') {
       if (!body.sourceBhajanId || !body.targetBhajanId || body.sourceBhajanId === body.targetBhajanId) {

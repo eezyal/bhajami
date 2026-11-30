@@ -1,7 +1,7 @@
 import spec from '../data/indic-phonetics.json';
 import { containsIndicScript, transliterateIndicScriptToRoman } from './indic-translit';
 import { indicPhoneticSkeleton } from './phonetics';
-import { isSpecialOrInstrumentalTrack } from './recommendations';
+import { isSpecialOrInstrumentalTrack, normalizeRagaKey } from './recommendations';
 import type { BhajanIndexEntry } from './types';
 
 export type BhajanSearchMatchField =
@@ -19,18 +19,47 @@ export interface BhajanSearchMatch {
   matchedByFuzzy?: boolean;
 }
 
+export interface BhajanRagaProximityMatch {
+  entry: BhajanIndexEntry;
+  ragaLabel: string;
+  sharedRagaKey: string;
+  score: number;
+}
+
+export interface BhajanCloseMatch {
+  entry: BhajanIndexEntry;
+  score: number;
+  matchedTerms: string[];
+  closeReason: string;
+}
+
 export interface BhajanSearchOptions {
   deity?: string;
   onlyVerified?: boolean;
   limit?: number;
+  ragaLimit?: number;
+  closeLimit?: number;
 }
 
 export interface BhajanSearchResult {
   results: BhajanSearchMatch[];
   totalMatches: number;
+  ragaProximityResults: BhajanRagaProximityMatch[];
+  seedRagas: string[];
+  ragaContextLabel: string | null;
+  closeEnoughResults: BhajanCloseMatch[];
 }
 
 type SearchIntent = 'raga' | 'deity' | 'language' | null;
+
+interface ParsedFacetQuery {
+  deitySkel?: string;
+  deityLabel?: string;
+  ragaKeys?: string[];
+  ragaLabel?: string;
+  langSkel?: string;
+  langLabel?: string;
+}
 
 const FIELD_RANK: Record<BhajanSearchMatchField, number> = {
   title: 6,
@@ -68,6 +97,50 @@ const INTENT_RAGA_RE = /^(?:raga|ragam|raaga)\s*(?::\s*|\s+)(.+)$/i;
 const INTENT_DEITY_RE = /^deity\s*(?::\s*|\s+)(.+)$/i;
 const INTENT_LANG_RE = /^(?:lang|language)\s*(?::\s*|\s+)(.+)$/i;
 
+const FACET_STOP_WORDS = new Set([
+  'bhajan',
+  'bhajans',
+  'song',
+  'songs',
+  'track',
+  'tracks',
+  'in',
+  'of',
+  'raga',
+  'ragam',
+  'raaga',
+  'language',
+  'lang',
+  'with',
+  'for',
+]);
+
+const IGNORED_RAGA_COMPONENT_KEYS = new Set([
+  '',
+  'traditional',
+  'unspecified',
+  'pending sai rhythms sync',
+  'unknown',
+  'n a',
+  'na',
+  'major',
+  'minor',
+  'harmonic minor',
+  'melodic minor',
+  'natural minor',
+  'pentatonic',
+]);
+
+const IDF_WEIGHTS: Record<string, number> = {};
+for (const [k, v] of Object.entries(spec.idfWeights ?? {})) {
+  const sk = indicPhoneticSkeleton(k);
+  if (sk) IDF_WEIGHTS[sk] = Number(v);
+}
+
+function getSkeletonIdf(skel: string): number {
+  return IDF_WEIGHTS[skel] ?? 1.0;
+}
+
 const NEGATIVE_PAIRS = new Set<string>();
 {
   const rawPairs =
@@ -90,6 +163,46 @@ const NEGATIVE_PAIRS = new Set<string>();
 function isNegativePair(a: string, b: string): boolean {
   if (NEGATIVE_PAIRS.size === 0) return false;
   return NEGATIVE_PAIRS.has(a <= b ? `${a}__${b}` : `${b}__${a}`);
+}
+
+/**
+ * Extracts normalized raga family keys from Sai Rhythms / Hindustani / Carnatic raga labels.
+ * Handles wrappers like `Major (Mohanam / Bhoop)`, `Minor (Natabhairavi)`, and `~ Shankarabharanam / Bilawal`
+ * so equivalent ragas match cleanly across the catalog.
+ */
+export function extractRagaFamilyKeys(ragaName?: string | null): string[] {
+  if (!ragaName) return [];
+  let cleaned = ragaName
+    .replace(/^[~\s]+/, '')
+    .replace(/\b(?:major|minor)\s*\(([^)]+)\)/gi, '$1')
+    .replace(/[()]/g, ' ')
+    .trim();
+  if (!cleaned) return [];
+
+  const parts = cleaned
+    .split(/[/,;]+/)
+    .map((part) => normalizeRagaKey(part))
+    .filter((k) => k.length > 0 && !IGNORED_RAGA_COMPONENT_KEYS.has(k));
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const part of parts) {
+    const sk = part
+      .split(/\s+/)
+      .map((w) => indicPhoneticSkeleton(w))
+      .filter(Boolean)
+      .join(' ');
+    if (sk && !seen.has(sk)) {
+      seen.add(sk);
+      out.push(sk);
+    }
+  }
+  return out;
+}
+
+/** Formats a clean display name for a raga (strips leading `~` noise). */
+function formatCleanRagaLabel(ragaName?: string | null): string {
+  return (ragaName || '').replace(/^[~\s]+/, '').trim();
 }
 
 function charBitmask(s: string): number {
@@ -203,6 +316,7 @@ export interface PreparedCatalogSearchIndex {
   readonly aliasBigramDocs: Map<string, number[]>;
   readonly deityTokenDocs: Map<string, number[]>;
   readonly ragaTokenDocs: Map<string, number[]>;
+  readonly ragaKeyToDocs: Map<string, number[]>;
   readonly langTokenDocs: Map<string, number[]>;
   readonly lyricsTokenDocs: Map<string, number[]>;
   readonly lyricsBigramDocs: Map<string, number[]>;
@@ -213,6 +327,9 @@ export interface PreparedCatalogSearchIndex {
   readonly titleSkels: string[][];
   readonly titleFlatSkel: string[];
   readonly deityLower: string[];
+  readonly entryRagaKeys: string[][];
+  readonly entryDeitySkels: string[][];
+  readonly entryLangSkels: string[][];
   readonly qualityBoost: Float32Array;
   readonly isSpecial: Uint8Array;
 }
@@ -220,7 +337,7 @@ export interface PreparedCatalogSearchIndex {
 const INDEX_CACHE = new WeakMap<readonly BhajanIndexEntry[], PreparedCatalogSearchIndex>();
 
 /**
- * Compiles a compact in-memory inverted + compound + bitmask-fuzzy search index
+ * Compiles a compact in-memory inverted + compound + raga-family + bitmask-fuzzy search index
  * once per `BhajanIndexEntry[]` reference and caches it in a `WeakMap`.
  */
 export function createBhajanSearchIndex(
@@ -245,6 +362,7 @@ export function createBhajanSearchIndex(
   const aliasBigramDocs = new Map<string, number[]>();
   const deityTokenDocs = new Map<string, number[]>();
   const ragaTokenDocs = new Map<string, number[]>();
+  const ragaKeyToDocs = new Map<string, number[]>();
   const langTokenDocs = new Map<string, number[]>();
   const lyricsTokenDocs = new Map<string, number[]>();
   const lyricsBigramDocs = new Map<string, number[]>();
@@ -256,6 +374,9 @@ export function createBhajanSearchIndex(
   const titleSkels = new Array<string[]>(n);
   const titleFlatSkel = new Array<string>(n);
   const deityLower = new Array<string>(n);
+  const entryRagaKeys = new Array<string[]>(n);
+  const entryDeitySkels = new Array<string[]>(n);
+  const entryLangSkels = new Array<string[]>(n);
   const qualityBoost = new Float32Array(n);
   const isSpecial = new Uint8Array(n);
 
@@ -351,11 +472,13 @@ export function createBhajanSearchIndex(
     }
 
     // 3. Deity (+ Anjaneya <-> Hanuman established product normalization)
+    const dSkels: string[] = [];
     if (e.deity) {
       const dRaw = splitToRawWords(e.deity);
       for (let j = 0; j < dRaw.length; j++) {
         const sk = fastSkel(dRaw[j]);
         if (sk) {
+          dSkels.push(sk);
           vocabSet.add(sk);
           addPosting(deityTokenDocs, sk, i);
           if (sk === 'hanuman') {
@@ -368,8 +491,14 @@ export function createBhajanSearchIndex(
         }
       }
     }
+    entryDeitySkels[i] = dSkels;
 
-    // 4. Raga
+    // 4. Raga tokens + raga family keys
+    const rKeys = extractRagaFamilyKeys(e.ragaName);
+    entryRagaKeys[i] = rKeys;
+    for (let k = 0; k < rKeys.length; k++) {
+      addPosting(ragaKeyToDocs, rKeys[k], i);
+    }
     if (e.ragaName) {
       const rRaw = splitToRawWords(e.ragaName);
       for (let j = 0; j < rRaw.length; j++) {
@@ -382,16 +511,19 @@ export function createBhajanSearchIndex(
     }
 
     // 5. Language
+    const lSkels: string[] = [];
     if (e.language) {
       const lRaw = splitToRawWords(e.language);
       for (let j = 0; j < lRaw.length; j++) {
         const sk = fastSkel(lRaw[j]);
         if (sk) {
+          lSkels.push(sk);
           vocabSet.add(sk);
           addPosting(langTokenDocs, sk, i);
         }
       }
     }
+    entryLangSkels[i] = lSkels;
 
     // 6. Lyrics / searchText snippet (first 2 lines + beat)
     if (e.searchText) {
@@ -426,6 +558,7 @@ export function createBhajanSearchIndex(
     aliasBigramDocs,
     deityTokenDocs,
     ragaTokenDocs,
+    ragaKeyToDocs,
     langTokenDocs,
     lyricsTokenDocs,
     lyricsBigramDocs,
@@ -436,6 +569,9 @@ export function createBhajanSearchIndex(
     titleSkels,
     titleFlatSkel,
     deityLower,
+    entryRagaKeys,
+    entryDeitySkels,
+    entryLangSkels,
     qualityBoost,
     isSpecial,
   };
@@ -482,7 +618,6 @@ function checkTitleSequenceMatch(
     return { prefixOrdered: false, ordered: false, contiguous: false };
   }
 
-  // Check ordered prefix
   let prefixOrdered = docTitleSkels.length >= qSkels.length;
   if (prefixOrdered) {
     for (let i = 0; i < qSkels.length; i++) {
@@ -499,7 +634,6 @@ function checkTitleSequenceMatch(
     }
   }
 
-  // Check contiguous subsequence anywhere in title
   let contiguous = false;
   if (qSkels.length >= 2 && docTitleSkels.length >= qSkels.length) {
     for (let start = 0; start <= docTitleSkels.length - qSkels.length; start++) {
@@ -518,7 +652,6 @@ function checkTitleSequenceMatch(
     }
   }
 
-  // Check general ordered subsequence
   let qi = 0;
   for (let di = 0; di < docTitleSkels.length && qi < qSkels.length; di++) {
     const isLast = qi === qSkels.length - 1;
@@ -531,10 +664,586 @@ function checkTitleSequenceMatch(
   return { prefixOrdered, ordered, contiguous };
 }
 
+function resolveRagaPhraseKeys(
+  phrase: string,
+  index: PreparedCatalogSearchIndex,
+): string[] {
+  const cleanPhrase = phrase
+    .replace(/^(?:raga|ragam|raaga)\s+/i, '')
+    .replace(/\s+(?:raga|ragam|raaga)$/i, '')
+    .trim();
+  if (!cleanPhrase) return [];
+
+  const exactKeys = extractRagaFamilyKeys(cleanPhrase);
+  const matched = new Set<string>();
+  for (const k of exactKeys) {
+    if (index.ragaKeyToDocs.has(k)) matched.add(k);
+  }
+  if (matched.size > 0) return Array.from(matched);
+
+  // Prefix / component fallback for multi-word raga names like "yaman" -> "yaman kalyan"
+  const phraseSkels = splitToRawWords(cleanPhrase)
+    .map((w) => indicPhoneticSkeleton(w))
+    .filter(Boolean);
+  if (phraseSkels.length === 0) return [];
+  const joined = phraseSkels.join(' ');
+  for (const rKey of index.ragaKeyToDocs.keys()) {
+    if (rKey === joined || rKey.startsWith(joined + ' ') || rKey.endsWith(' ' + joined)) {
+      matched.add(rKey);
+    }
+  }
+  if (matched.size > 0) return Array.from(matched);
+
+  // Fuzzy 1-edit raga match for minor raga spelling variants (e.g. "hamsadhvani" -> "hamsadvani")
+  if (joined.length >= 5) {
+    for (const rKey of index.ragaKeyToDocs.keys()) {
+      if (Math.abs(rKey.length - joined.length) <= 1 && boundedDamerauDistance(joined, rKey, 1) <= 1) {
+        matched.add(rKey);
+      }
+    }
+  }
+  return Array.from(matched);
+}
+
+/**
+ * Parses natural-language devotional browse queries like:
+ *   - "Shiva Bhajans in Mohanam"
+ *   - "Krishna songs in Kalyani"
+ *   - "Sai bhajans in Japanese"
+ *   - "Shiva in Mohanam"
+ *   - "Ganesha bhajans" / "Japanese bhajans" / "Bhajans in Mohanam"
+ * Returns `null` for normal bhajan titles (e.g. "In Times Like This", "Hari Bhajan Bina").
+ */
+function parseNaturalFacetQuery(
+  rawQuery: string,
+  index: PreparedCatalogSearchIndex,
+): ParsedFacetQuery | null {
+  const clean = rawQuery.trim().replace(/\s+/g, ' ');
+  if (!clean) return null;
+
+  const hasFacetTrigger = /\b(?:bhajan|bhajans|song|songs|track|tracks)\b/i.test(clean);
+  const hasInConnector = /\s+in\s+/i.test(clean);
+  if (!hasFacetTrigger && !hasInConnector) return null;
+
+  // Pattern A: "<left> [bhajans/songs] in <right>" OR "<left> in <right>"
+  const splitIn = clean.match(
+    /^(.*?)(?:\s+(?:bhajans?|songs?|tracks?))?\s+in\s+(?:(?:raga|ragam|raaga)\s+)?(.+)$/i,
+  );
+  if (splitIn) {
+    const leftRaw = splitIn[1]
+      .replace(/\b(?:bhajans?|songs?|tracks?)\b/gi, '')
+      .trim();
+    const rightRaw = splitIn[2]
+      .replace(/\b(?:bhajans?|songs?|tracks?|raga|ragam|raaga)\b/gi, '')
+      .trim();
+
+    if (rightRaw) {
+      const rightSkel = indicPhoneticSkeleton(rightRaw);
+      const rightRagaKeys = resolveRagaPhraseKeys(rightRaw, index);
+      const rightIsLang =
+        rightSkel.length >= 3 && (index.langTokenDocs.get(rightSkel)?.length ?? 0) > 0;
+
+      if (!leftRaw && (rightRagaKeys.length > 0 || rightIsLang)) {
+        // e.g. "Bhajans in Mohanam" or "Songs in Japanese"
+        if (hasFacetTrigger) {
+          return rightRagaKeys.length > 0
+            ? { ragaKeys: rightRagaKeys, ragaLabel: rightRaw }
+            : { langSkel: rightSkel, langLabel: rightRaw };
+        }
+      }
+
+      if (leftRaw && (rightRagaKeys.length > 0 || rightIsLang)) {
+        const leftWords = splitToRawWords(leftRaw);
+        if (leftWords.length <= 2) {
+          const leftSkel = indicPhoneticSkeleton(leftWords[leftWords.length - 1]);
+          const leftIsDeity =
+            leftSkel.length >= 2 && (index.deityTokenDocs.get(leftSkel)?.length ?? 0) > 0;
+          const leftIsLang =
+            leftSkel.length >= 3 && (index.langTokenDocs.get(leftSkel)?.length ?? 0) > 0;
+
+          if (leftIsDeity || leftIsLang) {
+            const parsed: ParsedFacetQuery = {};
+            if (leftIsDeity) {
+              parsed.deitySkel = leftSkel;
+              parsed.deityLabel = leftRaw;
+            } else if (leftIsLang) {
+              parsed.langSkel = leftSkel;
+              parsed.langLabel = leftRaw;
+            }
+            if (rightRagaKeys.length > 0) {
+              parsed.ragaKeys = rightRagaKeys;
+              parsed.ragaLabel = rightRaw;
+            } else if (rightIsLang && !parsed.langSkel) {
+              parsed.langSkel = rightSkel;
+              parsed.langLabel = rightRaw;
+            }
+            return parsed;
+          }
+        }
+      }
+    }
+  }
+
+  // Pattern B: "<facet(s)> bhajans/songs" (e.g. "Shiva bhajans", "Japanese Sai bhajans", "Mohanam bhajans")
+  const trailingTrigger = clean.match(/^(.+?)\s+(?:bhajans?|songs?|tracks?)$/i);
+  if (trailingTrigger) {
+    const body = trailingTrigger[1].trim();
+    const words = splitToRawWords(body).filter((w) => !FACET_STOP_WORDS.has(w));
+    if (words.length >= 1 && words.length <= 3) {
+      // First check if the entire body is a Raga name ("Mohanam bhajans", "Yaman Kalyan bhajans")
+      const fullRaga = resolveRagaPhraseKeys(words.join(' '), index);
+      if (fullRaga.length > 0) {
+        return { ragaKeys: fullRaga, ragaLabel: body };
+      }
+
+      const parsed: ParsedFacetQuery = {};
+      let recognized = 0;
+      for (const w of words) {
+        const sk = indicPhoneticSkeleton(w);
+        if (!sk) continue;
+        if (!parsed.langSkel && sk.length >= 3 && (index.langTokenDocs.get(sk)?.length ?? 0) > 0) {
+          parsed.langSkel = sk;
+          parsed.langLabel = w;
+          recognized++;
+        } else if (!parsed.deitySkel && (index.deityTokenDocs.get(sk)?.length ?? 0) > 0) {
+          parsed.deitySkel = sk;
+          parsed.deityLabel = w;
+          recognized++;
+        } else if (!parsed.ragaKeys) {
+          const rk = resolveRagaPhraseKeys(w, index);
+          if (rk.length > 0) {
+            parsed.ragaKeys = rk;
+            parsed.ragaLabel = w;
+            recognized++;
+          }
+        }
+      }
+      if (recognized === words.length && recognized > 0) {
+        return parsed;
+      }
+    }
+  }
+
+  return null;
+}
+
+function buildSameRagaSuggestions(params: {
+  index: PreparedCatalogSearchIndex;
+  mainMatches: readonly BhajanSearchMatch[];
+  allMainMatchIds: ReadonlySet<string>;
+  deityFilterLow: string;
+  onlyVerified: boolean;
+  ragaLimit: number;
+  facetQuery: ParsedFacetQuery | null;
+  intent: SearchIntent;
+  wantsSpecial: boolean;
+}): {
+  ragaProximityResults: BhajanRagaProximityMatch[];
+  seedRagas: string[];
+  ragaContextLabel: string | null;
+} {
+  const {
+    index,
+    mainMatches,
+    allMainMatchIds,
+    deityFilterLow,
+    onlyVerified,
+    ragaLimit,
+    facetQuery,
+    intent,
+    wantsSpecial,
+  } = params;
+
+  if (mainMatches.length === 0 || ragaLimit <= 0) {
+    return { ragaProximityResults: [], seedRagas: [], ragaContextLabel: null };
+  }
+
+  // Suppress on pure Raga / Deity / Language browse queries
+  if (intent !== null) {
+    return { ragaProximityResults: [], seedRagas: [], ragaContextLabel: null };
+  }
+
+  const isCombinedDeityAndRaga = Boolean(
+    facetQuery?.ragaKeys && facetQuery.ragaKeys.length > 0 && (facetQuery.deitySkel || facetQuery.langSkel),
+  );
+  if (facetQuery && !isCombinedDeityAndRaga) {
+    // Pure "Shiva bhajans", "Japanese bhajans", or "Bhajans in Mohanam" -> suppress
+    return { ragaProximityResults: [], seedRagas: [], ragaContextLabel: null };
+  }
+
+  // Suppress if every top result is already a pure Raga/Deity/Language browse match (not a specific bhajan search)
+  if (
+    !isCombinedDeityAndRaga &&
+    mainMatches.slice(0, 5).every((m) => m.matchedField === 'raga' || m.matchedField === 'language' || m.matchedField === 'deity')
+  ) {
+    return { ragaProximityResults: [], seedRagas: [], ragaContextLabel: null };
+  }
+
+  // Gather weighted seed raga keys from top 5 main results (or from the combined facet query's raga)
+  const ragaWeights = new Map<string, { weight: number; displayLabel: string }>();
+  const seedDeities = new Set<string>();
+  const seedLangs = new Set<string>();
+
+  if (isCombinedDeityAndRaga && facetQuery?.ragaKeys) {
+    const cleanLabel = formatCleanRagaLabel(
+      mainMatches[0]?.entry.ragaName || facetQuery.ragaLabel || '',
+    );
+    for (const rk of facetQuery.ragaKeys) {
+      ragaWeights.set(rk, { weight: 10, displayLabel: cleanLabel || rk });
+    }
+  } else {
+    const topSlice = mainMatches.slice(0, 5);
+    for (let i = 0; i < topSlice.length; i++) {
+      const m = topSlice[i];
+      const rankWeight = Math.max(1, 5 - i);
+      const rKeys = extractRagaFamilyKeys(m.entry.ragaName);
+      const label = formatCleanRagaLabel(m.entry.ragaName);
+      for (const rk of rKeys) {
+        const prev = ragaWeights.get(rk);
+        ragaWeights.set(rk, {
+          weight: (prev?.weight ?? 0) + rankWeight,
+          displayLabel: prev?.displayLabel || label || rk,
+        });
+      }
+      if (i < 3) {
+        for (const w of splitToRawWords(m.entry.deity || '')) {
+          const sk = indicPhoneticSkeleton(w);
+          if (sk && sk !== 'universal') seedDeities.add(sk);
+        }
+        for (const w of splitToRawWords(m.entry.language || '')) {
+          const sk = indicPhoneticSkeleton(w);
+          if (sk) seedLangs.add(sk);
+        }
+      }
+    }
+  }
+
+  if (ragaWeights.size === 0) {
+    return { ragaProximityResults: [], seedRagas: [], ragaContextLabel: null };
+  }
+
+  // Keep up to top 3 strongest seed ragas
+  const rankedSeedKeys = Array.from(ragaWeights.entries())
+    .sort((a, b) => b[1].weight - a[1].weight)
+    .slice(0, 3);
+
+  const candidateScores = new Map<
+    number,
+    { score: number; sharedRagaKey: string; ragaLabel: string }
+  >();
+
+  for (const [rKey, info] of rankedSeedKeys) {
+    const docs = index.ragaKeyToDocs.get(rKey);
+    if (!docs) continue;
+    for (let i = 0; i < docs.length; i++) {
+      const docIdx = docs[i];
+      const entry = index.entries[docIdx];
+      if (allMainMatchIds.has(entry.id)) continue;
+      if (!passesEntryFilters(entry, index.deityLower[docIdx], deityFilterLow, onlyVerified)) {
+        continue;
+      }
+      if (index.isSpecial[docIdx] && !wantsSpecial) continue;
+
+      let score = info.weight * 20;
+      if (!isCombinedDeityAndRaga) {
+        // Prefer same language / deity when browsing from a specific bhajan
+        const dSkels = index.entryDeitySkels[docIdx];
+        if (dSkels.some((d) => seedDeities.has(d))) score += 18;
+        const lSkels = index.entryLangSkels[docIdx];
+        if (lSkels.some((l) => seedLangs.has(l))) score += 22;
+      }
+      score += index.qualityBoost[docIdx];
+
+      const prev = candidateScores.get(docIdx);
+      const ragaLabel = formatCleanRagaLabel(entry.ragaName) || info.displayLabel;
+      if (!prev || score > prev.score) {
+        candidateScores.set(docIdx, { score, sharedRagaKey: rKey, ragaLabel });
+      }
+    }
+  }
+
+  if (candidateScores.size === 0) {
+    return { ragaProximityResults: [], seedRagas: [], ragaContextLabel: null };
+  }
+
+  const sorted: BhajanRagaProximityMatch[] = Array.from(candidateScores.entries())
+    .map(([docIdx, meta]) => ({
+      entry: index.entries[docIdx],
+      ragaLabel: meta.ragaLabel,
+      sharedRagaKey: meta.sharedRagaKey,
+      score: Math.round(meta.score * 100) / 100,
+    }))
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      const cmp = a.entry.title.localeCompare(b.entry.title);
+      if (cmp !== 0) return cmp;
+      return a.entry.id < b.entry.id ? -1 : a.entry.id > b.entry.id ? 1 : 0;
+    })
+    .slice(0, ragaLimit);
+
+  // Deduplicate display labels for seedRagas
+  const seedRagas: string[] = [];
+  const seenLabels = new Set<string>();
+  for (const [, info] of rankedSeedKeys) {
+    const lbl = info.displayLabel;
+    if (lbl && !seenLabels.has(lbl.toLowerCase())) {
+      seenLabels.add(lbl.toLowerCase());
+      seedRagas.push(lbl);
+    }
+  }
+
+  const topRagaSummary = seedRagas.slice(0, 2).join(' · ');
+  const ragaContextLabel = isCombinedDeityAndRaga
+    ? `More in ${topRagaSummary} (other deities)`
+    : topRagaSummary
+      ? `Same Raga as top results · ${topRagaSummary}`
+      : null;
+
+  return {
+    ragaProximityResults: sorted,
+    seedRagas,
+    ragaContextLabel,
+  };
+}
+
+function buildCloseEnoughFallback(params: {
+  index: PreparedCatalogSearchIndex;
+  qRawWords: readonly string[];
+  qSkels: readonly string[];
+  cleanQueryLower: string;
+  facetQuery: ParsedFacetQuery | null;
+  deityFilterLow: string;
+  onlyVerified: boolean;
+  closeLimit: number;
+  wantsSpecial: boolean;
+}): BhajanCloseMatch[] {
+  const {
+    index,
+    qRawWords,
+    qSkels,
+    cleanQueryLower,
+    facetQuery,
+    deityFilterLow,
+    onlyVerified,
+    closeLimit,
+    wantsSpecial,
+  } = params;
+
+  if (closeLimit <= 0) return [];
+
+  // Case 1: Combined facet query had 0 exact intersection (e.g. "Hanuman bhajans in Hamsadhwani")
+  if (facetQuery && ((facetQuery.deitySkel && facetQuery.ragaKeys?.length) || (facetQuery.langSkel && facetQuery.ragaKeys?.length) || (facetQuery.deitySkel && facetQuery.langSkel))) {
+    const out: BhajanCloseMatch[] = [];
+    const seen = new Set<number>();
+    const addFacetPool = (docs: number[] | undefined, label: string, maxTake: number, bonus: number) => {
+      if (!docs) return;
+      const scoredDocs = docs
+        .filter((docIdx) => {
+          if (seen.has(docIdx)) return false;
+          if (index.isSpecial[docIdx] && !wantsSpecial) return false;
+          return passesEntryFilters(index.entries[docIdx], index.deityLower[docIdx], deityFilterLow, onlyVerified);
+        })
+        .sort((a, b) => index.qualityBoost[b] - index.qualityBoost[a])
+        .slice(0, maxTake);
+      for (const docIdx of scoredDocs) {
+        seen.add(docIdx);
+        out.push({
+          entry: index.entries[docIdx],
+          score: bonus + index.qualityBoost[docIdx],
+          matchedTerms: [label],
+          closeReason: `Matched: ${label}`,
+        });
+      }
+    };
+
+    const half = Math.max(2, Math.ceil(closeLimit / 2));
+    if (facetQuery.deitySkel) {
+      addFacetPool(index.deityTokenDocs.get(facetQuery.deitySkel), facetQuery.deityLabel || facetQuery.deitySkel, half, 200);
+    }
+    if (facetQuery.ragaKeys) {
+      const ragaDocs: number[] = [];
+      for (const rk of facetQuery.ragaKeys) {
+        const list = index.ragaKeyToDocs.get(rk);
+        if (list) ragaDocs.push(...list);
+      }
+      addFacetPool(ragaDocs, facetQuery.ragaLabel || facetQuery.ragaKeys[0], half, 190);
+    }
+    if (facetQuery.langSkel) {
+      addFacetPool(index.langTokenDocs.get(facetQuery.langSkel), facetQuery.langLabel || facetQuery.langSkel, half, 180);
+    }
+    return out.slice(0, closeLimit);
+  }
+
+  // Case 2: Multi-word query (>= 2 non-filler tokens) -> require >= 2 distinct matched words (at least 1 non-stopword)
+  const effectivePairs: Array<{ raw: string; skel: string }> = [];
+  const seenSk = new Set<string>();
+  for (let i = 0; i < qSkels.length; i++) {
+    const rw = qRawWords[i] || qSkels[i];
+    if (FACET_STOP_WORDS.has(rw)) continue;
+    const sk = qSkels[i];
+    if (!sk || seenSk.has(sk)) continue;
+    seenSk.add(sk);
+    effectivePairs.push({ raw: rw, skel: sk });
+  }
+
+  if (effectivePairs.length >= 2) {
+    const docHits = new Map<
+      number,
+      {
+        titleTerms: Set<string>;
+        otherTerms: Set<string>;
+        idfSum: number;
+        hasDistinctive: boolean;
+      }
+    >();
+
+    const recordClose = (docIdx: number, termLabel: string, idf: number, inTitle: boolean) => {
+      let rec = docHits.get(docIdx);
+      if (!rec) {
+        rec = { titleTerms: new Set(), otherTerms: new Set(), idfSum: 0, hasDistinctive: false };
+        docHits.set(docIdx, rec);
+      }
+      const already = rec.titleTerms.has(termLabel) || rec.otherTerms.has(termLabel);
+      if (inTitle) {
+        rec.titleTerms.add(termLabel);
+        rec.otherTerms.delete(termLabel);
+      } else if (!rec.titleTerms.has(termLabel)) {
+        rec.otherTerms.add(termLabel);
+      }
+      if (!already) {
+        rec.idfSum += idf;
+        if (idf >= 0.8) rec.hasDistinctive = true;
+      }
+    };
+
+    for (const { raw, skel } of effectivePairs) {
+      const idf = getSkeletonIdf(skel);
+      const tDocs = index.titleTokenDocs.get(skel);
+      if (tDocs) for (const d of tDocs) recordClose(d, raw, idf, true);
+      const aDocs = index.aliasTokenDocs.get(skel);
+      if (aDocs) for (const d of aDocs) recordClose(d, raw, idf, true);
+      const lDocs = index.lyricsTokenDocs.get(skel);
+      if (lDocs) for (const d of lDocs) recordClose(d, raw, idf, false);
+
+      // Also check 1-edit fuzzy neighbors for 5+ char tokens when exact hits are sparse
+      if (skel.length >= 5 && (!tDocs || tDocs.length < 3)) {
+        const qMask = charBitmask(skel);
+        for (let vIdx = 0; vIdx < index.vocab.length; vIdx++) {
+          const cand = index.vocab[vIdx];
+          if (cand === skel || Math.abs(cand.length - skel.length) > 1) continue;
+          if (popcount32(qMask ^ index.vocabMasks[vIdx]) > 2) continue;
+          if (isNegativePair(skel, cand)) continue;
+          if (boundedDamerauDistance(skel, cand, 1) <= 1) {
+            const ftDocs = index.titleTokenDocs.get(cand);
+            if (ftDocs) for (const d of ftDocs) recordClose(d, raw, idf * 0.8, true);
+          }
+        }
+      }
+    }
+
+    const candidates: BhajanCloseMatch[] = [];
+    for (const [docIdx, rec] of docHits.entries()) {
+      const totalMatched = rec.titleTerms.size + rec.otherTerms.size;
+      if (totalMatched < 2 || !rec.hasDistinctive) continue;
+      const entry = index.entries[docIdx];
+      if (!passesEntryFilters(entry, index.deityLower[docIdx], deityFilterLow, onlyVerified)) {
+        continue;
+      }
+      const matchedTerms = [...rec.titleTerms, ...rec.otherTerms];
+      const score =
+        rec.titleTerms.size * 120 +
+        rec.otherTerms.size * 50 +
+        rec.idfSum * 40 +
+        index.qualityBoost[docIdx] +
+        (!index.isSpecial[docIdx] && !wantsSpecial ? 10 : 0);
+
+      candidates.push({
+        entry,
+        score: Math.round(score * 100) / 100,
+        matchedTerms,
+        closeReason: `Matched: ${matchedTerms.slice(0, 3).join(', ')}`,
+      });
+    }
+
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => b.score - a.score || a.entry.title.localeCompare(b.entry.title));
+      return candidates.slice(0, closeLimit);
+    }
+  }
+
+  // Case 3: Single-word or severe-typo near-miss (interior title substring OR wider bounded fuzzy)
+  const primarySkel = effectivePairs[0]?.skel || qSkels[0] || '';
+  const primaryRaw = effectivePairs[0]?.raw || qRawWords[0] || cleanQueryLower;
+  if (primarySkel.length >= 4) {
+    const scoredMap = new Map<number, { score: number; reason: string }>();
+
+    // 3a. Interior substring containment in title (e.g. "natara" inside "Nataraja", "ranjani" inside "Shivaranjani")
+    if (cleanQueryLower.length >= 4) {
+      for (let docIdx = 0; docIdx < index.entries.length; docIdx++) {
+        if (
+          index.titleLower[docIdx].includes(cleanQueryLower) ||
+          index.titleFlatSkel[docIdx].includes(primarySkel)
+        ) {
+          const entry = index.entries[docIdx];
+          if (!passesEntryFilters(entry, index.deityLower[docIdx], deityFilterLow, onlyVerified)) {
+            continue;
+          }
+          scoredMap.set(docIdx, {
+            score: 180 + index.qualityBoost[docIdx],
+            reason: `Contains "${primaryRaw}"`,
+          });
+        }
+      }
+    }
+
+    // 3b. Wider bounded Damerau on title vocabulary (maxD=2 for len 5..8, maxD=3 for len >= 9)
+    if (primarySkel.length >= 5 && scoredMap.size < closeLimit) {
+      const maxD = primarySkel.length >= 9 ? 3 : 2;
+      const qMask = charBitmask(primarySkel);
+      for (let vIdx = 0; vIdx < index.vocab.length; vIdx++) {
+        const cand = index.vocab[vIdx];
+        if (cand === primarySkel || Math.abs(cand.length - primarySkel.length) > maxD) continue;
+        if (popcount32(qMask ^ index.vocabMasks[vIdx]) > maxD * 2) continue;
+        if (isNegativePair(primarySkel, cand)) continue;
+        const dist = boundedDamerauDistance(primarySkel, cand, maxD);
+        if (dist <= maxD) {
+          const tDocs = index.titleTokenDocs.get(cand);
+          if (!tDocs) continue;
+          const base = 150 - dist * 25;
+          for (const docIdx of tDocs) {
+            const entry = index.entries[docIdx];
+            if (!passesEntryFilters(entry, index.deityLower[docIdx], deityFilterLow, onlyVerified)) {
+              continue;
+            }
+            const nextScore = base + index.qualityBoost[docIdx];
+            const prev = scoredMap.get(docIdx);
+            if (!prev || nextScore > prev.score) {
+              scoredMap.set(docIdx, { score: nextScore, reason: 'Similar spelling in title' });
+            }
+          }
+        }
+      }
+    }
+
+    return Array.from(scoredMap.entries())
+      .map(([docIdx, info]) => ({
+        entry: index.entries[docIdx],
+        score: Math.round(info.score * 100) / 100,
+        matchedTerms: [primaryRaw],
+        closeReason: info.reason,
+      }))
+      .sort((a, b) => b.score - a.score || a.entry.title.localeCompare(b.entry.title))
+      .slice(0, closeLimit);
+  }
+
+  return [];
+}
+
 /**
  * Searches `BhajanIndexEntry` records using Indic phonetic skeletons, 9-script Unicode
- * transliteration, bidirectional compound matching, live prefix typing, bounded fuzzy
- * fallback, and deterministic tiered relevance ranking.
+ * transliteration, natural facet queries ("Shiva bhajans in Mohanam"), bidirectional
+ * compound matching, live prefix typing, bounded fuzzy fallback, deterministic tiered
+ * relevance ranking, same-Raga recommendations, and close-enough zero-hit fallbacks.
  */
 export function searchBhajanIndexEntries(
   entries: readonly BhajanIndexEntry[],
@@ -542,6 +1251,8 @@ export function searchBhajanIndexEntries(
   options: BhajanSearchOptions = {},
 ): BhajanSearchResult {
   const limit = Math.max(1, options.limit ?? 20);
+  const ragaLimit = Math.max(0, options.ragaLimit ?? 6);
+  const closeLimit = Math.max(0, options.closeLimit ?? 6);
   const deityFilterLow = (options.deity || 'All').trim().toLowerCase();
   const onlyVerified = options.onlyVerified === true;
 
@@ -557,11 +1268,132 @@ export function searchBhajanIndexEntries(
     return {
       results: matched.slice(0, limit),
       totalMatches: matched.length,
+      ragaProximityResults: [],
+      seedRagas: [],
+      ragaContextLabel: null,
+      closeEnoughResults: [],
     };
   }
 
   const index = createBhajanSearchIndex(entries);
   const endsWithSpace = /\s$/.test(rawQuery);
+  const romanizedRaw = containsIndicScript(trimmedRaw)
+    ? transliterateIndicScriptToRoman(trimmedRaw)
+    : trimmedRaw;
+
+  // Step 0: Check natural multi-facet devotional queries ("Shiva bhajans in Mohanam", "Japanese Sai bhajans")
+  const facetQuery = parseNaturalFacetQuery(romanizedRaw, index);
+  const wantsSpecial = SPECIAL_QUERY_RE.test(romanizedRaw);
+
+  if (facetQuery) {
+    const sets: Set<number>[] = [];
+    if (facetQuery.deitySkel) {
+      const docs = index.deityTokenDocs.get(facetQuery.deitySkel) ?? [];
+      sets.push(new Set(docs));
+    }
+    if (facetQuery.ragaKeys && facetQuery.ragaKeys.length > 0) {
+      const rSet = new Set<number>();
+      for (const rk of facetQuery.ragaKeys) {
+        for (const d of index.ragaKeyToDocs.get(rk) ?? []) rSet.add(d);
+      }
+      sets.push(rSet);
+    }
+    if (facetQuery.langSkel) {
+      const docs = index.langTokenDocs.get(facetQuery.langSkel) ?? [];
+      sets.push(new Set(docs));
+    }
+
+    let intersected: number[] = [];
+    if (sets.length > 0) {
+      sets.sort((a, b) => a.size - b.size);
+      const smallest = sets[0];
+      for (const docIdx of smallest) {
+        let ok = true;
+        for (let s = 1; s < sets.length; s++) {
+          if (!sets[s].has(docIdx)) {
+            ok = false;
+            break;
+          }
+        }
+        if (
+          ok &&
+          passesEntryFilters(index.entries[docIdx], index.deityLower[docIdx], deityFilterLow, onlyVerified)
+        ) {
+          intersected.push(docIdx);
+        }
+      }
+    }
+
+    const matchedField: BhajanSearchMatchField =
+      facetQuery.ragaKeys?.length
+        ? 'raga'
+        : facetQuery.langSkel
+          ? 'language'
+          : 'deity';
+
+    const facetScored: BhajanSearchMatch[] = intersected
+      .map((docIdx) => ({
+        entry: entries[docIdx],
+        score:
+          Math.round(
+            (800 +
+              index.qualityBoost[docIdx] +
+              (!index.isSpecial[docIdx] && !wantsSpecial ? 10 : 0)) *
+              100,
+          ) / 100,
+        matchedField,
+      }))
+      .sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        const cmp = a.entry.title.localeCompare(b.entry.title);
+        if (cmp !== 0) return cmp;
+        return a.entry.id < b.entry.id ? -1 : a.entry.id > b.entry.id ? 1 : 0;
+      });
+
+    if (facetScored.length > 0) {
+      const allMainIds = new Set(facetScored.map((m) => m.entry.id));
+      const ragaBox = buildSameRagaSuggestions({
+        index,
+        mainMatches: facetScored,
+        allMainMatchIds: allMainIds,
+        deityFilterLow,
+        onlyVerified,
+        ragaLimit,
+        facetQuery,
+        intent: null,
+        wantsSpecial,
+      });
+      return {
+        results: facetScored.slice(0, limit),
+        totalMatches: facetScored.length,
+        ragaProximityResults: ragaBox.ragaProximityResults,
+        seedRagas: ragaBox.seedRagas,
+        ragaContextLabel: ragaBox.ragaContextLabel,
+        closeEnoughResults: [],
+      };
+    }
+
+    // 0 matches on combined facet query -> fall back to close-enough per-facet matches
+    const closeEnoughResults = buildCloseEnoughFallback({
+      index,
+      qRawWords: splitToRawWords(romanizedRaw),
+      qSkels: splitToRawWords(romanizedRaw).map((w) => indicPhoneticSkeleton(w)).filter(Boolean),
+      cleanQueryLower: romanizedRaw.toLowerCase().replace(/\s+/g, ' ').trim(),
+      facetQuery,
+      deityFilterLow,
+      onlyVerified,
+      closeLimit,
+      wantsSpecial,
+    });
+    return {
+      results: [],
+      totalMatches: 0,
+      ragaProximityResults: [],
+      seedRagas: [],
+      ragaContextLabel: null,
+      closeEnoughResults,
+    };
+  }
 
   // Detect optional natural field intent prefixes ("raga mohanam", "deity shiva", "language japanese")
   let intent: SearchIntent = null;
@@ -588,7 +1420,6 @@ export function searchBhajanIndexEntries(
     ? transliterateIndicScriptToRoman(effectiveQuery)
     : effectiveQuery;
   const cleanQueryLower = romanized.toLowerCase().replace(/\s+/g, ' ').trim();
-  const wantsSpecial = SPECIAL_QUERY_RE.test(cleanQueryLower);
 
   const rawWordsAll = splitToRawWords(romanized);
   const qRawWords: string[] = [];
@@ -610,7 +1441,14 @@ export function searchBhajanIndexEntries(
   }
 
   if (qSkels.length === 0) {
-    return { results: [], totalMatches: 0 };
+    return {
+      results: [],
+      totalMatches: 0,
+      ragaProximityResults: [],
+      seedRagas: [],
+      ragaContextLabel: null,
+      closeEnoughResults: [],
+    };
   }
 
   const tokenCount = qSkels.length;
@@ -763,8 +1601,6 @@ export function searchBhajanIndexEntries(
         const candidate = index.vocab[p];
         if (!candidate.startsWith(sk)) break;
         if (candidate === sk) continue;
-        // Contrastive-vowel guard: if user finished trailing 'a' ("deva" -> "dev"),
-        // only allow prefix extensions whose next char is 'a' ("devaki", not "devi")
         if (strippedA && candidate[sk.length] !== 'a') continue;
 
         expanded++;
@@ -778,7 +1614,6 @@ export function searchBhajanIndexEntries(
         applyPostingList(index.lyricsTokenDocs.get(candidate), bits, 240, CODE_LYRICS);
       }
 
-      // Also prefix-match title/alias compound bigrams for partial glued typing (e.g. "bhajor" -> "bajore")
       if (sk.length >= 4 && !strippedA) {
         const bStart = lowerBound(index.titleBigramVocab, sk);
         let bExpanded = 0;
@@ -836,11 +1671,10 @@ export function searchBhajanIndexEntries(
   const shouldRunFuzzy = fullAndCount < 3;
   if (shouldRunFuzzy) {
     for (let i = 0; i < tokenCount; i++) {
-      // Only fuzzy-expand tokens that lacked direct hits, OR all eligible tokens when AND yielded < 3
       if (tokenHasDirectHit[i] && fullAndCount > 0) continue;
       const sk = qSkels[i];
       const skLen = sk.length;
-      if (skLen <= 3) continue; // Strict no-fuzzy for short 1-3 char Indic roots
+      if (skLen <= 3) continue;
 
       const maxD = skLen >= 7 ? 2 : 1;
       const qMask = charBitmask(sk);
@@ -856,7 +1690,6 @@ export function searchBhajanIndexEntries(
         if (popcount32(qMask ^ index.vocabMasks[vIdx]) > maxD * 2) continue;
         if (isNegativePair(sk, cand)) continue;
 
-        // Protect contrastive final vowels on 4..6 char tokens (hare != hari, deva != devi)
         if (skLen <= 6 && qLastIsVowel && isVowelChar(cand[cLen - 1]) && qLast !== cand[cLen - 1]) {
           continue;
         }
@@ -895,8 +1728,6 @@ export function searchBhajanIndexEntries(
     ? softCandidates
     : fullCandidates.map((c) => ({ ...c, matchedCnt: tokenCount }));
 
-  // If user specified an explicit field intent ("raga mohanam", "language japanese") and
-  // at least one candidate matched that exact field, filter to intent-matching candidates
   const hasIntentMatch = intent !== null && pool.some((item) => item.acc.intentMatched);
 
   const qFlatSkel = qSkels.join('');
@@ -925,7 +1756,6 @@ export function searchBhajanIndexEntries(
       score -= 250 + (tokenCount - matchedCnt) * 80;
     }
 
-    // Exact title, title prefix, and ordered skeleton bonuses
     const docTitleLow = index.titleLower[docIdx];
     const docTitleSk = index.titleSkels[docIdx];
     const docTitleFlat = index.titleFlatSkel[docIdx];
@@ -964,7 +1794,6 @@ export function searchBhajanIndexEntries(
         intent === 'raga' ? CODE_RAGA : intent === 'deity' ? CODE_DEITY : CODE_LANGUAGE;
     }
 
-    // Bounded quality tie-breaker (0..+35 max, never overrides relevance tiers)
     score += index.qualityBoost[docIdx];
     if (!index.isSpecial[docIdx] && !wantsSpecial) {
       score += 10;
@@ -988,9 +1817,49 @@ export function searchBhajanIndexEntries(
     return a.entry.id < b.entry.id ? -1 : a.entry.id > b.entry.id ? 1 : 0;
   });
 
+  if (scored.length > 0) {
+    const allMainIds = new Set(scored.map((m) => m.entry.id));
+    const ragaBox = buildSameRagaSuggestions({
+      index,
+      mainMatches: scored,
+      allMainMatchIds: allMainIds,
+      deityFilterLow,
+      onlyVerified,
+      ragaLimit,
+      facetQuery: null,
+      intent,
+      wantsSpecial,
+    });
+
+    return {
+      results: scored.slice(0, limit),
+      totalMatches: scored.length,
+      ragaProximityResults: ragaBox.ragaProximityResults,
+      seedRagas: ragaBox.seedRagas,
+      ragaContextLabel: ragaBox.ragaContextLabel,
+      closeEnoughResults: [],
+    };
+  }
+
+  const closeEnoughResults = buildCloseEnoughFallback({
+    index,
+    qRawWords,
+    qSkels,
+    cleanQueryLower,
+    facetQuery: null,
+    deityFilterLow,
+    onlyVerified,
+    closeLimit,
+    wantsSpecial,
+  });
+
   return {
-    results: scored.slice(0, limit),
-    totalMatches: scored.length,
+    results: [],
+    totalMatches: 0,
+    ragaProximityResults: [],
+    seedRagas: [],
+    ragaContextLabel: null,
+    closeEnoughResults,
   };
 }
 

@@ -1,11 +1,14 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { flushPendingCatalogIndexIfQuiet } from '@/lib/catalog-index-sync';
 import { getCatalogIndex } from '@/lib/catalog-store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
+  // Automatically flush any queued admin edits once a 30-min quiet window has elapsed
+  void flushPendingCatalogIndexIfQuiet();
   const index = await getCatalogIndex();
   let latestUpdated = '';
   for (const entry of index.entries) {

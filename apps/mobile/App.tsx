@@ -362,14 +362,26 @@ export default function App() {
 
   const homeSearch = useMemo(() => {
     if (!deferredHomeQuery.trim()) {
-      return { results: [], totalMatches: 0 };
+      return {
+        results: [],
+        totalMatches: 0,
+        ragaProximityResults: [],
+        seedRagas: [],
+        ragaContextLabel: null,
+        closeEnoughResults: [],
+      };
     }
     return searchBhajanIndexEntries(catalogIndex.entries, deferredHomeQuery, {
       limit: homeSearchLimit,
+      ragaLimit: 5,
+      closeLimit: 5,
     });
   }, [catalogIndex.entries, deferredHomeQuery, homeSearchLimit]);
   const homeSearchResults = homeSearch.results;
   const homeSearchTotal = homeSearch.totalMatches;
+  const homeRagaResults = homeSearch.ragaProximityResults;
+  const homeRagaContext = homeSearch.ragaContextLabel;
+  const homeCloseResults = homeSearch.closeEnoughResults;
 
   const likedIdsRef = useRef(likedIds);
   likedIdsRef.current = likedIds;
@@ -883,7 +895,9 @@ export default function App() {
                           ? `Showing ${homeSearchResults.length} of ${homeSearchTotal} ${
                               homeSearchTotal === 1 ? 'match' : 'matches'
                             }`
-                          : `No bhajans matched "${deferredHomeQuery.trim()}". Try another spelling, deity, raga, or language.`}
+                          : homeCloseResults.length > 0
+                            ? `No exact matches found for "${deferredHomeQuery.trim()}".`
+                            : `No exact matches found for "${deferredHomeQuery.trim()}". Try another spelling, deity, raga, or language.`}
                       </Text>
                       {homeSearchTotal > 8 && (
                         <View style={styles.inlineRow}>
@@ -987,6 +1001,184 @@ export default function App() {
                         </View>
                       );
                     })}
+
+                    {homeSearchTotal > 0 && homeRagaResults.length > 0 && (
+                      <View
+                        style={[
+                          styles.secondarySearchBox,
+                          { backgroundColor: theme.surfaceRaised, borderColor: theme.border },
+                        ]}
+                      >
+                        <Text style={[styles.secondarySearchHeading, { color: theme.text }]}>
+                          You may also like these Bhajans in the same Raga
+                        </Text>
+                        {homeRagaContext ? (
+                          <Text style={[styles.secondarySearchSub, { color: theme.textMuted }]}>
+                            {homeRagaContext}
+                          </Text>
+                        ) : null}
+                        <View style={styles.secondarySearchList}>
+                          {homeRagaResults.map((item, idx) => {
+                            const { entry } = item;
+                            const liked = likedSet.has(entry.id);
+                            return (
+                              <Pressable
+                                key={entry.id}
+                                onPress={() => playEntryInStream(entry)}
+                                style={[
+                                  styles.secondarySearchRow,
+                                  idx > 0 && {
+                                    borderTopWidth: 1,
+                                    borderTopColor: theme.border,
+                                  },
+                                ]}
+                              >
+                                <View style={{ flex: 1, minWidth: 0 }}>
+                                  <Text
+                                    style={[styles.secondaryRowTitle, { color: theme.text }]}
+                                    numberOfLines={2}
+                                  >
+                                    {entry.title}
+                                  </Text>
+                                  <Text
+                                    style={[styles.secondaryRowMeta, { color: theme.textMuted }]}
+                                    numberOfLines={1}
+                                  >
+                                    Raga: {item.ragaLabel}
+                                  </Text>
+                                </View>
+                                <View style={styles.secondaryRowActions}>
+                                  <Pressable
+                                    onPress={() => playEntryInStream(entry)}
+                                    style={[
+                                      styles.compactActionBtn,
+                                      { backgroundColor: theme.accent },
+                                    ]}
+                                    accessibilityLabel={`Play ${entry.title}`}
+                                  >
+                                    <Text
+                                      style={[styles.compactActionText, { color: theme.accentText }]}
+                                    >
+                                      ▶
+                                    </Text>
+                                  </Pressable>
+                                  <Pressable
+                                    onPress={() => handleToggleLike(entry.id)}
+                                    style={[
+                                      styles.compactActionBtn,
+                                      {
+                                        borderWidth: 1,
+                                        borderColor: theme.border,
+                                        backgroundColor: theme.bg,
+                                      },
+                                    ]}
+                                    accessibilityLabel={
+                                      liked ? `Unlike ${entry.title}` : `Like ${entry.title}`
+                                    }
+                                  >
+                                    <Text style={[styles.compactActionText, { color: theme.text }]}>
+                                      {liked ? '♥' : '♡'}
+                                    </Text>
+                                  </Pressable>
+                                </View>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    )}
+
+                    {homeSearchTotal === 0 && homeCloseResults.length > 0 && (
+                      <View
+                        style={[
+                          styles.secondarySearchBox,
+                          { backgroundColor: theme.surfaceRaised, borderColor: theme.border },
+                        ]}
+                      >
+                        <Text style={[styles.secondarySearchHeading, { color: theme.text }]}>
+                          Close enough results
+                        </Text>
+                        <Text style={[styles.secondarySearchSub, { color: theme.textMuted }]}>
+                          Bhajans matching two or more words or a similar spelling
+                        </Text>
+                        <View style={styles.secondarySearchList}>
+                          {homeCloseResults.map((item, idx) => {
+                            const { entry } = item;
+                            const liked = likedSet.has(entry.id);
+                            const metaLine = [
+                              item.closeReason,
+                              entry.ragaName ? `Raga: ${entry.ragaName.replace(/^[~\s]+/, '')}` : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ');
+                            return (
+                              <Pressable
+                                key={entry.id}
+                                onPress={() => playEntryInStream(entry)}
+                                style={[
+                                  styles.secondarySearchRow,
+                                  idx > 0 && {
+                                    borderTopWidth: 1,
+                                    borderTopColor: theme.border,
+                                  },
+                                ]}
+                              >
+                                <View style={{ flex: 1, minWidth: 0 }}>
+                                  <Text
+                                    style={[styles.secondaryRowTitle, { color: theme.text }]}
+                                    numberOfLines={2}
+                                  >
+                                    {entry.title}
+                                  </Text>
+                                  {metaLine ? (
+                                    <Text
+                                      style={[styles.secondaryRowMeta, { color: theme.textMuted }]}
+                                      numberOfLines={1}
+                                    >
+                                      {metaLine}
+                                    </Text>
+                                  ) : null}
+                                </View>
+                                <View style={styles.secondaryRowActions}>
+                                  <Pressable
+                                    onPress={() => playEntryInStream(entry)}
+                                    style={[
+                                      styles.compactActionBtn,
+                                      { backgroundColor: theme.accent },
+                                    ]}
+                                    accessibilityLabel={`Play ${entry.title}`}
+                                  >
+                                    <Text
+                                      style={[styles.compactActionText, { color: theme.accentText }]}
+                                    >
+                                      ▶
+                                    </Text>
+                                  </Pressable>
+                                  <Pressable
+                                    onPress={() => handleToggleLike(entry.id)}
+                                    style={[
+                                      styles.compactActionBtn,
+                                      {
+                                        borderWidth: 1,
+                                        borderColor: theme.border,
+                                        backgroundColor: theme.bg,
+                                      },
+                                    ]}
+                                    accessibilityLabel={
+                                      liked ? `Unlike ${entry.title}` : `Like ${entry.title}`
+                                    }
+                                  >
+                                    <Text style={[styles.compactActionText, { color: theme.text }]}>
+                                      {liked ? '♥' : '♡'}
+                                    </Text>
+                                  </Pressable>
+                                </View>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    )}
                   </View>
                 )}
               </View>
@@ -2208,6 +2400,35 @@ const styles = StyleSheet.create({
   },
   recCard: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 8 },
   recActionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  secondarySearchBox: {
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 12,
+    gap: 4,
+    marginTop: 4,
+  },
+  secondarySearchHeading: { fontSize: 13.5, fontWeight: '700' },
+  secondarySearchSub: { fontSize: 11.5, marginBottom: 4 },
+  secondarySearchList: { marginTop: 2 },
+  secondarySearchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingVertical: 8,
+  },
+  secondaryRowTitle: { fontSize: 13.5, fontWeight: '600', lineHeight: 18 },
+  secondaryRowMeta: { fontSize: 11.5, marginTop: 2 },
+  secondaryRowActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  compactActionBtn: {
+    borderRadius: 8,
+    minWidth: 34,
+    minHeight: 34,
+    paddingHorizontal: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  compactActionText: { fontSize: 12, fontWeight: '700' },
   listRow: { borderWidth: 1, borderRadius: 12, padding: 12, marginBottom: 8 },
   listTitle: { fontSize: 15, fontWeight: '600' },
   listMeta: { fontSize: 12, marginTop: 2 },

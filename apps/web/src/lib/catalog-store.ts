@@ -20,6 +20,7 @@ import {
   type RecordingSource,
 } from '@bhajami/shared';
 import { getAdminFirestore } from './firebase-admin';
+import { recordAdminCatalogMutation } from './catalog-index-sync';
 import {
   buildCanonicalBhajanFields,
   buildRuleCompliantCorrectionFields,
@@ -1543,6 +1544,13 @@ export async function reviewCorrection(params: {
   });
   if (cloudMode && !synced) {
     throw new Error('Failed publishing approved bhajan changes to Cloud Firestore.');
+  }
+
+  if (cloudMode && synced) {
+    await recordAdminCatalogMutation({
+      upsertedIds: [current.bhajanId],
+      idToken: params.idToken,
+    });
   }
 
   const approvalMail = await dispatchContributorApprovalEmail({

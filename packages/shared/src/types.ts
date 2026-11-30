@@ -202,6 +202,8 @@ export interface CatalogMetaDoc {
   shardIds: string[];
   stats: CatalogStats;
   updatedAt: string;
+  lastAdminChangeAt?: string | null;
+  pendingBhajanIds?: string[];
 }
 
 export interface CatalogIndexShardDoc {

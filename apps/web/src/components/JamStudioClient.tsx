@@ -562,14 +562,26 @@ export function JamStudioClient({
 
   const homeSearch = useMemo(() => {
     if (!deferredHomeQuery.trim()) {
-      return { results: [], totalMatches: 0 };
+      return {
+        results: [],
+        totalMatches: 0,
+        ragaProximityResults: [],
+        seedRagas: [],
+        ragaContextLabel: null,
+        closeEnoughResults: [],
+      };
     }
     return searchBhajanIndexEntries(catalogIndex.entries, deferredHomeQuery, {
       limit: homeSearchLimit,
+      ragaLimit: 6,
+      closeLimit: 6,
     });
   }, [catalogIndex.entries, deferredHomeQuery, homeSearchLimit]);
   const homeSearchResults = homeSearch.results;
   const homeSearchTotal = homeSearch.totalMatches;
+  const homeRagaResults = homeSearch.ragaProximityResults;
+  const homeRagaContext = homeSearch.ragaContextLabel;
+  const homeCloseResults = homeSearch.closeEnoughResults;
 
   const targetId =
     respondToCorrection?.bhajanId ||
@@ -735,7 +747,9 @@ export function JamStudioClient({
                         ? `Showing ${homeSearchResults.length} of ${homeSearchTotal} ${
                             homeSearchTotal === 1 ? 'match' : 'matches'
                           }`
-                        : `No bhajans matched "${deferredHomeQuery.trim()}". Try another spelling, deity, raga, or language.`}
+                        : homeCloseResults.length > 0
+                          ? `No exact matches found for "${deferredHomeQuery.trim()}".`
+                          : `No exact matches found for "${deferredHomeQuery.trim()}". Try another spelling, deity, raga, or language.`}
                     </span>
                     {homeSearchTotal > 9 && (
                       <div style={{ display: 'flex', gap: '0.4rem' }}>
@@ -805,6 +819,112 @@ export function JamStudioClient({
                           </article>
                         );
                       })}
+                    </div>
+                  )}
+
+                  {homeSearchTotal > 0 && homeRagaResults.length > 0 && (
+                    <div
+                      className="search-secondary-panel"
+                      aria-label="You may also like these Bhajans in the same Raga"
+                    >
+                      <div className="search-secondary-header">
+                        <h3 className="search-secondary-heading">
+                          You may also like these Bhajans in the same Raga
+                        </h3>
+                        {homeRagaContext && (
+                          <span className="field-hint" style={{ margin: 0 }}>
+                            {homeRagaContext}
+                          </span>
+                        )}
+                      </div>
+                      <div className="search-secondary-grid">
+                        {homeRagaResults.map((item) => {
+                          const { entry } = item;
+                          const liked = likedSet.has(entry.id);
+                          return (
+                            <div key={entry.id} className="search-secondary-row">
+                              <div className="search-secondary-title-wrap">
+                                <span className="search-secondary-title">{entry.title}</span>
+                                <span className="search-secondary-raga">
+                                  Raga: {item.ragaLabel}
+                                </span>
+                              </div>
+                              <div className="search-secondary-actions">
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-primary"
+                                  onClick={() => playEntryInStream(entry)}
+                                >
+                                  Stream
+                                </button>
+                                <button
+                                  type="button"
+                                  className="like-btn"
+                                  aria-pressed={liked}
+                                  aria-label={liked ? `Unlike ${entry.title}` : `Like ${entry.title}`}
+                                  onClick={() => handleToggleLike(entry.id)}
+                                >
+                                  {liked ? '♥' : '♡'}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {homeSearchTotal === 0 && homeCloseResults.length > 0 && (
+                    <div
+                      className="search-secondary-panel"
+                      aria-label="Close enough results"
+                    >
+                      <div className="search-secondary-header">
+                        <h3 className="search-secondary-heading">Close enough results</h3>
+                        <span className="field-hint" style={{ margin: 0 }}>
+                          Bhajans matching two or more words or a similar spelling
+                        </span>
+                      </div>
+                      <div className="search-secondary-grid">
+                        {homeCloseResults.map((item) => {
+                          const { entry } = item;
+                          const liked = likedSet.has(entry.id);
+                          const subParts = [
+                            item.closeReason,
+                            entry.ragaName ? `Raga: ${entry.ragaName.replace(/^[~\s]+/, '')}` : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ');
+                          return (
+                            <div key={entry.id} className="search-secondary-row">
+                              <div className="search-secondary-title-wrap">
+                                <span className="search-secondary-title">{entry.title}</span>
+                                {subParts && (
+                                  <span className="search-secondary-raga">{subParts}</span>
+                                )}
+                              </div>
+                              <div className="search-secondary-actions">
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-primary"
+                                  onClick={() => playEntryInStream(entry)}
+                                >
+                                  Stream
+                                </button>
+                                <button
+                                  type="button"
+                                  className="like-btn"
+                                  aria-pressed={liked}
+                                  aria-label={liked ? `Unlike ${entry.title}` : `Like ${entry.title}`}
+                                  onClick={() => handleToggleLike(entry.id)}
+                                >
+                                  {liked ? '♥' : '♡'}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
                 </div>

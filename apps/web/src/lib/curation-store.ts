@@ -20,6 +20,7 @@ import {
   type YouTubeVideoProvenanceDoc,
 } from '@bhajami/shared';
 import { getAdminFirestore } from './firebase-admin';
+import { recordAdminCatalogMutation, type IndexSyncOutcome } from './catalog-index-sync';
 import {
   buildCanonicalBhajanFields,
   fromFirestoreFields,
@@ -1223,6 +1224,7 @@ export async function executeCurationAction(
   aliasId?: string;
   doNotMergeKey?: string;
   revisionId?: string;
+  indexSync?: IndexSyncOutcome;
 }> {
   const now = utcNowIso();
   const reviewer = payload.reviewerEmail || 'pschax@gmail.com';
@@ -1282,7 +1284,12 @@ export async function executeCurationAction(
 
         if (logEntry) appendDuplicateClearanceLog(logEntry);
         invalidateCloudCatalogCaches();
-        return { ok: true, action: 'approve_merge', bhajan: mergedTarget, aliasId };
+        const indexSync = await recordAdminCatalogMutation({
+          upsertedIds: [payload.targetBhajanId],
+          deletedIds: [payload.sourceBhajanId],
+          idToken: payload.idToken,
+        });
+        return { ok: true, action: 'approve_merge', bhajan: mergedTarget, aliasId, indexSync };
       }
 
       if (payload.action === 'keep_distinct') {
@@ -1311,7 +1318,11 @@ export async function executeCurationAction(
 
         if (logEntry) appendDuplicateClearanceLog(logEntry);
         invalidateCloudCatalogCaches();
-        return { ok: true, action: 'keep_distinct', bhajan: updatedSource, doNotMergeKey: pairKey };
+        const indexSync = await recordAdminCatalogMutation({
+          upsertedIds: [payload.sourceBhajanId],
+          idToken: payload.idToken,
+        });
+        return { ok: true, action: 'keep_distinct', bhajan: updatedSource, doNotMergeKey: pairKey, indexSync };
       }
 
       if (payload.action === 'publish_curated') {
@@ -1334,12 +1345,17 @@ export async function executeCurationAction(
         await batch.commit();
 
         invalidateCloudCatalogCaches();
+        const indexSync = await recordAdminCatalogMutation({
+          upsertedIds: [existing.id],
+          idToken: payload.idToken,
+        });
         const refreshed = await getBhajanDetail(existing.id);
         return {
           ok: true,
           action: 'publish_curated',
           bhajan: refreshed ?? existing,
           revisionId: revId,
+          indexSync,
         };
       }
 
@@ -1362,7 +1378,11 @@ export async function executeCurationAction(
       batch.delete(db.collection('bhajans').doc(payload.bhajanId));
       await batch.commit();
       invalidateCloudCatalogCaches();
-      return { ok: true, action: 'exclude_non_bhajan' };
+      const indexSync = await recordAdminCatalogMutation({
+        deletedIds: [payload.bhajanId],
+        idToken: payload.idToken,
+      });
+      return { ok: true, action: 'exclude_non_bhajan', indexSync };
     }
 
     // Cloud REST mode with verified Admin Firebase ID token
@@ -1440,7 +1460,12 @@ export async function executeCurationAction(
       await restDeleteDoc('bhajans', source.id, idToken);
       appendDuplicateClearanceLog(prep.logEntry);
       invalidateCloudCatalogCaches();
-      return { ok: true, action: 'approve_merge', bhajan: prep.nextTarget, aliasId };
+      const indexSync = await recordAdminCatalogMutation({
+        upsertedIds: [target.id],
+        deletedIds: [source.id],
+        idToken,
+      });
+      return { ok: true, action: 'approve_merge', bhajan: prep.nextTarget, aliasId, indexSync };
     }
 
     if (payload.action === 'keep_distinct') {
@@ -1469,11 +1494,16 @@ export async function executeCurationAction(
 
       appendDuplicateClearanceLog(prep.logEntry);
       invalidateCloudCatalogCaches();
+      const indexSync = await recordAdminCatalogMutation({
+        upsertedIds: [source.id],
+        idToken,
+      });
       return {
         ok: true,
         action: 'keep_distinct',
         bhajan: prep.updatedSource,
         doNotMergeKey: prep.pairKey,
+        indexSync,
       };
     }
 
@@ -1501,12 +1531,17 @@ export async function executeCurationAction(
       );
 
       invalidateCloudCatalogCaches();
+      const indexSync = await recordAdminCatalogMutation({
+        upsertedIds: [existing.id],
+        idToken,
+      });
       const refreshed = await getBhajanDetail(existing.id);
       return {
         ok: true,
         action: 'publish_curated',
         bhajan: refreshed ?? existing,
         revisionId: revId,
+        indexSync,
       };
     }
 
@@ -1532,7 +1567,11 @@ export async function executeCurationAction(
     }
     await restDeleteDoc('bhajans', payload.bhajanId, idToken);
     invalidateCloudCatalogCaches();
-    return { ok: true, action: 'exclude_non_bhajan' };
+    const indexSync = await recordAdminCatalogMutation({
+      deletedIds: [payload.bhajanId],
+      idToken,
+    });
+    return { ok: true, action: 'exclude_non_bhajan', indexSync };
   }
 
   // Local dev fallback implementation (atomic local JSON updates under BHAJAMI_DATA_DIR)
