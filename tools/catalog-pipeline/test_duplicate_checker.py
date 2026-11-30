@@ -1213,6 +1213,278 @@ class DuplicateCheckerTests(unittest.TestCase):
         self.assertEqual(cur_second["bhajanPatches"], {})
         self.assertEqual(cur_second["doNotMergeDocs"], [])
 
+    def test_youtube_boilerplate_stripping_and_hardened_cross_title_criterion(self) -> None:
+        import sync_youtube as yt_sync
+
+        mandir_desc = "\n".join(
+            [
+                "#prasanthimandirbhajans #saibhajans",
+                "",
+                "Lyrics - ",
+                "Vayu Kumara Vanara Veera",
+                "Ati Balavanta Hanumanta",
+                "Kesari Nandana Anjani Putra",
+                "Jaya Ho Jaya Ho Pavana Kumara",
+                "",
+                "Welcome to our Prasanthi Mandir Live - SSSMC channel, a sacred space dedicated to spreading love, peace, and spiritual wisdom through melodious bhajans, devotional songs, and inspirational music glorifying Bhagawan Sri Sathya Sai Baba.",
+                "Our videos feature soul-stirring Sai bhajans and devotional music that inspire values such as Love, Truth, Peace, Right Conduct, and Non-Violence.",
+                "🌼 Let Sai’s divine music fill your heart with devotion, positivity, and calmness.",
+                "Now You can watch on 'Prasanthi Connect' Mobile App",
+                "Google :",
+            ]
+        )
+        self.assertEqual(
+            yt_sync.extract_mandir_lyrics(mandir_desc),
+            [
+                "Vayu Kumara Vanara Veera",
+                "Ati Balavanta Hanumanta",
+                "Kesari Nandana Anjani Putra",
+                "Jaya Ho Jaya Ho Pavana Kumara",
+            ],
+        )
+
+        promo_lines = [
+            "Welcome to our Prasanthi Mandir Live - SSSMC channel, a sacred space dedicated to spreading love, peace, and spiritual wisdom through melodious bhajans, devotional songs, and inspirational music glorifying Bhagawan Sri Sathya Sai Baba.",
+            "Our videos feature soul-stirring Sai bhajans and devotional music that inspire values such as Love, Truth, Peace, Right Conduct, and Non-Violence. These songs are ideal for daily prayers, meditation, bhajan sessions, and moments of inner reflection.",
+            "🌼 Let Sai’s divine music fill your heart with devotion, positivity, and calmness.",
+        ]
+        doc_vayu_dirty = _make_doc(
+            "yt_J_QRjjoQ0DA",
+            "Vayu Kumara Vanara Veera",
+            metadata_source="youtube_prasanthi_mandir_live",
+            lines=[
+                "Vayu Kumara Vanara Veera",
+                "Ati Balavanta Hanumanta",
+                "Kesari Nandana Anjani Putra",
+                "Jaya Ho Jaya Ho Pavana Kumara",
+                *promo_lines,
+            ],
+        )
+        doc_ghana_dirty = _make_doc(
+            "yt_x-4cuJC8biw",
+            "Ghana Shyama Gopala Ghana Shyama Gopala",
+            metadata_source="youtube_prasanthi_mandir_live",
+            lines=[
+                "Ghana Shyama Gopala Ghana Shyama Gopala",
+                "Mana Mohana Jagan Mohana",
+                "Yadu Nandana Gopal",
+                "Gopala Gopala Shyama Gopala",
+                "Gopala Gopala Sai Gopala",
+                *promo_lines,
+            ],
+        )
+        res_unrelated_dirty = dc.evaluate_duplicate_pair(
+            dc.prepare_bhajan(doc_vayu_dirty),
+            dc.prepare_bhajan(doc_ghana_dirty),
+            min_score=0.78,
+        )
+        self.assertNotEqual(res_unrelated_dirty["status"], "flagged")
+
+        # Non-promo unrelated shared trailing English verse at very low title proximity (< 0.45)
+        # must also be rejected when title/opening line never appears in the other bhajan's lyrics.
+        shared_filler = [
+            "Glory to the Lord of Puttaparthi",
+            "Peace and Love to All Creation Forever",
+            "Singing His Praises Day and Night",
+            "May Truth and Righteousness Prevail Always",
+            "Blessings Flow to Every Devotee Today",
+            "Sacred Music Uplifts the Soul Forever",
+        ]
+        doc_x = _make_doc(
+            "distinct-a",
+            "Ganesha Vandana",
+            lines=["Ganesha Vandana Jai Ganesha", *shared_filler],
+        )
+        doc_y = _make_doc(
+            "distinct-b",
+            "Hanuman Chalisa",
+            lines=["Hanuman Chalisa Pavan Tanay", *shared_filler],
+        )
+        res_filler = dc.evaluate_duplicate_pair(
+            dc.prepare_bhajan(doc_x),
+            dc.prepare_bhajan(doc_y),
+            min_score=0.78,
+        )
+        self.assertNotEqual(res_filler["status"], "flagged")
+
+        # Genuine cross-title duplicate (title/opening line appears inside the other bhajan's verses,
+        # not just matching at line 0) must still be flagged as lyrics_confirmed_cross_title even when prox < 0.45.
+        doc_dwell_a = _make_doc(
+            "dwell-our-hearts",
+            "Dwell In Our Hearts",
+            lines=[
+                "Dwell In Our Hearts Sathya Sai",
+                "From my heart there's a cry",
+                "Oh my Lord hear my prayer",
+                "Light the lamp of pure love every day",
+                "Guide our steps on the path of Your truth",
+            ],
+        )
+        doc_dwell_b = _make_doc(
+            "my-heart-theres-cry",
+            "From my heart there's a cry",
+            metadata_source="sssmediacentre_verified",
+            lines=[
+                "From my heart there's a cry",
+                "Oh my Lord hear my prayer",
+                "Light the lamp of pure love every day",
+                "Guide our steps on the path of Your truth",
+            ],
+        )
+        res_dwell = dc.evaluate_duplicate_pair(
+            dc.prepare_bhajan(doc_dwell_a),
+            dc.prepare_bhajan(doc_dwell_b),
+            min_score=0.78,
+        )
+        self.assertEqual(res_dwell["status"], "flagged")
+        self.assertLess(res_dwell["titleProximity"], 0.45)
+        self.assertIn("lyrics_confirmed_cross_title", res_dwell["reason"])
+
+    def test_curated_undo_merge_is_zombie_proof_and_idempotent(self) -> None:
+        import auto_resolve_duplicates as ar
+
+        merged_target = {
+            "id": "yt_x-4cuJC8biw",
+            "slug": "yt-x-4cujc8biw",
+            "title": "Ghana Shyama Gopala Ghana Shyama Gopala",
+            "deity": "Krishna",
+            "metadataSource": "youtube_prasanthi_mandir_live",
+            "bhajamiOverride": True,
+            "matchStatus": "unmatched",
+            "slugAliases": ["yt_J_QRjjoQ0DA", "yt-j_qrjjoq0da"],
+            "defaultRecordingId": "yt_J_QRjjoQ0DA",
+            "recordings": [
+                {"id": "yt_J_QRjjoQ0DA", "youtubeVideoId": "J_QRjjoQ0DA", "isDefault": True},
+                {"id": "yt_x-4cuJC8biw", "youtubeVideoId": "x-4cuJC8biw"},
+            ],
+            "lyricsSets": [
+                {
+                    "language": "Roman",
+                    "script": "roman",
+                    "lines": [
+                        "Ghana Shyama Gopala Ghana Shyama Gopala",
+                        "Welcome to our Prasanthi Mandir Live - SSSMC channel",
+                    ],
+                }
+            ],
+        }
+        docs_before = {"yt_x-4cuJC8biw": merged_target}
+        cur_1 = ar.collect_curated_admin_patches(docs_before, frozenset())
+        self.assertIn("yt_J_QRjjoQ0DA", cur_1["bhajanCreates"])
+        self.assertIn("yt_x-4cuJC8biw", cur_1["bhajanPatches"])
+        self.assertEqual(
+            cur_1["entityAliasDeletes"],
+            [{"aliasId": "6dec4d45f9922185", "expectedTargetId": "yt_x-4cuJC8biw"}],
+        )
+        self.assertEqual(
+            cur_1["youtubeVideoRestores"],
+            [{"videoId": "J_QRjjoQ0DA", "fromBhajanId": "yt_x-4cuJC8biw", "toBhajanId": "yt_J_QRjjoQ0DA"}],
+        )
+        self.assertEqual(len(cur_1["doNotMergeDocs"]), 1)
+
+        store: dict[str, dict[str, dict[str, object]]] = {
+            "bhajans": {"yt_x-4cuJC8biw": dict(merged_target)},
+            "entityAliases": {
+                "6dec4d45f9922185": {
+                    "id": "6dec4d45f9922185",
+                    "targetBhajanId": "yt_x-4cuJC8biw",
+                }
+            },
+            "youtubeVideos": {
+                "J_QRjjoQ0DA": {
+                    "videoId": "J_QRjjoQ0DA",
+                    "linkedBhajanIds": ["yt_x-4cuJC8biw"],
+                }
+            },
+            "doNotMergePairs": {},
+        }
+
+        class _UndoSnap:
+            def __init__(self, data: dict[str, object] | None) -> None:
+                self._data = data
+                self.exists = data is not None
+
+            def to_dict(self) -> dict[str, object] | None:
+                return dict(self._data) if self._data is not None else None
+
+        class _UndoRef:
+            def __init__(self, col_name: str, doc_id: str) -> None:
+                self.col_name = col_name
+                self.doc_id = doc_id
+
+            def get(self) -> _UndoSnap:
+                return _UndoSnap(store.get(self.col_name, {}).get(self.doc_id))
+
+        class _UndoBatch:
+            def __init__(self) -> None:
+                self.ops: list[tuple[str, str, str, dict[str, object] | None, bool]] = []
+
+            def set(self, ref, data, merge=False):
+                self.ops.append(("set", ref.col_name, ref.doc_id, dict(data), bool(merge)))
+
+            def delete(self, ref):
+                self.ops.append(("delete", ref.col_name, ref.doc_id, None, False))
+
+            def commit(self) -> None:
+                for kind, col, did, data, merge in self.ops:
+                    bucket = store.setdefault(col, {})
+                    if kind == "delete":
+                        bucket.pop(did, None)
+                    elif merge and did in bucket and data is not None:
+                        bucket[did] = {**bucket[did], **data}
+                    elif data is not None:
+                        bucket[did] = dict(data)
+                self.ops.clear()
+
+        class _UndoFS:
+            def batch(self) -> _UndoBatch:
+                return _UndoBatch()
+
+            def collection(self, name: str):
+                class _Col:
+                    def __init__(self, cname: str) -> None:
+                        self.cname = cname
+
+                    def document(self, did: str) -> _UndoRef:
+                        return _UndoRef(self.cname, did)
+
+                return _Col(name)
+
+        stats_1 = ar.apply_resolutions_to_firestore(
+            _UndoFS(),
+            [],
+            docs_by_id=docs_before,
+            curated_resolutions=cur_1,
+            clearance_log_path=None,
+        )
+        # 1 create (yt_J_QRjjoQ0DA) + 1 revert patch (yt_x-4cuJC8biw) + 1 alias delete + 1 ytVideos restore + 1 doNotMerge = 5 writes
+        self.assertEqual(stats_1["firestoreWrites"], 5)
+        self.assertIn("yt_J_QRjjoQ0DA", store["bhajans"])
+        self.assertNotIn("6dec4d45f9922185", store["entityAliases"])
+        self.assertEqual(store["youtubeVideos"]["J_QRjjoQ0DA"]["linkedBhajanIds"], ["yt_J_QRjjoQ0DA"])
+        self.assertEqual(store["bhajans"]["yt_x-4cuJC8biw"]["defaultRecordingId"], "yt_x-4cuJC8biw")
+        self.assertEqual(store["bhajans"]["yt_x-4cuJC8biw"]["slugAliases"], [])
+
+        # Second pass after undo must emit 0 mutations
+        dnm_after = set(store["doNotMergePairs"].keys())
+        cur_2 = ar.collect_curated_admin_patches(store["bhajans"], dnm_after)
+        self.assertEqual(cur_2["bhajanCreates"], {})
+        self.assertEqual(cur_2["bhajanPatches"], {})
+        self.assertEqual(cur_2["entityAliasDeletes"], [])
+        self.assertEqual(cur_2["youtubeVideoRestores"], [])
+        self.assertEqual(cur_2["doNotMergeDocs"], [])
+
+        # Zombie-proof check: if yt_J_QRjjoQ0DA is later merged legitimately into vayu-kumara-vanara-veera and deleted,
+        # yt_J_QRjjoQ0DA MUST NOT be resurrected because yt_x-4cuJC8biw no longer holds its recording/alias!
+        docs_after_legit_merge = {
+            "yt_x-4cuJC8biw": store["bhajans"]["yt_x-4cuJC8biw"],
+            "vayu-kumara-vanara-veera": {"id": "vayu-kumara-vanara-veera", "title": "Vayu Kumara Vanara Veera"},
+        }
+        cur_zombie = ar.collect_curated_admin_patches(docs_after_legit_merge, dnm_after)
+        self.assertEqual(cur_zombie["bhajanCreates"], {})
+        self.assertEqual(cur_zombie["bhajanPatches"], {})
+        self.assertEqual(cur_zombie["doNotMergeDocs"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

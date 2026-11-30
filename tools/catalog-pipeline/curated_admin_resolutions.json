@@ -41,5 +41,141 @@
       "rama-rama-rama-sita-0"
     ],
     "note": "Distinct Telugu bhajan (Rama Rama Rama Sita / Srimad Ravikulamandu Janinchi) — kept separate from Rama Rama Sai Ram Sita, Sita Ram Sita Ram Sita, and Rama Rama Rama Sita Ramachandra Paahi Maam per admin resolution."
+  },
+  {
+    "kind": "undo_merge",
+    "sourceBhajanId": "yt_J_QRjjoQ0DA",
+    "targetBhajanId": "yt_x-4cuJC8biw",
+    "deleteAliasId": "6dec4d45f9922185",
+    "restoreYoutubeVideoId": "J_QRjjoQ0DA",
+    "doNotMergeCreatedBy": "pschax@gmail.com",
+    "doNotMergeNote": "these are clearly distinct. I am not sure why they are in admin queue. Please fix the criterion",
+    "restoreSourceDoc": {
+      "id": "yt_J_QRjjoQ0DA",
+      "slug": "yt-j_qrjjoq0da",
+      "title": "Vayu Kumara Vanara Veera",
+      "deity": "Hanuman",
+      "language": "",
+      "raga": {
+        "name": "Unspecified"
+      },
+      "beat": "",
+      "tempo": "",
+      "gentsPitch": null,
+      "ladiesPitch": null,
+      "firstLineNotes": null,
+      "notesRange": null,
+      "meaning": null,
+      "sheetMusicUrl": null,
+      "glossary": [],
+      "sourceUrl": "https://www.youtube.com/watch?v=J_QRjjoQ0DA",
+      "metadataSource": "youtube_prasanthi_mandir_live",
+      "lyricsMissing": false,
+      "isEstimated": false,
+      "matchStatus": "verified",
+      "matchCandidates": [],
+      "slugAliases": [],
+      "createdAt": "2026-11-25T01:57:41Z",
+      "defaultRecordingId": "yt_J_QRjjoQ0DA",
+      "lyricsSets": [
+        {
+          "language": "Roman",
+          "script": "roman",
+          "lines": [
+            "Vayu Kumara Vanara Veera",
+            "Ati Balavanta Hanumanta",
+            "Kesari Nandana Anjani Putra",
+            "Jaya Ho Jaya Ho Pavana Kumara"
+          ]
+        }
+      ],
+      "recordings": [
+        {
+          "id": "yt_J_QRjjoQ0DA",
+          "youtubeVideoId": "J_QRjjoQ0DA",
+          "collection": "youtube_prasanthi_mandir_live",
+          "label": "Prasanthi Mandir Live: Vayu Kumara Vanara Veera",
+          "externalUrl": "https://www.youtube.com/watch?v=J_QRjjoQ0DA",
+          "channelId": "UC5j7MGcyU9wh15gbkvNO3aw",
+          "durationSec": 188,
+          "embeddable": true,
+          "matchScore": 0.4881,
+          "matchMethod": "below_threshold",
+          "lastVerifiedAt": "2026-11-25T01:57:41Z",
+          "isDefault": true
+        }
+      ]
+    },
+    "revertTargetPatch": {
+      "recordings": [
+        {
+          "id": "yt_x-4cuJC8biw",
+          "youtubeVideoId": "x-4cuJC8biw",
+          "collection": "youtube_prasanthi_mandir_live",
+          "label": "Prasanthi Mandir Live: Ghana Shyama Gopala Ghana Shyama Gopala",
+          "externalUrl": "https://www.youtube.com/watch?v=x-4cuJC8biw",
+          "channelId": "UC5j7MGcyU9wh15gbkvNO3aw",
+          "durationSec": 193,
+          "embeddable": true,
+          "matchScore": 0.5747,
+          "matchMethod": "below_threshold",
+          "lastVerifiedAt": "2026-11-25T01:57:41Z",
+          "isDefault": true
+        }
+      ],
+      "defaultRecordingId": "yt_x-4cuJC8biw",
+      "slugAliases": [],
+      "lyricsSets": [
+        {
+          "language": "Roman",
+          "script": "roman",
+          "lines": [
+            "Ghana Shyama Gopala Ghana Shyama Gopala",
+            "Mana Mohana Jagan Mohana",
+            "Yadu Nandana Gopal",
+            "Gopala Gopala Shyama Gopala",
+            "Gopala Gopala Sai Gopala"
+          ]
+        }
+      ],
+      "bhajamiOverride": false,
+      "matchStatus": "verified",
+      "matchCandidates": []
+    }
+  },
+  {
+    "bhajanId": "SP00Czm5qxM5MYp3zjvc",
+    "patch": {
+      "lyricsSets": [
+        {
+          "language": "Roman",
+          "script": "roman",
+          "lines": [
+            "Nirupama Guna Sadana Charana Neeraja Dala Nayana",
+            "Kashayambara Vesha Dharana Kali Yuga Avatara",
+            "Nitya Ranjana Nirmala Charita Nirupama Yogendra",
+            "Maha Deva Nataraja Viraja Asha Pasha Nasha Esha"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "bhajanId": "oqsdFbFGSN3TQP9uO90g",
+    "patch": {
+      "lyricsSets": [
+        {
+          "language": "Roman",
+          "script": "roman",
+          "lines": [
+            "Mukunda Madhava Murali Manohara Govardhana Giridhari",
+            "Gopi Poojita Manasa Chora Peetambara Dhari",
+            "Hari Mukunda Madhava Murali Manohara Govardhana Giridhari",
+            "Geeta Bodhaka Sai Sundara",
+            "Vanditha Hrudaya Vihari"
+          ]
+        }
+      ]
+    }
   }
 ]

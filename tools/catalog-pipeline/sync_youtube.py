@@ -100,7 +100,11 @@ _GENERIC_SEGMENT_RE = re.compile(
 )
 
 FOOTER_STOP_RE = re.compile(
-    r"(?:https?://|www\.|radio\s*sai|sri\s+sathya\s+sai\s+media\s+centre|follow\s+us|subscribe\s+(?:to|now)|"
+    r"(?:https?://|www\.|radio\s*sai|sri\s+sathya\s+sai\s+media\s+centre|sssmc\s+channel|follow\s+us|subscribe\s+(?:to|now)|"
+    r"welcome\s+to\s+(?:our\s+)?(?:prasanthi\s+mandir|sri\s+sathya\s+sai|this\s+channel)|"
+    r"our\s+videos\s+feature|sacred\s+space\s+dedicated|divine\s+music\s+fill\s+your\s+heart|"
+    r"now\s+you\s+can\s+watch\s+on|prasanthi\s+connect|mobile\s+app|daily\s+prayers,\s+meditation|"
+    r"^\s*(?:google|apple)\s*:\s*$|"
     r"prasanthi\s+nilayam|timings\s*:|schedule\s*:|broadcast|watch\s+live|download\s+app|"
     r"copyright|for\s+more\s+(?:updates|bhajans|videos)|website\s*[-–:]|whatsapp|telegram|"
     r"(?:regular\s+)?prasanthi\s+mandir\s+schedule|mandir\s+schedule|daily\s+schedule|"
@@ -112,6 +116,10 @@ FOOTER_STOP_RE = re.compile(
 
 SEPARATOR_LINE_RE = re.compile(r"^[-_=*~]{3,}\s*$")
 PURE_HASHTAGS_RE = re.compile(r"^(?:#[^\s#]+\s*)+$")
+PROMO_PROSE_RE = re.compile(
+    r"\b(?:channel|videos|mobile\s+app|subscribe|devotional\s+songs|glorifying|sssmc)\b",
+    re.I,
+)
 
 
 def utc_now_iso() -> str:
@@ -161,6 +169,10 @@ def strip_youtube_lyrics_footer(lines: Iterable[str]) -> list[str]:
         if not stripped:
             continue
         if SEPARATOR_LINE_RE.match(stripped) or FOOTER_STOP_RE.search(stripped):
+            if collected:
+                break
+            continue
+        if len(stripped) >= 140 and PROMO_PROSE_RE.search(stripped):
             if collected:
                 break
             continue

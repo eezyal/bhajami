@@ -200,6 +200,7 @@ def _extract_roman_lyric_sets(doc: Mapping[str, Any] | None) -> list[tuple[str, 
         if not isinstance(lset, Mapping):
             continue
         lines = [str(ln).strip() for ln in (lset.get("lines") or []) if str(ln).strip()]
+        lines = yt_sync.strip_youtube_lyrics_footer(lines)
         if not lines:
             continue
         script = str(lset.get("script") or "").strip().lower()
@@ -1502,26 +1503,108 @@ def collect_curated_admin_patches(
     *,
     now_iso: str | None = None,
 ) -> dict[str, Any]:
-    """Load idempotent curated admin resolutions and emit only unapplied doc patches & doNotMergePairs."""
+    """Load idempotent curated admin resolutions and emit only unapplied doc patches, restores, & doNotMergePairs."""
+    empty_res: dict[str, Any] = {
+        "bhajanPatches": {},
+        "bhajanCreates": {},
+        "doNotMergeDocs": [],
+        "entityAliasDeletes": [],
+        "youtubeVideoRestores": [],
+    }
     if not curated_path or not curated_path.exists():
-        return {"bhajanPatches": {}, "doNotMergeDocs": []}
+        return empty_res
 
     try:
         items = json.loads(curated_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return {"bhajanPatches": {}, "doNotMergeDocs": []}
+        return empty_res
 
     if not isinstance(items, Sequence) or isinstance(items, (str, bytes)):
-        return {"bhajanPatches": {}, "doNotMergeDocs": []}
+        return empty_res
 
     ts_now = now_iso or crawler.utc_now_iso()
     bhajan_patches: dict[str, dict[str, Any]] = {}
+    bhajan_creates: dict[str, dict[str, Any]] = {}
     dnm_docs: list[dict[str, Any]] = []
+    entity_alias_deletes: list[dict[str, str]] = []
+    youtube_video_restores: list[dict[str, str]] = []
     seen_dnm: set[str] = set()
 
     for raw in items:
         if not isinstance(raw, Mapping):
             continue
+
+        if str(raw.get("kind") or "").strip() == "undo_merge":
+            source_id = str(raw.get("sourceBhajanId") or "").strip()
+            target_id = str(raw.get("targetBhajanId") or "").strip()
+            target_doc = docs_by_id.get(target_id) if target_id else None
+
+            # Zombie-proof guard: only undo if target still exists AND holds source's recording or alias
+            has_merged_rec = False
+            has_merged_alias = False
+            if target_doc is not None and source_id:
+                recs = list(target_doc.get("recordings") or []) + list(target_doc.get("addedRecordings") or [])
+                has_merged_rec = any(
+                    isinstance(r, Mapping) and str(r.get("id") or "").strip() == source_id
+                    for r in recs
+                )
+                has_merged_alias = source_id in {
+                    str(a).strip() for a in (target_doc.get("slugAliases") or []) if str(a).strip()
+                }
+
+            undo_needed = bool(target_doc is not None and (has_merged_rec or has_merged_alias))
+            if undo_needed:
+                restore_spec = raw.get("restoreSourceDoc")
+                if source_id and source_id not in docs_by_id and isinstance(restore_spec, Mapping):
+                    src_doc = dict(restore_spec)
+                    src_doc["updatedAt"] = ts_now
+                    src_doc["missingFields"] = crawler.compute_missing_bhajan_fields(src_doc)
+                    bhajan_creates[source_id] = src_doc
+
+                revert_spec = raw.get("revertTargetPatch")
+                if isinstance(revert_spec, Mapping) and revert_spec:
+                    tpatch = dict(revert_spec)
+                    tpatch["updatedAt"] = ts_now
+                    preview_tgt = {**target_doc, **tpatch}
+                    tpatch["missingFields"] = crawler.compute_missing_bhajan_fields(preview_tgt)
+                    bhajan_patches[target_id] = tpatch
+
+                delete_alias_id = str(raw.get("deleteAliasId") or "").strip()
+                if delete_alias_id:
+                    entity_alias_deletes.append(
+                        {"aliasId": delete_alias_id, "expectedTargetId": target_id}
+                    )
+
+                restore_vid = str(raw.get("restoreYoutubeVideoId") or "").strip()
+                if restore_vid and source_id:
+                    youtube_video_restores.append(
+                        {
+                            "videoId": restore_vid,
+                            "fromBhajanId": target_id,
+                            "toBhajanId": source_id,
+                        }
+                    )
+
+            source_exists = bool(source_id and (source_id in docs_by_id or source_id in bhajan_creates))
+            if source_id and target_id and source_id != target_id and source_exists and target_doc is not None:
+                dnm_key = phonetics.make_do_not_merge_key(source_id, target_id)
+                if dnm_key not in do_not_merge_set and dnm_key not in seen_dnm:
+                    seen_dnm.add(dnm_key)
+                    a, b = (source_id, target_id) if source_id <= target_id else (target_id, source_id)
+                    dnm_note = str(raw.get("doNotMergeNote") or "Distinct bhajan per admin undo_merge").strip()
+                    dnm_by = str(raw.get("doNotMergeCreatedBy") or "pschax@gmail.com").strip()
+                    dnm_docs.append(
+                        {
+                            "id": dnm_key,
+                            "entityA": a,
+                            "entityB": b,
+                            "createdBy": dnm_by,
+                            "createdAt": ts_now,
+                            "note": dnm_note,
+                        }
+                    )
+            continue
+
         bid = str(raw.get("bhajanId") or "").strip()
         existing = docs_by_id.get(bid)
         if not bid or not existing:
@@ -1562,7 +1645,13 @@ def collect_curated_admin_patches(
                 }
             )
 
-    return {"bhajanPatches": bhajan_patches, "doNotMergeDocs": dnm_docs}
+    return {
+        "bhajanPatches": bhajan_patches,
+        "bhajanCreates": bhajan_creates,
+        "doNotMergeDocs": dnm_docs,
+        "entityAliasDeletes": entity_alias_deletes,
+        "youtubeVideoRestores": youtube_video_restores,
+    }
 
 
 def apply_resolutions_to_firestore(
@@ -1595,8 +1684,23 @@ def apply_resolutions_to_firestore(
         if isinstance(curated_resolutions, Mapping)
         else {}
     )
+    curated_creates = (
+        dict(curated_resolutions.get("bhajanCreates") or {})
+        if isinstance(curated_resolutions, Mapping)
+        else {}
+    )
     curated_dnm_docs = (
         list(curated_resolutions.get("doNotMergeDocs") or [])
+        if isinstance(curated_resolutions, Mapping)
+        else []
+    )
+    curated_alias_deletes = (
+        list(curated_resolutions.get("entityAliasDeletes") or [])
+        if isinstance(curated_resolutions, Mapping)
+        else []
+    )
+    curated_yt_restores = (
+        list(curated_resolutions.get("youtubeVideoRestores") or [])
         if isinstance(curated_resolutions, Mapping)
         else []
     )
@@ -1795,6 +1899,77 @@ def apply_resolutions_to_firestore(
             patch = pending_bhajan_patches.setdefault(doc_id, {})
             patch["relatedLanguageVersions"] = merged_links
             patch.setdefault("updatedAt", ts_now)
+
+    for doc_id in sorted(curated_creates):
+        if writes >= max_writes:
+            break
+        batch.set(
+            fs_client.collection("bhajans").document(doc_id),
+            dict(curated_creates[doc_id]),
+            merge=False,
+        )
+        batch_ops += 1
+        writes += 1
+        curated_applied += 1
+        _commit_if_needed(False)
+
+    for del_spec in curated_alias_deletes:
+        if writes >= max_writes:
+            break
+        if not isinstance(del_spec, Mapping):
+            continue
+        alias_id = str(del_spec.get("aliasId") or "").strip()
+        expected_target_id = str(del_spec.get("expectedTargetId") or "").strip()
+        if not alias_id or not expected_target_id:
+            continue
+        alias_ref = fs_client.collection("entityAliases").document(alias_id)
+        if not hasattr(alias_ref, "get"):
+            continue
+        snap = alias_ref.get()
+        if snap.exists:
+            alias_data = snap.to_dict() or {}
+            if str(alias_data.get("targetBhajanId") or "").strip() == expected_target_id:
+                batch.delete(alias_ref)
+                batch_ops += 1
+                writes += 1
+                _commit_if_needed(False)
+
+    for yt_spec in curated_yt_restores:
+        if writes >= max_writes:
+            break
+        if not isinstance(yt_spec, Mapping):
+            continue
+        vid = str(yt_spec.get("videoId") or "").strip()
+        from_id = str(yt_spec.get("fromBhajanId") or "").strip()
+        to_id = str(yt_spec.get("toBhajanId") or "").strip()
+        if not vid or not to_id:
+            continue
+        y_ref = fs_client.collection("youtubeVideos").document(vid)
+        if not hasattr(y_ref, "get"):
+            continue
+        snap = y_ref.get()
+        if snap.exists:
+            y_data = snap.to_dict() or {}
+            linked = [str(x).strip() for x in (y_data.get("linkedBhajanIds") or []) if str(x).strip()]
+            updated_linked: list[str] = []
+            seen_linked: set[str] = set()
+            for bid in linked:
+                if bid == from_id:
+                    continue
+                if bid not in seen_linked:
+                    seen_linked.add(bid)
+                    updated_linked.append(bid)
+            if to_id not in seen_linked:
+                updated_linked.append(to_id)
+            if updated_linked != linked:
+                batch.set(
+                    y_ref,
+                    {"linkedBhajanIds": updated_linked, "lastVerifiedAt": ts_now},
+                    merge=True,
+                )
+                batch_ops += 1
+                writes += 1
+                _commit_if_needed(False)
 
     for doc_id, patch_data in curated_patches.items():
         if doc_id in merged_source_ids:

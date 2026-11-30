@@ -240,7 +240,8 @@ def prepare_bhajan(doc: Mapping[str, Any]) -> PreparedBhajan | None:
         t for t in tokens if len(t) >= 3 and phonetics._get_idf_weight(t) >= 0.6  # noqa: SLF001
     )
     title_4grams = frozenset(phonetics._build_char_4grams(canonical)) if canonical else frozenset()  # noqa: SLF001
-    roman_lines = tuple(sssmc._extract_roman_lines(doc))  # noqa: SLF001
+    raw_roman_lines = sssmc._extract_roman_lines(doc)  # noqa: SLF001
+    roman_lines = tuple(yt_sync.strip_youtube_lyrics_footer(raw_roman_lines))
     first_line_canon = phonetics.canonicalize_phrase(roman_lines[0]) if roman_lines else ""
 
     cleaned_lines_24 = [
@@ -316,6 +317,31 @@ def _fast_jaccard(set_a: frozenset[str], set_b: frozenset[str]) -> float:
     if inter == 0:
         return 0.0
     return inter / (len(set_a) + len(set_b) - inter)
+
+
+def _title_or_first_line_matches_other_lyrics(
+    prep_a: PreparedBhajan,
+    prep_b: PreparedBhajan,
+) -> bool:
+    """Return True if either bhajan's title or opening line appears inside the other's lyrics."""
+    def _has_match(probes: Sequence[str], target_lines: Sequence[str]) -> bool:
+        for probe in probes:
+            if not probe:
+                continue
+            for ln in target_lines[:24]:
+                if not ln:
+                    continue
+                sim = max(
+                    phonetics.compute_indic_title_similarity(probe, ln),
+                    phonetics.compute_title_similarity(probe, ln),
+                )
+                if sim >= 0.65:
+                    return True
+        return False
+
+    probes_a = (prep_a.cleaned_title, prep_a.roman_lines[0] if prep_a.roman_lines else "")
+    probes_b = (prep_b.cleaned_title, prep_b.roman_lines[0] if prep_b.roman_lines else "")
+    return _has_match(probes_a, prep_b.roman_lines) or _has_match(probes_b, prep_a.roman_lines)
 
 
 def _build_candidate_pairs(items: Sequence[PreparedBhajan]) -> list[tuple[int, int]]:
@@ -492,6 +518,7 @@ def evaluate_duplicate_pair(
 
     lyrics_sim: float | None = None
     body_sim: float | None = None
+    line_sim: float | None = None
     has_both_lyrics = len(prep_a.roman_lines) >= 2 and len(prep_b.roman_lines) >= 2
 
     if has_both_lyrics:
@@ -605,17 +632,32 @@ def evaluate_duplicate_pair(
         if shared_recording:
             composite = max(composite, 0.96)
 
+        if best_title_prox >= 0.45:
+            cross_title_ok = lyrics_sim >= 0.70 and (body_sim is None or body_sim >= 0.45)
+        else:
+            if line_sim is None:
+                line_sim = phonetics.compute_lyrics_overlap(
+                    prep_a.roman_lines[:24], prep_b.roman_lines[:24]
+                )
+            cross_title_ok = (
+                lyrics_sim >= 0.75
+                and body_sim is not None
+                and body_sim >= 0.55
+                and line_sim >= 0.65
+                and _title_or_first_line_matches_other_lyrics(prep_a, prep_b)
+            )
+
         should_flag = (
             shared_recording
             or composite >= min_score
-            or (lyrics_sim >= 0.70 and (body_sim is None or body_sim >= 0.45))
+            or cross_title_ok
         )
         if not should_flag:
             return {"status": "below_threshold", "score": round(composite, 4)}
 
         if shared_recording:
             reason = f"shared_recording_and_proximity (dist={char_dist}, lyrics={lyrics_sim:.2f})"
-        elif lyrics_sim >= 0.70 and best_title_prox < min_score:
+        elif cross_title_ok and best_title_prox < min_score:
             reason = f"lyrics_confirmed_cross_title (lyrics={lyrics_sim:.2f}, prox={best_title_prox:.2f})"
         else:
             reason = f"proximity+lyrics (dist={char_dist}, prox={best_title_prox:.2f}, lyrics={lyrics_sim:.2f})"
