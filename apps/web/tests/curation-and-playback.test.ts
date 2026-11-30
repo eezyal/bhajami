@@ -278,7 +278,7 @@ describe('Phase 5 curation API, metadata edits, and YouTube TOS playback verific
   });
 
   it('supports keep_distinct, approve_merge, and exclude_non_bhajan reason validation', async () => {
-    // 0. keep_distinct rejects overly long >500-char notes
+    // 0. keep_distinct rejects overly long >1000-char notes
     const tooLongNoteRes = await fetch(`${baseUrl}/api/admin/curation`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -286,14 +286,15 @@ describe('Phase 5 curation API, metadata edits, and YouTube TOS playback verific
         action: 'keep_distinct',
         sourceBhajanId: 'yt_doubtMerge2',
         candidateBhajanId: 'aao-aao-nandalala',
-        note: 'x'.repeat(501),
+        note: 'x'.repeat(1001),
       }),
     });
     assert.equal(tooLongNoteRes.status, 400);
 
-    // 1. keep_distinct removes candidate, stores doNotMergePairs entry with note, and logs clearance decision
+    // 1. keep_distinct removes candidate, stores doNotMergePairs entry with note (up to 1000 chars), and logs clearance decision
     const distinctNote =
-      'Same opening deity invocation but completely different middle stanzas and Mohanam tune';
+      'Same opening deity invocation but completely different middle stanzas and Mohanam tune. '.repeat(8).trim();
+    assert.ok(distinctNote.length > 500 && distinctNote.length <= 1000);
     const kdRes = await fetch(`${baseUrl}/api/admin/curation`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -400,10 +401,7 @@ describe('Phase 5 curation API, metadata edits, and YouTube TOS playback verific
         e.targetBhajanId === 'aao-aao-nandalala',
     );
     assert.ok(distinctLog);
-    assert.equal(
-      distinctLog.adminNote,
-      'Same opening deity invocation but completely different middle stanzas and Mohanam tune',
-    );
+    assert.equal(distinctLog.adminNote, distinctNote);
     assert.equal(distinctLog.candidateScore, 0.73);
     assert.equal(distinctLog.candidateReason, 'doubt_band');
 

@@ -1126,6 +1126,93 @@ class DuplicateCheckerTests(unittest.TestCase):
         self.assertEqual(len(res_multi_lang["doNotMergeDocs"]), 2)
         self.assertEqual(len(res_multi_lang["languageLinks"]), 6)
 
+        # Curated admin resolution idempotency test (Yk1oqdzFXaDv3j7pUHpY)
+        curated_docs = {
+            "Yk1oqdzFXaDv3j7pUHpY": {
+                "id": "Yk1oqdzFXaDv3j7pUHpY",
+                "slug": "Yk1oqdzFXaDv3j7pUHpY",
+                "title": "Rama Rama Rama Sita",
+                "deity": "Rama",
+                "matchStatus": "needs_verification",
+                "lyricsMissing": True,
+                "lyricsSets": [],
+                "recordings": [recs[1]],
+                "matchCandidates": [
+                    {"targetBhajanId": "rama-rama-sai-ram-sita", "score": 0.8755, "reason": "title"}
+                ],
+            },
+            "rama-rama-sai-ram-sita": {"id": "rama-rama-sai-ram-sita", "title": "Rama Rama Sai Ram Sita"},
+            "sita-ram-sita-ram-sita": {"id": "sita-ram-sita-ram-sita", "title": "Sita Ram Sita Ram Sita"},
+            "rama-rama-rama-sita-0": {"id": "rama-rama-rama-sita-0", "title": "Rama Rama Rama Sita"},
+        }
+        cur_first = ar.collect_curated_admin_patches(curated_docs, frozenset())
+        self.assertIn("Yk1oqdzFXaDv3j7pUHpY", cur_first["bhajanPatches"])
+        self.assertEqual(cur_first["bhajanPatches"]["Yk1oqdzFXaDv3j7pUHpY"]["language"], "Telugu")
+        self.assertEqual(len(cur_first["bhajanPatches"]["Yk1oqdzFXaDv3j7pUHpY"]["lyricsSets"][0]["lines"]), 17)
+        self.assertEqual(len(cur_first["doNotMergeDocs"]), 3)
+
+        # Applying it via apply_resolutions_to_firestore, then running a second pass must be 0 writes
+        curated_written: dict[str, dict[str, object]] = {}
+        curated_dnm_written: set[str] = set()
+
+        class _CuratedBatch:
+            def __init__(self) -> None:
+                self.ops: list[tuple[str, str, dict[str, object]]] = []
+
+            def set(self, ref, data, merge=False):
+                self.ops.append((ref.col_name, ref.doc_id, dict(data)))
+
+            def delete(self, ref):
+                pass
+
+            def commit(self) -> None:
+                for col, did, data in self.ops:
+                    if col == "bhajans":
+                        curated_written.setdefault(did, {}).update(data)
+                    elif col == "doNotMergePairs":
+                        curated_dnm_written.add(did)
+                self.ops.clear()
+
+        class _CuratedFS:
+            def batch(self):
+                return _CuratedBatch()
+
+            def collection(self, name: str):
+                class _Col:
+                    def __init__(self, cname: str) -> None:
+                        self.cname = cname
+
+                    def document(self, did: str):
+                        class _Ref:
+                            def __init__(self, col_name: str, doc_id: str) -> None:
+                                self.col_name = col_name
+                                self.doc_id = doc_id
+
+                        return _Ref(self.cname, did)
+
+                return _Col(name)
+
+        cur_stats_1 = ar.apply_resolutions_to_firestore(
+            _CuratedFS(),
+            [],
+            docs_by_id=curated_docs,
+            curated_resolutions=cur_first,
+            clearance_log_path=None,
+        )
+        self.assertEqual(cur_stats_1["curatedApplied"], 1)
+        self.assertEqual(cur_stats_1["firestoreWrites"], 4)
+
+        curated_docs_after = {
+            **curated_docs,
+            "Yk1oqdzFXaDv3j7pUHpY": {
+                **curated_docs["Yk1oqdzFXaDv3j7pUHpY"],
+                **curated_written["Yk1oqdzFXaDv3j7pUHpY"],
+            },
+        }
+        cur_second = ar.collect_curated_admin_patches(curated_docs_after, curated_dnm_written)
+        self.assertEqual(cur_second["bhajanPatches"], {})
+        self.assertEqual(cur_second["doNotMergeDocs"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

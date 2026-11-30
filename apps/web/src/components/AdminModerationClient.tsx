@@ -1770,7 +1770,7 @@ export function AdminModerationClient({
                                 <textarea
                                   id={reasonInputId}
                                   rows={2}
-                                  maxLength={500}
+                                  maxLength={1000}
                                   className="textarea-control"
                                   placeholder="e.g., Same first line 'Subrahmanyam' but completely different middle stanzas and Mohanam tune..."
                                   value={distinctReason}
@@ -1783,7 +1783,7 @@ export function AdminModerationClient({
                                   }}
                                 />
                                 <div className="field-hint" style={{ margin: 0, textAlign: 'right' }}>
-                                  {distinctReason.trim().length}/500
+                                  {distinctReason.trim().length}/1000
                                 </div>
                               </div>
                             </div>

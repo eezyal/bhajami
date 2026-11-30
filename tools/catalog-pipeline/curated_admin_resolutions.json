@@ -1,0 +1,45 @@
+[
+  {
+    "bhajanId": "Yk1oqdzFXaDv3j7pUHpY",
+    "patch": {
+      "title": "Rama Rama Rama Sita",
+      "language": "Telugu",
+      "deity": "Rama",
+      "lyricsSets": [
+        {
+          "language": "Telugu",
+          "script": "roman",
+          "lines": [
+            "Rama Rama Rama Sita (4)",
+            "Srimad Ravikulamandu Janinchi",
+            "Sitadevini Preethi varinchi",
+            "Premanahalya Sapamu deerchi",
+            "Priya Bhakthula Rakshinchina Sri Raghu [Rama, Rama ...]",
+            "Munduga Hanumanthuni Deevinchi",
+            "Mudamalaraga Ravisuthu Palinchi",
+            "Chendina Kinukatho Vaalini drunchi",
+            "Cherina Vanara Veerula Brochina [Rama, Rama ...]",
+            "Karadooshanamukha Danujula Drunchi",
+            "Karuna Jatayu Gathi Savarinchi",
+            "Sarabhangadi Muneendrula Brochi Sabhari",
+            "Phalamulu Prema Bhujinchina [Rama, Rama ...]",
+            "Ravanadisura Vairula Drunchi",
+            "Ramanithoda Sadhula Palinchi",
+            "Aavanarasini Needu Badinchi",
+            "Aadaramuga Vibheeshuni Brochina [Rama, Rama ...]"
+          ]
+        }
+      ],
+      "lyricsMissing": false,
+      "matchStatus": "verified",
+      "matchCandidates": [],
+      "bhajamiOverride": true
+    },
+    "doNotMergeWith": [
+      "rama-rama-sai-ram-sita",
+      "sita-ram-sita-ram-sita",
+      "rama-rama-rama-sita-0"
+    ],
+    "note": "Distinct Telugu bhajan (Rama Rama Rama Sita / Srimad Ravikulamandu Janinchi) — kept separate from Rama Rama Sai Ram Sita, Sita Ram Sita Ram Sita, and Rama Rama Rama Sita Ramachandra Paahi Maam per admin resolution."
+  }
+]

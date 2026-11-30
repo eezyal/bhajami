@@ -105,7 +105,7 @@ rules_version = '2';
 //   - entityB: string (required, 1..120)
 //   - createdBy: string (required, 1..254)
 //   - createdAt: timestamp | ISO string (required)
-//   - note: string | null (optional, <= 500)
+//   - note: string | null (optional, <= 1000)
 //
 // Collection: youtubeVideos
 // Document ID: {videoId} (string, 1..120 chars)
@@ -776,7 +776,7 @@ service cloud.firestore {
         request.resource.data.createdBy.size() >= 1 &&
         request.resource.data.createdBy.size() <= 254 &&
         isValidTimestampOrIso(request.resource.data.createdAt) &&
-        isOptionalNullableString(request.resource.data, 'note', 0, 500);
+        isOptionalNullableString(request.resource.data, 'note', 0, 1000);
       allow delete: if isAdmin();
     }
 

@@ -116,9 +116,9 @@ export async function POST(request: NextRequest) {
         if (typeof body.note !== 'string') {
           return NextResponse.json({ error: 'note must be a string when provided.' }, { status: 400 });
         }
-        if (body.note.trim().length > 500) {
+        if (body.note.trim().length > 1000) {
           return NextResponse.json(
-            { error: 'Difference explanation note must be at most 500 characters.' },
+            { error: 'Difference explanation note must be at most 1000 characters.' },
             { status: 400 },
           );
         }

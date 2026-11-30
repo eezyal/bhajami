@@ -80,7 +80,7 @@ const REST_PROJECT_ID = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || 'saibhaja
 const REST_API_KEY = process.env.NEXT_PUBLIC_FIREBASE_API_KEY || '';
 const REST_BASE_DOC_URL = `https://firestore.googleapis.com/v1/projects/${REST_PROJECT_ID}/databases/(default)/documents`;
 const DUPLICATE_LOG_FILENAME = 'duplicate-clearance-log.jsonl';
-const MAX_NOTE_LEN = 500;
+const MAX_NOTE_LEN = 1000;
 
 function withRestKey(url: string): string {
   if (!REST_API_KEY) return url;

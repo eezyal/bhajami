@@ -32,6 +32,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
 SHARED_DATA_DIR = REPO_ROOT / "packages" / "shared" / "data"
 DEFAULT_CLEARANCE_LOG_PATH = REPO_ROOT / "apps" / "web" / "data" / "duplicate-clearance-log.jsonl"
+DEFAULT_CURATED_RESOLUTIONS_PATH = SCRIPT_DIR / "curated_admin_resolutions.json"
 DEFAULT_FIRESTORE_PROJECT_ID = "saibhajanverse"
 DEFAULT_MAX_WRITES = 800
 AUTO_REVIEWER_EMAIL = "auto-resolver@bhajami"
@@ -1494,12 +1495,83 @@ def collect_logged_language_link_patches(
     return out
 
 
+def collect_curated_admin_patches(
+    docs_by_id: Mapping[str, Mapping[str, Any]],
+    do_not_merge_set: set[str] | frozenset[str] = frozenset(),
+    curated_path: Path | None = DEFAULT_CURATED_RESOLUTIONS_PATH,
+    *,
+    now_iso: str | None = None,
+) -> dict[str, Any]:
+    """Load idempotent curated admin resolutions and emit only unapplied doc patches & doNotMergePairs."""
+    if not curated_path or not curated_path.exists():
+        return {"bhajanPatches": {}, "doNotMergeDocs": []}
+
+    try:
+        items = json.loads(curated_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"bhajanPatches": {}, "doNotMergeDocs": []}
+
+    if not isinstance(items, Sequence) or isinstance(items, (str, bytes)):
+        return {"bhajanPatches": {}, "doNotMergeDocs": []}
+
+    ts_now = now_iso or crawler.utc_now_iso()
+    bhajan_patches: dict[str, dict[str, Any]] = {}
+    dnm_docs: list[dict[str, Any]] = []
+    seen_dnm: set[str] = set()
+
+    for raw in items:
+        if not isinstance(raw, Mapping):
+            continue
+        bid = str(raw.get("bhajanId") or "").strip()
+        existing = docs_by_id.get(bid)
+        if not bid or not existing:
+            continue
+
+        patch_spec = raw.get("patch") if isinstance(raw.get("patch"), Mapping) else {}
+        needs_doc_patch = False
+        for k, v in patch_spec.items():
+            if existing.get(k) != v:
+                needs_doc_patch = True
+                break
+
+        if needs_doc_patch:
+            patch = dict(patch_spec)
+            patch["updatedAt"] = ts_now
+            preview = {**existing, **patch}
+            patch["missingFields"] = crawler.compute_missing_bhajan_fields(preview)
+            bhajan_patches[bid] = patch
+
+        note = str(raw.get("note") or "Distinct bhajan per curated admin resolution").strip()
+        for other_raw in raw.get("doNotMergeWith") or []:
+            other_id = str(other_raw or "").strip()
+            if not other_id or other_id == bid or other_id not in docs_by_id:
+                continue
+            dnm_key = phonetics.make_do_not_merge_key(bid, other_id)
+            if dnm_key in do_not_merge_set or dnm_key in seen_dnm:
+                continue
+            seen_dnm.add(dnm_key)
+            a, b = (bid, other_id) if bid <= other_id else (other_id, bid)
+            dnm_docs.append(
+                {
+                    "id": dnm_key,
+                    "entityA": a,
+                    "entityB": b,
+                    "createdBy": "admin@bhajami",
+                    "createdAt": ts_now,
+                    "note": note,
+                }
+            )
+
+    return {"bhajanPatches": bhajan_patches, "doNotMergeDocs": dnm_docs}
+
+
 def apply_resolutions_to_firestore(
     fs_client: Any,
     decisions: Sequence[Mapping[str, Any]],
     *,
     docs_by_id: Mapping[str, Mapping[str, Any]] | None = None,
     logged_links: Sequence[Mapping[str, Any]] | None = None,
+    curated_resolutions: Mapping[str, Any] | None = None,
     max_writes: int = DEFAULT_MAX_WRITES,
     clearance_log_path: Path = DEFAULT_CLEARANCE_LOG_PATH,
     now_iso: str | None = None,
@@ -1512,10 +1584,22 @@ def apply_resolutions_to_firestore(
     special_tagged = 0
     language_linked = 0
     cleared_stale = 0
+    curated_applied = 0
     log_entries: list[dict[str, Any]] = []
     pending_bhajan_patches: dict[str, dict[str, Any]] = {}
     pending_lang_links: dict[str, dict[str, dict[str, str]]] = {}
     pending_lang_removals: dict[str, set[str]] = {}
+
+    curated_patches = (
+        dict(curated_resolutions.get("bhajanPatches") or {})
+        if isinstance(curated_resolutions, Mapping)
+        else {}
+    )
+    curated_dnm_docs = (
+        list(curated_resolutions.get("doNotMergeDocs") or [])
+        if isinstance(curated_resolutions, Mapping)
+        else []
+    )
 
     # Avoid double-merging if a source appears as another merge's target in edge cases
     merged_source_ids = {
@@ -1712,6 +1796,25 @@ def apply_resolutions_to_firestore(
             patch["relatedLanguageVersions"] = merged_links
             patch.setdefault("updatedAt", ts_now)
 
+    for doc_id, patch_data in curated_patches.items():
+        if doc_id in merged_source_ids:
+            continue
+        pending_bhajan_patches.setdefault(doc_id, {}).update(dict(patch_data))
+        curated_applied += 1
+
+    for dnm in curated_dnm_docs:
+        if writes >= max_writes:
+            break
+        if isinstance(dnm, Mapping) and dnm.get("id"):
+            batch.set(
+                fs_client.collection("doNotMergePairs").document(str(dnm["id"])),
+                dict(dnm),
+                merge=True,
+            )
+            batch_ops += 1
+            writes += 1
+            _commit_if_needed(False)
+
     for doc_id in sorted(pending_bhajan_patches):
         if writes >= max_writes:
             break
@@ -1739,6 +1842,7 @@ def apply_resolutions_to_firestore(
         "specialTagged": special_tagged,
         "languageLinked": language_linked,
         "clearedStale": cleared_stale,
+        "curatedApplied": curated_applied,
     }
 
 
@@ -1900,6 +2004,7 @@ def main() -> None:
     )
 
     logged_links = collect_logged_language_link_patches(report["docsById"], dnm_docs=dnm_docs)
+    curated_resolutions = collect_curated_admin_patches(report["docsById"], dnm_set)
     apply_stats: dict[str, int] | None = None
     if not is_dry_run:
         if not args.publish_firestore or fs_client is None:
@@ -1911,6 +2016,7 @@ def main() -> None:
             report["decisions"],
             docs_by_id=report["docsById"],
             logged_links=logged_links,
+            curated_resolutions=curated_resolutions,
             max_writes=args.max_writes,
         )
 
