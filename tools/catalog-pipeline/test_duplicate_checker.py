@@ -796,6 +796,21 @@ class DuplicateCheckerTests(unittest.TestCase):
             self.assertEqual(stats_after["firestoreWrites"], 0)
             self.assertEqual(stats_after["languageLinked"], 0)
 
+            # Firestore `doNotMergePairs` fallback should work even when JSONL log file is absent (e.g. CI runner)
+            dnm_only_links = ar.collect_logged_language_link_patches(
+                logged_docs,
+                clearance_log_path=Path(tmpdir) / "missing.jsonl",
+                dnm_docs=[
+                    {
+                        "entityA": "log_jp",
+                        "entityB": "log_sa",
+                        "note": "They are same bhajan in different languages. keep them separate.",
+                    }
+                ],
+            )
+            self.assertEqual(len(dnm_only_links), 1)
+            self.assertEqual({dnm_only_links[0]["sourceId"], dnm_only_links[0]["targetId"]}, {"log_jp", "log_sa"})
+
         res_trunc = ar.evaluate_queue_item(src_trunc_title, pass2_map)
         self.assertEqual(res_trunc["action"], ar.ACTION_AUTO_MERGE)
 

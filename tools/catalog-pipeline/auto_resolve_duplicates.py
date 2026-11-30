@@ -1130,45 +1130,51 @@ def format_markdown_table(items: Sequence[Mapping[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _load_do_not_merge_docs(fs_client: Any) -> list[dict[str, Any]]:
+    """Load raw `doNotMergePairs` documents so cloud runs can inspect admin notes & reasons."""
+    if fs_client is None:
+        return []
+    docs: list[dict[str, Any]] = []
+    for snap in fs_client.collection("doNotMergePairs").stream():
+        data = snap.to_dict() or {}
+        if data:
+            docs.append(dict(data))
+    return docs
+
+
 def collect_logged_language_link_patches(
     docs_by_id: Mapping[str, Mapping[str, Any]],
     clearance_log_path: Path = DEFAULT_CLEARANCE_LOG_PATH,
+    *,
+    dnm_docs: Sequence[Mapping[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Backfill bidirectional language links for user-cleared different-language pairs in JSONL."""
-    if not clearance_log_path or not clearance_log_path.exists():
-        return []
+    """Backfill bidirectional language links for user-cleared different-language pairs from JSONL & Firestore."""
     out: list[dict[str, Any]] = []
     seen_pairs: set[tuple[str, str]] = set()
-    try:
-        lines = clearance_log_path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return []
 
-    for raw in lines:
-        line = raw.strip()
-        if not line:
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if str(row.get("decision") or "") != "kept_distinct":
-            continue
-        note = str(row.get("adminNote") or "")
-        note_l = note.lower()
-        if "different languages" not in note_l and "version of the bhajan" not in note_l:
-            continue
-        src_id = str(row.get("sourceBhajanId") or "").strip()
-        tgt_id = str(row.get("targetBhajanId") or "").strip()
+    def _maybe_append_pair(
+        src_id: str,
+        tgt_id: str,
+        note: str,
+        src_title_hint: str = "",
+        tgt_title_hint: str = "",
+    ) -> None:
         if not src_id or not tgt_id or src_id == tgt_id:
-            continue
+            return
+        note_l = (note or "").lower()
+        if (
+            "different languages" not in note_l
+            and "version of the bhajan" not in note_l
+            and note_l.strip() != "different_language_edition"
+        ):
+            return
         pair_key = (min(src_id, tgt_id), max(src_id, tgt_id))
         if pair_key in seen_pairs:
-            continue
+            return
         src_doc = docs_by_id.get(src_id)
         tgt_doc = docs_by_id.get(tgt_id)
         if not src_doc or not tgt_doc:
-            continue
+            return
         seen_pairs.add(pair_key)
 
         src_lang = _infer_doc_language(src_doc)
@@ -1178,8 +1184,8 @@ def collect_logged_language_link_patches(
         if not tgt_lang and src_lang:
             tgt_lang = _infer_missing_lang_from_note(note, src_lang)
 
-        src_title = str(src_doc.get("title") or row.get("sourceTitle") or src_id).strip()
-        tgt_title = str(tgt_doc.get("title") or row.get("targetTitle") or tgt_id).strip()
+        src_title = str(src_doc.get("title") or src_title_hint or src_id).strip()
+        tgt_title = str(tgt_doc.get("title") or tgt_title_hint or tgt_id).strip()
         lang_patches: dict[str, str] = {}
         if src_lang and not str(src_doc.get("language") or "").strip():
             lang_patches[src_id] = src_lang
@@ -1211,6 +1217,39 @@ def collect_logged_language_link_patches(
                 ],
             }
         )
+
+    if clearance_log_path and clearance_log_path.exists():
+        try:
+            lines = clearance_log_path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            lines = []
+        for raw in lines:
+            line = raw.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if str(row.get("decision") or "") != "kept_distinct":
+                continue
+            _maybe_append_pair(
+                str(row.get("sourceBhajanId") or "").strip(),
+                str(row.get("targetBhajanId") or "").strip(),
+                str(row.get("adminNote") or ""),
+                str(row.get("sourceTitle") or ""),
+                str(row.get("targetTitle") or ""),
+            )
+
+    for dnm in dnm_docs or []:
+        if not isinstance(dnm, Mapping):
+            continue
+        _maybe_append_pair(
+            str(dnm.get("entityA") or "").strip(),
+            str(dnm.get("entityB") or "").strip(),
+            str(dnm.get("note") or dnm.get("reason") or ""),
+        )
+
     return out
 
 
@@ -1573,8 +1612,14 @@ def main() -> None:
         project_id=args.project_id,
         local_json_path=args.local_json,
     )
+    dnm_docs: list[dict[str, Any]] = []
     if fs_client is not None:
-        dnm_set = cd.load_do_not_merge_pairs(fs_client)
+        dnm_docs = _load_do_not_merge_docs(fs_client)
+        dnm_set = {
+            phonetics.make_do_not_merge_key(str(d.get("entityA") or ""), str(d.get("entityB") or ""))
+            for d in dnm_docs
+            if d.get("entityA") and d.get("entityB")
+        }
     elif source == "firestore-rest":
         dnm_set = _fetch_do_not_merge_pairs_rest(args.project_id)
     else:
@@ -1585,7 +1630,7 @@ def main() -> None:
         report["decisions"], sample_size=args.sample, mode=args.sample_mode
     )
 
-    logged_links = collect_logged_language_link_patches(report["docsById"])
+    logged_links = collect_logged_language_link_patches(report["docsById"], dnm_docs=dnm_docs)
     apply_stats: dict[str, int] | None = None
     if not is_dry_run:
         if not args.publish_firestore or fs_client is None:
