@@ -12,6 +12,7 @@ import {
   type PitchInfo,
   type RagaInfo,
   type RecordingSource,
+  type RelatedLanguageVersion,
   type TrackType,
 } from '@bhajami/shared';
 import bundledCatalogJson from '../../../../packages/shared/data/catalog.json';
@@ -229,6 +230,24 @@ export function parseFirestoreBhajan(
       ? (fields.missingFields as MissingFieldKey[])
       : undefined,
     slugAliases: Array.isArray(fields.slugAliases) ? (fields.slugAliases as string[]) : undefined,
+    relatedLanguageVersions: Array.isArray(fields.relatedLanguageVersions)
+      ? fields.relatedLanguageVersions
+          .map((item) => {
+            if (!item || typeof item !== 'object') return null;
+            const rec = item as Record<string, unknown>;
+            const bid = typeof rec.bhajanId === 'string' ? rec.bhajanId.trim() : '';
+            if (!bid) return null;
+            return {
+              bhajanId: bid,
+              title: typeof rec.title === 'string' && rec.title.trim() ? rec.title.trim() : bid,
+              language:
+                typeof rec.language === 'string' && rec.language.trim()
+                  ? rec.language.trim()
+                  : 'Alternate',
+            };
+          })
+          .filter((item): item is RelatedLanguageVersion => Boolean(item))
+      : undefined,
     bhajamiOverride: fields.bhajamiOverride === true ? true : undefined,
     bhajamiNewBhajan: fields.bhajamiNewBhajan === true ? true : undefined,
     createdAt: typeof fields.createdAt === 'string' ? fields.createdAt : undefined,

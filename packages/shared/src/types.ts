@@ -98,6 +98,12 @@ export type MatchStatus = 'verified' | 'needs_verification' | 'unmatched';
 
 export type TrackType = 'bhajan' | 'instrumental' | 'karaoke' | 'special';
 
+export interface RelatedLanguageVersion {
+  bhajanId: string;
+  title: string;
+  language: string;
+}
+
 export interface Bhajan {
   id: string;
   slug: string;
@@ -134,6 +140,7 @@ export interface Bhajan {
   matchCandidates?: MatchCandidate[];
   missingFields?: MissingFieldKey[];
   slugAliases?: string[];
+  relatedLanguageVersions?: RelatedLanguageVersion[];
   bhajamiOverride?: boolean;
   bhajamiNewBhajan?: boolean;
   createdAt?: string;

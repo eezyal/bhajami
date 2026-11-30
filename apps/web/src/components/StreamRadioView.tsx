@@ -40,7 +40,58 @@ interface StreamRadioViewProps {
   onRetryDetail?: () => void;
   onExpand?: () => void;
   onDismiss?: () => void;
+  onOpenRelatedBhajan?: (bhajanId: string, fallbackTitle?: string) => void;
   similarRecs: BhajanRecommendation[];
+}
+
+function renderRelatedLanguageNotes(
+  relatedVersions: Bhajan['relatedLanguageVersions'],
+  onOpen: (bhajanId: string, fallbackTitle?: string) => void,
+  compact = false,
+) {
+  if (!relatedVersions?.length) return null;
+  return (
+    <div
+      style={{
+        marginTop: compact ? '0.45rem' : '0.65rem',
+        paddingTop: compact ? '0.35rem' : '0.5rem',
+        borderTop: '1px dashed var(--border)',
+        display: 'grid',
+        gap: '0.2rem',
+        fontSize: compact ? '0.78rem' : '0.86rem',
+        color: 'var(--muted)',
+      }}
+    >
+      {relatedVersions.map((ver) => (
+        <div key={ver.bhajanId}>
+          <span>
+            {ver.language && ver.language !== 'Alternate'
+              ? `Note: The ${ver.language} version of this bhajan is `
+              : 'Note: Another language version of this bhajan is '}
+          </span>
+          <button
+            type="button"
+            onClick={() => onOpen(ver.bhajanId, ver.title)}
+            style={{
+              background: 'none',
+              border: 'none',
+              padding: 0,
+              margin: 0,
+              color: 'var(--accent)',
+              font: 'inherit',
+              fontWeight: 700,
+              textDecoration: 'underline',
+              cursor: 'pointer',
+            }}
+            title={ver.title}
+          >
+            here
+          </button>
+          <span>.</span>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export function StreamRadioView({
@@ -72,6 +123,7 @@ export function StreamRadioView({
   onRetryDetail,
   onExpand,
   onDismiss,
+  onOpenRelatedBhajan,
   similarRecs,
 }: StreamRadioViewProps) {
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -128,10 +180,23 @@ export function StreamRadioView({
   if (currentBhajan?.tempo) miniMetaItems.push({ label: currentBhajan.tempo });
   if (currentBhajan?.gentsPitch?.raw) miniMetaItems.push({ label: `Gents: ${currentBhajan.gentsPitch.raw}` });
   if (currentBhajan?.ladiesPitch?.raw) miniMetaItems.push({ label: `Ladies: ${currentBhajan.ladiesPitch.raw}` });
-  if (currentBhajan?.language) miniMetaItems.push({ label: currentBhajan.language });
+  const miniLanguage = currentEntry?.language || currentBhajan?.language;
+  if (miniLanguage) miniMetaItems.push({ label: miniLanguage });
   if ((currentBhajan?.recordings?.length ?? 0) > 1) {
     miniMetaItems.push({ label: `${currentBhajan!.recordings.length} versions` });
   }
+
+  const handleOpenRelated = useCallback(
+    (bhajanId: string, fallbackTitle?: string) => {
+      if (onOpenRelatedBhajan) {
+        onOpenRelatedBhajan(bhajanId, fallbackTitle);
+        return;
+      }
+      const target = queue.find((entry) => entry.id === bhajanId);
+      if (target) onPlayEntry(target);
+    },
+    [onOpenRelatedBhajan, onPlayEntry, queue],
+  );
 
   useEffect(() => {
     setMiniLyricsSetIdx(0);
@@ -419,6 +484,11 @@ export function StreamRadioView({
                     Track {queueIndex + 1} of {queue.length}
                   </span>
                   {currentEntry.deity && <span className="badge">{currentEntry.deity}</span>}
+                  {(currentEntry.language || currentBhajan?.language) && (
+                    <span className="badge">
+                      Language: {currentEntry.language || currentBhajan?.language}
+                    </span>
+                  )}
                   {currentEntry.ragaName && (
                     <span className="badge">Raga: {currentEntry.ragaName}</span>
                   )}
@@ -581,6 +651,11 @@ export function StreamRadioView({
                           </div>
                         ),
                       )}
+                      {renderRelatedLanguageNotes(
+                        currentBhajan?.relatedLanguageVersions,
+                        handleOpenRelated,
+                        true,
+                      )}
                     </div>
                   ) : loadingDetail && !currentBhajan ? (
                     <p className="mini-stream-lyrics-empty">Loading lyrics…</p>
@@ -683,7 +758,7 @@ export function StreamRadioView({
                 </details>
               )}
               {currentBhajan?.lyricsSets?.[0]?.lines?.length ? (
-                <details>
+                <details key={currentBhajan.id}>
                   <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: '0.88rem' }}>
                     Show Lyrics ({currentBhajan.lyricsSets[0].language})
                   </summary>
@@ -693,6 +768,11 @@ export function StreamRadioView({
                         {line}
                       </div>
                     ))}
+                    {renderRelatedLanguageNotes(
+                      currentBhajan.relatedLanguageVersions,
+                      handleOpenRelated,
+                      false,
+                    )}
                   </div>
                 </details>
               ) : null}

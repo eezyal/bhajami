@@ -345,6 +345,7 @@ service cloud.firestore {
         (!('matchCandidates' in data) || data.matchCandidates == null || (data.matchCandidates is list && data.matchCandidates.size() <= 10)) &&
         (!('missingFields' in data) || data.missingFields == null || (data.missingFields is list && data.missingFields.size() <= 15)) &&
         (!('slugAliases' in data) || data.slugAliases == null || (data.slugAliases is list && data.slugAliases.size() <= 50)) &&
+        (!('relatedLanguageVersions' in data) || data.relatedLanguageVersions == null || (data.relatedLanguageVersions is list && data.relatedLanguageVersions.size() <= 25)) &&
         (!('crawledAt' in data) || data.crawledAt == null || isValidTimestampOrIso(data.crawledAt)) &&
         (!('createdAt' in data) || isValidTimestampOrIso(data.createdAt)) &&
         (!('updatedAt' in data) || isValidTimestampOrIso(data.updatedAt));

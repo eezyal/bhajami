@@ -161,6 +161,7 @@ export default function App() {
   const [streamDeity, setStreamDeity] = useState<string>('All');
   const [streamRaga, setStreamRaga] = useState<string>('');
   const [streamSeed, setStreamSeed] = useState(1);
+  const [pinnedStreamEntry, setPinnedStreamEntry] = useState<BhajanIndexEntry | null>(null);
   const [streamIdx, setStreamIdx] = useState(0);
   const [streamLoadingDetail, setStreamLoadingDetail] = useState(false);
   const [streamDetailFailed, setStreamDetailFailed] = useState(false);
@@ -343,19 +344,20 @@ export default function App() {
   const likedIdsRef = useRef(likedIds);
   likedIdsRef.current = likedIds;
 
-  const streamQueue = useMemo(
-    () =>
-      buildStreamQueue(catalogIndex.entries, {
-        mode: streamMode,
-        likedIds: likedIdsRef.current,
-        deityFilter: streamDeity,
-        ragaFilter: streamRaga,
-        seed: streamSeed,
-      }),
-    [catalogIndex.entries, streamDeity, streamMode, streamRaga, streamSeed],
-  );
+  const streamQueue = useMemo(() => {
+    const base = buildStreamQueue(catalogIndex.entries, {
+      mode: streamMode,
+      likedIds: likedIdsRef.current,
+      deityFilter: streamDeity,
+      ragaFilter: streamRaga,
+      seed: streamSeed,
+    });
+    if (!pinnedStreamEntry) return base;
+    return [pinnedStreamEntry, ...base.filter((item) => item.id !== pinnedStreamEntry.id)];
+  }, [catalogIndex.entries, pinnedStreamEntry, streamDeity, streamMode, streamRaga, streamSeed]);
 
   useEffect(() => {
+    setPinnedStreamEntry(null);
     setStreamIdx(0);
   }, [streamDeity, streamMode, streamRaga, streamSeed]);
 
@@ -439,15 +441,55 @@ export default function App() {
       if (existingIdx >= 0) {
         setStreamIdx(existingIdx);
       } else {
-        setStreamMode('discovery');
-        setStreamDeity('All');
-        setStreamRaga('');
-        setStreamSeed((s) => s + 1);
+        setPinnedStreamEntry(entry);
+        setStreamIdx(0);
       }
       setStreamSessionActive(true);
       setActiveTab('stream');
     },
     [streamQueue],
+  );
+
+  const openBhajanById = useCallback(
+    async (bhajanId: string) => {
+      const targetId = bhajanId.trim();
+      if (!targetId) return;
+      const match = catalogIndex.entries.find(
+        (item) => item.id === targetId || item.slug === targetId,
+      );
+      if (match) {
+        playEntryInStream(match);
+        return;
+      }
+      try {
+        const doc = await fetchCloudBhajanDetail(targetId, {
+          projectId: DEFAULT_FIREBASE_PROJECT_ID,
+        });
+        if (!doc) return;
+        setBhajanCache((prev) => ({ ...prev, [targetId]: doc, [doc.id]: doc }));
+        playEntryInStream({
+          id: doc.id,
+          slug: doc.slug,
+          title: doc.title,
+          deity: doc.deity ?? undefined,
+          language: doc.language ?? undefined,
+          ragaName: doc.raga?.name ?? undefined,
+          beat: doc.beat ?? undefined,
+          searchText: doc.title.toLowerCase(),
+          phoneticTokens: [],
+          lyricsMissing: doc.lyricsMissing === true,
+          matchStatus: doc.matchStatus ?? 'verified',
+          missingFields: doc.missingFields ?? [],
+          recordingCount: doc.recordings.length,
+          metadataSource: doc.metadataSource ?? 'community_contributed',
+          trackType: doc.trackType,
+          slugAliases: doc.slugAliases,
+        });
+      } catch {
+        // Ignore transient offline lookup error
+      }
+    },
+    [catalogIndex.entries, playEntryInStream],
   );
 
   const playAudioUri = useCallback(
@@ -632,12 +674,57 @@ export default function App() {
   const hasStreamLyrics = streamLyricsLines.some((line) => line.trim().length > 0);
   const miniStreamMetaLine = [
     activeStreamEntry?.deity,
+    activeStreamEntry?.language || activeStreamBhajan?.language,
     activeStreamEntry?.ragaName || activeStreamBhajan?.raga?.name,
     activeStreamEntry?.beat || activeStreamBhajan?.beat || activeStreamBhajan?.tala,
     activeStreamBhajan?.gentsPitch?.raw ? `G: ${activeStreamBhajan.gentsPitch.raw}` : null,
   ]
     .filter(Boolean)
     .join(' · ');
+
+  const renderRelatedLanguageNotes = useCallback(
+    (relatedVersions: Bhajan['relatedLanguageVersions'], compact = false) => {
+      if (!relatedVersions?.length) return null;
+      return (
+        <View
+          style={{
+            marginTop: compact ? 8 : 10,
+            paddingTop: compact ? 6 : 8,
+            borderTopWidth: 1,
+            borderTopColor: theme.border,
+            gap: 4,
+          }}
+        >
+          {relatedVersions.map((ver) => (
+            <Text
+              key={ver.bhajanId}
+              style={{
+                color: theme.textMuted,
+                fontSize: compact ? 12 : 13,
+                lineHeight: compact ? 17 : 19,
+              }}
+            >
+              {ver.language && ver.language !== 'Alternate'
+                ? `Note: The ${ver.language} version of this bhajan is `
+                : 'Note: Another language version of this bhajan is '}
+              <Text
+                onPress={() => void openBhajanById(ver.bhajanId)}
+                style={{
+                  color: theme.accent,
+                  fontWeight: '700',
+                  textDecorationLine: 'underline',
+                }}
+              >
+                here
+              </Text>
+              .
+            </Text>
+          ))}
+        </View>
+      );
+    },
+    [openBhajanById, theme.accent, theme.border, theme.textMuted],
+  );
 
   useEffect(() => {
     setMiniLyricsSetIdx(0);
@@ -772,7 +859,7 @@ export default function App() {
                         >
                           <Text style={[styles.listTitle, { color: theme.text }]}>{entry.title}</Text>
                           <Text style={[styles.listMeta, { color: theme.textMuted }]}>
-                            {[entry.deity, entry.ragaName, `${entry.recordingCount} audio`]
+                            {[entry.deity, entry.language, entry.ragaName, `${entry.recordingCount} audio`]
                               .filter(Boolean)
                               .join(' · ')}
                           </Text>
@@ -1074,6 +1161,7 @@ export default function App() {
                             {line}
                           </Text>
                         ))}
+                        {renderRelatedLanguageNotes(activeStreamBhajan.relatedLanguageVersions, false)}
                       </View>
                     )}
                   </View>
@@ -1204,7 +1292,7 @@ export default function App() {
                     >
                       <Text style={[styles.listTitle, { color: theme.text }]}>{entry.title}</Text>
                       <Text style={[styles.listMeta, { color: theme.textMuted }]}>
-                        {[entry.deity, entry.ragaName, `${entry.recordingCount} audio`]
+                        {[entry.deity, entry.language, entry.ragaName, `${entry.recordingCount} audio`]
                           .filter(Boolean)
                           .join(' · ')}
                       </Text>
@@ -1337,15 +1425,21 @@ export default function App() {
                     contentContainerStyle={styles.miniLyricsScrollContent}
                   >
                     {hasStreamLyrics ? (
-                      streamLyricsLines.map((line, i) =>
-                        line.trim().length === 0 ? (
-                          <View key={`gap-${i}`} style={{ height: 6 }} />
-                        ) : (
-                          <Text key={`${i}-${line}`} style={[styles.miniLyricsLine, { color: theme.text }]}>
-                            {line}
-                          </Text>
-                        ),
-                      )
+                      <>
+                        {streamLyricsLines.map((line, i) =>
+                          line.trim().length === 0 ? (
+                            <View key={`gap-${i}`} style={{ height: 6 }} />
+                          ) : (
+                            <Text key={`${i}-${line}`} style={[styles.miniLyricsLine, { color: theme.text }]}>
+                              {line}
+                            </Text>
+                          ),
+                        )}
+                        {renderRelatedLanguageNotes(
+                          activeStreamBhajan?.relatedLanguageVersions,
+                          true,
+                        )}
+                      </>
                     ) : streamLoadingDetail && !activeStreamBhajan ? (
                       <Text style={[styles.statusText, { color: theme.textMuted }]}>
                         Loading lyrics…
@@ -1485,6 +1579,13 @@ export default function App() {
                     <View style={[styles.badge, { backgroundColor: theme.chipBg }]}>
                       <Text style={[styles.badgeText, { color: theme.text }]}>
                         {activeStreamEntry.deity}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {(activeStreamEntry.language || activeStreamBhajan?.language) ? (
+                    <View style={[styles.badge, { backgroundColor: theme.chipBg }]}>
+                      <Text style={[styles.badgeText, { color: theme.text }]}>
+                        Language: {activeStreamEntry.language || activeStreamBhajan?.language}
                       </Text>
                     </View>
                   ) : null}

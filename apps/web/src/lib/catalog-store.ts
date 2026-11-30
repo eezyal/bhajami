@@ -374,6 +374,7 @@ function buildBhajanFromOverride(ov: ApprovedOverride): Bhajan {
     matchStatus: ov.matchStatus ?? 'verified',
     matchCandidates: ov.matchCandidates,
     slugAliases: ov.slugAliases,
+    relatedLanguageVersions: ov.relatedLanguageVersions,
     bhajamiOverride: ov.bhajamiOverride,
     bhajamiNewBhajan: ov.bhajamiNewBhajan,
     createdAt: ov.createdAt,
@@ -448,6 +449,7 @@ function applyOverrideOntoBase(base: Bhajan, ov: ApprovedOverride): Bhajan {
     matchStatus: ov.matchStatus ?? base.matchStatus,
     matchCandidates: ov.matchCandidates ?? base.matchCandidates,
     slugAliases: ov.slugAliases ?? base.slugAliases,
+    relatedLanguageVersions: ov.relatedLanguageVersions ?? base.relatedLanguageVersions,
     metadataSource: ov.metadataSource ?? base.metadataSource,
     updatedAt: ov.updatedAt,
   };
@@ -586,6 +588,9 @@ async function fetchOverridesFromAdminOrRest(): Promise<Record<string, ApprovedO
             : undefined,
           slugAliases: Array.isArray(fields.slugAliases)
             ? (fields.slugAliases as string[])
+            : undefined,
+          relatedLanguageVersions: Array.isArray(fields.relatedLanguageVersions)
+            ? (fields.relatedLanguageVersions as Bhajan['relatedLanguageVersions'])
             : undefined,
           metadataSource: fields.metadataSource as Bhajan['metadataSource'],
           bhajamiOverride: fields.bhajamiOverride === true ? true : undefined,
@@ -845,6 +850,7 @@ export async function getBhajanDetail(id: string): Promise<Bhajan | null> {
         matchCandidates: cloudBhajan.matchCandidates,
         missingFields: cloudBhajan.missingFields,
         slugAliases: cloudBhajan.slugAliases,
+        relatedLanguageVersions: cloudBhajan.relatedLanguageVersions,
         metadataSource: cloudBhajan.metadataSource,
         updatedAt: cloudBhajan.updatedAt || new Date().toISOString(),
       };

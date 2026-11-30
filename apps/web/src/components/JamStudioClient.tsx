@@ -488,9 +488,46 @@ export function JamStudioClient({
         setStreamIdx(0);
         return [entry, ...prev];
       });
+      setStreamSessionActive(true);
       setActiveView('stream');
     },
     [],
+  );
+
+  const openBhajanById = useCallback(
+    async (bhajanId: string, _fallbackTitle?: string) => {
+      const targetId = bhajanId.trim();
+      if (!targetId) return;
+      const match = catalogIndex.entries.find(
+        (entry) => entry.id === targetId || entry.slug === targetId,
+      );
+      if (match) {
+        playEntryInStream(match);
+        return;
+      }
+      const cached = await getCachedBhajan(targetId);
+      const doc = cached || (await fetchAndCacheBhajanDetail(targetId));
+      if (!doc) return;
+      playEntryInStream({
+        id: doc.id,
+        slug: doc.slug,
+        title: doc.title,
+        deity: doc.deity ?? undefined,
+        language: doc.language ?? undefined,
+        ragaName: doc.raga?.name ?? undefined,
+        beat: doc.beat ?? undefined,
+        searchText: doc.title.toLowerCase(),
+        phoneticTokens: [],
+        lyricsMissing: doc.lyricsMissing === true,
+        matchStatus: doc.matchStatus ?? 'verified',
+        missingFields: doc.missingFields ?? [],
+        recordingCount: doc.recordings.length,
+        metadataSource: doc.metadataSource ?? 'community_contributed',
+        trackType: doc.trackType,
+        slugAliases: doc.slugAliases,
+      });
+    },
+    [catalogIndex.entries, fetchAndCacheBhajanDetail, playEntryInStream],
   );
 
   const homeSearchResults = useMemo(() => {
@@ -671,7 +708,7 @@ export function JamStudioClient({
                         <div>
                           <h3 className="rec-card-title">{entry.title}</h3>
                           <p className="field-hint" style={{ margin: '0.2rem 0 0' }}>
-                            {[entry.deity, entry.ragaName, `${entry.recordingCount} audio`]
+                            {[entry.deity, entry.language, entry.ragaName, `${entry.recordingCount} audio`]
                               .filter(Boolean)
                               .join(' · ')}
                           </p>
@@ -883,6 +920,7 @@ export function JamStudioClient({
             onRetryDetail={handleRetryStreamDetail}
             onExpand={() => setActiveView('stream')}
             onDismiss={() => setStreamSessionActive(false)}
+            onOpenRelatedBhajan={openBhajanById}
             similarRecs={similarRecs}
           />
         )}
@@ -971,8 +1009,9 @@ export function JamStudioClient({
                       <div>
                         <h3 className="rec-card-title">{entry.title}</h3>
                         <p className="field-hint" style={{ margin: '0.2rem 0 0' }}>
-                          {[entry.deity, entry.ragaName, entry.beat].filter(Boolean).join(' · ') ||
-                            'Bhajan'}
+                          {[entry.deity, entry.language, entry.ragaName, entry.beat]
+                            .filter(Boolean)
+                            .join(' · ') || 'Bhajan'}
                         </p>
                       </div>
                       <div className="rec-card-actions">

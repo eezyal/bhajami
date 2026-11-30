@@ -35,6 +35,21 @@ test('cleanYouTubeDisplayTitle & parseFirestoreBhajan handle legacy YouTube and 
     source: { stringValue: 'youtube' },
     deity: { nullValue: null },
     raga: { nullValue: null },
+    relatedLanguageVersions: {
+      arrayValue: {
+        values: [
+          {
+            mapValue: {
+              fields: {
+                bhajanId: { stringValue: 'ocean-blissful-joy' },
+                title: { stringValue: 'Ocean Of Blissful Joy' },
+                language: { stringValue: 'English' },
+              },
+            },
+          },
+        ],
+      },
+    },
   });
 
   const parsed = parseFirestoreBhajan('6qAybTuzrHsgVcQxgZso', plain);
@@ -48,6 +63,13 @@ test('cleanYouTubeDisplayTitle & parseFirestoreBhajan handle legacy YouTube and 
   assert.equal(parsed.recordings.length, 1);
   assert.equal(parsed.recordings[0].youtubeVideoId, 'RpOGZGsbEK0');
   assert.equal(parsed.metadataSource, 'youtube_sss_bhajans');
+  assert.deepEqual(parsed.relatedLanguageVersions, [
+    {
+      bhajanId: 'ocean-blissful-joy',
+      title: 'Ocean Of Blissful Joy',
+      language: 'English',
+    },
+  ]);
 });
 
 test('fetchCloudCatalogIndex loads parallel Firestore shards and falls back cleanly on error', async () => {

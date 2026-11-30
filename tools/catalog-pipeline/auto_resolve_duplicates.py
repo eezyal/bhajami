@@ -53,6 +53,7 @@ _SPECIAL_RECORDING_RE = re.compile(
 ACTION_AUTO_MERGE = "AUTO_MERGE"
 ACTION_AUTO_KEEP_DISTINCT = "AUTO_KEEP_DISTINCT"
 ACTION_KEEP_DISTINCT_SPECIAL = "KEEP_DISTINCT_SPECIAL"
+ACTION_LINK_LANGUAGE_VERSIONS = "LINK_LANGUAGE_VERSIONS"
 ACTION_CLEAR_STALE = "CLEAR_STALE"
 ACTION_MANUAL_REVIEW = "MANUAL_REVIEW"
 
@@ -468,6 +469,83 @@ def _are_languages_compatible(lang_a: str, lang_b: str) -> bool:
     return bool(toks_a & toks_b)
 
 
+def _infer_doc_language(doc: Mapping[str, Any] | None) -> str:
+    """Return canonical language string for a bhajan doc if present in metadata or lyricsSets."""
+    if not isinstance(doc, Mapping):
+        return ""
+    lang = str(doc.get("language") or "").strip()
+    if lang:
+        return lang
+    for ls in doc.get("lyricsSets") or []:
+        if isinstance(ls, Mapping):
+            ls_lang = str(ls.get("language") or "").strip()
+            if ls_lang and ls_lang.lower() not in ("roman", "transliteration"):
+                return ls_lang
+    return ""
+
+
+def _infer_missing_lang_from_note(admin_note: str, known_other_lang: str) -> str:
+    """Extract the complementary language named in an admin cross-language clearance note."""
+    note_l = (admin_note or "").lower()
+    candidates: list[str] = []
+    if "sanskrit" in note_l or "sanksrit" in note_l or "hindi" in note_l:
+        candidates.append("Sanskrit / Hindi")
+    if "english" in note_l:
+        candidates.append("English")
+    if "japanese" in note_l:
+        candidates.append("Japanese")
+    if "spanish" in note_l:
+        candidates.append("Spanish")
+    other_low = (known_other_lang or "").lower()
+    for cand in candidates:
+        cand_toks = {t.strip().lower() for t in re.split(r"[,;/]+", cand) if t.strip()}
+        other_toks = {t.strip().lower() for t in re.split(r"[,;/]+", other_low) if t.strip()}
+        if not (cand_toks & other_toks):
+            return cand
+    return ""
+
+
+def _build_related_lang_entries(
+    existing: Any,
+    additions: Mapping[str, Mapping[str, str]],
+) -> tuple[list[dict[str, str]], bool]:
+    """Merge new relatedLanguageVersions entries into existing list, preserving order & deduping."""
+    by_id: dict[str, dict[str, str]] = {}
+    order: list[str] = []
+    changed = False
+    if isinstance(existing, Sequence) and not isinstance(existing, (str, bytes)):
+        for item in existing:
+            if not isinstance(item, Mapping):
+                continue
+            bid = str(item.get("bhajanId") or "").strip()
+            if not bid or bid in by_id:
+                continue
+            by_id[bid] = {
+                "bhajanId": bid,
+                "title": str(item.get("title") or bid).strip() or bid,
+                "language": str(item.get("language") or "Alternate").strip() or "Alternate",
+            }
+            order.append(bid)
+
+    for bid in sorted(additions):
+        add = additions[bid]
+        title = str(add.get("title") or bid).strip() or bid
+        lang = str(add.get("language") or "Alternate").strip() or "Alternate"
+        if bid not in by_id:
+            by_id[bid] = {"bhajanId": bid, "title": title, "language": lang}
+            order.append(bid)
+            changed = True
+        else:
+            cur = by_id[bid]
+            if (cur["language"] in ("", "Alternate") and lang not in ("", "Alternate")) or (
+                not cur["title"] and title
+            ):
+                by_id[bid] = {"bhajanId": bid, "title": title or cur["title"], "language": lang}
+                changed = True
+
+    return [by_id[bid] for bid in order], changed
+
+
 def evaluate_queue_item(
     source_doc: Mapping[str, Any],
     docs_by_id: Mapping[str, Mapping[str, Any]],
@@ -765,21 +843,76 @@ def evaluate_queue_item(
             "resolutionSummary": f"Manual Review (different raga: {src_raga_raw} vs {tgt_raga_raw})",
         }
 
-    src_lang = str(source_doc.get("language") or "").strip()
-    tgt_lang = str(target_doc.get("language") or "").strip()
+    src_lang = _infer_doc_language(source_doc)
+    tgt_lang = _infer_doc_language(target_doc)
     if not _are_languages_compatible(src_lang, tgt_lang):
+        src_title_clean = src_title or src_id
+        tgt_title_clean = tgt_title or tgt_id
+        dnm_key = phonetics.make_do_not_merge_key(src_id, tgt_id)
+        dnm_doc_id = hashlib.sha1(dnm_key.encode("utf-8")).hexdigest()[:16]
+        src_patch: dict[str, Any] = {
+            "matchStatus": "verified",
+            "matchCandidates": None,
+            "updatedAt": ts_now,
+        }
+        lang_patches: dict[str, str] = {}
+        if src_lang and not str(source_doc.get("language") or "").strip():
+            lang_patches[src_id] = src_lang
+        if tgt_lang and not str(target_doc.get("language") or "").strip():
+            lang_patches[tgt_id] = tgt_lang
         return {
-            "action": ACTION_MANUAL_REVIEW,
+            "action": ACTION_LINK_LANGUAGE_VERSIONS,
             "reason": "different_language_edition",
             "sourceId": src_id,
-            "sourceTitle": src_title,
+            "sourceTitle": src_title_clean,
             "targetId": tgt_id,
-            "targetTitle": tgt_title,
+            "targetTitle": tgt_title_clean,
+            "sourceLanguage": src_lang,
+            "targetLanguage": tgt_lang,
             "sourceSources": _summarize_sources(source_doc),
             "targetSources": _summarize_sources(target_doc),
             "lyricsCheck": lyr_label,
             "ragaCheck": raga_label,
-            "resolutionSummary": f"Manual Review (different language: {src_lang} vs {tgt_lang})",
+            "resolutionSummary": f"Keep Distinct & Cross-Link ({src_lang} <-> {tgt_lang})",
+            "sourcePatch": src_patch,
+            "languagePatches": lang_patches,
+            "languageLinks": [
+                {
+                    "docId": src_id,
+                    "link": {"bhajanId": tgt_id, "title": tgt_title_clean, "language": tgt_lang},
+                },
+                {
+                    "docId": tgt_id,
+                    "link": {"bhajanId": src_id, "title": src_title_clean, "language": src_lang},
+                },
+            ],
+            "doNotMergeDocs": [
+                {
+                    "id": dnm_doc_id,
+                    "entityA": src_id,
+                    "entityB": tgt_id,
+                    "reason": "different_language_edition",
+                    "createdAt": ts_now,
+                    "createdBy": AUTO_REVIEWER_EMAIL,
+                }
+            ],
+            "logEntry": {
+                "id": f"auto_lang_link_{src_id}_{tgt_id}",
+                "decision": "kept_distinct",
+                "sourceBhajanId": src_id,
+                "sourceTitle": src_title_clean,
+                "targetBhajanId": tgt_id,
+                "targetTitle": tgt_title_clean,
+                "candidateScore": cand_score,
+                "candidateReason": cand_reason,
+                "adminNote": (
+                    f"Auto kept distinct & cross-linked language editions "
+                    f"({src_lang} <-> {tgt_lang}; {lyr_label})"
+                ),
+                "reviewerEmail": AUTO_REVIEWER_EMAIL,
+                "decidedAt": ts_now,
+                "storageSource": "auto_resolver",
+            },
         }
 
     body_ok = (body_sim is None) or (body_sim >= 0.45)
@@ -931,6 +1064,7 @@ def select_review_sample(
         ("MERGE:sairhythms_video", 1),
         ("AUTO_KEEP_DISTINCT:shared_recording_different_bhajans", 2),
         ("AUTO_KEEP_DISTINCT:namavali_vs_multi_stanza", 1),
+        ("LINK_LANGUAGE_VERSIONS:different_language_edition", 3),
         ("MANUAL:different_raga", 2),
         ("MANUAL:multiple_competing_targets", 2),
         ("MANUAL:source_missing_lyrics", 2),
@@ -996,20 +1130,111 @@ def format_markdown_table(items: Sequence[Mapping[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def collect_logged_language_link_patches(
+    docs_by_id: Mapping[str, Mapping[str, Any]],
+    clearance_log_path: Path = DEFAULT_CLEARANCE_LOG_PATH,
+) -> list[dict[str, Any]]:
+    """Backfill bidirectional language links for user-cleared different-language pairs in JSONL."""
+    if not clearance_log_path or not clearance_log_path.exists():
+        return []
+    out: list[dict[str, Any]] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    try:
+        lines = clearance_log_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+
+    for raw in lines:
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if str(row.get("decision") or "") != "kept_distinct":
+            continue
+        note = str(row.get("adminNote") or "")
+        note_l = note.lower()
+        if "different languages" not in note_l and "version of the bhajan" not in note_l:
+            continue
+        src_id = str(row.get("sourceBhajanId") or "").strip()
+        tgt_id = str(row.get("targetBhajanId") or "").strip()
+        if not src_id or not tgt_id or src_id == tgt_id:
+            continue
+        pair_key = (min(src_id, tgt_id), max(src_id, tgt_id))
+        if pair_key in seen_pairs:
+            continue
+        src_doc = docs_by_id.get(src_id)
+        tgt_doc = docs_by_id.get(tgt_id)
+        if not src_doc or not tgt_doc:
+            continue
+        seen_pairs.add(pair_key)
+
+        src_lang = _infer_doc_language(src_doc)
+        tgt_lang = _infer_doc_language(tgt_doc)
+        if not src_lang and tgt_lang:
+            src_lang = _infer_missing_lang_from_note(note, tgt_lang)
+        if not tgt_lang and src_lang:
+            tgt_lang = _infer_missing_lang_from_note(note, src_lang)
+
+        src_title = str(src_doc.get("title") or row.get("sourceTitle") or src_id).strip()
+        tgt_title = str(tgt_doc.get("title") or row.get("targetTitle") or tgt_id).strip()
+        lang_patches: dict[str, str] = {}
+        if src_lang and not str(src_doc.get("language") or "").strip():
+            lang_patches[src_id] = src_lang
+        if tgt_lang and not str(tgt_doc.get("language") or "").strip():
+            lang_patches[tgt_id] = tgt_lang
+
+        out.append(
+            {
+                "sourceId": src_id,
+                "targetId": tgt_id,
+                "languagePatches": lang_patches,
+                "languageLinks": [
+                    {
+                        "docId": src_id,
+                        "link": {
+                            "bhajanId": tgt_id,
+                            "title": tgt_title,
+                            "language": tgt_lang or "Alternate",
+                        },
+                    },
+                    {
+                        "docId": tgt_id,
+                        "link": {
+                            "bhajanId": src_id,
+                            "title": src_title,
+                            "language": src_lang or "Alternate",
+                        },
+                    },
+                ],
+            }
+        )
+    return out
+
+
 def apply_resolutions_to_firestore(
     fs_client: Any,
     decisions: Sequence[Mapping[str, Any]],
     *,
+    docs_by_id: Mapping[str, Mapping[str, Any]] | None = None,
+    logged_links: Sequence[Mapping[str, Any]] | None = None,
     max_writes: int = DEFAULT_MAX_WRITES,
     clearance_log_path: Path = DEFAULT_CLEARANCE_LOG_PATH,
+    now_iso: str | None = None,
 ) -> dict[str, int]:
-    """Execute AUTO_MERGE, AUTO_KEEP_DISTINCT, KEEP_DISTINCT_SPECIAL, and CLEAR_STALE live."""
+    """Execute AUTO_MERGE, AUTO_KEEP_DISTINCT, KEEP_DISTINCT_SPECIAL, LINK_LANGUAGE_VERSIONS, and CLEAR_STALE live."""
+    ts_now = now_iso or crawler.utc_now_iso()
     writes = 0
     merged = 0
     kept_distinct = 0
     special_tagged = 0
+    language_linked = 0
     cleared_stale = 0
     log_entries: list[dict[str, Any]] = []
+    pending_bhajan_patches: dict[str, dict[str, Any]] = {}
+    pending_lang_links: dict[str, dict[str, dict[str, str]]] = {}
 
     # Avoid double-merging if a source appears as another merge's target in edge cases
     merged_source_ids = {
@@ -1025,6 +1250,29 @@ def apply_resolutions_to_firestore(
             batch.commit()
             batch = fs_client.batch()
             batch_ops = 0
+
+    def _queue_lang_item(entry: Mapping[str, Any]) -> None:
+        lang_patches = entry.get("languagePatches") or {}
+        if isinstance(lang_patches, Mapping):
+            for doc_id, lang_val in lang_patches.items():
+                if doc_id and lang_val:
+                    pending_bhajan_patches.setdefault(str(doc_id), {})["language"] = str(lang_val)
+                    pending_bhajan_patches[str(doc_id)]["updatedAt"] = ts_now
+        for link_op in entry.get("languageLinks") or []:
+            if not isinstance(link_op, Mapping):
+                continue
+            doc_id = str(link_op.get("docId") or "").strip()
+            link = link_op.get("link")
+            if not doc_id or not isinstance(link, Mapping):
+                continue
+            target_bid = str(link.get("bhajanId") or "").strip()
+            if not target_bid:
+                continue
+            pending_lang_links.setdefault(doc_id, {})[target_bid] = {
+                "bhajanId": target_bid,
+                "title": str(link.get("title") or target_bid).strip() or target_bid,
+                "language": str(link.get("language") or "Alternate").strip() or "Alternate",
+            }
 
     for item in decisions:
         if writes >= max_writes:
@@ -1089,6 +1337,24 @@ def apply_resolutions_to_firestore(
                 kept_distinct += 1
                 if isinstance(item.get("logEntry"), Mapping):
                     log_entries.append(dict(item["logEntry"]))
+        elif action == ACTION_LINK_LANGUAGE_VERSIONS:
+            if isinstance(item.get("sourcePatch"), Mapping):
+                pending_bhajan_patches.setdefault(src_id, {}).update(dict(item["sourcePatch"]))
+            _queue_lang_item(item)
+            for dnm in item.get("doNotMergeDocs") or []:
+                if writes >= max_writes:
+                    break
+                if isinstance(dnm, Mapping) and dnm.get("id"):
+                    batch.set(
+                        fs_client.collection("doNotMergePairs").document(str(dnm["id"])),
+                        dict(dnm),
+                        merge=True,
+                    )
+                    batch_ops += 1
+                    writes += 1
+            language_linked += 1
+            if isinstance(item.get("logEntry"), Mapping):
+                log_entries.append(dict(item["logEntry"]))
         elif action == ACTION_CLEAR_STALE and isinstance(item.get("sourcePatch"), Mapping):
             batch.set(
                 fs_client.collection("bhajans").document(src_id),
@@ -1099,6 +1365,55 @@ def apply_resolutions_to_firestore(
             writes += 1
             cleared_stale += 1
 
+        _commit_if_needed(False)
+
+    def _needs_logged_patch(entry: Mapping[str, Any]) -> bool:
+        if entry.get("languagePatches"):
+            return True
+        for link_op in entry.get("languageLinks") or []:
+            if not isinstance(link_op, Mapping):
+                continue
+            doc_id = str(link_op.get("docId") or "").strip()
+            link = link_op.get("link") or {}
+            target_bid = str((link if isinstance(link, Mapping) else {}).get("bhajanId") or "").strip()
+            if not doc_id or not target_bid:
+                continue
+            existing_doc = (docs_by_id or {}).get(doc_id) or {}
+            existing_ids = {
+                str(x.get("bhajanId") or "").strip()
+                for x in (existing_doc.get("relatedLanguageVersions") or [])
+                if isinstance(x, Mapping)
+            }
+            if target_bid not in existing_ids:
+                return True
+        return False
+
+    for logged in logged_links or []:
+        if _needs_logged_patch(logged):
+            _queue_lang_item(logged)
+            language_linked += 1
+
+    for doc_id, additions in pending_lang_links.items():
+        existing_doc = (docs_by_id or {}).get(doc_id) or {}
+        merged_links, links_changed = _build_related_lang_entries(
+            existing_doc.get("relatedLanguageVersions"),
+            additions,
+        )
+        if links_changed:
+            patch = pending_bhajan_patches.setdefault(doc_id, {})
+            patch["relatedLanguageVersions"] = merged_links
+            patch.setdefault("updatedAt", ts_now)
+
+    for doc_id in sorted(pending_bhajan_patches):
+        if writes >= max_writes:
+            break
+        batch.set(
+            fs_client.collection("bhajans").document(doc_id),
+            dict(pending_bhajan_patches[doc_id]),
+            merge=True,
+        )
+        batch_ops += 1
+        writes += 1
         _commit_if_needed(False)
 
     _commit_if_needed(True)
@@ -1114,6 +1429,7 @@ def apply_resolutions_to_firestore(
         "merged": merged,
         "keptDistinct": kept_distinct,
         "specialTagged": special_tagged,
+        "languageLinked": language_linked,
         "clearedStale": cleared_stale,
     }
 
@@ -1269,6 +1585,7 @@ def main() -> None:
         report["decisions"], sample_size=args.sample, mode=args.sample_mode
     )
 
+    logged_links = collect_logged_language_link_patches(report["docsById"])
     apply_stats: dict[str, int] | None = None
     if not is_dry_run:
         if not args.publish_firestore or fs_client is None:
@@ -1276,7 +1593,11 @@ def main() -> None:
                 "--apply requires --publish-firestore and --source firestore with Admin credentials."
             )
         apply_stats = apply_resolutions_to_firestore(
-            fs_client, report["decisions"], max_writes=args.max_writes
+            fs_client,
+            report["decisions"],
+            docs_by_id=report["docsById"],
+            logged_links=logged_links,
+            max_writes=args.max_writes,
         )
 
     mined_pairs = (

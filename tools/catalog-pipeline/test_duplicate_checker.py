@@ -665,8 +665,136 @@ class DuplicateCheckerTests(unittest.TestCase):
             "src_pass2_72": src_pass2_72,
         }
         res_lang = ar.evaluate_queue_item(src_spanish, pass2_map)
-        self.assertEqual(res_lang["action"], ar.ACTION_MANUAL_REVIEW)
+        self.assertEqual(res_lang["action"], ar.ACTION_LINK_LANGUAGE_VERSIONS)
         self.assertEqual(res_lang["reason"], "different_language_edition")
+        self.assertEqual(res_lang["sourcePatch"]["matchStatus"], "verified")
+        self.assertEqual(len(res_lang["languageLinks"]), 2)
+        self.assertEqual(len(res_lang["doNotMergeDocs"]), 1)
+
+        # N-way cross-language aggregation & logged backfill test
+        import json
+        import tempfile
+
+        src_english = {
+            "id": "eng_drum",
+            "slug": "eng_drum",
+            "title": "Play The Drum",
+            "language": "English",
+            "metadataSource": "sairhythms_verified",
+            "matchStatus": "needs_verification",
+            "lyricsSets": [{"language": "Roman", "script": "roman", "lines": shared_5_lines}],
+            "recordings": [recs[4]],
+            "matchCandidates": [{"targetBhajanId": "dum-damaru-hindi", "score": 0.90, "reason": "cross_lang"}],
+        }
+        tgt_doc_base = dict(pass2_map["dum-damaru-hindi"])
+        tgt_doc_base["language"] = "Sanskrit / Hindi"
+        nway_map = {**pass2_map, "dum-damaru-hindi": tgt_doc_base, "eng_drum": src_english}
+        res_es = ar.evaluate_queue_item(src_spanish, nway_map)
+        res_en = ar.evaluate_queue_item(src_english, nway_map)
+        self.assertEqual(res_en["action"], ar.ACTION_LINK_LANGUAGE_VERSIONS)
+
+        written_docs: dict[str, dict[str, object]] = {}
+
+        class _FakeBatch:
+            def __init__(self) -> None:
+                self.ops: list[tuple[str, str, dict[str, object]]] = []
+
+            def set(self, ref, data, merge=False):
+                self.ops.append((ref.col_name, ref.doc_id, dict(data)))
+
+            def delete(self, ref):
+                pass
+
+            def commit(self) -> None:
+                for col, did, data in self.ops:
+                    if col == "bhajans":
+                        cur = written_docs.setdefault(did, {})
+                        cur.update(data)
+                self.ops.clear()
+
+        class _FakeDocRef:
+            def __init__(self, col_name: str, doc_id: str) -> None:
+                self.col_name = col_name
+                self.doc_id = doc_id
+
+        class _FakeCol:
+            def __init__(self, name: str) -> None:
+                self.name = name
+
+            def document(self, doc_id: str) -> _FakeDocRef:
+                return _FakeDocRef(self.name, doc_id)
+
+        class _FakeFS:
+            def batch(self) -> _FakeBatch:
+                return _FakeBatch()
+
+            def collection(self, name: str) -> _FakeCol:
+                return _FakeCol(name)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_path = Path(tmpdir) / "clearance.jsonl"
+            logged_docs = {
+                **nway_map,
+                "log_jp": {"id": "log_jp", "slug": "log_jp", "title": "O Bhagawan JP", "language": "Japanese"},
+                "log_sa": {"id": "log_sa", "slug": "log_sa", "title": "O Bhagawan SA"},
+            }
+            log_path.write_text(
+                json.dumps(
+                    {
+                        "id": "log_1",
+                        "decision": "kept_distinct",
+                        "sourceBhajanId": "log_jp",
+                        "sourceTitle": "O Bhagawan JP",
+                        "targetBhajanId": "log_sa",
+                        "targetTitle": "O Bhagawan SA",
+                        "adminNote": (
+                            "They are same bhajan in different languages. keep them separate with a note; "
+                            "Note: The Sanksrit version of the bhajan is here. or "
+                            "Note: The Japanese version of the bhajan is here."
+                        ),
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            logged_links = ar.collect_logged_language_link_patches(logged_docs, clearance_log_path=log_path)
+            self.assertEqual(len(logged_links), 1)
+            self.assertEqual(logged_links[0]["languagePatches"].get("log_sa"), "Sanskrit / Hindi")
+
+            stats = ar.apply_resolutions_to_firestore(
+                _FakeFS(),
+                [res_es, res_en],
+                docs_by_id=logged_docs,
+                logged_links=logged_links,
+                clearance_log_path=log_path,
+            )
+            self.assertEqual(stats["languageLinked"], 3)
+            tgt_links = written_docs["dum-damaru-hindi"]["relatedLanguageVersions"]
+            self.assertEqual({x["bhajanId"] for x in tgt_links}, {"dum-damaru-spanish", "eng_drum"})
+            self.assertEqual(written_docs["log_sa"]["language"], "Sanskrit / Hindi")
+            self.assertEqual(
+                written_docs["log_jp"]["relatedLanguageVersions"][0]["language"],
+                "Sanskrit / Hindi",
+            )
+
+            # Second pass after docs already carry the backfilled links & language should produce 0 writes
+            logged_docs_after = {
+                **logged_docs,
+                "log_jp": {**logged_docs["log_jp"], **written_docs["log_jp"]},
+                "log_sa": {**logged_docs["log_sa"], **written_docs["log_sa"]},
+            }
+            logged_links_after = ar.collect_logged_language_link_patches(
+                logged_docs_after, clearance_log_path=log_path
+            )
+            stats_after = ar.apply_resolutions_to_firestore(
+                _FakeFS(),
+                [],
+                docs_by_id=logged_docs_after,
+                logged_links=logged_links_after,
+                clearance_log_path=log_path,
+            )
+            self.assertEqual(stats_after["firestoreWrites"], 0)
+            self.assertEqual(stats_after["languageLinked"], 0)
 
         res_trunc = ar.evaluate_queue_item(src_trunc_title, pass2_map)
         self.assertEqual(res_trunc["action"], ar.ACTION_AUTO_MERGE)

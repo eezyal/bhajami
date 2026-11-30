@@ -15,6 +15,7 @@ import {
   type ProposedMetadataPatch,
   type RagaInfo,
   type RecordingSource,
+  type RelatedLanguageVersion,
   type SubmissionType,
   type TrackType,
 } from '@bhajami/shared';
@@ -71,6 +72,7 @@ export interface CloudApprovedOverride {
   matchCandidates?: MatchCandidate[];
   missingFields?: MissingFieldKey[];
   slugAliases?: string[];
+  relatedLanguageVersions?: RelatedLanguageVersion[];
   metadataSource?: Bhajan['metadataSource'];
   trackType?: TrackType;
   bhajamiOverride?: boolean;
@@ -375,6 +377,8 @@ export function buildCanonicalBhajanFields(
   if (ov.matchStatus) out.matchStatus = ov.matchStatus;
   if (ov.matchCandidates) out.matchCandidates = ov.matchCandidates;
   if (ov.slugAliases) out.slugAliases = ov.slugAliases;
+  const resolvedRelatedLang = ov.relatedLanguageVersions ?? existingBhajan?.relatedLanguageVersions;
+  if (resolvedRelatedLang?.length) out.relatedLanguageVersions = resolvedRelatedLang;
   const resolvedTrackType = ov.trackType ?? existingBhajan?.trackType;
   if (resolvedTrackType) out.trackType = resolvedTrackType;
 
@@ -459,6 +463,23 @@ export function parseTrackType(raw: unknown): TrackType | undefined {
     return raw;
   }
   return undefined;
+}
+
+function parseRelatedLanguageVersions(raw: unknown): RelatedLanguageVersion[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: RelatedLanguageVersion[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const bhajanId = typeof rec.bhajanId === 'string' ? rec.bhajanId.trim() : '';
+    const title = typeof rec.title === 'string' ? rec.title.trim() : '';
+    const language = typeof rec.language === 'string' ? rec.language.trim() : '';
+    if (!bhajanId || seen.has(bhajanId)) continue;
+    seen.add(bhajanId);
+    out.push({ bhajanId, title: title || bhajanId, language: language || 'Alternate' });
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 export function parseBhajanRecord(bhajanId: string, fields: Record<string, unknown>): Bhajan {
@@ -613,6 +634,7 @@ export function parseBhajanRecord(bhajanId: string, fields: Record<string, unkno
     slugAliases: Array.isArray(fields.slugAliases)
       ? (fields.slugAliases as string[])
       : undefined,
+    relatedLanguageVersions: parseRelatedLanguageVersions(fields.relatedLanguageVersions),
     bhajamiOverride: fields.bhajamiOverride === true ? true : undefined,
     bhajamiNewBhajan: fields.bhajamiNewBhajan === true ? true : undefined,
     createdAt: typeof fields.createdAt === 'string' ? fields.createdAt : undefined,
@@ -706,6 +728,7 @@ function parseOverrideFromFields(
     slugAliases: Array.isArray(fields.slugAliases)
       ? (fields.slugAliases as string[])
       : undefined,
+    relatedLanguageVersions: parseRelatedLanguageVersions(fields.relatedLanguageVersions),
     metadataSource:
       typeof fields.metadataSource === 'string'
         ? (fields.metadataSource as Bhajan['metadataSource'])
