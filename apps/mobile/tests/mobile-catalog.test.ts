@@ -220,6 +220,20 @@ test('filterBhajanIndexEntries supports phonetic Sanskrit search and resolvePlay
       recordingCount: 1,
       metadataSource: 'youtube_sss_bhajans',
     },
+    {
+      id: 'gowri-bhajorey',
+      slug: 'gowri-bhajorey',
+      title: 'Gowri Ganesh Sada Bhajorey',
+      deity: 'Ganesha',
+      language: 'Sanskrit / Hindi',
+      searchText: 'Gowri Ganesh Sada Bhajorey Ganesha',
+      phoneticTokens: ['gowri', 'ganesh', 'sada', 'bhajorey'],
+      lyricsMissing: false,
+      matchStatus: 'verified',
+      missingFields: [],
+      recordingCount: 1,
+      metadataSource: 'sairhythms_verified',
+    },
   ];
 
   const phoneticHits = filterBhajanIndexEntries(sampleEntries, { query: 'Vittala' });
@@ -228,10 +242,23 @@ test('filterBhajanIndexEntries supports phonetic Sanskrit search and resolvePlay
     ['panduranga-vitthala'],
   );
 
+  assert.deepEqual(
+    filterBhajanIndexEntries(sampleEntries, { query: 'Gauri' }).map((e) => e.id),
+    ['gowri-bhajorey'],
+  );
+  assert.deepEqual(
+    filterBhajanIndexEntries(sampleEntries, { query: 'bhajo rey' }).map((e) => e.id),
+    ['gowri-bhajorey'],
+  );
+  assert.deepEqual(
+    filterBhajanIndexEntries(sampleEntries, { query: 'गौरी' }).map((e) => e.id),
+    ['gowri-bhajorey'],
+  );
+
   const verifiedOnly = filterBhajanIndexEntries(sampleEntries, { onlyVerified: true });
   assert.deepEqual(
     verifiedOnly.map((e) => e.id),
-    ['panduranga-vitthala'],
+    ['panduranga-vitthala', 'gowri-bhajorey'],
   );
 
   assert.equal(buildYouTubeWatchUrl('nwTjUoNC54M', 45), 'https://www.youtube.com/watch?v=nwTjUoNC54M&t=45s');

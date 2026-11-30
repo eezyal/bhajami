@@ -1,16 +1,18 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { onAuthStateChanged } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import {
   buildStreamQueue,
-  canonicalizePhrase,
   computeSimilarBhajans,
+  createBhajanSearchIndex,
+  formatSearchMatchBadge,
   groupRecommendationsByRaga,
   normalizeRagaKey,
   resolveLikedSet,
+  searchBhajanIndexEntries,
   type Bhajan,
   type BhajanIndexEntry,
   type CatalogIndexPayload,
@@ -110,6 +112,34 @@ export function JamStudioClient({
   const [streamLoadingDetail, setStreamLoadingDetail] = useState(false);
   const [likedRagaFilter, setLikedRagaFilter] = useState<string>('');
   const [homeQuery, setHomeQuery] = useState('');
+  const deferredHomeQuery = useDeferredValue(homeQuery);
+  const [homeSearchLimit, setHomeSearchLimit] = useState(9);
+
+  useEffect(() => {
+    setHomeSearchLimit(9);
+  }, [homeQuery]);
+
+  // Pre-warm client-side Indic phonetic search index during idle time so first keystroke is <1ms
+  useEffect(() => {
+    if (catalogIndex.entries.length === 0) return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const idleId = win.requestIdleCallback(
+        () => {
+          createBhajanSearchIndex(catalogIndex.entries);
+        },
+        { timeout: 600 },
+      );
+      return () => win.cancelIdleCallback?.(idleId);
+    }
+    const timer = window.setTimeout(() => {
+      createBhajanSearchIndex(catalogIndex.entries);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [catalogIndex.entries]);
 
   useEffect(() => {
     try {
@@ -530,27 +560,16 @@ export function JamStudioClient({
     [catalogIndex.entries, fetchAndCacheBhajanDetail, playEntryInStream],
   );
 
-  const homeSearchResults = useMemo(() => {
-    const q = homeQuery.trim().toLowerCase();
-    if (!q) return [];
-    const canonTokens = canonicalizePhrase(q).split(' ').filter(Boolean);
-    return catalogIndex.entries
-      .filter((b) => {
-        if (
-          b.title.toLowerCase().includes(q) ||
-          (b.ragaName || '').toLowerCase().includes(q) ||
-          (b.deity || '').toLowerCase().includes(q) ||
-          b.searchText.toLowerCase().includes(q)
-        ) {
-          return true;
-        }
-        return (
-          canonTokens.length > 0 &&
-          canonTokens.every((ct) => b.phoneticTokens.some((pt) => pt.includes(ct)))
-        );
-      })
-      .slice(0, 9);
-  }, [catalogIndex.entries, homeQuery]);
+  const homeSearch = useMemo(() => {
+    if (!deferredHomeQuery.trim()) {
+      return { results: [], totalMatches: 0 };
+    }
+    return searchBhajanIndexEntries(catalogIndex.entries, deferredHomeQuery, {
+      limit: homeSearchLimit,
+    });
+  }, [catalogIndex.entries, deferredHomeQuery, homeSearchLimit]);
+  const homeSearchResults = homeSearch.results;
+  const homeSearchTotal = homeSearch.totalMatches;
 
   const targetId =
     respondToCorrection?.bhajanId ||
@@ -693,47 +712,101 @@ export function JamStudioClient({
                   id="home-quick-search"
                   type="search"
                   className="input-control"
-                  placeholder="Try Vittala, Narayana, Bowli, Ganesha, Sai..."
+                  placeholder="Try Vittala, Gauri, Bhajorey, Mohanam, साई राम, Japanese..."
                   value={homeQuery}
                   onChange={(e) => setHomeQuery(e.target.value)}
                 />
               </div>
 
-              {homeSearchResults.length > 0 && (
-                <div className="rec-shelf-grid">
-                  {homeSearchResults.map((entry) => {
-                    const liked = likedSet.has(entry.id);
-                    return (
-                      <article key={entry.id} className="rec-card">
-                        <div>
-                          <h3 className="rec-card-title">{entry.title}</h3>
-                          <p className="field-hint" style={{ margin: '0.2rem 0 0' }}>
-                            {[entry.deity, entry.language, entry.ragaName, `${entry.recordingCount} audio`]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </p>
-                        </div>
-                        <div className="rec-card-actions">
+              {deferredHomeQuery.trim().length > 0 && (
+                <div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                      marginBottom: homeSearchResults.length > 0 ? '0.6rem' : 0,
+                    }}
+                  >
+                    <span className="field-hint" style={{ margin: 0 }}>
+                      {homeSearchTotal > 0
+                        ? `Showing ${homeSearchResults.length} of ${homeSearchTotal} ${
+                            homeSearchTotal === 1 ? 'match' : 'matches'
+                          }`
+                        : `No bhajans matched "${deferredHomeQuery.trim()}". Try another spelling, deity, raga, or language.`}
+                    </span>
+                    {homeSearchTotal > 9 && (
+                      <div style={{ display: 'flex', gap: '0.4rem' }}>
+                        {homeSearchResults.length < Math.min(homeSearchTotal, 60) && (
                           <button
                             type="button"
-                            className="btn btn-sm btn-primary"
-                            onClick={() => playEntryInStream(entry)}
+                            className="btn btn-sm"
+                            onClick={() =>
+                              setHomeSearchLimit((prev) => Math.min(prev + 15, 60))
+                            }
                           >
-                            Stream
+                            Show more
                           </button>
+                        )}
+                        {homeSearchLimit > 9 && (
                           <button
                             type="button"
-                            className="like-btn"
-                            aria-pressed={liked}
-                            aria-label={liked ? `Unlike ${entry.title}` : `Like ${entry.title}`}
-                            onClick={() => handleToggleLike(entry.id)}
+                            className="btn btn-sm"
+                            onClick={() => setHomeSearchLimit(9)}
                           >
-                            {liked ? '♥' : '♡'}
+                            Show fewer
                           </button>
-                        </div>
-                      </article>
-                    );
-                  })}
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {homeSearchResults.length > 0 && (
+                    <div className="rec-shelf-grid">
+                      {homeSearchResults.map((match) => {
+                        const { entry } = match;
+                        const liked = likedSet.has(entry.id);
+                        const matchBadge = formatSearchMatchBadge(match.matchedField);
+                        return (
+                          <article key={entry.id} className="rec-card">
+                            <div>
+                              {matchBadge && (
+                                <div style={{ marginBottom: '0.28rem' }}>
+                                  <span className="badge">{matchBadge}</span>
+                                </div>
+                              )}
+                              <h3 className="rec-card-title">{entry.title}</h3>
+                              <p className="field-hint" style={{ margin: '0.2rem 0 0' }}>
+                                {[entry.deity, entry.language, entry.ragaName, `${entry.recordingCount} audio`]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </p>
+                            </div>
+                            <div className="rec-card-actions">
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary"
+                                onClick={() => playEntryInStream(entry)}
+                              >
+                                Stream
+                              </button>
+                              <button
+                                type="button"
+                                className="like-btn"
+                                aria-pressed={liked}
+                                aria-label={liked ? `Unlike ${entry.title}` : `Like ${entry.title}`}
+                                onClick={() => handleToggleLike(entry.id)}
+                              >
+                                {liked ? '♥' : '♡'}
+                              </button>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
             </section>

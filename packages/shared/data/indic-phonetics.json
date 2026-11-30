@@ -137,6 +137,10 @@
   },
   "indicSkeleton": {
     "refrainCueRegex": "\\[[^\\]]*\\.\\.\\.[^\\]]*\\]",
+    "negativePairs": [
+      ["sankar", "sundar"],
+      ["hare", "hari"]
+    ],
     "learnedWordEquivalences": {
       "aum": "om",
       "prabo": "prabu",

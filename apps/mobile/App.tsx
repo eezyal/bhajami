@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  InteractionManager,
   NativeModules,
   Platform,
   Pressable,
@@ -20,10 +21,13 @@ import { BhajamiSplashOverlay } from './src/components/BhajamiSplashOverlay';
 import {
   buildStreamQueue,
   computeSimilarBhajans,
+  createBhajanSearchIndex,
+  formatSearchMatchBadge,
   groupRecommendationsByRaga,
   normalizeRagaKey,
   pickStreamRecording,
   resolveLikedSet,
+  searchBhajanIndexEntries,
   type Bhajan,
   type BhajanIndexEntry,
   type BhajanRecommendation,
@@ -52,7 +56,6 @@ import {
   saveStoredThemeMode,
 } from './src/lib/mobile-storage';
 import {
-  filterBhajanIndexEntries,
   resolveDefaultApiBase,
   resolvePlaybackAction,
 } from './src/lib/search-and-playback';
@@ -150,6 +153,27 @@ export default function App() {
 
   // Home state
   const [homeQuery, setHomeQuery] = useState('');
+  const deferredHomeQuery = useDeferredValue(homeQuery);
+  const [homeSearchLimit, setHomeSearchLimit] = useState(8);
+
+  useEffect(() => {
+    setHomeSearchLimit(8);
+  }, [homeQuery]);
+
+  // Pre-warm Indic phonetic search index after initial interactions so boot pays 0ms
+  useEffect(() => {
+    if (catalogIndex.entries.length === 0) return;
+    if (typeof InteractionManager?.runAfterInteractions === 'function') {
+      const task = InteractionManager.runAfterInteractions(() => {
+        createBhajanSearchIndex(catalogIndex.entries);
+      });
+      return () => task.cancel();
+    }
+    const timer = setTimeout(() => {
+      createBhajanSearchIndex(catalogIndex.entries);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [catalogIndex.entries]);
 
   // Stream, Favorites, & Sticky Audio/Video state
   const [likedIds, setLikedIds] = useState<string[]>([]);
@@ -336,10 +360,16 @@ export default function App() {
     return likedEntries.filter((entry) => normalizeRagaKey(entry.ragaName) === wanted);
   }, [likedEntries, likedRagaFilter]);
 
-  const homeSearchResults = useMemo(() => {
-    if (!homeQuery.trim()) return [];
-    return filterBhajanIndexEntries(catalogIndex.entries, { query: homeQuery }).slice(0, 8);
-  }, [catalogIndex.entries, homeQuery]);
+  const homeSearch = useMemo(() => {
+    if (!deferredHomeQuery.trim()) {
+      return { results: [], totalMatches: 0 };
+    }
+    return searchBhajanIndexEntries(catalogIndex.entries, deferredHomeQuery, {
+      limit: homeSearchLimit,
+    });
+  }, [catalogIndex.entries, deferredHomeQuery, homeSearchLimit]);
+  const homeSearchResults = homeSearch.results;
+  const homeSearchTotal = homeSearch.totalMatches;
 
   const likedIdsRef = useRef(likedIds);
   likedIdsRef.current = likedIds;
@@ -837,7 +867,7 @@ export default function App() {
                 <TextInput
                   value={homeQuery}
                   onChangeText={setHomeQuery}
-                  placeholder="Phonetic quick search: Vittala, Narayana, Bowli..."
+                  placeholder="Try Vittala, Gauri, Bhajorey, Mohanam, साई राम..."
                   placeholderTextColor={theme.textMuted}
                   style={[
                     styles.searchInput,
@@ -845,10 +875,62 @@ export default function App() {
                   ]}
                 />
 
-                {homeSearchResults.length > 0 && (
+                {deferredHomeQuery.trim().length > 0 && (
                   <View style={styles.sectionStack}>
-                    {homeSearchResults.map((entry) => {
+                    <View style={styles.sectionHeaderRow}>
+                      <Text style={[styles.statusText, { color: theme.textMuted, flex: 1 }]}>
+                        {homeSearchTotal > 0
+                          ? `Showing ${homeSearchResults.length} of ${homeSearchTotal} ${
+                              homeSearchTotal === 1 ? 'match' : 'matches'
+                            }`
+                          : `No bhajans matched "${deferredHomeQuery.trim()}". Try another spelling, deity, raga, or language.`}
+                      </Text>
+                      {homeSearchTotal > 8 && (
+                        <View style={styles.inlineRow}>
+                          {homeSearchResults.length < Math.min(homeSearchTotal, 48) && (
+                            <Pressable
+                              onPress={() =>
+                                setHomeSearchLimit((prev) => Math.min(prev + 12, 48))
+                              }
+                              style={[
+                                styles.smallBtn,
+                                {
+                                  borderWidth: 1,
+                                  borderColor: theme.border,
+                                  backgroundColor: theme.surfaceRaised,
+                                },
+                              ]}
+                            >
+                              <Text style={[styles.smallBtnText, { color: theme.text }]}>
+                                Show more
+                              </Text>
+                            </Pressable>
+                          )}
+                          {homeSearchLimit > 8 && (
+                            <Pressable
+                              onPress={() => setHomeSearchLimit(8)}
+                              style={[
+                                styles.smallBtn,
+                                {
+                                  borderWidth: 1,
+                                  borderColor: theme.border,
+                                  backgroundColor: theme.surfaceRaised,
+                                },
+                              ]}
+                            >
+                              <Text style={[styles.smallBtnText, { color: theme.text }]}>
+                                Show fewer
+                              </Text>
+                            </Pressable>
+                          )}
+                        </View>
+                      )}
+                    </View>
+
+                    {homeSearchResults.map((match) => {
+                      const { entry } = match;
                       const liked = likedSet.has(entry.id);
+                      const matchBadge = formatSearchMatchBadge(match.matchedField);
                       return (
                         <View
                           key={entry.id}
@@ -857,6 +939,20 @@ export default function App() {
                             { backgroundColor: theme.bg, borderColor: theme.border },
                           ]}
                         >
+                          {matchBadge && (
+                            <View style={styles.chipWrap}>
+                              <View
+                                style={[
+                                  styles.badge,
+                                  { backgroundColor: theme.chipBg },
+                                ]}
+                              >
+                                <Text style={[styles.badgeText, { color: theme.text }]}>
+                                  {matchBadge}
+                                </Text>
+                              </View>
+                            </View>
+                          )}
                           <Text style={[styles.listTitle, { color: theme.text }]}>{entry.title}</Text>
                           <Text style={[styles.listMeta, { color: theme.textMuted }]}>
                             {[entry.deity, entry.language, entry.ragaName, `${entry.recordingCount} audio`]

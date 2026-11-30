@@ -1,6 +1,5 @@
 import {
-  canonicalizePhrase,
-  normalizedWordSim,
+  searchBhajanIndexEntries,
   type Bhajan,
   type BhajanIndexEntry,
   type BhajanMetadataSource,
@@ -45,8 +44,8 @@ export function cleanYouTubeDisplayTitle(rawTitle: string): string {
 }
 
 /**
- * Filters slim `BhajanIndexEntry` records by Deity, Sai Rhythms verification status,
- * and Sanskrit phonetic token / substring match.
+ * Filters and ranks slim `BhajanIndexEntry` records by Deity, Sai Rhythms verification status,
+ * and Indic phonetic / cross-script / compound proximity search via `@bhajami/shared`.
  */
 export function filterBhajanIndexEntries(
   entries: readonly BhajanIndexEntry[],
@@ -54,47 +53,15 @@ export function filterBhajanIndexEntries(
     query?: string;
     deity?: string;
     onlyVerified?: boolean;
+    limit?: number;
   } = {},
 ): BhajanIndexEntry[] {
-  const q = (options.query || '').trim().toLowerCase();
-  const deityFilter = (options.deity || 'All').trim();
-  const onlyVerified = options.onlyVerified === true;
-  const canonTokens = q ? canonicalizePhrase(q).split(' ').filter(Boolean) : [];
-
-  return entries.filter((entry) => {
-    if (onlyVerified && entry.metadataSource !== 'sairhythms_verified') {
-      return false;
-    }
-    if (
-      deityFilter &&
-      deityFilter !== 'All' &&
-      !(entry.deity || '').toLowerCase().includes(deityFilter.toLowerCase())
-    ) {
-      return false;
-    }
-    if (!q) return true;
-
-    if (
-      entry.title.toLowerCase().includes(q) ||
-      (entry.deity || '').toLowerCase().includes(q) ||
-      (entry.ragaName || '').toLowerCase().includes(q) ||
-      entry.searchText.toLowerCase().includes(q)
-    ) {
-      return true;
-    }
-    return (
-      canonTokens.length > 0 &&
-      canonTokens.every((ct) =>
-        entry.phoneticTokens.some(
-          (pt) =>
-            pt.includes(ct) ||
-            (ct.length >= 4 &&
-              Math.abs(pt.length - ct.length) <= 2 &&
-              normalizedWordSim(ct, pt) >= 0.8),
-        ),
-      )
-    );
+  const { results } = searchBhajanIndexEntries(entries, options.query || '', {
+    deity: options.deity,
+    onlyVerified: options.onlyVerified,
+    limit: options.limit ?? Math.max(entries.length, 1),
   });
+  return results.map((match) => match.entry);
 }
 
 function formatMmSs(totalSeconds: number): string {
