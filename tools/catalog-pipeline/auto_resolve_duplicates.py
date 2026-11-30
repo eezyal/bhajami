@@ -187,9 +187,41 @@ def _resolve_track_type(doc: Mapping[str, Any]) -> str:
     return "bhajan"
 
 
+_NEUTRAL_LYRICS_SET_LABELS = frozenset({"", "roman", "transliteration", "original", "variation"})
+
+
+def _extract_roman_lyric_sets(doc: Mapping[str, Any] | None) -> list[tuple[str, list[str]]]:
+    """Return each Roman/transliteration lyricsSet separately as `(language_label, non_empty_lines)`."""
+    if not isinstance(doc, Mapping):
+        return []
+    out: list[tuple[str, list[str]]] = []
+    for lset in doc.get("lyricsSets") or []:
+        if not isinstance(lset, Mapping):
+            continue
+        lines = [str(ln).strip() for ln in (lset.get("lines") or []) if str(ln).strip()]
+        if not lines:
+            continue
+        script = str(lset.get("script") or "").strip().lower()
+        lang = str(lset.get("language") or "").strip()
+        if script == "roman" or lang.lower() == "roman":
+            out.append((lang or "Roman", lines))
+    return out
+
+
+def _are_lyrics_set_labels_compatible(label_a: str, label_b: str) -> bool:
+    la = (label_a or "").strip().lower()
+    lb = (label_b or "").strip().lower()
+    if la in _NEUTRAL_LYRICS_SET_LABELS or lb in _NEUTRAL_LYRICS_SET_LABELS:
+        return True
+    return _are_languages_compatible(la, lb)
+
+
 def _compute_lyrics_and_title_metrics(
     prep_src: cd.PreparedBhajan,
     prep_tgt: cd.PreparedBhajan,
+    *,
+    source_doc: Mapping[str, Any] | None = None,
+    target_doc: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     shared_recording = bool(prep_src.recording_keys & prep_tgt.recording_keys)
     edit_prox, char_dist = cd.edit_proximity(prep_src.canonical, prep_tgt.canonical)
@@ -273,6 +305,58 @@ def _compute_lyrics_and_title_metrics(
             lyrics_sim = effective_tok_jaccard
             one_line_repeat_match = True
 
+    # Per-lyricsSet Roman comparison: avoid diluting similarity when Sai Rhythms stores
+    # multiple Roman sets (e.g. Sanskrit/Hindi + Japanese, or Original + Variation) on one doc.
+    src_roman_sets = _extract_roman_lyric_sets(source_doc)
+    tgt_roman_sets = _extract_roman_lyric_sets(target_doc)
+    if len(src_roman_sets) >= 2 or len(tgt_roman_sets) >= 2:
+        if not src_roman_sets and prep_src.roman_lines:
+            src_roman_sets = [("Roman", list(prep_src.roman_lines))]
+        if not tgt_roman_sets and prep_tgt.roman_lines:
+            tgt_roman_sets = [("Roman", list(prep_tgt.roman_lines))]
+        title_skel_src = set(phonetics.indic_phrase_skeleton_tokens(prep_src.cleaned_title))
+        title_skel_tgt = set(phonetics.indic_phrase_skeleton_tokens(prep_tgt.cleaned_title))
+        for sl_label, s_lines in src_roman_sets:
+            if len(s_lines) < 2:
+                continue
+            for tl_label, t_lines in tgt_roman_sets:
+                if len(t_lines) < 2:
+                    continue
+                if not _are_lyrics_set_labels_compatible(sl_label, tl_label):
+                    continue
+                set_indic = phonetics.compute_indic_lyrics_similarity(s_lines[:24], t_lines[:24])
+                set_sim = (
+                    max(set_indic, phonetics.compute_lyrics_overlap(s_lines[:24], t_lines[:24]))
+                    if set_indic < 0.75
+                    else set_indic
+                )
+                if lyrics_sim is None or set_sim > lyrics_sim:
+                    lyrics_sim = set_sim
+                    src_lines_count = len(s_lines)
+                    tgt_lines_count = len(t_lines)
+                    s_set_skel = frozenset(
+                        tok for ln in s_lines[:24] for tok in phonetics.indic_phrase_skeleton_tokens(ln)
+                    )
+                    t_set_skel = frozenset(
+                        tok for ln in t_lines[:24] for tok in phonetics.indic_phrase_skeleton_tokens(ln)
+                    )
+                    b_a = s_set_skel - title_skel_tgt - title_skel_src
+                    b_b = t_set_skel - title_skel_src - title_skel_tgt
+                    if len(b_a) >= 3 and len(b_b) >= 3:
+                        body_sim = len(b_a & b_b) / max(1, len(b_a | b_b))
+                    else:
+                        body_sim = None
+                    if s_lines and prep_tgt.cleaned_title:
+                        best_title_prox = max(
+                            best_title_prox,
+                            phonetics.compute_indic_title_similarity(s_lines[0], prep_tgt.cleaned_title),
+                        )
+                    if t_lines and prep_src.cleaned_title:
+                        best_title_prox = max(
+                            best_title_prox,
+                            phonetics.compute_indic_title_similarity(t_lines[0], prep_src.cleaned_title),
+                        )
+
     return {
         "sharedRecording": shared_recording,
         "charDist": int(char_dist),
@@ -328,7 +412,45 @@ def _build_merged_target_patch(
 
     tgt_lsets = list(target_doc.get("lyricsSets") or [])
     src_lsets = list(source_doc.get("lyricsSets") or [])
-    next_lsets = tgt_lsets if tgt_lsets else src_lsets
+    primary_lang = _pick_str(target_doc.get("language"), source_doc.get("language")) or ""
+    raw_lsets = tgt_lsets if tgt_lsets else src_lsets
+    # Keep distinct-language Roman lyrics separate (linked via relatedLanguageVersions)
+    # rather than mixing foreign-language Roman sets into the main entry.
+    if primary_lang and len(raw_lsets) > 1:
+        filtered_lsets = [
+            ls
+            for ls in raw_lsets
+            if not isinstance(ls, Mapping)
+            or str(ls.get("script") or "").strip().lower() != "roman"
+            or _are_lyrics_set_labels_compatible(str(ls.get("language") or ""), primary_lang)
+        ]
+        next_lsets = filtered_lsets if filtered_lsets else raw_lsets
+    else:
+        next_lsets = raw_lsets
+
+    # Merge relatedLanguageVersions from both target and source (excluding self-links)
+    merged_rel_by_id: dict[str, dict[str, str]] = {}
+    merged_rel_order: list[str] = []
+    for raw_rel_list in (
+        target_doc.get("relatedLanguageVersions") or [],
+        source_doc.get("relatedLanguageVersions") or [],
+    ):
+        if not isinstance(raw_rel_list, Sequence) or isinstance(raw_rel_list, (str, bytes)):
+            continue
+        for item in raw_rel_list:
+            if not isinstance(item, Mapping):
+                continue
+            bid = str(item.get("bhajanId") or "").strip()
+            if not bid or bid in (src_id, tgt_id):
+                continue
+            if bid not in merged_rel_by_id:
+                merged_rel_by_id[bid] = {
+                    "bhajanId": bid,
+                    "title": str(item.get("title") or bid).strip() or bid,
+                    "language": str(item.get("language") or "Alternate").strip() or "Alternate",
+                }
+                merged_rel_order.append(bid)
+    merged_related_versions = [merged_rel_by_id[bid] for bid in merged_rel_order]
 
     tgt_raga = target_doc.get("raga") if isinstance(target_doc.get("raga"), Mapping) else {}
     src_raga = source_doc.get("raga") if isinstance(source_doc.get("raga"), Mapping) else {}
@@ -389,6 +511,8 @@ def _build_merged_target_patch(
     }
     if default_rec_id:
         patch["defaultRecordingId"] = default_rec_id
+    if merged_related_versions:
+        patch["relatedLanguageVersions"] = merged_related_versions
     if target_doc.get("matchCandidates") is not None:
         patch["matchCandidates"] = target_cands
     if norm_deity:
@@ -685,6 +809,99 @@ def evaluate_queue_item(
         }
 
     if len(active_cands) > 1:
+        # Check if ALL active competing targets are distinct-language editions of the same bhajan
+        # (e.g. Japanese <-> English <-> Sanskrit / Hindi) -> N-way bidirectional cross-link!
+        src_lang_multi = _infer_doc_language(source_doc)
+        cand_lang_infos: list[tuple[str, str, str]] = []
+        all_distinct_langs = bool(src_lang_multi)
+        if all_distinct_langs:
+            for _, tdoc in active_cands:
+                tid_m = str(tdoc.get("id") or tdoc.get("slug") or "").strip()
+                tlang_m = _infer_doc_language(tdoc)
+                ttitle_m = str(tdoc.get("title") or tid_m).strip() or tid_m
+                if not tid_m or not tlang_m or _are_languages_compatible(src_lang_multi, tlang_m):
+                    all_distinct_langs = False
+                    break
+                cand_lang_infos.append((tid_m, ttitle_m, tlang_m))
+        if all_distinct_langs and cand_lang_infos:
+            src_title_clean = src_title or src_id
+            lang_links: list[dict[str, Any]] = []
+            dnm_docs_multi: list[dict[str, Any]] = []
+            for tid_m, ttitle_m, tlang_m in cand_lang_infos:
+                lang_links.append(
+                    {
+                        "docId": src_id,
+                        "link": {"bhajanId": tid_m, "title": ttitle_m, "language": tlang_m},
+                    }
+                )
+                lang_links.append(
+                    {
+                        "docId": tid_m,
+                        "link": {"bhajanId": src_id, "title": src_title_clean, "language": src_lang_multi},
+                    }
+                )
+                dnm_key_m = phonetics.make_do_not_merge_key(src_id, tid_m)
+                dnm_docs_multi.append(
+                    {
+                        "id": hashlib.sha1(dnm_key_m.encode("utf-8")).hexdigest()[:16],
+                        "entityA": src_id,
+                        "entityB": tid_m,
+                        "reason": "different_language_edition",
+                        "createdAt": ts_now,
+                        "createdBy": AUTO_REVIEWER_EMAIL,
+                    }
+                )
+            for idx_a in range(len(cand_lang_infos)):
+                id_a, title_a, lang_a = cand_lang_infos[idx_a]
+                for idx_b in range(idx_a + 1, len(cand_lang_infos)):
+                    id_b, title_b, lang_b = cand_lang_infos[idx_b]
+                    if not _are_languages_compatible(lang_a, lang_b):
+                        lang_links.append(
+                            {"docId": id_a, "link": {"bhajanId": id_b, "title": title_b, "language": lang_b}}
+                        )
+                        lang_links.append(
+                            {"docId": id_b, "link": {"bhajanId": id_a, "title": title_a, "language": lang_a}}
+                        )
+            lang_summary = ", ".join(tl for _, _, tl in cand_lang_infos)
+            cand_names = ", ".join(tt for _, tt, _ in cand_lang_infos[:3])
+            return {
+                "action": ACTION_LINK_LANGUAGE_VERSIONS,
+                "reason": "different_language_edition_multi",
+                "sourceId": src_id,
+                "sourceTitle": src_title_clean,
+                "targetId": cand_lang_infos[0][0],
+                "targetTitle": cand_names,
+                "sourceLanguage": src_lang_multi,
+                "targetLanguage": lang_summary,
+                "sourceSources": _summarize_sources(source_doc),
+                "targetSources": " | ".join(_summarize_sources(t) for _, t in active_cands[:2]),
+                "lyricsCheck": f"{len(cand_lang_infos)} distinct-language editions",
+                "ragaCheck": "-",
+                "resolutionSummary": f"Keep Distinct & N-Way Cross-Link ({src_lang_multi} <-> {lang_summary})",
+                "sourcePatch": {
+                    "matchStatus": "verified",
+                    "matchCandidates": None,
+                    "updatedAt": ts_now,
+                },
+                "languagePatches": (
+                    {src_id: src_lang_multi} if not str(source_doc.get("language") or "").strip() else {}
+                ),
+                "languageLinks": lang_links,
+                "doNotMergeDocs": dnm_docs_multi,
+                "logEntry": {
+                    "id": f"auto_lang_link_multi_{src_id}",
+                    "decision": "kept_distinct",
+                    "sourceBhajanId": src_id,
+                    "sourceTitle": src_title_clean,
+                    "targetBhajanId": cand_lang_infos[0][0],
+                    "targetTitle": cand_names,
+                    "adminNote": f"Auto kept distinct & N-way cross-linked ({src_lang_multi} <-> {lang_summary})",
+                    "reviewerEmail": AUTO_REVIEWER_EMAIL,
+                    "decidedAt": ts_now,
+                    "storageSource": "auto_resolver",
+                },
+            }
+
         cand_names = ", ".join(str(t.get("title") or c.get("targetBhajanId")) for c, t in active_cands[:3])
         return {
             "action": ACTION_MANUAL_REVIEW,
@@ -710,7 +927,9 @@ def evaluate_queue_item(
     prep_tgt = cd.prepare_bhajan(target_doc)
     assert prep_src is not None and prep_tgt is not None
 
-    metrics = _compute_lyrics_and_title_metrics(prep_src, prep_tgt)
+    metrics = _compute_lyrics_and_title_metrics(
+        prep_src, prep_tgt, source_doc=source_doc, target_doc=target_doc
+    )
     lyr_sim = metrics["lyricsSim"]
     body_sim = metrics["bodyLyricsSim"]
     title_prox = metrics["titleProx"]
@@ -971,13 +1190,34 @@ def evaluate_queue_item(
         "none": "No Recording",
     }.get(rec_tier, rec_tier)
 
+    merged_title = str(target_patch.get("title") or tgt_title)
+    merged_lang = str(target_patch.get("language") or _infer_doc_language(target_doc) or _infer_doc_language(source_doc) or "Alternate")
+    repoint_peer_links: list[dict[str, Any]] = []
+    for item in source_doc.get("relatedLanguageVersions") or []:
+        if not isinstance(item, Mapping):
+            continue
+        peer_id = str(item.get("bhajanId") or "").strip()
+        if not peer_id or peer_id in (src_id, tgt_id):
+            continue
+        repoint_peer_links.append(
+            {
+                "peerId": peer_id,
+                "oldId": src_id,
+                "newLink": {
+                    "bhajanId": tgt_id,
+                    "title": merged_title,
+                    "language": merged_lang,
+                },
+            }
+        )
+
     return {
         "action": ACTION_AUTO_MERGE,
         "reason": "high_confidence_vocal_match",
         "sourceId": src_id,
         "sourceTitle": src_title,
         "targetId": tgt_id,
-        "targetTitle": str(target_patch.get("title") or tgt_title),
+        "targetTitle": merged_title,
         "sourceSources": both_sources,
         "targetSources": _summarize_sources(target_doc),
         "lyricsCheck": lyr_label,
@@ -987,13 +1227,14 @@ def evaluate_queue_item(
         "resolutionSummary": f"Auto-Merge -> `{tgt_id}` | Default: {tier_human} (`{default_rec_id}`)",
         "targetPatch": target_patch,
         "aliasDoc": alias_doc,
+        "repointPeerLinks": repoint_peer_links,
         "logEntry": {
             "id": f"auto_merge_{src_id}_{tgt_id}",
             "decision": "merged",
             "sourceBhajanId": src_id,
             "sourceTitle": src_title,
             "targetBhajanId": tgt_id,
-            "targetTitle": str(target_patch.get("title") or tgt_title),
+            "targetTitle": merged_title,
             "candidateScore": cand_score,
             "candidateReason": cand_reason,
             "defaultRecordingId": default_rec_id,
@@ -1274,6 +1515,7 @@ def apply_resolutions_to_firestore(
     log_entries: list[dict[str, Any]] = []
     pending_bhajan_patches: dict[str, dict[str, Any]] = {}
     pending_lang_links: dict[str, dict[str, dict[str, str]]] = {}
+    pending_lang_removals: dict[str, set[str]] = {}
 
     # Avoid double-merging if a source appears as another merge's target in edge cases
     merged_source_ids = {
@@ -1342,6 +1584,23 @@ def apply_resolutions_to_firestore(
             batch_ops += 1
             writes += 1
             merged += 1
+            for rp in item.get("repointPeerLinks") or []:
+                if not isinstance(rp, Mapping):
+                    continue
+                peer_id = str(rp.get("peerId") or "").strip()
+                old_id = str(rp.get("oldId") or "").strip()
+                new_link = rp.get("newLink")
+                if not peer_id or peer_id in merged_source_ids or not isinstance(new_link, Mapping):
+                    continue
+                if old_id:
+                    pending_lang_removals.setdefault(peer_id, set()).add(old_id)
+                new_bid = str(new_link.get("bhajanId") or "").strip()
+                if new_bid:
+                    pending_lang_links.setdefault(peer_id, {})[new_bid] = {
+                        "bhajanId": new_bid,
+                        "title": str(new_link.get("title") or new_bid).strip() or new_bid,
+                        "language": str(new_link.get("language") or "Alternate").strip() or "Alternate",
+                    }
             if isinstance(item.get("logEntry"), Mapping):
                 log_entries.append(dict(item["logEntry"]))
         elif action in (ACTION_AUTO_KEEP_DISTINCT, ACTION_KEEP_DISTINCT_SPECIAL):
@@ -1432,13 +1691,23 @@ def apply_resolutions_to_firestore(
             _queue_lang_item(logged)
             language_linked += 1
 
-    for doc_id, additions in pending_lang_links.items():
+    for doc_id in sorted(set(pending_lang_links) | set(pending_lang_removals)):
+        if doc_id in merged_source_ids:
+            continue
         existing_doc = (docs_by_id or {}).get(doc_id) or {}
+        raw_existing = existing_doc.get("relatedLanguageVersions") or []
+        removals = pending_lang_removals.get(doc_id) or set()
+        filtered_existing = [
+            x
+            for x in raw_existing
+            if not (isinstance(x, Mapping) and str(x.get("bhajanId") or "").strip() in removals)
+        ]
+        removed_any = len(filtered_existing) != len(raw_existing)
         merged_links, links_changed = _build_related_lang_entries(
-            existing_doc.get("relatedLanguageVersions"),
-            additions,
+            filtered_existing,
+            pending_lang_links.get(doc_id) or {},
         )
-        if links_changed:
+        if links_changed or removed_any:
             patch = pending_bhajan_patches.setdefault(doc_id, {})
             patch["relatedLanguageVersions"] = merged_links
             patch.setdefault("updatedAt", ts_now)

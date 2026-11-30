@@ -876,6 +876,256 @@ class DuplicateCheckerTests(unittest.TestCase):
         self.assertIn("lyrics=1.00", res_gauri["lyricsCheck"])
         self.assertIn("title=1.00", res_gauri["lyricsCheck"])
 
+        # Regression test: multi-Roman lyricsSets (Sanskrit/Hindi + Japanese) should not dilute overlap,
+        # should keep only primary-language Roman lyrics in merged target, carry relatedLanguageVersions,
+        # and repoint peer reverse links from deleted source ID to surviving target ID.
+        tgt_namami = {
+            "id": "tl2HLTTknGGs2ZlxGNP6",
+            "slug": "tl2HLTTknGGs2ZlxGNP6",
+            "title": "Hara Hara Hara Hara Namami Shankara",
+            "metadataSource": "youtube_sss_bhajans",
+            "matchStatus": "verified",
+            "bhajamiOverride": True,
+            "raga": {"name": "Mohanam"},
+            "lyricsSets": [
+                {
+                    "language": "Roman",
+                    "script": "roman",
+                    "lines": [
+                        "Hara Hara Hara Hara Namami Shankara Bhaja Mana Sai Ram",
+                        "Hara Hara Shiva Shiva Sadashiva Bhaja Mana Sai Ram",
+                        "Shiva Shiva Shiva Shiva Sadashiva Bhaja Mana Sai Ram",
+                    ],
+                }
+            ],
+            "recordings": [recs[1]],
+        }
+        src_namami = {
+            "id": "hara-hara-hara-hara-namami",
+            "slug": "hara-hara-hara-hara-namami",
+            "title": "Hara Hara Hara Hara Namami",
+            "language": "Sanskrit / Hindi",
+            "metadataSource": "sairhythms_verified",
+            "matchStatus": "needs_verification",
+            "raga": {"name": "Mohanam / Bhoop"},
+            "relatedLanguageVersions": [
+                {
+                    "bhajanId": "warera-wo-michibiku-guru-sai",
+                    "title": "Warera wo Michibiku Guru Sai",
+                    "language": "Japanese",
+                }
+            ],
+            "lyricsSets": [
+                {
+                    "language": "Sanskrit / Hindi",
+                    "script": "roman",
+                    "lines": [
+                        "Hara Hara Hara Hara Namami Shankara Bhaja Mana Sai Ram",
+                        "Hara Hara Shiva Shiva Sadashiva Bhaja Mana Sai Ram",
+                        "Shiva Shiva Shiva Shiva Sadashiva Bhaja Mana Sai Ram",
+                    ],
+                },
+                {
+                    "language": "Japanese",
+                    "script": "roman",
+                    "lines": [
+                        "Warera wo Michibiku Guru Sai Baba, Tataeyou Sai Ram",
+                        "Hara Hara Shiva Shiva Shiva Sadashiva, Tataeyou Sai Ram",
+                        "Shiva Shiva Shiva Shiva Sadashiva Tateyou Sai Ram",
+                    ],
+                },
+            ],
+            "recordings": [recs[4]],
+            "matchCandidates": [
+                {
+                    "targetBhajanId": "tl2HLTTknGGs2ZlxGNP6",
+                    "score": 0.7926,
+                    "reason": "proximity+lyrics (dist=9, prox=0.79, lyrics=0.56)",
+                }
+            ],
+        }
+        peer_jp_namami = {
+            "id": "warera-wo-michibiku-guru-sai",
+            "slug": "warera-wo-michibiku-guru-sai",
+            "title": "Warera wo Michibiku Guru Sai",
+            "language": "Japanese",
+            "relatedLanguageVersions": [
+                {
+                    "bhajanId": "hara-hara-hara-hara-namami",
+                    "title": "Hara Hara Hara Hara Namami",
+                    "language": "Sanskrit / Hindi",
+                }
+            ],
+        }
+        namami_docs = {
+            "tl2HLTTknGGs2ZlxGNP6": tgt_namami,
+            "hara-hara-hara-hara-namami": src_namami,
+            "warera-wo-michibiku-guru-sai": peer_jp_namami,
+        }
+        res_namami = ar.evaluate_queue_item(src_namami, namami_docs)
+        self.assertEqual(res_namami["action"], ar.ACTION_AUTO_MERGE)
+        self.assertIn("lyrics=1.00", res_namami["lyricsCheck"])
+        self.assertEqual(
+            [ls["language"] for ls in res_namami["targetPatch"]["lyricsSets"]],
+            ["Roman"],
+        )
+        self.assertEqual(
+            [r["bhajanId"] for r in res_namami["targetPatch"]["relatedLanguageVersions"]],
+            ["warera-wo-michibiku-guru-sai"],
+        )
+        # Verify apply_resolutions_to_firestore repoints peer Japanese doc to surviving target
+        written_namami: dict[str, dict[str, object]] = {}
+
+        class _NamamiBatch:
+            def __init__(self) -> None:
+                self.ops: list[tuple[str, str, dict[str, object]]] = []
+
+            def set(self, ref, data, merge=False):
+                self.ops.append((ref.col_name, ref.doc_id, dict(data)))
+
+            def delete(self, ref):
+                pass
+
+            def commit(self) -> None:
+                for col, did, data in self.ops:
+                    if col == "bhajans":
+                        written_namami.setdefault(did, {}).update(data)
+                self.ops.clear()
+
+        class _NamamiFS:
+            def batch(self):
+                return _NamamiBatch()
+
+            def collection(self, name: str):
+                class _Col:
+                    def __init__(self, cname: str) -> None:
+                        self.cname = cname
+
+                    def document(self, did: str):
+                        class _Ref:
+                            def __init__(self, col_name: str, doc_id: str) -> None:
+                                self.col_name = col_name
+                                self.doc_id = doc_id
+
+                        return _Ref(self.cname, did)
+
+                return _Col(name)
+
+        ar.apply_resolutions_to_firestore(
+            _NamamiFS(),
+            [res_namami],
+            docs_by_id=namami_docs,
+            clearance_log_path=None,
+        )
+        self.assertEqual(
+            [r["bhajanId"] for r in written_namami["warera-wo-michibiku-guru-sai"]["relatedLanguageVersions"]],
+            ["tl2HLTTknGGs2ZlxGNP6"],
+        )
+
+        # Also test Original + Variation multi-Roman lyricsSets auto-merge cleanly
+        tgt_orig_var = {
+            "id": "ganapati-orig-var",
+            "slug": "ganapati-orig-var",
+            "title": "Jai Jai Jai Jai Ganapathi",
+            "language": "Sanskrit / Hindi",
+            "metadataSource": "sairhythms_verified",
+            "matchStatus": "verified",
+            "lyricsSets": [
+                {
+                    "language": "Original",
+                    "script": "roman",
+                    "lines": [
+                        "Jai Jai Jai Jai Ganapathi Deva",
+                        "Gajanana Hey Shubhanana",
+                        "Parvathi Nandana Sai Ganesha",
+                    ],
+                },
+                {
+                    "language": "Variation",
+                    "script": "roman",
+                    "lines": [
+                        "Jai Jai Jai Jai Ganapathi Deva",
+                        "Mata Maheshwari Parvathi Putra",
+                        "Vighna Vinashaka Buddhi Pradata",
+                        "Lambodara Hey Gauri Tanaya",
+                    ],
+                },
+            ],
+            "recordings": [recs[4]],
+        }
+        src_yt_ganapati = {
+            "id": "yt_ganapati_deva",
+            "slug": "yt_ganapati_deva",
+            "title": "Jai Jai Jai Jai Ganapathi Deva",
+            "metadataSource": "youtube_sss_bhajans",
+            "matchStatus": "needs_verification",
+            "lyricsSets": [
+                {
+                    "language": "Roman",
+                    "script": "roman",
+                    "lines": [
+                        "Jai Jai Jai Jai Ganapathi Deva",
+                        "Gajanana Hey Shubhanana",
+                        "Parvathi Nandana Sai Ganesha",
+                    ],
+                }
+            ],
+            "recordings": [recs[1]],
+            "matchCandidates": [
+                {"targetBhajanId": "ganapati-orig-var", "score": 0.90, "reason": "proximity+lyrics"}
+            ],
+        }
+        res_ov = ar.evaluate_queue_item(
+            src_yt_ganapati,
+            {"ganapati-orig-var": tgt_orig_var, "yt_ganapati_deva": src_yt_ganapati},
+        )
+        self.assertEqual(res_ov["action"], ar.ACTION_AUTO_MERGE)
+        self.assertIn("lyrics=1.00", res_ov["lyricsCheck"])
+
+        # Also test N-way distinct-language competing targets (English -> Sanskrit/Hindi + Japanese)
+        src_multi_en = {
+            "id": "o-bhagawan-en",
+            "slug": "o-bhagawan-en",
+            "title": "O Bhagawan, Hear Our Prayer",
+            "language": "English",
+            "metadataSource": "sairhythms_verified",
+            "matchStatus": "needs_verification",
+            "lyricsSets": [{"language": "English", "script": "roman", "lines": shared_5_lines}],
+            "recordings": [recs[4]],
+            "matchCandidates": [
+                {"targetBhajanId": "o-bhagawan-sa", "score": 0.85, "reason": "cross_lang"},
+                {"targetBhajanId": "o-bhagawan-jp", "score": 0.84, "reason": "cross_lang"},
+            ],
+        }
+        tgt_multi_sa = {
+            "id": "o-bhagawan-sa",
+            "slug": "o-bhagawan-sa",
+            "title": "O Bhagawan O Bhagawan Araj",
+            "language": "Sanskrit / Hindi",
+            "metadataSource": "sairhythms_verified",
+            "recordings": [recs[4]],
+        }
+        tgt_multi_jp = {
+            "id": "o-bhagawan-jp",
+            "slug": "o-bhagawan-jp",
+            "title": "O Bhagawan O Bhagawan",
+            "language": "Japanese",
+            "metadataSource": "sairhythms_verified",
+            "recordings": [recs[4]],
+        }
+        res_multi_lang = ar.evaluate_queue_item(
+            src_multi_en,
+            {
+                "o-bhagawan-en": src_multi_en,
+                "o-bhagawan-sa": tgt_multi_sa,
+                "o-bhagawan-jp": tgt_multi_jp,
+            },
+        )
+        self.assertEqual(res_multi_lang["action"], ar.ACTION_LINK_LANGUAGE_VERSIONS)
+        self.assertEqual(res_multi_lang["reason"], "different_language_edition_multi")
+        self.assertEqual(len(res_multi_lang["doNotMergeDocs"]), 2)
+        self.assertEqual(len(res_multi_lang["languageLinks"]), 6)
+
 
 if __name__ == "__main__":
     unittest.main()
