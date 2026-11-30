@@ -281,6 +281,14 @@ const CORPUS: BhajanIndexEntry[] = [
     ragaName: 'Kalyani / Yaman',
     searchText: 'Hari Bhajan Bina Sukh Shanti Nahin Krishna Kalyani / Yaman',
   }),
+  makeEntry({
+    id: 'man-mandir-mey-sai-ram',
+    title: 'Man Mandir Mey Sai Ram',
+    deity: 'Sai',
+    language: 'Sanskrit / Hindi',
+    ragaName: 'Gavati',
+    searchText: 'Man Mandir Mey Sai Ram Sai Gavati Megha Shyam Radhey Shyam',
+  }),
 ];
 
 describe('Indic 9-script Unicode transliterator', () => {
@@ -336,6 +344,22 @@ describe('Unified Indic catalog search engine', () => {
     assert.equal(searchBhajanIndexEntries(CORPUS, 'aum').results[0]?.entry.id, 'om-sri-sai-ram');
     assert.equal(searchBhajanIndexEntries(CORPUS, 'darma').results[0]?.entry.id, 'sarva-dharma-priya-deva');
     assert.equal(searchBhajanIndexEntries(CORPUS, 'subramanya').results[0]?.entry.id, 'subrahmanya-karthikeya');
+    assert.equal(
+      searchBhajanIndexEntries(CORPUS, 'Man Mandir Mein Sai Ram').results[0]?.entry.id,
+      'man-mandir-mey-sai-ram',
+    );
+    assert.equal(
+      searchBhajanIndexEntries(CORPUS, 'Man Mandir May Sai Ram').results[0]?.entry.id,
+      'man-mandir-mey-sai-ram',
+    );
+    assert.equal(
+      searchBhajanIndexEntries(CORPUS, 'Man Mandir Mei Sai Ram').results[0]?.entry.id,
+      'man-mandir-mey-sai-ram',
+    );
+    assert.equal(
+      searchBhajanIndexEntries(CORPUS, 'Man Mandir Mey Sai Ram').results[0]?.entry.id,
+      'man-mandir-mey-sai-ram',
+    );
 
     const sivaHits = searchBhajanIndexEntries(CORPUS, 'siva').results.map((r) => r.entry.id);
     assert.ok(sivaHits.includes('shiva-shambho-vocal'));

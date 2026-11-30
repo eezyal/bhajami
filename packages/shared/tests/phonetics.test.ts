@@ -161,12 +161,24 @@ describe('Module 0 Sanskrit phonetic golden parity suite (TypeScript)', () => {
     assert.equal(indicPhoneticSkeleton('Merey'), indicPhoneticSkeleton('Meri'));
     assert.equal(indicPhoneticSkeleton('Prabho'), indicPhoneticSkeleton('Prabhu'));
     assert.equal(indicPhoneticSkeleton('Kishora'), indicPhoneticSkeleton('Kishore'));
+    assert.equal(indicPhoneticSkeleton('Mey'), indicPhoneticSkeleton('Mei'));
+    assert.equal(indicPhoneticSkeleton('May'), indicPhoneticSkeleton('Mei'));
+    assert.equal(indicPhoneticSkeleton('Mein'), indicPhoneticSkeleton('Mei'));
+    assert.equal(indicPhoneticSkeleton('Mein'), 'mei');
     assert.notEqual(indicPhoneticSkeleton('Shankara'), indicPhoneticSkeleton('Sundara'));
     assert.notEqual(indicPhoneticSkeleton('Hare'), indicPhoneticSkeleton('Hari'));
 
     assert.ok(
       computeIndicTitleSimilarity('Gauri Manohara Hey Nataraja', 'Gowri Manohara Hey Nataraja') >=
         0.99,
+    );
+    assert.equal(
+      computeIndicTitleSimilarity('Man Mandir Mein Sai Ram', 'Man Mandir Mey Sai Ram'),
+      1.0,
+    );
+    assert.equal(
+      computeIndicTitleSimilarity('Man Mandir May Sai Ram', 'Man Mandir Mei Sai Ram'),
+      1.0,
     );
     assert.ok(
       computeIndicTitleSimilarity('Nandagopal Nandagopal', 'Nanda Gopal Nanda Gopal') >= 0.88,

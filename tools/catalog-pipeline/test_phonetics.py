@@ -117,12 +117,24 @@ class TestPhoneticsGoldenParity(unittest.TestCase):
         self.assertEqual(indic_phonetic_skeleton("Merey"), indic_phonetic_skeleton("Meri"))
         self.assertEqual(indic_phonetic_skeleton("Prabho"), indic_phonetic_skeleton("Prabhu"))
         self.assertEqual(indic_phonetic_skeleton("Kishora"), indic_phonetic_skeleton("Kishore"))
+        self.assertEqual(indic_phonetic_skeleton("Mey"), indic_phonetic_skeleton("Mei"))
+        self.assertEqual(indic_phonetic_skeleton("May"), indic_phonetic_skeleton("Mei"))
+        self.assertEqual(indic_phonetic_skeleton("Mein"), indic_phonetic_skeleton("Mei"))
+        self.assertEqual(indic_phonetic_skeleton("Mein"), "mei")
         self.assertNotEqual(indic_phonetic_skeleton("Shankara"), indic_phonetic_skeleton("Sundara"))
         self.assertNotEqual(indic_phonetic_skeleton("Hare"), indic_phonetic_skeleton("Hari"))
 
         self.assertGreaterEqual(
             compute_indic_title_similarity("Gauri Manohara Hey Nataraja", "Gowri Manohara Hey Nataraja"),
             0.99,
+        )
+        self.assertEqual(
+            compute_indic_title_similarity("Man Mandir Mein Sai Ram", "Man Mandir Mey Sai Ram"),
+            1.0,
+        )
+        self.assertEqual(
+            compute_indic_title_similarity("Man Mandir May Sai Ram", "Man Mandir Mei Sai Ram"),
+            1.0,
         )
         self.assertGreaterEqual(
             compute_indic_title_similarity("Nandagopal Nandagopal", "Nanda Gopal Nanda Gopal"),

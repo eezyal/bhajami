@@ -1485,6 +1485,89 @@ class DuplicateCheckerTests(unittest.TestCase):
         self.assertEqual(cur_zombie["bhajanPatches"], {})
         self.assertEqual(cur_zombie["doNotMergeDocs"], [])
 
+    def test_mey_may_mei_mein_equivalence_auto_resolves_man_mandir_mein(self) -> None:
+        import auto_resolve_duplicates as ar
+
+        tgt_mandir = {
+            "id": "man-mandir-mey-sai-ram",
+            "slug": "man-mandir-mey-sai-ram",
+            "title": "Man Mandir Mey Sai Ram",
+            "metadataSource": "sairhythms_verified",
+            "matchStatus": "verified",
+            "raga": {"name": "Gavati"},
+            "lyricsSets": [
+                {
+                    "language": "Sanskrit / Hindi",
+                    "script": "roman",
+                    "lines": [
+                        "Man Mandir Mey Sai Ram",
+                        "Megha Shyam Radhey Shyam Sathya Sai Ram",
+                        "Sri Ram Jaya Ram",
+                        "Janam Janam Ka Tum Se Naata",
+                        "Parthipuri Parameshwara Roopa",
+                        "Deena Dayala Hey Jagannatha [ Parthipuri Parameshwara ... ]",
+                        "Charan Mey Lelo Prabhu Sai Ram [ Megha Shyam ... ]",
+                    ],
+                }
+            ],
+            "recordings": [
+                {
+                    "id": "sair_57fb5b3e3a29",
+                    "collection": "sairhythms_ref",
+                    "externalUrl": "https://sairhythms.sathyasai.org/audio/man-mandir-mey-sai-ram.mp3",
+                    "label": "Sai Rhythms Reference Audio",
+                }
+            ],
+        }
+        src_mandir = {
+            "id": "yt_ZtYpr9dvfos",
+            "slug": "yt-ztypr9dvfos",
+            "title": "Man Mandir Mein Sai Ram",
+            "metadataSource": "youtube_prasanthi_mandir_live",
+            "matchStatus": "needs_verification",
+            "raga": {"name": ""},
+            "lyricsSets": [
+                {
+                    "language": "Roman",
+                    "script": "roman",
+                    "lines": [
+                        "Man Mandir Mein Sai Ram",
+                        "Megha Shyam Radhe Shyam Sathya Sai Ram",
+                        "Sri Ram Jaya Ram",
+                        "Janam Janam Ka Tum Se Natha",
+                        "Parthipuri Parameshwara Roopa",
+                        "Deena Dayala Hey Jagannatha",
+                        "Parthipuri Parameshwara Roopa",
+                        "Sharan Mein Lelo Prabhu Sai Ram",
+                        "Megha Shyam Radhe Shyam Sathya Sai Ram",
+                    ],
+                }
+            ],
+            "recordings": [
+                {
+                    "id": "yt_ZtYpr9dvfos",
+                    "collection": "youtube_prasanthi_mandir_live",
+                    "youtubeVideoId": "ZtYpr9dvfos",
+                    "embeddable": True,
+                    "label": "Prasanthi Mandir Live: Man Mandir Mein Sai Ram",
+                }
+            ],
+            "matchCandidates": [
+                {
+                    "targetBhajanId": "man-mandir-mey-sai-ram",
+                    "score": 0.8961,
+                    "reason": "proximity+lyrics (dist=2, prox=0.90, lyrics=0.79)",
+                }
+            ],
+        }
+        res = ar.evaluate_queue_item(
+            src_mandir,
+            {"man-mandir-mey-sai-ram": tgt_mandir, "yt_ZtYpr9dvfos": src_mandir},
+        )
+        self.assertEqual(res["action"], ar.ACTION_AUTO_MERGE)
+        self.assertIn("title=1.00", res["lyricsCheck"])
+        self.assertEqual(res["defaultRecordingId"], "yt_ZtYpr9dvfos")
+
 
 if __name__ == "__main__":
     unittest.main()
