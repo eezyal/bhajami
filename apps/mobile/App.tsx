@@ -14,7 +14,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { Audio, type AVPlaybackStatus } from 'expo-av';
+import { Audio } from 'expo-av';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { BhajamiSplashOverlay } from './src/components/BhajamiSplashOverlay';
@@ -40,6 +40,10 @@ import {
   MobileYouTubePlayer,
   type MobileYouTubePlayerHandle,
 } from './src/components/MobileYouTubePlayer';
+import {
+  createSingleActiveAudioController,
+  type SingleActiveAudioController,
+} from './src/lib/audio-controller';
 import {
   DEFAULT_FIREBASE_PROJECT_ID,
   fetchCloudBhajanDetail,
@@ -206,26 +210,38 @@ export default function App() {
   const [pendingYtPlay, setPendingYtPlay] = useState(false);
   const ytStreamRef = useRef<MobileYouTubePlayerHandle>(null);
 
-  // Direct MP3 playback via expo-av (shared cleanly with track URI tracking)
+  // Direct MP3 playback via serialized SingleActiveAudioController (prevents overlapping async loads)
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);
-  const soundRef = useRef<Audio.Sound | null>(null);
-  const loadedAudioUriRef = useRef<string | null>(null);
+  const streamAutoPlayRef = useRef(streamAutoPlay);
+  streamAutoPlayRef.current = streamAutoPlay;
+  const audioControllerRef = useRef<SingleActiveAudioController | null>(null);
+  if (!audioControllerRef.current) {
+    audioControllerRef.current = createSingleActiveAudioController(
+      async (uri, onStatus) => {
+        await Audio.setAudioModeAsync({ playsInSilentModeIOS: true }).catch(() => {});
+        const { sound } = await Audio.Sound.createAsync(
+          { uri },
+          { shouldPlay: false },
+          onStatus,
+        );
+        return sound;
+      },
+      {
+        onPlayingChange: setIsAudioPlaying,
+        onLoadingChange: setIsLoadingAudio,
+      },
+    );
+  }
 
   const unloadAudio = useCallback(async () => {
-    if (soundRef.current) {
-      await soundRef.current.unloadAsync().catch(() => {});
-      soundRef.current = null;
-    }
-    loadedAudioUriRef.current = null;
-    setIsAudioPlaying(false);
+    await audioControllerRef.current?.stopAndUnload();
   }, []);
 
   useEffect(() => {
+    const controller = audioControllerRef.current;
     return () => {
-      if (soundRef.current) {
-        soundRef.current.unloadAsync().catch(() => {});
-      }
+      void controller?.dispose();
     };
   }, []);
 
@@ -489,6 +505,7 @@ export default function App() {
   useEffect(() => {
     setShowStreamLyrics(false);
     setStreamYtPlaying(false);
+    setPendingYtPlay(false);
     setSelectedStreamRecId(null);
     setShowStreamVersions(false);
   }, [activeStreamEntry?.id]);
@@ -602,45 +619,15 @@ export default function App() {
       uri: string,
       options: { forceNew?: boolean; onFinish?: () => void } = {},
     ) => {
-      if (!options.forceNew && loadedAudioUriRef.current === uri && soundRef.current) {
-        if (isAudioPlaying) {
-          await soundRef.current.pauseAsync();
-          setIsAudioPlaying(false);
-        } else {
-          await soundRef.current.playAsync();
-          setIsAudioPlaying(true);
-        }
-        return;
-      }
-
-      if (soundRef.current) {
-        await soundRef.current.unloadAsync().catch(() => {});
-        soundRef.current = null;
-      }
-      loadedAudioUriRef.current = uri;
-
-      try {
-        setIsLoadingAudio(true);
-        await Audio.setAudioModeAsync({ playsInSilentModeIOS: true });
-        const { sound } = await Audio.Sound.createAsync(
-          { uri },
-          { shouldPlay: true },
-          (status: AVPlaybackStatus) => {
-            if (status.isLoaded && status.didJustFinish) {
-              setIsAudioPlaying(false);
-              options.onFinish?.();
-            }
-          },
-        );
-        soundRef.current = sound;
-        setIsAudioPlaying(true);
-      } catch {
-        setIsAudioPlaying(false);
-      } finally {
-        setIsLoadingAudio(false);
+      const controller = audioControllerRef.current;
+      if (!controller) return;
+      if (options.forceNew) {
+        await controller.loadAndPlay(uri, { onFinish: options.onFinish });
+      } else {
+        await controller.togglePlayPause(uri, { onFinish: options.onFinish });
       }
     },
-    [isAudioPlaying],
+    [],
   );
 
   const {
@@ -666,24 +653,34 @@ export default function App() {
     [streamQueue.length],
   );
 
-  // Auto-play direct audio streams (`expo-av`) when active in Stream / minimized bar
+  // Auto-play direct audio streams (`expo-av`) via SingleActiveAudioController
   const advanceRef = useRef(advanceStream);
   advanceRef.current = advanceStream;
   useEffect(() => {
+    const controller = audioControllerRef.current;
     if (!streamSessionActive || !activeStreamEntry) {
+      if (controller?.hasActiveOrPending()) {
+        void unloadAudio();
+      }
       return;
     }
+    const handleTrackFinish = () => {
+      if (streamAutoPlayRef.current) advanceRef.current(1);
+    };
     if (streamPlayback.kind === 'audio') {
-      if (loadedAudioUriRef.current !== streamPlayback.uri && streamAutoPlay) {
-        void playAudioUri(streamPlayback.uri, {
-          forceNew: true,
-          onFinish: () => {
-            if (streamAutoPlay) advanceRef.current(1);
-          },
-        });
+      if (controller?.getCurrentUri() !== streamPlayback.uri) {
+        if (streamAutoPlay) {
+          void playAudioUri(streamPlayback.uri, {
+            forceNew: true,
+            onFinish: handleTrackFinish,
+          });
+        } else if (controller?.hasActiveOrPending()) {
+          // Switching tracks while Auto is off stops any previous or in-flight audio
+          void unloadAudio();
+        }
       }
-    } else if (loadedAudioUriRef.current) {
-      // Track switched from MP3 to YouTube -> unload old expo-av audio cleanly
+    } else if (controller?.hasActiveOrPending()) {
+      // Track switched from MP3 to YouTube / loading -> cancel & unload active or in-flight MP3
       void unloadAudio();
     }
   }, [

@@ -17,6 +17,11 @@ import {
   resolvePlaybackAction,
 } from '../src/lib/search-and-playback';
 import { SPLASH_STATUS_STEPS, SPLASH_WORDMARK_SEQUENCE } from '../src/lib/splash-sequence';
+import {
+  createSingleActiveAudioController,
+  type ManagedAudioPlaybackStatus,
+  type ManagedAudioSound,
+} from '../src/lib/audio-controller';
 import { canonicalizePhrase, pickStreamRecording, type BhajanIndexEntry } from '@bhajami/shared';
 
 test('cleanYouTubeDisplayTitle & parseFirestoreBhajan handle legacy YouTube and nullable fields safely', () => {
@@ -490,4 +495,180 @@ test('resolveMiniDockLayout adapts minimized audio & YouTube video cleanly acros
   assert.equal(tablet.showInlineLyrics, true);
   assert.equal(tablet.lyricsAction, 'toggle_inline');
   assert.equal(tablet.videoDockDirection, 'row_video_right');
+});
+
+test('SingleActiveAudioController prevents simultaneous playback across rapid out-of-order skips, double-taps, mid-load stops, and stale onFinish callbacks', async () => {
+  interface MockRecord {
+    uri: string;
+    playCalls: number;
+    pauseCalls: number;
+    stopCalls: number;
+    unloadCalls: number;
+    currentlyAudible: boolean;
+    onStatus: (status: ManagedAudioPlaybackStatus) => void;
+    sound: ManagedAudioSound;
+  }
+
+  let maxConcurrentAudible = 0;
+  let currentAudible = 0;
+  const records: Record<string, MockRecord> = {};
+  const pendingResolvers: Record<string, (sound: ManagedAudioSound) => void> = {};
+  const createCountByUri: Record<string, number> = {};
+
+  const trackAudible = () => {
+    currentAudible = Object.values(records).filter((r) => r.currentlyAudible).length;
+    if (currentAudible > maxConcurrentAudible) maxConcurrentAudible = currentAudible;
+  };
+
+  let latestPlaying = false;
+  let latestLoading = false;
+  const controller = createSingleActiveAudioController(
+    (uri, onStatus) => {
+      createCountByUri[uri] = (createCountByUri[uri] ?? 0) + 1;
+      const rec: MockRecord = {
+        uri,
+        playCalls: 0,
+        pauseCalls: 0,
+        stopCalls: 0,
+        unloadCalls: 0,
+        currentlyAudible: false,
+        onStatus,
+        sound: {
+          playAsync: async () => {
+            rec.playCalls += 1;
+            rec.currentlyAudible = true;
+            trackAudible();
+          },
+          pauseAsync: async () => {
+            rec.pauseCalls += 1;
+            rec.currentlyAudible = false;
+            trackAudible();
+          },
+          stopAsync: async () => {
+            rec.stopCalls += 1;
+            rec.currentlyAudible = false;
+            trackAudible();
+          },
+          unloadAsync: async () => {
+            rec.unloadCalls += 1;
+            rec.currentlyAudible = false;
+            trackAudible();
+          },
+        },
+      };
+      records[uri] = rec;
+      return new Promise<ManagedAudioSound>((resolve) => {
+        pendingResolvers[uri] = () => resolve(rec.sound);
+      });
+    },
+    {
+      onPlayingChange: (p) => {
+        latestPlaying = p;
+      },
+      onLoadingChange: (l) => {
+        latestLoading = l;
+      },
+    },
+  );
+
+  // 0. Zero-delay synchronous burst skips superseded tracks before createSound is even invoked
+  const s1 = controller.loadAndPlay('https://example.com/sync1.mp3');
+  const s2 = controller.loadAndPlay('https://example.com/sync2.mp3');
+  const s3 = controller.loadAndPlay('https://example.com/sync3.mp3');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(createCountByUri['https://example.com/sync1.mp3'] ?? 0, 0);
+  assert.equal(createCountByUri['https://example.com/sync2.mp3'] ?? 0, 0);
+  assert.equal(createCountByUri['https://example.com/sync3.mp3'], 1);
+  pendingResolvers['https://example.com/sync3.mp3']?.(records['https://example.com/sync3.mp3'].sound);
+  await Promise.all([s1, s2, s3]);
+  assert.equal(records['https://example.com/sync3.mp3'].playCalls, 1);
+
+  // 1. Overlapping async skips where createSound IS in-flight for A, B, C and resolves out-of-order (C -> A -> B)
+  const pA = controller.loadAndPlay('https://example.com/a.mp3');
+  await new Promise((r) => setTimeout(r, 0));
+  const pB = controller.loadAndPlay('https://example.com/b.mp3');
+  await new Promise((r) => setTimeout(r, 0));
+  const pC = controller.loadAndPlay('https://example.com/c.mp3');
+  await new Promise((r) => setTimeout(r, 0));
+
+  pendingResolvers['https://example.com/c.mp3']?.(records['https://example.com/c.mp3'].sound);
+  await pC;
+  pendingResolvers['https://example.com/a.mp3']?.(records['https://example.com/a.mp3'].sound);
+  await pA;
+  pendingResolvers['https://example.com/b.mp3']?.(records['https://example.com/b.mp3'].sound);
+  await pB;
+
+  assert.equal(records['https://example.com/a.mp3'].playCalls, 0);
+  assert.equal(records['https://example.com/a.mp3'].unloadCalls >= 1, true);
+  assert.equal(records['https://example.com/b.mp3'].playCalls, 0);
+  assert.equal(records['https://example.com/b.mp3'].unloadCalls >= 1, true);
+  assert.equal(records['https://example.com/c.mp3'].playCalls, 1);
+  assert.equal(records['https://example.com/c.mp3'].currentlyAudible, true);
+  assert.equal(maxConcurrentAudible, 1);
+  assert.equal(latestPlaying, true);
+  assert.equal(latestLoading, false);
+
+  // 2. Toggle play/pause on active C without spawning a second sound
+  await controller.togglePlayPause('https://example.com/c.mp3');
+  assert.equal(records['https://example.com/c.mp3'].pauseCalls, 1);
+  assert.equal(records['https://example.com/c.mp3'].currentlyAudible, false);
+  assert.equal(createCountByUri['https://example.com/c.mp3'], 1);
+
+  await controller.togglePlayPause('https://example.com/c.mp3');
+  assert.equal(records['https://example.com/c.mp3'].playCalls, 2);
+  assert.equal(records['https://example.com/c.mp3'].currentlyAudible, true);
+  assert.equal(createCountByUri['https://example.com/c.mp3'], 1);
+
+  // 3. Rapid Play double-tap while D is still loading must only call createSound once
+  const pD1 = controller.loadAndPlay('https://example.com/d.mp3');
+  await new Promise((r) => setTimeout(r, 0));
+  const pD2 = controller.togglePlayPause('https://example.com/d.mp3');
+  pendingResolvers['https://example.com/d.mp3']?.(records['https://example.com/d.mp3'].sound);
+  await Promise.all([pD1, pD2]);
+  assert.equal(createCountByUri['https://example.com/d.mp3'], 1);
+  assert.equal(records['https://example.com/d.mp3'].playCalls, 1);
+  assert.equal(records['https://example.com/c.mp3'].unloadCalls >= 1, true);
+  assert.equal(maxConcurrentAudible, 1);
+
+  // 4. Switching to YouTube / dismissing mid-load cancels in-flight E before it can play
+  const pE = controller.loadAndPlay('https://example.com/e.mp3');
+  await new Promise((r) => setTimeout(r, 0));
+  await controller.stopAndUnload();
+  pendingResolvers['https://example.com/e.mp3']?.(records['https://example.com/e.mp3'].sound);
+  await pE;
+  assert.equal(records['https://example.com/e.mp3'].playCalls, 0);
+  assert.equal(records['https://example.com/e.mp3'].unloadCalls >= 1, true);
+  assert.equal(controller.hasActiveOrPending(), false);
+  assert.equal(latestPlaying, false);
+
+  // 5. Stale didJustFinish on superseded track A does not fire; duplicate didJustFinish on active F fires once
+  let aFinishCount = 0;
+  let fFinishCount = 0;
+  const pA2 = controller.loadAndPlay('https://example.com/a2.mp3', {
+    onFinish: () => {
+      aFinishCount += 1;
+    },
+  });
+  await new Promise((r) => setTimeout(r, 0));
+  pendingResolvers['https://example.com/a2.mp3']?.(records['https://example.com/a2.mp3'].sound);
+  await pA2;
+
+  const pF = controller.loadAndPlay('https://example.com/f.mp3', {
+    onFinish: () => {
+      fFinishCount += 1;
+    },
+  });
+  await new Promise((r) => setTimeout(r, 0));
+  pendingResolvers['https://example.com/f.mp3']?.(records['https://example.com/f.mp3'].sound);
+  await pF;
+
+  records['https://example.com/a2.mp3'].onStatus({ isLoaded: true, didJustFinish: true });
+  assert.equal(aFinishCount, 0);
+
+  records['https://example.com/f.mp3'].onStatus({ isLoaded: true, didJustFinish: true });
+  records['https://example.com/f.mp3'].onStatus({ isLoaded: true, didJustFinish: true });
+  assert.equal(fFinishCount, 1);
+  assert.equal(maxConcurrentAudible, 1);
+
+  await controller.dispose();
 });

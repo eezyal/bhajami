@@ -45,6 +45,7 @@ interface YTPlayerWebInstance {
   destroy: () => void;
   playVideo?: () => void;
   pauseVideo?: () => void;
+  stopVideo?: () => void;
   getPlayerState?: () => number;
 }
 
@@ -263,6 +264,7 @@ export const MobileYouTubePlayer = forwardRef<
     if (Platform.OS !== 'web' || embedBlocked || !videoId) return;
     let cancelled = false;
     let instance: YTPlayerWebInstance | null = null;
+    let hostEl: { innerHTML: string; appendChild: (el: unknown) => void } | null = null;
 
     const doc = (
       globalThis as unknown as {
@@ -277,6 +279,7 @@ export const MobileYouTubePlayer = forwardRef<
       if (cancelled || !YT?.Player || !doc) return;
       const host = doc.getElementById(webContainerId);
       if (!host) return;
+      hostEl = host;
       const target = doc.createElement('div');
       target.id = `${webContainerId}-iframe`;
       target.style.width = '100%';
@@ -304,7 +307,16 @@ export const MobileYouTubePlayer = forwardRef<
         playerVars,
         events: {
           onReady: (ev) => {
-            if (cancelled) return;
+            if (cancelled) {
+              try {
+                ev.target.stopVideo?.();
+                ev.target.pauseVideo?.();
+                ev.target.destroy?.();
+              } catch {
+                // ignore
+              }
+              return;
+            }
             try {
               if (autoPlayRef.current) {
                 ev.target.playVideo?.();
@@ -337,15 +349,32 @@ export const MobileYouTubePlayer = forwardRef<
       webPlayerRef.current = null;
       if (instance) {
         try {
+          instance.stopVideo?.();
+          instance.pauseVideo?.();
           instance.destroy();
         } catch {
           // ignore
         }
       }
-      const host = doc?.getElementById(webContainerId);
-      if (host) host.innerHTML = '';
+      if (hostEl) {
+        hostEl.innerHTML = '';
+      }
+      const fallbackHost = doc?.getElementById(webContainerId);
+      if (fallbackHost) fallbackHost.innerHTML = '';
     };
   }, [embedBlocked, endSec, startSec, videoId, webContainerId]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const wv = webViewRef.current;
+    return () => {
+      try {
+        wv?.injectJavaScript(`window.__bhajamiControl && window.__bhajamiControl('pause'); true;`);
+      } catch {
+        // ignore
+      }
+    };
+  }, [endSec, startSec, videoId]);
 
   const nativeHtml = useMemo(
     () =>
@@ -419,6 +448,7 @@ export const MobileYouTubePlayer = forwardRef<
           <View nativeID={webContainerId} style={styles.webHost} />
         ) : (
           <WebView
+            key={`${videoId}-${startSec ?? 0}-${endSec ?? 0}`}
             ref={webViewRef}
             originWhitelist={['*']}
             source={{ html: nativeHtml, baseUrl: 'https://www.youtube.com' }}

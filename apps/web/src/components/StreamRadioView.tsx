@@ -228,6 +228,22 @@ export function StreamRadioView({
     setIsPlaying(Boolean(isDirectAudio && audioUrl && autoPlay));
   }, [activeRec?.id, audioUrl, autoPlay, currentEntry?.id, isDirectAudio]);
 
+  // Explicitly pause and detach superseded <audio> elements so Safari/WebKit cannot keep a previous track audible
+  useEffect(() => {
+    const el = audioRef.current;
+    return () => {
+      if (el) {
+        try {
+          el.pause();
+          el.removeAttribute('src');
+          el.load();
+        } catch {
+          // ignore media element cleanup errors
+        }
+      }
+    };
+  }, [audioUrl, currentEntry?.id]);
+
   useEffect(() => {
     setYtPlaying(Boolean(!audioUrl && activeRec?.youtubeVideoId && autoPlay));
   }, [activeRec?.youtubeVideoId, audioUrl, autoPlay, currentEntry?.id]);

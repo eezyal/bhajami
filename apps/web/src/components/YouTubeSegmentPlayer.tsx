@@ -27,6 +27,7 @@ interface YTPlayerInstance {
   destroy: () => void;
   playVideo?: () => void;
   pauseVideo?: () => void;
+  stopVideo?: () => void;
   getPlayerState?: () => number;
   setPlaybackRate: (suggestedRate: number) => void;
   getAvailablePlaybackRates: () => number[];
@@ -247,7 +248,16 @@ export const YouTubeSegmentPlayer = forwardRef<
         playerVars,
         events: {
           onReady: (ev) => {
-            if (cancelled) return;
+            if (cancelled) {
+              try {
+                ev.target.stopVideo?.();
+                ev.target.pauseVideo?.();
+                ev.target.destroy?.();
+              } catch {
+                // ignore
+              }
+              return;
+            }
             const rates = ev.target.getAvailablePlaybackRates?.() || DEFAULT_YT_RATES;
             const snapped = snapPlaybackRate(playbackRateRef.current, rates);
             try {
@@ -286,6 +296,8 @@ export const YouTubeSegmentPlayer = forwardRef<
       playerRef.current = null;
       if (playerInstance) {
         try {
+          playerInstance.stopVideo?.();
+          playerInstance.pauseVideo?.();
           playerInstance.destroy();
         } catch {
           // ignore teardown errors
