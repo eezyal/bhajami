@@ -541,4 +541,141 @@ describe('Phase 5 curation API, metadata edits, and YouTube TOS playback verific
     assert.match(css, /\.btn:disabled/);
     assert.match(css, /\.curation-inline-alert/);
   });
+
+  it('lists missing_tempo vocal queue, saves quick canonical tempo, and bulk-defaults remaining to Medium', async () => {
+    // 1. Seed one bhajan missing tempo and one instrumental track missing tempo (instrumental must be skipped)
+    fs.writeFileSync(
+      path.join(tempDir, 'approved-new-bhajans.json'),
+      JSON.stringify([
+        {
+          id: 'tempo-test-vocal-1',
+          slug: 'tempo-test-vocal-1',
+          title: 'Sai Bhajana Bina',
+          deity: 'Sai',
+          language: 'Hindi',
+          tempo: null,
+          lyricsSets: [{ language: 'Roman', script: 'roman', lines: ['Sai Bhajana Bina'] }],
+          recordings: [],
+          lyricsMissing: false,
+          matchStatus: 'verified',
+          missingFields: ['tempo'],
+          metadataSource: 'community_contributed',
+          trackType: 'bhajan',
+        },
+        {
+          id: 'tempo-test-vocal-2',
+          slug: 'tempo-test-vocal-2',
+          title: 'Rama Raghuvara',
+          deity: 'Rama',
+          language: 'Sanskrit',
+          tempo: null,
+          lyricsSets: [{ language: 'Roman', script: 'roman', lines: ['Rama Raghuvara'] }],
+          recordings: [],
+          lyricsMissing: false,
+          matchStatus: 'verified',
+          missingFields: ['tempo'],
+          metadataSource: 'community_contributed',
+          trackType: 'bhajan',
+        },
+        {
+          id: 'tempo-test-inst-1',
+          slug: 'tempo-test-inst-1',
+          title: 'Flute Instrumental Special',
+          deity: 'Instrumental',
+          language: 'Instrumental',
+          tempo: null,
+          lyricsSets: [],
+          recordings: [],
+          lyricsMissing: true,
+          matchStatus: 'verified',
+          missingFields: ['tempo'],
+          metadataSource: 'youtube_sairhythms',
+          trackType: 'instrumental',
+        },
+      ]),
+      'utf-8',
+    );
+
+    const getRes = await curationRoute.GET!(
+      new NextRequest(`${baseUrl}/api/admin/curation?view=missing_tempo&limit=50`),
+    );
+    assert.equal(getRes.status, 200);
+    const getData = (await getRes.json()) as { items: Array<{ id: string }>; totalMatching: number };
+    const missingIds = getData.items.map((b) => b.id);
+    assert.ok(missingIds.includes('tempo-test-vocal-1'));
+    assert.ok(missingIds.includes('tempo-test-vocal-2'));
+    assert.ok(!missingIds.includes('tempo-test-inst-1'), 'Instrumental track must be excluded');
+
+    // Validation rejects unsupported tempo value
+    const badRes = await curationRoute.POST!(
+      new NextRequest(`${baseUrl}/api/admin/curation`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          action: 'set_tempo',
+          bhajanId: 'tempo-test-vocal-1',
+          tempo: 'Warp Speed',
+        }),
+      }),
+    );
+    assert.equal(badRes.status, 400);
+
+    // Quick set tempo with short code "MF" normalizes to "Medium Fast" and removes from queue
+    const setRes = await curationRoute.POST!(
+      new NextRequest(`${baseUrl}/api/admin/curation`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          action: 'set_tempo',
+          bhajanId: 'tempo-test-vocal-1',
+          tempo: 'MF',
+        }),
+      }),
+    );
+    assert.equal(setRes.status, 200);
+    const setData = (await setRes.json()) as {
+      ok: boolean;
+      bhajan: { tempo: string; missingFields: string[] };
+    };
+    assert.equal(setData.ok, true);
+    assert.equal(setData.bhajan.tempo, 'Medium Fast');
+    assert.ok(!setData.bhajan.missingFields.includes('tempo'));
+
+    const afterOne = await curationRoute.GET!(
+      new NextRequest(`${baseUrl}/api/admin/curation?view=missing_tempo&q=tempo-test`),
+    );
+    const afterOneData = (await afterOne.json()) as { items: Array<{ id: string }> };
+    assert.deepEqual(
+      afterOneData.items.map((b) => b.id),
+      ['tempo-test-vocal-2'],
+    );
+
+    // Bulk default remaining unmarked vocal bhajans to Medium (loop cleanly in case base catalog has >250)
+    let remaining = 1;
+    let totalUpdated = 0;
+    let guard = 0;
+    while (remaining > 0 && guard < 30) {
+      guard++;
+      const bulkRes = await curationRoute.POST!(
+        new NextRequest(`${baseUrl}/api/admin/curation`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            action: 'default_unmarked_tempo_medium',
+            maxBatch: 250,
+          }),
+        }),
+      );
+      assert.equal(bulkRes.status, 200);
+      const bulkData = (await bulkRes.json()) as { updatedCount: number; remainingCount: number };
+      totalUpdated += bulkData.updatedCount;
+      remaining = bulkData.remainingCount;
+      if (bulkData.updatedCount === 0) break;
+    }
+    assert.ok(totalUpdated >= 1);
+    assert.equal(remaining, 0);
+
+    const updatedVocal2 = await catalogStore.getBhajanDetail('tempo-test-vocal-2');
+    assert.equal(updatedVocal2?.tempo, 'Medium');
+  });
 });

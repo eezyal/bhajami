@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   getMissingBhajanFields,
+  normalizeCanonicalTempo,
   parsePitchString,
   parsePitchStringOptional,
   type Bhajan,
@@ -706,6 +707,7 @@ function projectBhajanToIndexEntry(bhajan: Bhajan): BhajanIndexEntry {
     language: bhajan.language ?? undefined,
     ragaName: bhajan.raga?.name ?? undefined,
     beat: bhajan.beat ?? undefined,
+    tempo: normalizeCanonicalTempo(bhajan.tempo) ?? undefined,
     gentsPitchRaw: bhajan.gentsPitchRaw ?? bhajan.gentsPitch?.raw ?? undefined,
     ladiesPitchRaw: bhajan.ladiesPitchRaw ?? bhajan.ladiesPitch?.raw ?? undefined,
     searchText: searchRaw.slice(0, 240),

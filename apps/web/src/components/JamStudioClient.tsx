@@ -774,12 +774,12 @@ export function JamStudioClient({
               </div>
 
               <div className="form-field" style={{ marginBottom: 0 }}>
-                <label htmlFor="home-quick-search">Quick Search Across All Scripts, Ragas &amp; Beats</label>
+                <label htmlFor="home-quick-search">Quick Search Across All Scripts, Ragas, Beats &amp; Speed</label>
                 <input
                   id="home-quick-search"
                   type="search"
                   className="input-control"
-                  placeholder="Try Vittala, Mohanam, keherwa beat bhajans in bhoop, साई राम..."
+                  placeholder="Try Vittala, devi or krishna, slow and devi, keherwa beat in bhoop, साई राम..."
                   value={homeQuery}
                   onChange={(e) => setHomeQuery(e.target.value)}
                 />
@@ -862,7 +862,7 @@ export function JamStudioClient({
                               )}
                               <h3 className="rec-card-title">{entry.title}</h3>
                               <p className="field-hint" style={{ margin: '0.2rem 0 0' }}>
-                                {[entry.deity, entry.language, entry.ragaName, entry.beat, `${entry.recordingCount} audio`]
+                                {[entry.deity, entry.language, entry.ragaName, entry.beat, entry.tempo, `${entry.recordingCount} audio`]
                                   .filter(Boolean)
                                   .join(' · ')}
                               </p>

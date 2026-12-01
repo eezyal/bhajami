@@ -1015,7 +1015,7 @@ export default function App() {
                 <TextInput
                   value={homeQuery}
                   onChangeText={setHomeQuery}
-                  placeholder="Try Vittala, Mohanam, keherwa beat in bhoop, साई राम..."
+                  placeholder="Try Vittala, devi or krishna, slow and devi, keherwa beat in bhoop..."
                   placeholderTextColor={theme.textMuted}
                   style={[
                     styles.searchInput,
@@ -1120,7 +1120,7 @@ export default function App() {
                           )}
                           <Text style={[styles.listTitle, { color: theme.text }]}>{entry.title}</Text>
                           <Text style={[styles.listMeta, { color: theme.textMuted }]}>
-                            {[entry.deity, entry.language, entry.ragaName, entry.beat, `${entry.recordingCount} audio`]
+                            {[entry.deity, entry.language, entry.ragaName, entry.beat, entry.tempo, `${entry.recordingCount} audio`]
                               .filter(Boolean)
                               .join(' · ')}
                           </Text>

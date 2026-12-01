@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { normalizeCanonicalTempo } from '@bhajami/shared';
 import { flushPendingCatalogIndexIfQuiet } from '@/lib/catalog-index-sync';
 import { verifyAdminBearerToken } from '@/lib/firebase-admin';
 import { hasCloudConfig } from '@/lib/firestore-rest';
@@ -16,6 +17,7 @@ export const dynamic = 'force-dynamic';
 
 const VALID_VIEWS = new Set<CurationViewKind>([
   'missing_lyrics',
+  'missing_tempo',
   'needs_verification',
   'ambiguous_long',
   'runs',
@@ -37,13 +39,14 @@ export async function GET(request: NextRequest) {
   if (!VALID_VIEWS.has(rawView)) {
     return NextResponse.json(
       {
-        error: `Invalid view parameter "${rawView}". Expected one of missing_lyrics, needs_verification, ambiguous_long, runs, duplicate_log.`,
+        error: `Invalid view parameter "${rawView}". Expected one of missing_lyrics, missing_tempo, needs_verification, ambiguous_long, runs, duplicate_log.`,
       },
       { status: 400 },
     );
   }
 
   const cursor = searchParams.get('cursor');
+  const searchQuery = searchParams.get('q');
   const limitParam = searchParams.get('limit');
   const limit = limitParam ? Number(limitParam) : 25;
 
@@ -53,6 +56,7 @@ export async function GET(request: NextRequest) {
       view: rawView,
       cursor,
       limit: Number.isFinite(limit) ? limit : 25,
+      searchQuery,
       idToken,
     });
     return NextResponse.json(result);
@@ -131,6 +135,26 @@ export async function POST(request: NextRequest) {
       if (!body.bhajanId || !body.reason?.trim()) {
         return NextResponse.json(
           { error: 'exclude_non_bhajan requires bhajanId and a non-empty reason.' },
+          { status: 400 },
+        );
+      }
+    } else if (body.action === 'set_tempo') {
+      if (!body.bhajanId || !normalizeCanonicalTempo(body.tempo)) {
+        return NextResponse.json(
+          {
+            error:
+              'set_tempo requires bhajanId and a valid canonical speed (Slow, Medium Slow, Medium, Medium Fast, Fast, Very Fast).',
+          },
+          { status: 400 },
+        );
+      }
+    } else if (body.action === 'default_unmarked_tempo_medium') {
+      if (
+        body.maxBatch !== undefined &&
+        (typeof body.maxBatch !== 'number' || !Number.isFinite(body.maxBatch) || body.maxBatch < 1)
+      ) {
+        return NextResponse.json(
+          { error: 'maxBatch must be a positive number when provided.' },
           { status: 400 },
         );
       }

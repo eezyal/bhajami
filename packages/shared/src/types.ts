@@ -147,6 +147,27 @@ export interface Bhajan {
   updatedAt?: string;
 }
 
+export type CanonicalTempoValue =
+  | 'Slow'
+  | 'Medium Slow'
+  | 'Medium'
+  | 'Medium Fast'
+  | 'Fast'
+  | 'Very Fast';
+
+export const CANONICAL_TEMPO_OPTIONS: ReadonlyArray<{
+  value: CanonicalTempoValue;
+  shortCode: 'S' | 'MS' | 'M' | 'MF' | 'F' | 'VF';
+  label: string;
+}> = [
+  { value: 'Slow', shortCode: 'S', label: 'Slow' },
+  { value: 'Medium Slow', shortCode: 'MS', label: 'Medium Slow' },
+  { value: 'Medium', shortCode: 'M', label: 'Medium' },
+  { value: 'Medium Fast', shortCode: 'MF', label: 'Medium Fast' },
+  { value: 'Fast', shortCode: 'F', label: 'Fast' },
+  { value: 'Very Fast', shortCode: 'VF', label: 'Very Fast' },
+];
+
 export interface CatalogStats {
   totalBhajans: number;
   verifiedSaiRhythmsCount: number;
@@ -156,6 +177,7 @@ export interface CatalogStats {
   youtubeVideosCount?: number;
   missingLyricsCount?: number;
   needsVerificationCount?: number;
+  missingTempoCount?: number;
 }
 
 export interface CatalogPayload {
@@ -172,6 +194,7 @@ export interface BhajanIndexEntry {
   language?: string;
   ragaName?: string;
   beat?: string;
+  tempo?: string;
   gentsPitchRaw?: string;
   ladiesPitchRaw?: string;
   /** Up to 240 chars of normalized title + deity + raga + first 2 lines */

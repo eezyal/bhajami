@@ -11,6 +11,7 @@ import {
   extractBeatFamilyKeys,
   extractRagaFamilyKeys,
   formatSearchMatchBadge,
+  normalizeCanonicalTempo,
   searchBhajanIndexEntries,
 } from '../src/search';
 import type { BhajanIndexEntry } from '../src/types';
@@ -24,6 +25,7 @@ function makeEntry(
     language: overrides.language,
     ragaName: overrides.ragaName,
     beat: overrides.beat,
+    tempo: overrides.tempo,
     searchText: overrides.searchText ?? overrides.title,
     phoneticTokens: overrides.phoneticTokens ?? [],
     lyricsMissing: overrides.lyricsMissing ?? false,
@@ -690,5 +692,190 @@ describe('Unified Indic catalog search engine', () => {
     const none = searchBhajanIndexEntries(CORPUS, 'zzzznonexistent');
     assert.equal(none.totalMatches, 0);
     assert.equal(none.closeEnoughResults.length, 0);
+  });
+
+  it('supports boolean conjunctions (and/or), bidirectional raga equivalence, and 6-level canonical tempo search', () => {
+    assert.equal(normalizeCanonicalTempo('Slow'), 'Slow');
+    assert.equal(normalizeCanonicalTempo('MS'), 'Medium Slow');
+    assert.equal(normalizeCanonicalTempo('Medium, Slow'), 'Medium Slow');
+    assert.equal(normalizeCanonicalTempo('Medium'), 'Medium');
+    assert.equal(normalizeCanonicalTempo('MF'), 'Medium Fast');
+    assert.equal(normalizeCanonicalTempo('Fast'), 'Fast');
+    assert.equal(normalizeCanonicalTempo('VF'), 'Very Fast');
+    assert.equal(normalizeCanonicalTempo('Third Speed'), 'Very Fast');
+    assert.deepEqual(extractRagaFamilyKeys('Major and Minor (Bhairavi)'), ['bairavi']);
+
+    const BOOL_CORPUS: BhajanIndexEntry[] = [
+      makeEntry({
+        id: 'devi-mohanam-paired',
+        title: 'Amba Parameshwari',
+        deity: 'Devi',
+        language: 'Sanskrit',
+        ragaName: 'Mohanam / Bhoop',
+        beat: '8 Beat / Keherwa / Adi',
+        tempo: 'Slow',
+      }),
+      makeEntry({
+        id: 'devi-mohanam-only',
+        title: 'Jagat Janani Jaganmata',
+        deity: 'Devi',
+        language: 'Hindi',
+        ragaName: 'Mohanam',
+        beat: '6 Beat / Dadra',
+        tempo: 'Medium Slow',
+      }),
+      makeEntry({
+        id: 'devi-bhoop-only',
+        title: 'Durga Lakshmi Saraswati',
+        deity: 'Devi',
+        language: 'Sanskrit',
+        ragaName: 'Bhoop',
+        beat: '8 Beat / Keherwa',
+        tempo: 'Medium',
+      }),
+      makeEntry({
+        id: 'krishna-mohanam',
+        title: 'Gopala Radha Lola',
+        deity: 'Krishna',
+        language: 'Hindi',
+        ragaName: 'Mohanam',
+        beat: '8 Beat / Keherwa',
+        tempo: 'Medium Fast',
+      }),
+      makeEntry({
+        id: 'krishna-yaman',
+        title: 'Nandalala Navaneeta Chora',
+        deity: 'Krishna',
+        language: 'Sanskrit',
+        ragaName: 'Kalyani / Yaman',
+        beat: '7 Beat / Rupak',
+        tempo: 'Fast',
+      }),
+      makeEntry({
+        id: 'japanese-seven-beat',
+        title: 'Ai No Uta Sai',
+        deity: 'Sarva Dharma',
+        language: 'Japanese',
+        ragaName: 'Traditional',
+        beat: '7 Beat / Rupak',
+        tempo: 'Third Speed',
+      }),
+      makeEntry({
+        id: 'misra-kafi-tilang',
+        title: 'Vittala Panduranga',
+        deity: 'Panduranga',
+        language: 'Marathi',
+        ragaName: 'Misra Kafi / Tilang',
+        beat: '8 Beat / Keherwa',
+        tempo: 'Medium',
+      }),
+      makeEntry({
+        id: 'tilang-only',
+        title: 'Muralidhara Madhava',
+        deity: 'Krishna',
+        language: 'Hindi',
+        ragaName: 'Tilang',
+        beat: '6 Beat / Dadra',
+        tempo: 'Fast',
+      }),
+      makeEntry({
+        id: 'kafi-only',
+        title: 'Shiva Shambo Hara',
+        deity: 'Shiva',
+        language: 'Sanskrit',
+        ragaName: 'Kafi',
+        beat: '8 Beat / Keherwa',
+        tempo: 'Slow',
+      }),
+    ];
+
+    // 1. "japanese and 7 beat" matches identically to "japanese 7 beat"
+    const japAnd = searchBhajanIndexEntries(BOOL_CORPUS, 'japanese and 7 beat');
+    const japSpace = searchBhajanIndexEntries(BOOL_CORPUS, 'japanese 7 beat');
+    assert.deepEqual(
+      japAnd.results.map((r) => r.entry.id),
+      ['japanese-seven-beat'],
+    );
+    assert.deepEqual(
+      japAnd.results.map((r) => r.entry.id),
+      japSpace.results.map((r) => r.entry.id),
+    );
+    assert.equal(japAnd.ragaProximityResults.length, 0);
+
+    // 2. "devi and mohanam" == "devi mohanam/bhoop" == "devi mohanam" == "devi bhoop" (bidirectional raga equivalence)
+    const expectedDeviMohanamIds = ['devi-bhoop-only', 'devi-mohanam-only', 'devi-mohanam-paired'];
+    for (const q of [
+      'devi and mohanam',
+      'devi mohanam/bhoop',
+      'devi mohanam',
+      'devi bhoop',
+    ]) {
+      const res = searchBhajanIndexEntries(BOOL_CORPUS, q);
+      assert.deepEqual(
+        res.results.map((r) => r.entry.id).sort(),
+        expectedDeviMohanamIds,
+        `Expected bidirectional Mohanam/Bhoop match for "${q}"`,
+      );
+      assert.equal(res.ragaProximityResults.length, 0, `Same-Raga suppressed for "${q}"`);
+    }
+
+    // "raga bhoop" also expands bidirectionally to Mohanam-only entries
+    const ragaBhoop = searchBhajanIndexEntries(BOOL_CORPUS, 'raga bhoop');
+    assert.ok(ragaBhoop.results.some((r) => r.entry.id === 'devi-mohanam-only'));
+    assert.ok(ragaBhoop.results.some((r) => r.entry.id === 'krishna-mohanam'));
+
+    // Misra Kafi / Tilang does NOT link Kafi <-> Tilang
+    const misraCheck = searchBhajanIndexEntries(BOOL_CORPUS, 'raga kafi');
+    assert.ok(misraCheck.results.some((r) => r.entry.id === 'kafi-only'));
+    assert.ok(misraCheck.results.some((r) => r.entry.id === 'misra-kafi-tilang'));
+    assert.ok(!misraCheck.results.some((r) => r.entry.id === 'tilang-only'));
+
+    // 3. Boolean OR expressions & AND-of-ORs compositions
+    const deviOrKrishna = searchBhajanIndexEntries(BOOL_CORPUS, 'devi or krishna');
+    const dorIds = deviOrKrishna.results.map((r) => r.entry.id);
+    assert.ok(dorIds.includes('devi-mohanam-paired'));
+    assert.ok(dorIds.includes('krishna-yaman'));
+    assert.ok(!dorIds.includes('kafi-only'));
+
+    const deviOrKrishnaInMohanam = searchBhajanIndexEntries(
+      BOOL_CORPUS,
+      'devi or krishna in mohanam',
+    );
+    assert.deepEqual(
+      deviOrKrishnaInMohanam.results.map((r) => r.entry.id).sort(),
+      ['devi-bhoop-only', 'devi-mohanam-only', 'devi-mohanam-paired', 'krishna-mohanam'],
+    );
+
+    // 4. Canonical Tempo search (including Slow, Medium Slow, Medium Fast, Third Speed -> Very Fast)
+    const slowDevi = searchBhajanIndexEntries(BOOL_CORPUS, 'slow and devi');
+    assert.deepEqual(
+      slowDevi.results.map((r) => r.entry.id),
+      ['devi-mohanam-paired'],
+    );
+
+    const slowOrMedDevi = searchBhajanIndexEntries(BOOL_CORPUS, 'slow or medium devi');
+    assert.deepEqual(
+      slowOrMedDevi.results.map((r) => r.entry.id).sort(),
+      ['devi-bhoop-only', 'devi-mohanam-paired'],
+    );
+
+    const medSlow = searchBhajanIndexEntries(BOOL_CORPUS, 'medium slow bhajans');
+    assert.deepEqual(
+      medSlow.results.map((r) => r.entry.id),
+      ['devi-mohanam-only'],
+    );
+
+    const veryFast = searchBhajanIndexEntries(BOOL_CORPUS, 'very fast bhajans');
+    assert.deepEqual(
+      veryFast.results.map((r) => r.entry.id),
+      ['japanese-seven-beat'],
+    );
+
+    const tempoIntent = searchBhajanIndexEntries(BOOL_CORPUS, 'tempo: medium fast');
+    assert.deepEqual(
+      tempoIntent.results.map((r) => r.entry.id),
+      ['krishna-mohanam'],
+    );
+    assert.equal(formatSearchMatchBadge('tempo'), 'Matched Speed / Cadence');
   });
 });

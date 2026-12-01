@@ -6,8 +6,10 @@ import {
   getMissingBhajanFields,
   isSpecialOrInstrumentalTrack,
   makeDoNotMergeKey,
+  normalizeCanonicalTempo,
   parsePitchStringOptional,
   type Bhajan,
+  type BhajanIndexEntry,
   type BhajanRevision,
   type DoNotMergePairDoc,
   type DuplicateClearanceLogEntry,
@@ -20,7 +22,12 @@ import {
   type YouTubeVideoProvenanceDoc,
 } from '@bhajami/shared';
 import { getAdminFirestore } from './firebase-admin';
-import { recordAdminCatalogMutation, type IndexSyncOutcome } from './catalog-index-sync';
+import {
+  projectBhajanForShard,
+  readCurrentMetaAndShards,
+  recordAdminCatalogMutation,
+  type IndexSyncOutcome,
+} from './catalog-index-sync';
 import {
   buildCanonicalBhajanFields,
   fromFirestoreFields,
@@ -36,6 +43,7 @@ import { logEvent } from './logger';
 
 export type CurationViewKind =
   | 'missing_lyrics'
+  | 'missing_tempo'
   | 'needs_verification'
   | 'ambiguous_long'
   | 'runs'
@@ -74,6 +82,15 @@ export type CurationActionPayload =
       bhajanId: string;
       videoId?: string;
       reason: string;
+    }
+  | {
+      action: 'set_tempo';
+      bhajanId: string;
+      tempo: string;
+    }
+  | {
+      action: 'default_unmarked_tempo_medium';
+      maxBatch?: number;
     };
 
 const REST_PROJECT_ID = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || 'saibhajanverse';
@@ -374,7 +391,7 @@ function hasLongAmbiguousVideo(bhajan: Bhajan): boolean {
 
 function filterBhajansByView(
   bhajans: Bhajan[],
-  view: 'missing_lyrics' | 'needs_verification' | 'ambiguous_long',
+  view: 'missing_lyrics' | 'missing_tempo' | 'needs_verification' | 'ambiguous_long',
   ambiguousVideoIds?: Set<string>,
 ): Bhajan[] {
   if (view === 'missing_lyrics') {
@@ -382,6 +399,11 @@ function filterBhajansByView(
       (b) =>
         !isSpecialOrInstrumentalTrack(b) &&
         (b.lyricsMissing === true || getMissingBhajanFields(b).includes('lyrics')),
+    );
+  }
+  if (view === 'missing_tempo') {
+    return bhajans.filter(
+      (b) => !isSpecialOrInstrumentalTrack(b) && !normalizeCanonicalTempo(b.tempo),
     );
   }
   if (view === 'needs_verification') {
@@ -392,6 +414,180 @@ function filterBhajansByView(
       hasLongAmbiguousVideo(b) ||
       (ambiguousVideoIds ? ambiguousVideoIds.has(b.id) : false),
   );
+}
+
+function indexEntryToStubBhajan(e: BhajanIndexEntry): Bhajan {
+  return {
+    id: e.id,
+    slug: e.slug,
+    title: e.title,
+    deity: e.deity ?? null,
+    language: e.language ?? null,
+    beat: e.beat ?? null,
+    tempo: e.tempo ?? null,
+    raga: e.ragaName ? { name: e.ragaName } : null,
+    lyricsSets: [],
+    glossary: [],
+    recordings: [],
+    lyricsMissing: e.lyricsMissing,
+    matchStatus: e.matchStatus,
+    missingFields: e.missingFields,
+    metadataSource: e.metadataSource,
+    trackType: e.trackType,
+    slugAliases: e.slugAliases,
+    updatedAt: e.updatedAt,
+  };
+}
+
+function prepareTempoUpdatePatch(existing: Bhajan, tempoInput: string, now: string) {
+  const canonicalTempo = normalizeCanonicalTempo(tempoInput);
+  if (!canonicalTempo) {
+    throw new Error(
+      'Valid canonical speed (Slow, Medium Slow, Medium, Medium Fast, Fast, Very Fast) is required.',
+    );
+  }
+  const baseMissing = existing.missingFields ?? getMissingBhajanFields(existing);
+  const nextMissing = baseMissing.filter((f) => f !== 'tempo');
+  const updatedBhajan: Bhajan = {
+    ...existing,
+    tempo: canonicalTempo,
+    missingFields: nextMissing,
+    bhajamiOverride: true,
+    updatedAt: now,
+  };
+  return {
+    canonicalTempo,
+    nextMissing,
+    updatedBhajan,
+    firestorePatch: {
+      tempo: canonicalTempo,
+      missingFields: nextMissing,
+      bhajamiOverride: true,
+      updatedAt: now,
+    } as Record<string, unknown>,
+  };
+}
+
+async function fetchCloudBhajanDoc(
+  bhajanId: string,
+  db: FirebaseFirestore.Firestore | null,
+  idToken?: string | null,
+): Promise<Bhajan | null> {
+  if (db) {
+    const snap = await db.collection('bhajans').doc(bhajanId).get();
+    return snap.exists ? parseBhajanRecord(snap.id, snap.data() ?? {}) : null;
+  }
+  if (!idToken) return null;
+  const fields = await restGetDoc('bhajans', bhajanId, idToken);
+  return fields ? parseBhajanRecord(bhajanId, fields) : null;
+}
+
+async function collectMissingTempoEntriesCloud(params: {
+  db: FirebaseFirestore.Firestore | null;
+  idToken?: string | null;
+  searchQuery?: string | null;
+}): Promise<BhajanIndexEntry[]> {
+  const { meta, shards } = await readCurrentMetaAndShards();
+  const byId = new Map<string, BhajanIndexEntry>();
+  for (const shard of shards) {
+    for (const entry of shard.entries ?? []) {
+      if (!isSpecialOrInstrumentalTrack(entry) && !normalizeCanonicalTempo(entry.tempo)) {
+        byId.set(entry.id, entry);
+      }
+    }
+  }
+
+  const pending = meta?.pendingBhajanIds ?? [];
+  if (pending.length > 0) {
+    for (let i = 0; i < pending.length; i += 20) {
+      const slice = pending.slice(i, i + 20);
+      await Promise.all(
+        slice.map(async (token) => {
+          if (token.startsWith('del:')) {
+            byId.delete(token.slice(4));
+            return;
+          }
+          try {
+            const doc = await fetchCloudBhajanDoc(token, params.db, params.idToken);
+            if (!doc || isSpecialOrInstrumentalTrack(doc) || normalizeCanonicalTempo(doc.tempo)) {
+              byId.delete(token);
+            } else {
+              byId.set(token, projectBhajanForShard(doc));
+            }
+          } catch {
+            // Keep shard state if pending doc lookup transiently fails
+          }
+        }),
+      );
+    }
+  }
+
+  const q = params.searchQuery?.trim().toLowerCase() || '';
+  const list = Array.from(byId.values()).filter((e) => {
+    if (!q) return true;
+    return (
+      e.title.toLowerCase().includes(q) ||
+      e.id.toLowerCase().includes(q) ||
+      (e.ragaName && e.ragaName.toLowerCase().includes(q)) ||
+      (e.deity && e.deity.toLowerCase().includes(q))
+    );
+  });
+
+  return list.sort((a, b) => {
+    const cmp = a.title.localeCompare(b.title);
+    if (cmp !== 0) return cmp;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+}
+
+async function listMissingTempoCloudPage(params: {
+  db: FirebaseFirestore.Firestore | null;
+  idToken?: string | null;
+  cursor?: string | null;
+  limit: number;
+  searchQuery?: string | null;
+}): Promise<{
+  view: CurationViewKind;
+  items: Bhajan[];
+  nextCursor: string | null;
+  totalMatching: number;
+}> {
+  const allMissing = await collectMissingTempoEntriesCloud({
+    db: params.db,
+    idToken: params.idToken,
+    searchQuery: params.searchQuery,
+  });
+  const startIdx = params.cursor
+    ? Math.max(0, allMissing.findIndex((e) => e.id === params.cursor) + 1)
+    : 0;
+  const pageEntries = allMissing.slice(startIdx, startIdx + params.limit);
+  const nextCursor =
+    startIdx + params.limit < allMissing.length
+      ? pageEntries[pageEntries.length - 1]?.id ?? null
+      : null;
+
+  const items: Bhajan[] = [];
+  for (let i = 0; i < pageEntries.length; i += 15) {
+    const chunk = pageEntries.slice(i, i + 15);
+    const hydrated = await Promise.all(
+      chunk.map(async (e) => {
+        try {
+          const full = await fetchCloudBhajanDoc(e.id, params.db, params.idToken);
+          return full ?? indexEntryToStubBhajan(e);
+        } catch {
+          return indexEntryToStubBhajan(e);
+        }
+      }),
+    );
+    items.push(...hydrated);
+  }
+
+  return {
+    view: 'missing_tempo',
+    items,
+    nextCursor,
+    totalMatching: allMissing.length,
+  };
 }
 
 function mergeRecordingsUnique(
@@ -877,6 +1073,7 @@ export async function listCurationView(params: {
   view: CurationViewKind;
   cursor?: string | null;
   limit?: number;
+  searchQuery?: string | null;
   idToken?: string | null;
 }): Promise<{
   view: CurationViewKind;
@@ -891,6 +1088,19 @@ export async function listCurationView(params: {
 
   if (cloudMode) {
     const db = getAdminFirestore();
+
+    if (params.view === 'missing_tempo') {
+      if (!db && !params.idToken) {
+        throw new Error('Admin Bearer ID token is required for cloud curation queries.');
+      }
+      return await listMissingTempoCloudPage({
+        db,
+        idToken: params.idToken,
+        cursor: params.cursor,
+        limit: safeLimit,
+        searchQuery: params.searchQuery,
+      });
+    }
 
     if (db) {
       if (params.view === 'runs') {
@@ -1197,7 +1407,23 @@ export async function listCurationView(params: {
     }
   }
 
-  const matching = filterBhajansByView(catalog.bhajans, params.view, ambiguousIds);
+  const q = params.searchQuery?.trim().toLowerCase() || '';
+  let matching = filterBhajansByView(catalog.bhajans, params.view, ambiguousIds);
+  if (q && params.view === 'missing_tempo') {
+    matching = matching
+      .filter(
+        (b) =>
+          b.title.toLowerCase().includes(q) ||
+          b.id.toLowerCase().includes(q) ||
+          (b.raga?.name && b.raga.name.toLowerCase().includes(q)) ||
+          (b.deity && b.deity.toLowerCase().includes(q)),
+      )
+      .sort((a, b) => (a.title.localeCompare(b.title) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
+  } else if (params.view === 'missing_tempo') {
+    matching = [...matching].sort(
+      (a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
+  }
   const startIdx = params.cursor
     ? Math.max(
         0,
@@ -1224,6 +1450,8 @@ export async function executeCurationAction(
   aliasId?: string;
   doNotMergeKey?: string;
   revisionId?: string;
+  updatedCount?: number;
+  remainingCount?: number;
   indexSync?: IndexSyncOutcome;
 }> {
   const now = utcNowIso();
@@ -1232,6 +1460,103 @@ export async function executeCurationAction(
 
   if (cloudMode) {
     const db = getAdminFirestore();
+
+    if (payload.action === 'set_tempo') {
+      const idToken = payload.idToken;
+      if (!db && !idToken) {
+        throw new Error('Admin Bearer ID token is required for cloud curation actions.');
+      }
+      const existing = await fetchCloudBhajanDoc(payload.bhajanId, db, idToken);
+      if (!existing) throw new Error(`Bhajan not found: ${payload.bhajanId}`);
+      const { firestorePatch, updatedBhajan } = prepareTempoUpdatePatch(existing, payload.tempo, now);
+      if (db) {
+        await db.collection('bhajans').doc(existing.id).set(firestorePatch, { merge: true });
+      } else {
+        await restPatchDoc(
+          'bhajans',
+          existing.id,
+          firestorePatch,
+          idToken!,
+          Object.keys(firestorePatch),
+        );
+      }
+      invalidateCloudCatalogCaches();
+      const indexSync = await recordAdminCatalogMutation({
+        upsertedIds: [existing.id],
+        idToken,
+      });
+      return { ok: true, action: 'set_tempo', bhajan: updatedBhajan, indexSync };
+    }
+
+    if (payload.action === 'default_unmarked_tempo_medium') {
+      const idToken = payload.idToken;
+      if (!db && !idToken) {
+        throw new Error('Admin Bearer ID token is required for cloud curation actions.');
+      }
+      const allMissing = await collectMissingTempoEntriesCloud({ db, idToken });
+      const safeBatch = Math.max(
+        1,
+        Math.min(db ? 150 : 50, Number(payload.maxBatch || (db ? 100 : 50)) || 50),
+      );
+      const slice = allMissing.slice(0, safeBatch);
+      const updatedIds: string[] = [];
+
+      for (let i = 0; i < slice.length; i += 15) {
+        const chunk = slice.slice(i, i + 15);
+        const docs = await Promise.all(
+          chunk.map((entry) => fetchCloudBhajanDoc(entry.id, db, idToken)),
+        );
+        if (db) {
+          const batch = db.batch();
+          let chunkWrites = 0;
+          for (const doc of docs) {
+            if (!doc || isSpecialOrInstrumentalTrack(doc) || normalizeCanonicalTempo(doc.tempo)) {
+              continue;
+            }
+            const { firestorePatch } = prepareTempoUpdatePatch(doc, 'Medium', now);
+            batch.set(db.collection('bhajans').doc(doc.id), firestorePatch, { merge: true });
+            updatedIds.push(doc.id);
+            chunkWrites++;
+          }
+          if (chunkWrites > 0) await batch.commit();
+        } else {
+          await Promise.all(
+            docs.map(async (doc) => {
+              if (!doc || isSpecialOrInstrumentalTrack(doc) || normalizeCanonicalTempo(doc.tempo)) {
+                return;
+              }
+              const { firestorePatch } = prepareTempoUpdatePatch(doc, 'Medium', now);
+              await restPatchDoc(
+                'bhajans',
+                doc.id,
+                firestorePatch,
+                idToken!,
+                Object.keys(firestorePatch),
+              );
+              updatedIds.push(doc.id);
+            }),
+          );
+        }
+      }
+
+      const remainingCount = Math.max(0, allMissing.length - slice.length);
+      invalidateCloudCatalogCaches();
+      const indexSync =
+        updatedIds.length > 0
+          ? await recordAdminCatalogMutation({
+              upsertedIds: updatedIds,
+              idToken,
+              forceFlush: remainingCount === 0,
+            })
+          : undefined;
+      return {
+        ok: true,
+        action: 'default_unmarked_tempo_medium',
+        updatedCount: updatedIds.length,
+        remainingCount,
+        indexSync,
+      };
+    }
 
     if (db) {
       if (payload.action === 'approve_merge') {
@@ -1732,6 +2057,71 @@ export async function executeCurationAction(
 
     const updated = await getBhajanDetail(existing.id);
     return { ok: true, action: 'publish_curated', bhajan: updated ?? existing, revisionId: revId };
+  }
+
+  if (payload.action === 'set_tempo') {
+    const existing = await getBhajanDetail(payload.bhajanId);
+    if (!existing) throw new Error(`Bhajan not found: ${payload.bhajanId}`);
+    const { canonicalTempo, nextMissing, updatedBhajan } = prepareTempoUpdatePatch(
+      existing,
+      payload.tempo,
+      now,
+    );
+    const newIdx = newBhajans.findIndex((b) => b.id === existing.id);
+    if (newIdx >= 0) {
+      newBhajans[newIdx] = updatedBhajan;
+      writeLocalJson('approved-new-bhajans.json', newBhajans);
+    } else {
+      const existingOv = localOverrides[existing.id];
+      localOverrides[existing.id] = {
+        ...existingOv,
+        bhajanId: existing.id,
+        slug: existing.slug,
+        tempo: canonicalTempo,
+        missingFields: nextMissing,
+        bhajamiOverride: true,
+        updatedAt: now,
+      };
+      writeLocalJson('approved-overrides.json', localOverrides);
+    }
+    return { ok: true, action: 'set_tempo', bhajan: updatedBhajan };
+  }
+
+  if (payload.action === 'default_unmarked_tempo_medium') {
+    const { catalog } = getMergedCatalog();
+    const missing = filterBhajansByView(catalog.bhajans, 'missing_tempo');
+    const safeBatch = Math.max(1, Math.min(250, Number(payload.maxBatch || 200) || 200));
+    const slice = missing.slice(0, safeBatch);
+    let overridesDirty = false;
+    let newDirty = false;
+
+    for (const existing of slice) {
+      const { nextMissing, updatedBhajan } = prepareTempoUpdatePatch(existing, 'Medium', now);
+      const newIdx = newBhajans.findIndex((b) => b.id === existing.id);
+      if (newIdx >= 0) {
+        newBhajans[newIdx] = updatedBhajan;
+        newDirty = true;
+      } else {
+        localOverrides[existing.id] = {
+          ...localOverrides[existing.id],
+          bhajanId: existing.id,
+          slug: existing.slug,
+          tempo: 'Medium',
+          missingFields: nextMissing,
+          bhajamiOverride: true,
+          updatedAt: now,
+        };
+        overridesDirty = true;
+      }
+    }
+    if (newDirty) writeLocalJson('approved-new-bhajans.json', newBhajans);
+    if (overridesDirty) writeLocalJson('approved-overrides.json', localOverrides);
+    return {
+      ok: true,
+      action: 'default_unmarked_tempo_medium',
+      updatedCount: slice.length,
+      remainingCount: Math.max(0, missing.length - slice.length),
+    };
   }
 
   // exclude_non_bhajan

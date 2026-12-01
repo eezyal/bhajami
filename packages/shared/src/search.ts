@@ -2,7 +2,7 @@ import spec from '../data/indic-phonetics.json';
 import { containsIndicScript, transliterateIndicScriptToRoman } from './indic-translit';
 import { indicPhoneticSkeleton } from './phonetics';
 import { isSpecialOrInstrumentalTrack, normalizeRagaKey } from './recommendations';
-import type { BhajanIndexEntry } from './types';
+import type { BhajanIndexEntry, CanonicalTempoValue } from './types';
 
 export type BhajanSearchMatchField =
   | 'title'
@@ -11,6 +11,7 @@ export type BhajanSearchMatchField =
   | 'deity'
   | 'language'
   | 'beat'
+  | 'tempo'
   | 'lyrics';
 
 export interface BhajanSearchMatch {
@@ -54,17 +55,20 @@ export interface BhajanSearchResult {
   closeEnoughResults: BhajanCloseMatch[];
 }
 
-type SearchIntent = 'raga' | 'deity' | 'language' | 'beat' | null;
+type SearchIntent = 'raga' | 'deity' | 'language' | 'beat' | 'tempo' | null;
+
+type FacetAtom =
+  | { kind: 'deity'; skels: string[]; label: string }
+  | { kind: 'raga'; keys: string[]; label: string }
+  | { kind: 'beat'; keys: string[]; label: string }
+  | { kind: 'tempo'; keys: string[]; label: string }
+  | { kind: 'lang'; skel: string; label: string }
+  | { kind: 'compound'; atoms: FacetAtom[]; label: string };
 
 interface ParsedFacetQuery {
-  deitySkels?: string[];
-  deityLabel?: string;
-  ragaKeys?: string[];
-  ragaLabel?: string;
-  langSkel?: string;
-  langLabel?: string;
-  beatKeys?: string[];
-  beatLabel?: string;
+  /** Top-level AND of OR-groups: every group must match; inside a group at least one branch matches. */
+  groups: FacetAtom[][];
+  hasExplicitOr: boolean;
 }
 
 const FIELD_RANK: Record<BhajanSearchMatchField, number> = {
@@ -74,26 +78,29 @@ const FIELD_RANK: Record<BhajanSearchMatchField, number> = {
   deity: 4,
   language: 4,
   beat: 4,
+  tempo: 4,
   lyrics: 3,
 };
 
 const FIELD_BY_CODE: Record<number, BhajanSearchMatchField> = {
   1: 'lyrics',
   2: 'beat',
-  3: 'language',
-  4: 'raga',
-  5: 'deity',
-  6: 'alias',
-  7: 'title',
+  3: 'tempo',
+  4: 'language',
+  5: 'raga',
+  6: 'deity',
+  7: 'alias',
+  8: 'title',
 };
 
 const CODE_LYRICS = 1;
 const CODE_BEAT = 2;
-const CODE_LANGUAGE = 3;
-const CODE_RAGA = 4;
-const CODE_DEITY = 5;
-const CODE_ALIAS = 6;
-const CODE_TITLE = 7;
+const CODE_TEMPO = 3;
+const CODE_LANGUAGE = 4;
+const CODE_RAGA = 5;
+const CODE_DEITY = 6;
+const CODE_ALIAS = 7;
+const CODE_TITLE = 8;
 
 const NON_ASCII_RE = /[^\x00-\x7f]/;
 const ASCII_SPLIT_RE = /[^a-z0-9]+/;
@@ -106,6 +113,57 @@ const INTENT_RAGA_RE = /^(?:raga|ragam|raaga)\s*(?::\s*|\s+)(.+)$/i;
 const INTENT_DEITY_RE = /^deity\s*(?::\s*|\s+)(.+)$/i;
 const INTENT_LANG_RE = /^(?:lang|language)\s*(?::\s*|\s+)(.+)$/i;
 const INTENT_BEAT_RE = /^(?:beat|beats|tala|taal|talam)\s*(?::\s*|\s+)(.+)$/i;
+const INTENT_TEMPO_RE = /^(?:tempo|speed|cadence|pace)\s*(?::\s*|\s+)(.+)$/i;
+
+const CANONICAL_TEMPO_ALIASES: Record<string, CanonicalTempoValue> = {
+  s: 'Slow',
+  slow: 'Slow',
+  'slow speed': 'Slow',
+  '1st speed': 'Slow',
+  'first speed': 'Slow',
+  vilambit: 'Slow',
+  ms: 'Medium Slow',
+  'medium slow': 'Medium Slow',
+  'med slow': 'Medium Slow',
+  m: 'Medium',
+  medium: 'Medium',
+  med: 'Medium',
+  moderate: 'Medium',
+  'medium speed': 'Medium',
+  '2nd speed': 'Medium',
+  'second speed': 'Medium',
+  mf: 'Medium Fast',
+  'medium fast': 'Medium Fast',
+  'med fast': 'Medium Fast',
+  'mid fast': 'Medium Fast',
+  f: 'Fast',
+  fast: 'Fast',
+  'fast speed': 'Fast',
+  drut: 'Fast',
+  upbeat: 'Fast',
+  vf: 'Very Fast',
+  'very fast': 'Very Fast',
+  'veryfast': 'Very Fast',
+  'super fast': 'Very Fast',
+  'third speed': 'Very Fast',
+  '3rd speed': 'Very Fast',
+  'ati drut': 'Very Fast',
+};
+
+const CANONICAL_TEMPO_TO_KEY: Record<CanonicalTempoValue, string> = {
+  Slow: 'slow',
+  'Medium Slow': 'medium_slow',
+  Medium: 'medium',
+  'Medium Fast': 'medium_fast',
+  Fast: 'fast',
+  'Very Fast': 'very_fast',
+};
+
+const FACET_TEMPO_PHRASE_RE =
+  /\b(?:medium[\s-]*(?:slow|fast)|med[\s-]*(?:slow|fast)|very[\s-]*fast|(?:first|1st|second|2nd|third|3rd)[\s-]*speed|ati[\s-]*drut|slow|medium|fast|vilambit|drut|upbeat)\b/gi;
+
+const UNAMBIGUOUS_TEMPO_PHRASE_RE =
+  /\b(?:medium[\s-]*(?:slow|fast)|med[\s-]*(?:slow|fast)|very[\s-]*fast|(?:first|1st|second|2nd|third|3rd)[\s-]*speed|ati[\s-]*drut|vilambit|drut)\b/i;
 
 const BEAT_FAMILY_8_RE =
   /\b(?:8[\s-]*beats?|8beat|eight[\s-]*beats?|(?:keherw|keherv|keharw|kaharw|kaherw|kehrw)[a-z]*|adi(?:\s*(?:tala|taal|talam|beat))?|adital[a-z]*)\b/i;
@@ -139,6 +197,10 @@ const FACET_STOP_WORDS = new Set([
   'raaga',
   'language',
   'lang',
+  'tempo',
+  'speed',
+  'cadence',
+  'pace',
   'with',
   'for',
 ]);
@@ -153,6 +215,7 @@ const IGNORED_RAGA_COMPONENT_KEYS = new Set([
   'na',
   'major',
   'minor',
+  'major and minor',
   'harmonic minor',
   'melodic minor',
   'natural minor',
@@ -202,7 +265,7 @@ export function extractRagaFamilyKeys(ragaName?: string | null): string[] {
   if (!ragaName) return [];
   let cleaned = ragaName
     .replace(/^[~\s]+/, '')
-    .replace(/\b(?:major|minor)\s*\(([^)]+)\)/gi, '$1')
+    .replace(/\b(?:major(?:\s+and\s+minor)?|minor)\s*\(([^)]+)\)/gi, '$1')
     .replace(/[()]/g, ' ')
     .trim();
   if (!cleaned) return [];
@@ -264,6 +327,28 @@ export function extractBeatFamilyKeys(beat?: string | null): string[] {
     }
   }
   return keys;
+}
+
+/**
+ * Normalizes any raw tempo/cadence label (including legacy Sai Rhythms labels like `"Third Speed"` or `"Medium, Slow"`)
+ * into one of the 6 canonical speed categories, preserving `"Medium Slow"` as a first-class bucket.
+ */
+export function normalizeCanonicalTempo(raw?: string | null): CanonicalTempoValue | null {
+  if (!raw) return null;
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/[,_/-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return null;
+  return CANONICAL_TEMPO_ALIASES[cleaned] ?? null;
+}
+
+/** Extracts canonical tempo family keys (e.g. `['medium_fast']`, `['very_fast']`) from a tempo string. */
+export function extractTempoFamilyKeys(tempo?: string | null): string[] {
+  const canonical = normalizeCanonicalTempo(tempo);
+  if (!canonical) return [];
+  return [CANONICAL_TEMPO_TO_KEY[canonical]];
 }
 
 function charBitmask(s: string): number {
@@ -378,9 +463,12 @@ export interface PreparedCatalogSearchIndex {
   readonly deityTokenDocs: Map<string, number[]>;
   readonly ragaTokenDocs: Map<string, number[]>;
   readonly ragaKeyToDocs: Map<string, number[]>;
+  readonly ragaEquivalents: Map<string, Set<string>>;
   readonly langTokenDocs: Map<string, number[]>;
   readonly beatKeyToDocs: Map<string, number[]>;
   readonly beatTokenDocs: Map<string, number[]>;
+  readonly tempoKeyToDocs: Map<string, number[]>;
+  readonly tempoTokenDocs: Map<string, number[]>;
   readonly lyricsTokenDocs: Map<string, number[]>;
   readonly lyricsBigramDocs: Map<string, number[]>;
   readonly vocab: string[];
@@ -426,9 +514,12 @@ export function createBhajanSearchIndex(
   const deityTokenDocs = new Map<string, number[]>();
   const ragaTokenDocs = new Map<string, number[]>();
   const ragaKeyToDocs = new Map<string, number[]>();
+  const ragaEquivalents = new Map<string, Set<string>>();
   const langTokenDocs = new Map<string, number[]>();
   const beatKeyToDocs = new Map<string, number[]>();
   const beatTokenDocs = new Map<string, number[]>();
+  const tempoKeyToDocs = new Map<string, number[]>();
+  const tempoTokenDocs = new Map<string, number[]>();
   const lyricsTokenDocs = new Map<string, number[]>();
   const lyricsBigramDocs = new Map<string, number[]>();
 
@@ -558,11 +649,28 @@ export function createBhajanSearchIndex(
     }
     entryDeitySkels[i] = dSkels;
 
-    // 4. Raga tokens + raga family keys
+    // 4. Raga tokens + raga family keys + bidirectional equivalence graph for paired ragas
     const rKeys = extractRagaFamilyKeys(e.ragaName);
     entryRagaKeys[i] = rKeys;
     for (let k = 0; k < rKeys.length; k++) {
       addPosting(ragaKeyToDocs, rKeys[k], i);
+    }
+    if (rKeys.length === 2) {
+      const [rkA, rkB] = rKeys;
+      if (!rkA.startsWith('misr ') && !rkB.startsWith('misr ')) {
+        let setA = ragaEquivalents.get(rkA);
+        if (!setA) {
+          setA = new Set<string>();
+          ragaEquivalents.set(rkA, setA);
+        }
+        setA.add(rkB);
+        let setB = ragaEquivalents.get(rkB);
+        if (!setB) {
+          setB = new Set<string>();
+          ragaEquivalents.set(rkB, setB);
+        }
+        setB.add(rkA);
+      }
     }
     if (e.ragaName) {
       const rRaw = splitToRawWords(e.ragaName);
@@ -607,6 +715,25 @@ export function createBhajanSearchIndex(
       }
     }
 
+    // 5c. Natural cadence / tempo canonical families & tokens
+    if (e.tempo) {
+      const canonicalTempo = normalizeCanonicalTempo(e.tempo);
+      if (canonicalTempo) {
+        const tKeys = extractTempoFamilyKeys(canonicalTempo);
+        for (let k = 0; k < tKeys.length; k++) {
+          addPosting(tempoKeyToDocs, tKeys[k], i);
+        }
+        const tWords = splitToRawWords(canonicalTempo);
+        for (let t = 0; t < tWords.length; t++) {
+          const sk = fastSkel(tWords[t]);
+          if (sk) {
+            vocabSet.add(sk);
+            addPosting(tempoTokenDocs, sk, i);
+          }
+        }
+      }
+    }
+
     // 6. Lyrics / searchText snippet (first 2 lines)
     if (e.searchText) {
       const sRaw = splitToRawWords(e.searchText);
@@ -641,9 +768,12 @@ export function createBhajanSearchIndex(
     deityTokenDocs,
     ragaTokenDocs,
     ragaKeyToDocs,
+    ragaEquivalents,
     langTokenDocs,
     beatKeyToDocs,
     beatTokenDocs,
+    tempoKeyToDocs,
+    tempoTokenDocs,
     lyricsTokenDocs,
     lyricsBigramDocs,
     vocab,
@@ -751,6 +881,7 @@ function checkTitleSequenceMatch(
 function resolveRagaPhraseKeys(
   phrase: string,
   index: PreparedCatalogSearchIndex,
+  expandEquivalents = true,
 ): string[] {
   const cleanPhrase = phrase
     .replace(/^(?:raga|ragam|raaga)\s+/i, '')
@@ -763,32 +894,63 @@ function resolveRagaPhraseKeys(
   for (const k of exactKeys) {
     if (index.ragaKeyToDocs.has(k)) matched.add(k);
   }
-  if (matched.size > 0) return Array.from(matched);
 
-  // Prefix / component fallback for multi-word raga names like "yaman" -> "yaman kalyan"
   const phraseSkels = splitToRawWords(cleanPhrase)
     .map((w) => indicPhoneticSkeleton(w))
     .filter(Boolean);
-  if (phraseSkels.length === 0) return [];
-  const joined = phraseSkels.join(' ');
-  for (const rKey of index.ragaKeyToDocs.keys()) {
-    if (rKey === joined || rKey.startsWith(joined + ' ') || rKey.endsWith(' ' + joined)) {
-      matched.add(rKey);
+
+  if (phraseSkels.length > 0 && !cleanPhrase.includes('/')) {
+    const joined = phraseSkels.join(' ');
+    for (const rKey of index.ragaKeyToDocs.keys()) {
+      if (rKey === joined || rKey.startsWith(joined + ' ') || rKey.endsWith(' ' + joined)) {
+        matched.add(rKey);
+      }
+    }
+    if (matched.size === 0 && (joined === 'bupali' || joined === 'bopali')) {
+      if (index.ragaKeyToDocs.has('bup')) matched.add('bup');
+    }
+    if (matched.size === 0 && joined.length >= 5) {
+      for (const rKey of index.ragaKeyToDocs.keys()) {
+        if (Math.abs(rKey.length - joined.length) <= 1 && boundedDamerauDistance(joined, rKey, 1) <= 1) {
+          matched.add(rKey);
+        }
+      }
     }
   }
-  if (matched.size > 0) return Array.from(matched);
 
-  // Common Bhoopali <-> Bhoop normalization when catalog labels "Mohanam / Bhoop"
-  if (joined === 'bupali' || joined === 'bopali') {
-    if (index.ragaKeyToDocs.has('bup')) matched.add('bup');
-    if (matched.size > 0) return Array.from(matched);
+  if (expandEquivalents && matched.size > 0) {
+    for (const rk of Array.from(matched)) {
+      const eqs = index.ragaEquivalents.get(rk);
+      if (eqs) {
+        for (const eq of eqs) {
+          if (index.ragaKeyToDocs.has(eq)) matched.add(eq);
+        }
+      }
+    }
   }
 
-  // Fuzzy 1-edit raga match for minor raga spelling variants (e.g. "hamsadhvani" -> "hamsadvani")
-  if (joined.length >= 5) {
-    for (const rKey of index.ragaKeyToDocs.keys()) {
-      if (Math.abs(rKey.length - joined.length) <= 1 && boundedDamerauDistance(joined, rKey, 1) <= 1) {
-        matched.add(rKey);
+  return Array.from(matched);
+}
+
+function resolveTempoPhraseKeys(
+  phrase: string,
+  index: PreparedCatalogSearchIndex,
+): string[] {
+  const clean = phrase.replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+
+  const matched = new Set<string>();
+  const direct = extractTempoFamilyKeys(clean);
+  for (const k of direct) {
+    if ((index.tempoKeyToDocs.get(k)?.length ?? 0) > 0) matched.add(k);
+  }
+  if (matched.size === 0) {
+    const matches = clean.match(FACET_TEMPO_PHRASE_RE);
+    if (matches) {
+      for (const m of matches) {
+        for (const k of extractTempoFamilyKeys(m)) {
+          if ((index.tempoKeyToDocs.get(k)?.length ?? 0) > 0) matched.add(k);
+        }
       }
     }
   }
@@ -834,13 +996,136 @@ function resolveBeatPhraseKeys(
 }
 
 /**
- * Parses natural-language devotional browse queries like:
+ * Parses a single connector-free facet phrase (one OR-branch) into its constituent facet atoms
+ * (`beat`, `tempo`, `raga`, `deity`, `lang`). Returns `null` if any non-stopword token cannot be
+ * classified as a known facet (preserving title/lyrics queries that happen to contain "and"/"or"/"in").
+ */
+function parseFacetBranchAtoms(
+  branchRaw: string,
+  index: PreparedCatalogSearchIndex,
+  preferLangOverDeity: boolean,
+): FacetAtom[] | null {
+  const atoms: FacetAtom[] = [];
+  const beatKeysSet = new Set<string>();
+  const beatLabels: string[] = [];
+
+  const afterBeat = branchRaw.replace(FACET_BEAT_PHRASE_RE, (matchedPhrase) => {
+    const resolved = resolveBeatPhraseKeys(matchedPhrase, index, false);
+    if (resolved.length === 0) return matchedPhrase;
+    for (const bk of resolved) beatKeysSet.add(bk);
+    beatLabels.push(matchedPhrase.trim());
+    return ' ';
+  });
+  if (beatKeysSet.size > 0) {
+    atoms.push({
+      kind: 'beat',
+      keys: Array.from(beatKeysSet),
+      label: beatLabels.join(', '),
+    });
+  }
+
+  const tempoKeysSet = new Set<string>();
+  const tempoLabels: string[] = [];
+  const remaining = afterBeat.replace(FACET_TEMPO_PHRASE_RE, (matchedPhrase) => {
+    const resolved = resolveTempoPhraseKeys(matchedPhrase, index);
+    if (resolved.length === 0) return matchedPhrase;
+    for (const tk of resolved) tempoKeysSet.add(tk);
+    tempoLabels.push(matchedPhrase.trim());
+    return ' ';
+  });
+  if (tempoKeysSet.size > 0) {
+    atoms.push({
+      kind: 'tempo',
+      keys: Array.from(tempoKeysSet),
+      label: tempoLabels.join(', '),
+    });
+  }
+
+  const spaceTokens = remaining
+    .trim()
+    .split(/\s+/)
+    .map((t) => t.replace(/^[.,;:!?"'()]+|[.,;:!?"'()]+$/g, ''))
+    .filter((t) => t.length > 0 && !FACET_STOP_WORDS.has(t.toLowerCase()));
+
+  if (spaceTokens.length === 0) {
+    return atoms;
+  }
+
+  const explicitRagaCue = /\b(?:raga|ragam|raaga)\b/i.test(branchRaw);
+  const tryPhraseAsRaga = (phrase: string, label: string): boolean => {
+    const rk = resolveRagaPhraseKeys(phrase, index, true);
+    if (rk.length === 0) return false;
+    atoms.push({ kind: 'raga', keys: rk, label });
+    return true;
+  };
+
+  if (!spaceTokens.some((t) => t.includes('/'))) {
+    const joinedWords = splitToRawWords(spaceTokens.join(' '));
+    const singleSk = joinedWords.length === 1 ? indicPhoneticSkeleton(joinedWords[0]) : '';
+    const isSingleDeity = Boolean(
+      singleSk && (index.deityTokenDocs.get(singleSk)?.length ?? 0) > 0,
+    );
+    if ((preferLangOverDeity || explicitRagaCue || !isSingleDeity) && !explicitRagaCue && spaceTokens.length === 1) {
+      if (preferLangOverDeity && tryPhraseAsRaga(joinedWords.join(' '), spaceTokens.join(' '))) {
+        return atoms;
+      }
+    }
+    if (explicitRagaCue && tryPhraseAsRaga(joinedWords.join(' '), spaceTokens.join(' '))) {
+      return atoms;
+    }
+    if (!preferLangOverDeity && !isSingleDeity && tryPhraseAsRaga(joinedWords.join(' '), spaceTokens.join(' '))) {
+      return atoms;
+    }
+  }
+
+  const deitySkels: string[] = [];
+  const deityLabels: string[] = [];
+  const leftover: string[] = [];
+
+  for (const tok of spaceTokens) {
+    if (tok.includes('/')) {
+      if (tryPhraseAsRaga(tok, tok)) continue;
+    }
+    const rawWords = splitToRawWords(tok);
+    for (const w of rawWords) {
+      if (FACET_STOP_WORDS.has(w)) continue;
+      const sk = indicPhoneticSkeleton(w);
+      if (!sk) return null;
+
+      const isLang = sk.length >= 3 && (index.langTokenDocs.get(sk)?.length ?? 0) > 0;
+      const isDeity = (index.deityTokenDocs.get(sk)?.length ?? 0) > 0;
+
+      if (preferLangOverDeity ? isLang : isLang && !isDeity) {
+        atoms.push({ kind: 'lang', skel: sk, label: w });
+      } else if (isDeity && !(preferLangOverDeity && explicitRagaCue)) {
+        if (!deitySkels.includes(sk)) deitySkels.push(sk);
+        deityLabels.push(w);
+      } else {
+        leftover.push(w);
+      }
+    }
+  }
+
+  if (deitySkels.length > 0) {
+    atoms.push({ kind: 'deity', skels: deitySkels, label: deityLabels.join(' ') });
+  }
+
+  if (leftover.length > 0) {
+    if (!tryPhraseAsRaga(leftover.join(' '), leftover.join(' '))) {
+      return null;
+    }
+  }
+
+  return atoms;
+}
+
+/**
+ * Parses natural-language and boolean devotional facet queries like:
  *   - "Shiva Bhajans in Mohanam"
- *   - "keherwa beat bhajans in bhoop"
- *   - "Shiva 8 beat bhajans in Mohanam"
- *   - "dadra bhajans" / "6 beat songs" / "adi tala bhajans"
- *   - "Sai bhajans in Japanese"
- *   - "Ganesha bhajans" / "Japanese bhajans" / "Bhajans in Mohanam"
+ *   - "japanese and 7 beat"
+ *   - "devi and mohanam" / "devi mohanam/bhoop"
+ *   - "devi or krishna" / "devi or krishna in mohanam"
+ *   - "slow or medium devi" / "very fast bhajans"
  * Returns `null` for normal bhajan titles (e.g. "In Times Like This", "Hari Bhajan Bina", "Adi Narayana").
  */
 function parseNaturalFacetQuery(
@@ -850,124 +1135,207 @@ function parseNaturalFacetQuery(
   const clean = rawQuery.trim().replace(/\s+/g, ' ');
   if (!clean) return null;
 
-  if (/^(?:raga|ragam|raaga|deity|lang|language|beat|beats|tala|taal|talam)\s*:/i.test(clean)) {
+  const hasBooleanConjunction = /\s+(?:and|or)\s+/i.test(clean);
+  if (
+    /^(?:raga|ragam|raaga|deity|lang|language|beat|beats|tala|taal|talam|tempo|speed|cadence|pace)\s*:/i.test(
+      clean,
+    ) &&
+    !hasBooleanConjunction
+  ) {
     return null;
   }
 
   const hasFacetTrigger = /\b(?:bhajan|bhajans|song|songs|track|tracks)\b/i.test(clean);
   const hasConnector = /\s+(?:in|with)\s+/i.test(clean);
   const hasBeatCue = /\b(?:beat|beats|tala|taal|talam)\b/i.test(clean);
-  if (!hasFacetTrigger && !hasConnector && !hasBeatCue) return null;
+  const hasUnambiguousTempoCue = UNAMBIGUOUS_TEMPO_PHRASE_RE.test(clean);
+  const hasSlashRagaCue = /\b[a-z]+\s*\/\s*[a-z]+\b/i.test(clean);
+  const hasExplicitTrigger =
+    hasFacetTrigger ||
+    hasConnector ||
+    hasBooleanConjunction ||
+    hasBeatCue ||
+    hasUnambiguousTempoCue ||
+    hasSlashRagaCue;
+  const wordCount = clean.split(' ').length;
 
-  // Explicit intent prefixes without bhajan/connector words ("raga mohanam", "beat rupak", "tala dadra", "deity shiva")
-  // are handled by the dedicated intent prefix matcher below.
+  if (!hasExplicitTrigger && wordCount < 2) {
+    return null;
+  }
+
+  // Explicit intent prefixes without bhajan/connector/conjunction words go to dedicated intent matcher
   if (
-    /^(?:raga|ragam|raaga|deity|lang|language|beat|beats|tala|taal|talam)\s+/i.test(clean) &&
+    /^(?:raga|ragam|raaga|deity|lang|language|beat|beats|tala|taal|talam|tempo|speed|cadence|pace)\s+/i.test(
+      clean,
+    ) &&
     !hasFacetTrigger &&
-    !hasConnector
+    !hasConnector &&
+    !hasBooleanConjunction
   ) {
     return null;
   }
 
-  const parsed: ParsedFacetQuery = {};
-  const beatKeysSet = new Set<string>();
-  const beatLabels: string[] = [];
+  const andParts = clean.split(/\s+(?:and|in|with)\s+/i);
+  const groups: FacetAtom[][] = [];
+  let hasExplicitOr = false;
 
-  // 1. Extract explicit beat / tala phrases before tokenizing remaining clauses
-  const remaining = clean.replace(FACET_BEAT_PHRASE_RE, (matchedPhrase) => {
-    const resolved = resolveBeatPhraseKeys(matchedPhrase, index, false);
-    if (resolved.length === 0) return matchedPhrase;
-    for (const bk of resolved) beatKeysSet.add(bk);
-    beatLabels.push(matchedPhrase.trim());
-    return ' ';
-  });
+  for (let pIdx = 0; pIdx < andParts.length; pIdx++) {
+    const partRaw = andParts[pIdx].trim();
+    if (!partRaw) continue;
 
-  if (beatKeysSet.size > 0) {
-    parsed.beatKeys = Array.from(beatKeysSet);
-    parsed.beatLabel = beatLabels.join(', ');
-  }
+    const orParts = partRaw
+      .split(/\s+or\s+/i)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (orParts.length === 0) continue;
 
-  // 2. Parse remaining clauses split by "in" / "with"
-  const clauses = remaining.split(/\b(?:in|with)\b/i);
-  for (let clauseIdx = 0; clauseIdx < clauses.length; clauseIdx++) {
-    const clauseRaw = clauses[clauseIdx].trim();
-    if (!clauseRaw) continue;
-    const explicitRagaCue = /\b(?:raga|ragam|raaga)\b/i.test(clauseRaw);
-    const words = splitToRawWords(clauseRaw).filter((w) => !FACET_STOP_WORDS.has(w));
-    if (words.length === 0) continue;
-
-    const tryClauseAsRaga = () => {
-      if (parsed.ragaKeys) return false;
-      const rk = resolveRagaPhraseKeys(words.join(' '), index);
-      if (rk.length === 0) return false;
-      parsed.ragaKeys = rk;
-      parsed.ragaLabel = words.join(' ');
-      return true;
-    };
-
-    if ((clauseIdx > 0 || explicitRagaCue) && tryClauseAsRaga()) {
+    if (orParts.length === 1) {
+      const preferLang = pIdx > 0 && /\s+(?:in|with)\s+/i.test(clean);
+      const branchAtoms = parseFacetBranchAtoms(orParts[0], index, preferLang);
+      if (!branchAtoms) return null;
+      if (branchAtoms.length === 0) continue;
+      for (const atom of branchAtoms) {
+        groups.push([atom]);
+      }
       continue;
     }
 
-    if (clauseIdx === 0 && !explicitRagaCue) {
-      const singleSk = words.length === 1 ? indicPhoneticSkeleton(words[0]) : '';
-      const isSingleDeity = Boolean(
-        singleSk && (index.deityTokenDocs.get(singleSk)?.length ?? 0) > 0,
-      );
-      if (!isSingleDeity && tryClauseAsRaga()) {
-        continue;
-      }
+    hasExplicitOr = true;
+    const parsedBranches: FacetAtom[][] = [];
+    for (let oIdx = 0; oIdx < orParts.length; oIdx++) {
+      const preferLang = pIdx > 0 && oIdx === 0 && /\s+(?:in|with)\s+/i.test(clean);
+      const bAtoms = parseFacetBranchAtoms(orParts[oIdx], index, preferLang);
+      if (!bAtoms || bAtoms.length === 0) return null;
+      parsedBranches.push(bAtoms);
     }
 
-    const leftover: string[] = [];
-    for (const w of words) {
-      const sk = indicPhoneticSkeleton(w);
-      if (!sk) return null;
-      const isLang =
-        !parsed.langSkel &&
-        sk.length >= 3 &&
-        (index.langTokenDocs.get(sk)?.length ?? 0) > 0;
-      const isDeity = (index.deityTokenDocs.get(sk)?.length ?? 0) > 0;
-
-      if (clauseIdx > 0 ? isLang : isLang && !isDeity) {
-        parsed.langSkel = sk;
-        parsed.langLabel = w;
-      } else if (isDeity && !(clauseIdx > 0 && explicitRagaCue)) {
-        if (!parsed.deitySkels) parsed.deitySkels = [];
-        if (!parsed.deitySkels.includes(sk)) {
-          parsed.deitySkels.push(sk);
-        }
-        parsed.deityLabel = parsed.deityLabel ? `${parsed.deityLabel} ${w}` : w;
-      } else {
-        leftover.push(w);
-      }
+    // Lift shared trailing modifier from queries like "slow or medium devi" -> (slow OR medium) AND devi
+    let liftedSuffix: FacetAtom[] = [];
+    const lastBranch = parsedBranches[parsedBranches.length - 1];
+    if (
+      lastBranch.length >= 2 &&
+      parsedBranches.slice(0, -1).every((b) => b.length === 1 && b[0].kind === lastBranch[0].kind)
+    ) {
+      liftedSuffix = lastBranch.slice(1);
+      parsedBranches[parsedBranches.length - 1] = [lastBranch[0]];
     }
 
-    if (leftover.length > 0) {
-      if (!parsed.ragaKeys) {
-        const rk = resolveRagaPhraseKeys(leftover.join(' '), index);
-        if (rk.length > 0) {
-          parsed.ragaKeys = rk;
-          parsed.ragaLabel = leftover.join(' ');
-          continue;
-        }
-      }
+    // Lift shared leading modifier from queries like "devi slow or medium" -> devi AND (slow OR medium)
+    let liftedPrefix: FacetAtom[] = [];
+    const firstBranch = parsedBranches[0];
+    if (
+      firstBranch.length >= 2 &&
+      parsedBranches
+        .slice(1)
+        .every((b) => b.length === 1 && b[0].kind === firstBranch[firstBranch.length - 1].kind)
+    ) {
+      liftedPrefix = firstBranch.slice(0, -1);
+      parsedBranches[0] = [firstBranch[firstBranch.length - 1]];
+    }
+
+    for (const pre of liftedPrefix) groups.push([pre]);
+    const orGroup: FacetAtom[] = parsedBranches.map((b) =>
+      b.length === 1
+        ? b[0]
+        : { kind: 'compound', atoms: b, label: b.map((a) => a.label).join(' + ') },
+    );
+    groups.push(orGroup);
+    for (const suf of liftedSuffix) groups.push([suf]);
+  }
+
+  if (groups.length === 0) return null;
+  if (!hasFacetTrigger && !hasExplicitOr && groups.length < 2 && !hasBeatCue && !hasUnambiguousTempoCue) {
+    return null;
+  }
+  if (!hasExplicitTrigger) {
+    const flatAtoms = groups.flatMap((g) => g);
+    const distinctKinds = new Set(
+      flatAtoms.flatMap((a) => (a.kind === 'compound' ? a.atoms.map((c) => c.kind) : [a.kind])),
+    );
+    const hasNonDeityFacet =
+      distinctKinds.has('raga') ||
+      distinctKinds.has('beat') ||
+      distinctKinds.has('tempo') ||
+      distinctKinds.has('lang');
+    if (groups.length < 2 || distinctKinds.size < 2 || !hasNonDeityFacet) {
+      return null;
+    }
+    const cleanLow = clean.toLowerCase();
+    if (index.titleLower.some((t) => t === cleanLow || t.startsWith(`${cleanLow} `))) {
       return null;
     }
   }
 
-  const facetCount =
-    (parsed.deitySkels?.length ? 1 : 0) +
-    (parsed.ragaKeys?.length ? 1 : 0) +
-    (parsed.langSkel ? 1 : 0) +
-    (parsed.beatKeys?.length ? 1 : 0);
+  return { groups, hasExplicitOr };
+}
 
-  if (facetCount === 0) return null;
-  if (!hasFacetTrigger && facetCount < 2 && !parsed.beatKeys?.length) {
-    return null;
+function getDocsForFacetAtom(
+  atom: FacetAtom,
+  index: PreparedCatalogSearchIndex,
+): Set<number> {
+  if (atom.kind === 'deity') {
+    if (atom.skels.length === 0) return new Set();
+    let base = new Set(index.deityTokenDocs.get(atom.skels[0]) ?? []);
+    for (let i = 1; i < atom.skels.length; i++) {
+      const next = new Set(index.deityTokenDocs.get(atom.skels[i]) ?? []);
+      base = new Set([...base].filter((d) => next.has(d)));
+    }
+    return base;
   }
+  if (atom.kind === 'raga') {
+    const out = new Set<number>();
+    for (const rk of atom.keys) {
+      for (const d of index.ragaKeyToDocs.get(rk) ?? []) out.add(d);
+    }
+    return out;
+  }
+  if (atom.kind === 'beat') {
+    const out = new Set<number>();
+    for (const bk of atom.keys) {
+      for (const d of index.beatKeyToDocs.get(bk) ?? []) out.add(d);
+    }
+    return out;
+  }
+  if (atom.kind === 'tempo') {
+    const out = new Set<number>();
+    for (const tk of atom.keys) {
+      for (const d of index.tempoKeyToDocs.get(tk) ?? []) out.add(d);
+    }
+    return out;
+  }
+  if (atom.kind === 'lang') {
+    return new Set(index.langTokenDocs.get(atom.skel) ?? []);
+  }
+  // compound: intersection of child atoms
+  if (atom.atoms.length === 0) return new Set();
+  const childSets = atom.atoms.map((a) => getDocsForFacetAtom(a, index));
+  childSets.sort((a, b) => a.size - b.size);
+  const out = new Set<number>();
+  for (const d of childSets[0]) {
+    let ok = true;
+    for (let i = 1; i < childSets.length; i++) {
+      if (!childSets[i].has(d)) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) out.add(d);
+  }
+  return out;
+}
 
-  return parsed;
+function getDocsForOrGroup(
+  group: readonly FacetAtom[],
+  index: PreparedCatalogSearchIndex,
+): Set<number> {
+  if (group.length === 1) return getDocsForFacetAtom(group[0], index);
+  const out = new Set<number>();
+  for (const branch of group) {
+    for (const d of getDocsForFacetAtom(branch, index)) {
+      out.add(d);
+    }
+  }
+  return out;
 }
 
 function buildSameRagaSuggestions(params: {
@@ -1167,20 +1535,12 @@ function buildCloseEnoughFallback(params: {
 
   if (closeLimit <= 0) return [];
 
-  const activeFacetCount = facetQuery
-    ? (facetQuery.deitySkels?.length ? 1 : 0) +
-      (facetQuery.ragaKeys?.length ? 1 : 0) +
-      (facetQuery.langSkel ? 1 : 0) +
-      (facetQuery.beatKeys?.length ? 1 : 0)
-    : 0;
-
   // Case 1: Combined facet query had 0 exact intersection (e.g. "Hanuman bhajans in Hamsadhwani")
-  if (facetQuery && activeFacetCount >= 2) {
+  if (facetQuery && facetQuery.groups.length >= 2) {
     const out: BhajanCloseMatch[] = [];
     const seen = new Set<number>();
-    const addFacetPool = (docs: number[] | undefined, label: string, maxTake: number, bonus: number) => {
-      if (!docs) return;
-      const scoredDocs = docs
+    const addFacetPool = (docs: Iterable<number>, label: string, maxTake: number, bonus: number) => {
+      const scoredDocs = Array.from(docs)
         .filter((docIdx) => {
           if (seen.has(docIdx)) return false;
           if (index.isSpecial[docIdx] && !wantsSpecial) return false;
@@ -1199,33 +1559,12 @@ function buildCloseEnoughFallback(params: {
       }
     };
 
-    const half = Math.max(2, Math.ceil(closeLimit / 2));
-    if (facetQuery.deitySkels?.length) {
-      let deityDocs = index.deityTokenDocs.get(facetQuery.deitySkels[0]) ?? [];
-      for (let d = 1; d < facetQuery.deitySkels.length; d++) {
-        const nextSet = new Set(index.deityTokenDocs.get(facetQuery.deitySkels[d]) ?? []);
-        deityDocs = deityDocs.filter((idx) => nextSet.has(idx));
-      }
-      addFacetPool(deityDocs, facetQuery.deityLabel || facetQuery.deitySkels.join(' '), half, 200);
-    }
-    if (facetQuery.ragaKeys) {
-      const ragaDocs: number[] = [];
-      for (const rk of facetQuery.ragaKeys) {
-        const list = index.ragaKeyToDocs.get(rk);
-        if (list) ragaDocs.push(...list);
-      }
-      addFacetPool(ragaDocs, facetQuery.ragaLabel || facetQuery.ragaKeys[0], half, 190);
-    }
-    if (facetQuery.beatKeys) {
-      const beatDocs: number[] = [];
-      for (const bk of facetQuery.beatKeys) {
-        const list = index.beatKeyToDocs.get(bk);
-        if (list) beatDocs.push(...list);
-      }
-      addFacetPool(beatDocs, facetQuery.beatLabel || facetQuery.beatKeys[0], half, 185);
-    }
-    if (facetQuery.langSkel) {
-      addFacetPool(index.langTokenDocs.get(facetQuery.langSkel), facetQuery.langLabel || facetQuery.langSkel, half, 180);
+    const half = Math.max(2, Math.ceil(closeLimit / facetQuery.groups.length));
+    for (let g = 0; g < facetQuery.groups.length; g++) {
+      const group = facetQuery.groups[g];
+      const groupDocs = getDocsForOrGroup(group, index);
+      const groupLabel = group.map((b) => b.label).join(' or ');
+      addFacetPool(groupDocs, groupLabel, half, 200 - g * 5);
     }
     return out.slice(0, closeLimit);
   }
@@ -1445,29 +1784,7 @@ export function searchBhajanIndexEntries(
   const wantsSpecial = SPECIAL_QUERY_RE.test(romanizedRaw);
 
   if (facetQuery) {
-    const sets: Set<number>[] = [];
-    for (const deitySkel of facetQuery.deitySkels ?? []) {
-      const docs = index.deityTokenDocs.get(deitySkel) ?? [];
-      sets.push(new Set(docs));
-    }
-    if (facetQuery.ragaKeys && facetQuery.ragaKeys.length > 0) {
-      const rSet = new Set<number>();
-      for (const rk of facetQuery.ragaKeys) {
-        for (const d of index.ragaKeyToDocs.get(rk) ?? []) rSet.add(d);
-      }
-      sets.push(rSet);
-    }
-    if (facetQuery.beatKeys && facetQuery.beatKeys.length > 0) {
-      const bSet = new Set<number>();
-      for (const bk of facetQuery.beatKeys) {
-        for (const d of index.beatKeyToDocs.get(bk) ?? []) bSet.add(d);
-      }
-      sets.push(bSet);
-    }
-    if (facetQuery.langSkel) {
-      const docs = index.langTokenDocs.get(facetQuery.langSkel) ?? [];
-      sets.push(new Set(docs));
-    }
+    const sets = facetQuery.groups.map((g) => getDocsForOrGroup(g, index));
 
     let intersected: number[] = [];
     if (sets.length > 0) {
@@ -1490,12 +1807,16 @@ export function searchBhajanIndexEntries(
       }
     }
 
-    const matchedField: BhajanSearchMatchField =
-      facetQuery.ragaKeys?.length
-        ? 'raga'
-        : facetQuery.beatKeys?.length
-          ? 'beat'
-          : facetQuery.langSkel
+    const firstKind = (atom: FacetAtom): FacetAtom['kind'] =>
+      atom.kind === 'compound' && atom.atoms.length > 0 ? firstKind(atom.atoms[0]) : atom.kind;
+    const flatKinds = new Set(facetQuery.groups.flatMap((g) => g.map(firstKind)));
+    const matchedField: BhajanSearchMatchField = flatKinds.has('raga')
+      ? 'raga'
+      : flatKinds.has('beat')
+        ? 'beat'
+        : flatKinds.has('tempo')
+          ? 'tempo'
+          : flatKinds.has('lang')
             ? 'language'
             : 'deity';
 
@@ -1557,7 +1878,7 @@ export function searchBhajanIndexEntries(
     };
   }
 
-  // Detect optional natural field intent prefixes ("raga mohanam", "deity shiva", "language japanese", "beat rupak")
+  // Detect optional natural field intent prefixes ("raga mohanam", "deity shiva", "language japanese", "beat rupak", "tempo slow")
   let intent: SearchIntent = null;
   let effectiveQuery = trimmedRaw;
   const ragaMatch = INTENT_RAGA_RE.exec(trimmedRaw);
@@ -1579,6 +1900,12 @@ export function searchBhajanIndexEntries(
         if (beatMatch?.[1]?.trim()) {
           intent = 'beat';
           effectiveQuery = beatMatch[1].trim();
+        } else {
+          const tempoMatch = INTENT_TEMPO_RE.exec(trimmedRaw);
+          if (tempoMatch?.[1]?.trim()) {
+            intent = 'tempo';
+            effectiveQuery = tempoMatch[1].trim();
+          }
         }
       }
     }
@@ -1589,53 +1916,77 @@ export function searchBhajanIndexEntries(
     : effectiveQuery;
   const cleanQueryLower = romanized.toLowerCase().replace(/\s+/g, ' ').trim();
 
-  if (intent === 'beat') {
-    const resolvedBeatKeys = resolveBeatPhraseKeys(romanized, index, true);
-    if (resolvedBeatKeys.length > 0) {
-      const seenBeatDocs = new Set<number>();
-      for (const bk of resolvedBeatKeys) {
-        for (const docIdx of index.beatKeyToDocs.get(bk) ?? []) {
-          seenBeatDocs.add(docIdx);
-        }
-      }
-      const beatScored: BhajanSearchMatch[] = [];
-      for (const docIdx of seenBeatDocs) {
-        const entry = entries[docIdx];
-        if (!passesEntryFilters(entry, index.deityLower[docIdx], deityFilterLow, onlyVerified)) {
-          continue;
-        }
-        beatScored.push({
-          entry,
-          score:
-            Math.round(
-              (820 +
-                index.qualityBoost[docIdx] +
-                (!index.isSpecial[docIdx] && !wantsSpecial ? 10 : 0)) *
-                100,
-            ) / 100,
-          matchedField: 'beat',
-        });
-      }
-      beatScored.sort((a, b) => {
-        if (b.score !== a.score) return b.score - a.score;
-        const cmp = a.entry.title.localeCompare(b.entry.title);
-        if (cmp !== 0) return cmp;
-        return a.entry.id < b.entry.id ? -1 : a.entry.id > b.entry.id ? 1 : 0;
-      });
-      if (beatScored.length > 0) {
-        return {
-          results: beatScored.slice(0, limit),
-          totalMatches: beatScored.length,
-          allMatchedEntries: beatScored.map((m) => m.entry),
-          ragaProximityResults: [],
-          allRagaProximityEntries: [],
-          totalRagaMatches: 0,
-          seedRagas: [],
-          ragaContextLabel: null,
-          closeEnoughResults: [],
-        };
+  const buildKeyIntentResult = (
+    keys: string[],
+    keyToDocs: Map<string, number[]>,
+    matchedField: BhajanSearchMatchField,
+  ): BhajanSearchResult | null => {
+    if (keys.length === 0) return null;
+    const seenDocs = new Set<number>();
+    for (const k of keys) {
+      for (const docIdx of keyToDocs.get(k) ?? []) {
+        seenDocs.add(docIdx);
       }
     }
+    const intentScored: BhajanSearchMatch[] = [];
+    for (const docIdx of seenDocs) {
+      const entry = entries[docIdx];
+      if (!passesEntryFilters(entry, index.deityLower[docIdx], deityFilterLow, onlyVerified)) {
+        continue;
+      }
+      intentScored.push({
+        entry,
+        score:
+          Math.round(
+            (820 +
+              index.qualityBoost[docIdx] +
+              (!index.isSpecial[docIdx] && !wantsSpecial ? 10 : 0)) *
+              100,
+          ) / 100,
+        matchedField,
+      });
+    }
+    intentScored.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      const cmp = a.entry.title.localeCompare(b.entry.title);
+      if (cmp !== 0) return cmp;
+      return a.entry.id < b.entry.id ? -1 : a.entry.id > b.entry.id ? 1 : 0;
+    });
+    if (intentScored.length === 0) return null;
+    return {
+      results: intentScored.slice(0, limit),
+      totalMatches: intentScored.length,
+      allMatchedEntries: intentScored.map((m) => m.entry),
+      ragaProximityResults: [],
+      allRagaProximityEntries: [],
+      totalRagaMatches: 0,
+      seedRagas: [],
+      ragaContextLabel: null,
+      closeEnoughResults: [],
+    };
+  };
+
+  if (intent === 'beat') {
+    const res = buildKeyIntentResult(
+      resolveBeatPhraseKeys(romanized, index, true),
+      index.beatKeyToDocs,
+      'beat',
+    );
+    if (res) return res;
+  } else if (intent === 'tempo') {
+    const res = buildKeyIntentResult(
+      resolveTempoPhraseKeys(romanized, index),
+      index.tempoKeyToDocs,
+      'tempo',
+    );
+    if (res) return res;
+  } else if (intent === 'raga') {
+    const res = buildKeyIntentResult(
+      resolveRagaPhraseKeys(romanized, index, true),
+      index.ragaKeyToDocs,
+      'raga',
+    );
+    if (res) return res;
   }
 
   const rawWordsAll = splitToRawWords(romanized);
@@ -1714,7 +2065,8 @@ export function searchBhajanIndexEntries(
       (intent === 'raga' && fieldCode === CODE_RAGA) ||
       (intent === 'deity' && fieldCode === CODE_DEITY) ||
       (intent === 'language' && fieldCode === CODE_LANGUAGE) ||
-      (intent === 'beat' && fieldCode === CODE_BEAT)
+      (intent === 'beat' && fieldCode === CODE_BEAT) ||
+      (intent === 'tempo' && fieldCode === CODE_TEMPO)
     ) {
       acc.intentMatched = true;
     }
@@ -1741,6 +2093,7 @@ export function searchBhajanIndexEntries(
   const deityExactScore = intent === 'deity' ? 820 : 420;
   const langExactScore = intent === 'language' ? 820 : 400;
   const beatExactScore = intent === 'beat' ? 820 : 400;
+  const tempoExactScore = intent === 'tempo' ? 820 : 400;
 
   const lookupExactAcrossFields = (
     skel: string,
@@ -1761,10 +2114,31 @@ export function searchBhajanIndexEntries(
     if (applyPostingList(index.ragaTokenDocs.get(skel), tokenBits, Math.round(ragaExactScore * scoreScale), CODE_RAGA, isFuzzy)) {
       any = true;
     }
+    if (!isFuzzy) {
+      const eqRagas = index.ragaEquivalents.get(skel);
+      if (eqRagas) {
+        for (const eqKey of eqRagas) {
+          if (
+            applyPostingList(
+              index.ragaKeyToDocs.get(eqKey),
+              tokenBits,
+              Math.round((ragaExactScore - 8) * scoreScale),
+              CODE_RAGA,
+              false,
+            )
+          ) {
+            any = true;
+          }
+        }
+      }
+    }
     if (applyPostingList(index.langTokenDocs.get(skel), tokenBits, Math.round(langExactScore * scoreScale), CODE_LANGUAGE, isFuzzy)) {
       any = true;
     }
     if (applyPostingList(index.beatTokenDocs.get(skel), tokenBits, Math.round(beatExactScore * scoreScale), CODE_BEAT, isFuzzy)) {
+      any = true;
+    }
+    if (applyPostingList(index.tempoTokenDocs.get(skel), tokenBits, Math.round(tempoExactScore * scoreScale), CODE_TEMPO, isFuzzy)) {
       any = true;
     }
     if (applyPostingList(index.lyricsTokenDocs.get(skel), tokenBits, Math.round(300 * scoreScale), CODE_LYRICS, isFuzzy)) {
@@ -1837,6 +2211,7 @@ export function searchBhajanIndexEntries(
         applyPostingList(index.ragaTokenDocs.get(candidate), bits, intent === 'raga' ? 680 : 350, CODE_RAGA);
         applyPostingList(index.langTokenDocs.get(candidate), bits, intent === 'language' ? 680 : 350, CODE_LANGUAGE);
         applyPostingList(index.beatTokenDocs.get(candidate), bits, intent === 'beat' ? 680 : 350, CODE_BEAT);
+        applyPostingList(index.tempoTokenDocs.get(candidate), bits, intent === 'tempo' ? 680 : 350, CODE_TEMPO);
         applyPostingList(index.lyricsTokenDocs.get(candidate), bits, 240, CODE_LYRICS);
       }
 
@@ -2023,7 +2398,9 @@ export function searchBhajanIndexEntries(
             ? CODE_DEITY
             : intent === 'beat'
               ? CODE_BEAT
-              : CODE_LANGUAGE;
+              : intent === 'tempo'
+                ? CODE_TEMPO
+                : CODE_LANGUAGE;
     }
 
     score += index.qualityBoost[docIdx];
@@ -2114,6 +2491,8 @@ export function formatSearchMatchBadge(field: BhajanSearchMatchField): string | 
       return 'Matched Language';
     case 'beat':
       return 'Matched Beat / Tala';
+    case 'tempo':
+      return 'Matched Speed / Cadence';
     case 'alias':
       return 'Matched Alias';
     case 'title':

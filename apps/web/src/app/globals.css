@@ -2373,3 +2373,110 @@ html:has(.mini-stream-dock-with-video) {
   gap: 0.35rem;
   flex-shrink: 0;
 }
+
+.tempo-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.tempo-queue-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.tempo-queue-search-wrap {
+  flex: 1 1 260px;
+  min-width: 200px;
+}
+
+.tempo-queue-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.tempo-progress-box {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+}
+
+.tempo-progress-meta {
+  font-size: 0.84rem;
+  color: var(--ink);
+}
+
+.tempo-progress-bar {
+  inline-size: 100%;
+  accent-color: var(--accent);
+}
+
+.tempo-queue-list {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.tempo-queue-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.tempo-queue-meta {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.tempo-queue-title-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.tempo-queue-sub {
+  margin-top: 0.2rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.tempo-btn-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.tempo-quick-btn {
+  min-inline-size: 42px;
+  min-block-size: 36px;
+  font-weight: 700;
+  justify-content: center;
+}
+
+@media (pointer: coarse) {
+  .tempo-quick-btn {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+}

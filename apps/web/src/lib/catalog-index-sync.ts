@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import {
   getMissingBhajanFields,
   isSpecialOrInstrumentalTrack,
+  normalizeCanonicalTempo,
   type Bhajan,
   type BhajanIndexEntry,
   type CatalogIndexShardDoc,
@@ -131,6 +132,7 @@ export function projectBhajanForShard(bhajan: Bhajan): BhajanIndexEntry {
   const lyricsMissing = bhajan.lyricsMissing === true || missingFields.includes('lyrics');
   const ragaName = bhajan.raga?.name?.trim();
   const beat = bhajan.beat?.trim();
+  const canonicalTempo = normalizeCanonicalTempo(bhajan.tempo);
   const gentsPitchRaw = bhajan.gentsPitchRaw?.trim() || bhajan.gentsPitch?.raw?.trim();
   const ladiesPitchRaw = bhajan.ladiesPitchRaw?.trim() || bhajan.ladiesPitch?.raw?.trim();
 
@@ -153,6 +155,7 @@ export function projectBhajanForShard(bhajan: Bhajan): BhajanIndexEntry {
   if (bhajan.language?.trim()) entry.language = bhajan.language.trim();
   if (ragaName && !/^pending sai rhythms sync$/i.test(ragaName)) entry.ragaName = ragaName;
   if (beat && !beat.toLowerCase().includes('(est.)')) entry.beat = beat;
+  if (canonicalTempo) entry.tempo = canonicalTempo;
   if (gentsPitchRaw && !bhajan.isEstimated) entry.gentsPitchRaw = gentsPitchRaw;
   if (ladiesPitchRaw && !bhajan.isEstimated) entry.ladiesPitchRaw = ladiesPitchRaw;
   if (bhajan.slugAliases?.length) entry.slugAliases = [...bhajan.slugAliases];
@@ -169,7 +172,7 @@ function computeIndexHashFromEntries(entries: readonly BhajanIndexEntry[]): stri
   const hash = crypto.createHash('sha1');
   const sorted = [...entries].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   for (const e of sorted) {
-    hash.update(`${e.id}|${e.title}|${e.ragaName ?? ''}|${e.updatedAt ?? ''}\n`);
+    hash.update(`${e.id}|${e.title}|${e.ragaName ?? ''}|${e.tempo ?? ''}|${e.updatedAt ?? ''}\n`);
   }
   return hash.digest('hex').slice(0, 16);
 }
@@ -293,10 +296,16 @@ export function applyIncrementalShardMutations(params: {
   let verifiedCount = 0;
   let missingLyricsCount = 0;
   let needsVerificationCount = 0;
+  let missingTempoCount = 0;
   for (const e of allEntries) {
     if (e.metadataSource === 'sairhythms_verified') verifiedCount++;
-    if (!isSpecialOrInstrumentalTrack(e) && (e.lyricsMissing || e.missingFields?.includes('lyrics'))) {
-      missingLyricsCount++;
+    if (!isSpecialOrInstrumentalTrack(e)) {
+      if (e.lyricsMissing || e.missingFields?.includes('lyrics')) {
+        missingLyricsCount++;
+      }
+      if (!normalizeCanonicalTempo(e.tempo)) {
+        missingTempoCount++;
+      }
     }
     if (e.matchStatus === 'needs_verification') needsVerificationCount++;
   }
@@ -307,6 +316,7 @@ export function applyIncrementalShardMutations(params: {
     verifiedSaiRhythmsCount: verifiedCount,
     missingLyricsCount,
     needsVerificationCount,
+    missingTempoCount,
   };
 
   const nextMeta: CatalogMetaDoc = {
@@ -384,7 +394,7 @@ async function fetchBhajanDocForPatch(
   return parseBhajanRecord(bhajanId, plain);
 }
 
-async function readCurrentMetaAndShards(): Promise<{
+export async function readCurrentMetaAndShards(): Promise<{
   meta: CatalogMetaDoc | null;
   shards: CatalogIndexShardDoc[];
 }> {
@@ -518,7 +528,9 @@ export async function recordAdminCatalogMutation(params: {
     }
 
     const nowMs = Date.now();
-    const mode = decideIndexSyncMode(meta, nowMs, { forceFlush: params.forceFlush });
+    const mode = decideIndexSyncMode(meta, nowMs, {
+      forceFlush: params.forceFlush || mergedPending.length >= 150,
+    });
 
     if (mode === 'flush_now') {
       const { shards } = await readCurrentMetaAndShards();

@@ -42,6 +42,51 @@ LOCAL_ARCHIVES: list[tuple[str, str, Path]] = [
     ("ravimp3_archive", "RaviMp3 Archive", Path("/Users/chax/Downloads/RaviMp3/Downloads")),
 ]
 
+CANONICAL_TEMPO_ALIASES: dict[str, str] = {
+    "s": "Slow",
+    "slow": "Slow",
+    "slow speed": "Slow",
+    "1st speed": "Slow",
+    "first speed": "Slow",
+    "vilambit": "Slow",
+    "ms": "Medium Slow",
+    "medium slow": "Medium Slow",
+    "med slow": "Medium Slow",
+    "m": "Medium",
+    "medium": "Medium",
+    "med": "Medium",
+    "moderate": "Medium",
+    "medium speed": "Medium",
+    "2nd speed": "Medium",
+    "second speed": "Medium",
+    "mf": "Medium Fast",
+    "medium fast": "Medium Fast",
+    "med fast": "Medium Fast",
+    "mid fast": "Medium Fast",
+    "f": "Fast",
+    "fast": "Fast",
+    "fast speed": "Fast",
+    "drut": "Fast",
+    "upbeat": "Fast",
+    "vf": "Very Fast",
+    "very fast": "Very Fast",
+    "veryfast": "Very Fast",
+    "super fast": "Very Fast",
+    "third speed": "Very Fast",
+    "3rd speed": "Very Fast",
+    "ati drut": "Very Fast",
+}
+
+
+def normalize_canonical_tempo(raw: Any) -> str | None:
+    """Normalize raw/legacy tempo labels into one of the 6 canonical speeds."""
+    if raw is None:
+        return None
+    cleaned = re.sub(r"\s+", " ", re.sub(r"[,_/-]+", " ", str(raw).lower())).strip()
+    if not cleaned:
+        return None
+    return CANONICAL_TEMPO_ALIASES.get(cleaned)
+
 
 def utc_now_iso() -> str:
     """Return strict UTC timestamp formatted as YYYY-MM-DDTHH:MM:SSZ."""
@@ -190,6 +235,9 @@ def project_bhajan_to_index_entry(
         entry["ragaName"] = raga_name
     if beat and "(est.)" not in beat.lower():
         entry["beat"] = beat
+    canonical_tempo = normalize_canonical_tempo(bhajan.get("tempo"))
+    if canonical_tempo:
+        entry["tempo"] = canonical_tempo
     if gents_raw and not bhajan.get("isEstimated"):
         entry["gentsPitchRaw"] = gents_raw
     if ladies_raw and not bhajan.get("isEstimated"):
@@ -211,6 +259,7 @@ def compute_catalog_stats(bhajans: Iterable[Mapping[str, Any]]) -> dict[str, Any
     youtube_count = 0
     missing_lyrics = 0
     needs_verification = 0
+    missing_tempo = 0
 
     for item in items:
         if item.get("metadataSource") == "sairhythms_verified":
@@ -221,6 +270,8 @@ def compute_catalog_stats(bhajans: Iterable[Mapping[str, Any]]) -> dict[str, Any
         missing = item.get("missingFields") or crawler.compute_missing_bhajan_fields(item)
         if track_type == "bhajan" and (bool(item.get("lyricsMissing")) or ("lyrics" in missing)):
             missing_lyrics += 1
+        if track_type == "bhajan" and normalize_canonical_tempo(item.get("tempo")) is None:
+            missing_tempo += 1
         if item.get("matchStatus") == "needs_verification":
             needs_verification += 1
         for rec in recs:
@@ -245,6 +296,7 @@ def compute_catalog_stats(bhajans: Iterable[Mapping[str, Any]]) -> dict[str, Any
         "youtubeVideosCount": youtube_count,
         "missingLyricsCount": missing_lyrics,
         "needsVerificationCount": needs_verification,
+        "missingTempoCount": missing_tempo,
     }
 
 

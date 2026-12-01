@@ -4,9 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import {
+  CANONICAL_TEMPO_OPTIONS,
   computeLyricsDiff,
   type Bhajan,
   type BhajanRevision,
+  type CanonicalTempoValue,
   type CatalogStats,
   type DuplicateClearanceLogEntry,
   type IngestionRunDoc,
@@ -41,6 +43,7 @@ type AdminTab =
 
 type CurationQueueView =
   | 'missing_lyrics'
+  | 'missing_tempo'
   | 'needs_verification'
   | 'ambiguous_long'
   | 'duplicate_log';
@@ -144,6 +147,20 @@ export function AdminModerationClient({
     Record<string, string>
   >({});
   const [duplicateLog, setDuplicateLog] = useState<DuplicateClearanceLogEntry[]>([]);
+  const [tempoRemainingCount, setTempoRemainingCount] = useState<number>(
+    catalogStats?.missingTempoCount ?? 0,
+  );
+  const [tempoNextCursor, setTempoNextCursor] = useState<string | null>(null);
+  const [tempoSearch, setTempoSearch] = useState('');
+  const [tempoSavingId, setTempoSavingId] = useState<string | null>(null);
+  const [tempoBulkRunning, setTempoBulkRunning] = useState(false);
+  const [tempoBulkProgress, setTempoBulkProgress] = useState<{
+    updated: number;
+    total: number;
+    remaining: number;
+  } | null>(null);
+  const [tempoIndexSyncing, setTempoIndexSyncing] = useState(false);
+  const [tempoPreviewId, setTempoPreviewId] = useState<string | null>(null);
   const [selectedCandidateIdx, setSelectedCandidateIdx] = useState(0);
   const [curationFormDirty, setCurationFormDirty] = useState(false);
   const fetchedTargetIdsRef = useRef<Set<string>>(new Set());
@@ -217,21 +234,32 @@ export function AdminModerationClient({
   }, [selected]);
 
   const loadCurationData = useCallback(
-    async (view: CurationQueueView | 'runs', explicitToken?: string | null) => {
+    async (
+      view: CurationQueueView | 'runs',
+      explicitToken?: string | null,
+      opts?: { search?: string; cursor?: string | null; append?: boolean },
+    ) => {
       if (view === 'runs') setRunsLoading(true);
       else setCurationLoading(true);
       setCurationError(null);
       try {
         const token =
           explicitToken !== undefined ? explicitToken : await getCurrentFirebaseIdToken();
-        const limit = view === 'needs_verification' || view === 'duplicate_log' ? 50 : 25;
-        const res = await fetch(
-          `/api/admin/curation?view=${encodeURIComponent(view)}&limit=${limit}`,
-          {
-            cache: 'no-store',
-            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-          },
-        );
+        const limit =
+          view === 'needs_verification' || view === 'duplicate_log' || view === 'missing_tempo'
+            ? 50
+            : 25;
+        const params = new URLSearchParams({
+          view,
+          limit: String(limit),
+        });
+        if (opts?.cursor) params.set('cursor', opts.cursor);
+        if (opts?.search?.trim()) params.set('q', opts.search.trim());
+
+        const res = await fetch(`/api/admin/curation?${params.toString()}`, {
+          cache: 'no-store',
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
         const data = await res.json();
         if (!res.ok) {
           setCurationError(data.error || 'Failed loading curation queue.');
@@ -241,10 +269,23 @@ export function AdminModerationClient({
           setDuplicateLog(data.duplicateLog || []);
         } else {
           const items: Bhajan[] = data.items || [];
-          setCurationItems(items);
-          setSelectedCurationId((prev) =>
-            items.some((b) => b.id === prev) ? prev : items[0]?.id || '',
-          );
+          if (view === 'missing_tempo') {
+            setTempoNextCursor(data.nextCursor ?? null);
+            if (!opts?.search?.trim() && typeof data.totalMatching === 'number') {
+              setTempoRemainingCount(data.totalMatching);
+            }
+          }
+          if (opts?.append) {
+            setCurationItems((prev) => {
+              const seen = new Set(prev.map((b) => b.id));
+              return [...prev, ...items.filter((b) => !seen.has(b.id))];
+            });
+          } else {
+            setCurationItems(items);
+            setSelectedCurationId((prev) =>
+              items.some((b) => b.id === prev) ? prev : items[0]?.id || '',
+            );
+          }
         }
       } catch (err) {
         setCurationError(err instanceof Error ? err.message : 'Network error loading curation.');
@@ -264,6 +305,15 @@ export function AdminModerationClient({
       void loadCurationData('runs');
     }
   }, [activeTab, cloudMode, curationView, isAuthorizedAdmin, loadCurationData]);
+
+  useEffect(() => {
+    if (cloudMode && !isAuthorizedAdmin) return;
+    if (activeTab !== 'daily_curation' || curationView !== 'missing_tempo') return;
+    const handle = window.setTimeout(() => {
+      void loadCurationData('missing_tempo', undefined, { search: tempoSearch });
+    }, 250);
+    return () => window.clearTimeout(handle);
+  }, [activeTab, cloudMode, curationView, isAuthorizedAdmin, loadCurationData, tempoSearch]);
 
   const selectedCurationItem = useMemo(
     () =>
@@ -663,6 +713,182 @@ export function AdminModerationClient({
     } finally {
       setActionBusy(false);
       setBusyAction(null);
+    }
+  };
+
+  const postCurationJsonWithAuth = async (
+    body: Record<string, unknown>,
+  ): Promise<{ ok: boolean; json: Record<string, unknown>; status: number; token: string | null }> => {
+    let token = await getCurrentFirebaseIdToken();
+    if (cloudMode && !token) {
+      token = await getCurrentFirebaseIdToken(true);
+    }
+    if (cloudMode && !token) {
+      return {
+        ok: false,
+        status: 401,
+        token: null,
+        json: {
+          error:
+            'Your admin sign-in session is missing or expired. Please sign in again and retry.',
+        },
+      };
+    }
+
+    const doPost = (authToken: string | null) =>
+      fetch('/api/admin/curation', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+
+    let res = await doPost(token);
+    if (res.status === 401 && cloudMode) {
+      const refreshed = await getCurrentFirebaseIdToken(true);
+      if (refreshed) {
+        token = refreshed;
+        res = await doPost(token);
+      }
+    }
+
+    const rawText = await res.text();
+    let json: Record<string, unknown> = {};
+    try {
+      json = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+    } catch {
+      json = {};
+    }
+    return { ok: res.ok, json, status: res.status, token };
+  };
+
+  const handleQuickSetTempo = async (item: Bhajan, tempo: CanonicalTempoValue) => {
+    if (tempoSavingId || tempoBulkRunning) return;
+    setTempoSavingId(item.id);
+    setCurationError(null);
+    setCurationNotice(null);
+    try {
+      const { ok, json, status } = await postCurationJsonWithAuth({
+        action: 'set_tempo',
+        bhajanId: item.id,
+        tempo,
+      });
+      if (!ok) {
+        const msg =
+          typeof json.error === 'string'
+            ? json.error
+            : `Failed saving speed (HTTP ${status}).`;
+        setCurationError(msg);
+        setCurationNotice({ kind: 'error', text: msg });
+        return;
+      }
+      setCurationItems((prev) => prev.filter((b) => b.id !== item.id));
+      setTempoRemainingCount((prev) => Math.max(0, prev - 1));
+      setCurationNotice({
+        kind: 'success',
+        text: `Marked "${item.title}" as ${tempo}.`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Network error updating cadence.';
+      setCurationError(msg);
+      setCurationNotice({ kind: 'error', text: msg });
+    } finally {
+      setTempoSavingId(null);
+    }
+  };
+
+  const handleDefaultRemainingToMedium = async () => {
+    if (tempoBulkRunning || tempoRemainingCount <= 0) return;
+    const confirmed =
+      typeof window === 'undefined' ||
+      window.confirm(
+        `Default all ${tempoRemainingCount} remaining unmarked vocal bhajans to "Medium" and sync the live search index?`,
+      );
+    if (!confirmed) return;
+
+    setTempoBulkRunning(true);
+    setCurationError(null);
+    setCurationNotice(null);
+    const startingTotal = tempoRemainingCount;
+    let totalUpdated = 0;
+    let remaining = startingTotal;
+    setTempoBulkProgress({ updated: 0, total: startingTotal, remaining });
+
+    try {
+      let loops = 0;
+      while (remaining > 0 && loops < 100) {
+        loops++;
+        const { ok, json, status } = await postCurationJsonWithAuth({
+          action: 'default_unmarked_tempo_medium',
+          maxBatch: 50,
+        });
+        if (!ok) {
+          const msg =
+            typeof json.error === 'string'
+              ? json.error
+              : `Batch default failed (HTTP ${status}).`;
+          setCurationError(msg);
+          setCurationNotice({ kind: 'error', text: msg });
+          break;
+        }
+        const batchUpdated = Number(json.updatedCount || 0);
+        remaining = Number(json.remainingCount ?? 0);
+        totalUpdated += batchUpdated;
+        setTempoRemainingCount(remaining);
+        setTempoBulkProgress({
+          updated: totalUpdated,
+          total: Math.max(startingTotal, totalUpdated + remaining),
+          remaining,
+        });
+        if (batchUpdated === 0) break;
+      }
+
+      await postCurationJsonWithAuth({ action: 'flush_search_index' });
+      await loadCurationData('missing_tempo', undefined, { search: tempoSearch });
+      setCurationNotice({
+        kind: 'success',
+        text: `Defaulted ${totalUpdated} unmarked bhajans to Medium and synced the search index.`,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Network error defaulting remaining cadence.';
+      setCurationError(msg);
+      setCurationNotice({ kind: 'error', text: msg });
+    } finally {
+      setTempoBulkRunning(false);
+    }
+  };
+
+  const handleFlushSearchIndex = async () => {
+    if (tempoIndexSyncing) return;
+    setTempoIndexSyncing(true);
+    setCurationError(null);
+    setCurationNotice(null);
+    try {
+      const { ok, json, status } = await postCurationJsonWithAuth({
+        action: 'flush_search_index',
+      });
+      if (!ok) {
+        const msg =
+          typeof json.error === 'string'
+            ? json.error
+            : `Index sync failed (HTTP ${status}).`;
+        setCurationError(msg);
+        setCurationNotice({ kind: 'error', text: msg });
+        return;
+      }
+      setCurationNotice({
+        kind: 'success',
+        text: 'Search index shards synced with latest cadence updates.',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Network error syncing search index.';
+      setCurationError(msg);
+      setCurationNotice({ kind: 'error', text: msg });
+    } finally {
+      setTempoIndexSyncing(false);
     }
   };
 
@@ -1220,6 +1446,12 @@ export function AdminModerationClient({
                         ? `Missing Lyrics (${catalogStats!.missingLyricsCount})`
                         : 'Missing Lyrics',
                     ],
+                    [
+                      'missing_tempo',
+                      tempoRemainingCount > 0
+                        ? `Tempo / Cadence (${tempoRemainingCount})`
+                        : 'Tempo / Cadence',
+                    ],
                     ['ambiguous_long', 'Ambiguous >6.5m'],
                     ['duplicate_log', 'Duplicate Clearance Log'],
                   ] as const
@@ -1250,7 +1482,179 @@ export function AdminModerationClient({
                 </p>
               )}
 
-              {curationLoading ? (
+              {curationView === 'missing_tempo' ? (
+                <div style={{ display: 'grid', gap: '0.85rem' }}>
+                  <div className="tempo-queue-toolbar">
+                    <div className="tempo-queue-search-wrap">
+                      <label htmlFor="tempo-queue-search" className="tempo-sr-only">
+                        Filter unmarked bhajans by title, deity, or raga
+                      </label>
+                      <input
+                        id="tempo-queue-search"
+                        type="search"
+                        className="input-control"
+                        placeholder="Filter unmarked bhajans by title, deity, or raga..."
+                        value={tempoSearch}
+                        onChange={(e) => setTempoSearch(e.target.value)}
+                      />
+                    </div>
+                    <div className="tempo-queue-toolbar-actions">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        disabled={tempoBulkRunning || tempoRemainingCount === 0}
+                        onClick={handleDefaultRemainingToMedium}
+                      >
+                        {tempoBulkRunning
+                          ? 'Defaulting to Medium…'
+                          : `Default Remaining (${tempoRemainingCount}) to Medium`}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={tempoIndexSyncing || tempoBulkRunning}
+                        onClick={handleFlushSearchIndex}
+                      >
+                        {tempoIndexSyncing ? 'Syncing Index…' : 'Sync Search Index Now'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <p className="field-hint" style={{ margin: 0 }}>
+                    Quick Cadence Buttons:{' '}
+                    {CANONICAL_TEMPO_OPTIONS.map((o) => `${o.shortCode} = ${o.label}`).join(' · ')}.
+                    All unmarked vocal bhajans can be defaulted to Medium after your review run.
+                  </p>
+
+                  {tempoBulkProgress && (
+                    <div className="tempo-progress-box" role="status" aria-live="polite">
+                      <div className="tempo-progress-meta">
+                        <span>
+                          Updated <strong>{tempoBulkProgress.updated}</strong> · Remaining{' '}
+                          <strong>{tempoBulkProgress.remaining}</strong>
+                        </span>
+                      </div>
+                      <progress
+                        className="tempo-progress-bar"
+                        max={Math.max(1, tempoBulkProgress.total)}
+                        value={tempoBulkProgress.updated}
+                        aria-label="Bulk default to Medium progress"
+                      />
+                    </div>
+                  )}
+
+                  {renderInlineCurationNotice()}
+
+                  {curationLoading ? (
+                    <p className="field-hint">Loading Tempo / Cadence queue…</p>
+                  ) : curationItems.length === 0 ? (
+                    <p style={{ color: 'var(--muted)' }}>
+                      {tempoSearch.trim()
+                        ? `No unmarked bhajans matched "${tempoSearch.trim()}".`
+                        : 'All vocal bhajans now have a canonical cadence / speed assigned.'}
+                    </p>
+                  ) : (
+                    <>
+                      <div className="tempo-queue-list">
+                        {curationItems.map((item) => {
+                          const savingThis = tempoSavingId === item.id;
+                          const audioRec =
+                            item.recordings.find((r) => Boolean(r.externalUrl || r.localPath)) ??
+                            item.recordings[0];
+                          const previewOpen = tempoPreviewId === item.id;
+                          return (
+                            <article key={item.id} className="tempo-queue-row">
+                              <div className="tempo-queue-meta">
+                                <div className="tempo-queue-title-line">
+                                  <strong>{item.title}</strong>
+                                  {item.recordings.length > 0 && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm"
+                                      onClick={() =>
+                                        setTempoPreviewId((prev) =>
+                                          prev === item.id ? null : item.id,
+                                        )
+                                      }
+                                    >
+                                      {previewOpen ? 'Hide Audio' : '▶ Listen'}
+                                    </button>
+                                  )}
+                                </div>
+                                <div className="tempo-queue-sub">
+                                  {[
+                                    item.deity,
+                                    item.raga?.name,
+                                    item.beat,
+                                    item.language,
+                                    item.id,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </div>
+                                {previewOpen && audioRec && (
+                                  <div style={{ marginTop: '0.45rem' }}>
+                                    {audioRec.youtubeVideoId ? (
+                                      <YouTubeSegmentPlayer
+                                        videoId={audioRec.youtubeVideoId}
+                                        title={audioRec.label}
+                                        startSec={audioRec.startSec}
+                                        endSec={audioRec.endSec}
+                                        embeddable={audioRec.embeddable}
+                                      />
+                                    ) : audioRec.externalUrl ? (
+                                      <audio
+                                        controls
+                                        preload="metadata"
+                                        src={audioRec.externalUrl}
+                                        style={{ width: '100%' }}
+                                      />
+                                    ) : null}
+                                  </div>
+                                )}
+                              </div>
+                              <div className="tempo-btn-group" role="group" aria-label={`Cadence choices for ${item.title}`}>
+                                {CANONICAL_TEMPO_OPTIONS.map((opt) => (
+                                  <button
+                                    key={opt.value}
+                                    type="button"
+                                    className="btn btn-sm tempo-quick-btn"
+                                    title={opt.label}
+                                    aria-label={`${opt.shortCode} — Set ${item.title} to ${opt.label}`}
+                                    disabled={savingThis || tempoBulkRunning}
+                                    onClick={() => handleQuickSetTempo(item, opt.value)}
+                                  >
+                                    {savingThis ? '…' : opt.shortCode}
+                                  </button>
+                                ))}
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+
+                      {tempoNextCursor && (
+                        <div>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={curationLoading || tempoBulkRunning}
+                            onClick={() =>
+                              void loadCurationData('missing_tempo', undefined, {
+                                search: tempoSearch,
+                                cursor: tempoNextCursor,
+                                append: true,
+                              })
+                            }
+                          >
+                            Load next 50 bhajans
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              ) : curationLoading ? (
                 <p className="field-hint">Loading curation queue…</p>
               ) : curationView === 'duplicate_log' ? (
                 <div style={{ display: 'grid', gap: '0.85rem' }}>
