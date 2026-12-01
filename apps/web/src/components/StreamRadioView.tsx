@@ -132,8 +132,17 @@ export function StreamRadioView({
   const [isPlaying, setIsPlaying] = useState(false);
   const [ytPlaying, setYtPlaying] = useState(false);
   const [showMiniLyrics, setShowMiniLyrics] = useState(true);
+  const [ytMiniExpanded, setYtMiniExpanded] = useState(false);
+  const [pendingYtPlay, setPendingYtPlay] = useState(false);
+  const [expandFullLyrics, setExpandFullLyrics] = useState(false);
   const [miniLyricsSetIdx, setMiniLyricsSetIdx] = useState(0);
   const [selectedRecordingId, setSelectedRecordingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && (window.innerWidth < 680 || window.innerHeight < 500)) {
+      setShowMiniLyrics(false);
+    }
+  }, []);
 
   const handleSwitchMediaMode = useCallback(
     (nextMode: StreamMediaMode) => {
@@ -157,6 +166,7 @@ export function StreamRadioView({
     : '';
   const isYouTubeOnly = Boolean(activeRec?.youtubeVideoId && !hasAudioOption);
   const hasMinimizedYt = Boolean(minimized && !audioUrl && activeRec?.youtubeVideoId);
+  const hasExpandedMinimizedYt = Boolean(hasMinimizedYt && ytMiniExpanded);
   const effectivePlaying = isDirectAudio && audioUrl ? isPlaying : ytPlaying;
   const isLiked = currentEntry ? likedSet.has(currentEntry.id) : false;
 
@@ -168,7 +178,7 @@ export function StreamRadioView({
   const nonEmptyLineCount = rawLyricLines.filter((line) => line.trim().length > 0).length;
   const hasLyrics = nonEmptyLineCount > 0;
   const useTwoColMiniLyrics = nonEmptyLineCount > 7;
-  const canToggleMiniLyrics = hasMinimizedYt || hasLyrics;
+  const canToggleMiniLyrics = hasExpandedMinimizedYt || hasLyrics;
   const showMiniLyricsPanel = Boolean(minimized && showMiniLyrics && canToggleMiniLyrics);
 
   const miniRaga = currentEntry?.ragaName || currentBhajan?.raga?.name || '';
@@ -201,6 +211,7 @@ export function StreamRadioView({
   useEffect(() => {
     setMiniLyricsSetIdx(0);
     setSelectedRecordingId(null);
+    setExpandFullLyrics(false);
   }, [currentEntry?.id]);
 
   useEffect(() => {
@@ -217,6 +228,44 @@ export function StreamRadioView({
     setYtPlaying(Boolean(!audioUrl && activeRec?.youtubeVideoId && autoPlay));
   }, [activeRec?.youtubeVideoId, audioUrl, autoPlay, currentEntry?.id]);
 
+  const prevMinimizedRef = useRef(minimized);
+  const prevYtPlayingRef = useRef(ytPlaying);
+
+  useEffect(() => {
+    const wasMinimized = prevMinimizedRef.current;
+    prevMinimizedRef.current = minimized;
+    if (!wasMinimized && minimized) {
+      setYtMiniExpanded(ytPlaying);
+    }
+  }, [minimized, ytPlaying]);
+
+  useEffect(() => {
+    const wasPlaying = prevYtPlayingRef.current;
+    prevYtPlayingRef.current = ytPlaying;
+    if (ytPlaying) {
+      setYtMiniExpanded(true);
+    } else if (wasPlaying && !ytPlaying && minimized) {
+      setYtMiniExpanded(false);
+    }
+  }, [minimized, ytPlaying]);
+
+  useEffect(() => {
+    if (minimized && !audioUrl && activeRec?.youtubeVideoId) {
+      setYtMiniExpanded(autoPlay);
+    }
+  }, [activeRec?.youtubeVideoId, audioUrl, autoPlay, currentEntry?.id, minimized]);
+
+  useEffect(() => {
+    if (!pendingYtPlay || !ytMiniExpanded || !activeRec?.youtubeVideoId || audioUrl) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      ytRef.current?.play();
+      setPendingYtPlay(false);
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [activeRec?.youtubeVideoId, audioUrl, pendingYtPlay, ytMiniExpanded]);
+
   const handleTogglePlayPause = useCallback(() => {
     if (isDirectAudio && audioUrl) {
       const audioEl = audioRef.current;
@@ -229,11 +278,35 @@ export function StreamRadioView({
       return;
     }
     if (activeRec?.youtubeVideoId) {
-      ytRef.current?.togglePlay();
+      if (minimized && !ytMiniExpanded) {
+        setYtMiniExpanded(true);
+        setPendingYtPlay(true);
+      } else {
+        ytRef.current?.togglePlay();
+      }
       return;
     }
     onExpand?.();
-  }, [activeRec?.youtubeVideoId, audioUrl, isDirectAudio, onExpand]);
+  }, [activeRec?.youtubeVideoId, audioUrl, isDirectAudio, minimized, onExpand, ytMiniExpanded]);
+
+  const handleCollapseMiniYt = useCallback(() => {
+    ytRef.current?.pause();
+    setPendingYtPlay(false);
+    setYtMiniExpanded(false);
+    setShowMiniLyrics(false);
+  }, []);
+
+  const handleOpenMiniLyrics = useCallback(() => {
+    const isPhoneFormFactor =
+      typeof window !== 'undefined' && (window.innerWidth < 680 || window.innerHeight < 500);
+    if (hasExpandedMinimizedYt && isPhoneFormFactor) {
+      setShowMiniLyrics(false);
+      setExpandFullLyrics(true);
+      onExpand?.();
+      return;
+    }
+    setShowMiniLyrics(true);
+  }, [hasExpandedMinimizedYt, onExpand]);
 
   return (
     <div className={minimized ? 'mini-stream-host' : 'app-stage'}>
@@ -356,7 +429,7 @@ export function StreamRadioView({
             minimized
               ? [
                   'mini-stream-dock',
-                  hasMinimizedYt ? 'mini-stream-dock-with-video' : 'mini-stream-dock-audio',
+                  hasExpandedMinimizedYt ? 'mini-stream-dock-with-video' : 'mini-stream-dock-audio',
                   showMiniLyricsPanel ? 'mini-stream-dock-with-lyrics' : '',
                 ]
                   .filter(Boolean)
@@ -367,7 +440,7 @@ export function StreamRadioView({
           aria-label={minimized ? `Minimized Bhajan Player: ${currentEntry.title}` : undefined}
         >
           {minimized ? (
-            <div className={hasMinimizedYt || showMiniLyricsPanel ? 'mini-stream-bar-col' : 'mini-stream-bar-row'}>
+            <div className={hasExpandedMinimizedYt || showMiniLyricsPanel ? 'mini-stream-bar-col' : 'mini-stream-bar-row'}>
               <button
                 type="button"
                 className="mini-stream-title-btn"
@@ -400,7 +473,7 @@ export function StreamRadioView({
               <div className="mini-stream-controls">
                 <button
                   type="button"
-                  className="btn btn-sm mini-icon-btn"
+                  className="btn btn-sm mini-icon-btn mini-btn-prev"
                   aria-label="Previous bhajan"
                   onClick={onPrev}
                   disabled={queue.length <= 1}
@@ -409,7 +482,7 @@ export function StreamRadioView({
                 </button>
                 <button
                   type="button"
-                  className="btn btn-sm btn-primary mini-icon-btn"
+                  className="btn btn-sm btn-primary mini-icon-btn mini-btn-play"
                   aria-label={effectivePlaying ? 'Pause' : 'Play'}
                   onClick={handleTogglePlayPause}
                 >
@@ -417,7 +490,7 @@ export function StreamRadioView({
                 </button>
                 <button
                   type="button"
-                  className="btn btn-sm mini-icon-btn"
+                  className="btn btn-sm mini-icon-btn mini-btn-next"
                   aria-label="Next bhajan"
                   onClick={onNext}
                   disabled={queue.length <= 1}
@@ -426,30 +499,31 @@ export function StreamRadioView({
                 </button>
                 <button
                   type="button"
-                  className="like-btn mini-icon-btn"
+                  className="like-btn mini-icon-btn mini-btn-like"
                   aria-pressed={isLiked}
                   aria-label={isLiked ? `Unlike ${currentEntry.title}` : `Like ${currentEntry.title}`}
                   onClick={() => onToggleLike(currentEntry.id)}
                 >
                   {isLiked ? '♥' : '♡'}
                 </button>
-                {onDismiss && (
+                {hasExpandedMinimizedYt && (
                   <button
                     type="button"
-                    className="btn btn-sm mini-icon-btn"
-                    aria-label="Close minimized player"
-                    onClick={onDismiss}
+                    className="btn btn-sm mini-icon-btn mini-btn-collapse-yt"
+                    aria-label="Pause and collapse video"
+                    title="Pause and collapse video"
+                    onClick={handleCollapseMiniYt}
                   >
-                    ✕
+                    ▾
                   </button>
                 )}
                 {canToggleMiniLyrics && !showMiniLyrics && (
                   <button
                     type="button"
-                    className="btn btn-sm mini-icon-btn mini-lyrics-expand-btn"
+                    className="btn btn-sm mini-icon-btn mini-lyrics-expand-btn mini-btn-lyrics"
                     aria-label="Show lyrics"
                     title="Show lyrics"
-                    onClick={() => setShowMiniLyrics(true)}
+                    onClick={handleOpenMiniLyrics}
                   >
                     <svg
                       width="14"
@@ -464,6 +538,16 @@ export function StreamRadioView({
                     >
                       <polyline points="4 10 8 6 12 10" />
                     </svg>
+                  </button>
+                )}
+                {onDismiss && (
+                  <button
+                    type="button"
+                    className="btn btn-sm mini-icon-btn mini-btn-close"
+                    aria-label="Close minimized player"
+                    onClick={onDismiss}
+                  >
+                    ✕
                   </button>
                 )}
               </div>
@@ -535,13 +619,15 @@ export function StreamRadioView({
             </div>
           )}
 
-          {/* Both <audio> and <YouTubeSegmentPlayer> stay mounted at child index 2 across full <-> minimized and lyrics toggles for zero-interruption playback (YT dock stays >= 200x200px TOS floor) */}
+          {/* Both <audio> and <YouTubeSegmentPlayer> stay mounted at child index 2 across full <-> minimized and lyrics toggles for zero-interruption playback (YT dock stays >= 200x200px TOS floor when playing; collapses 0x0 when paused) */}
           <div
             key="stream-media-slot"
             className={
               minimized
                 ? hasMinimizedYt
-                  ? 'mini-stream-yt-slot'
+                  ? ytMiniExpanded
+                    ? 'mini-stream-yt-slot'
+                    : 'mini-stream-yt-slot mini-stream-yt-slot-collapsed'
                   : 'mini-stream-audio-slot'
                 : undefined
             }
@@ -758,7 +844,11 @@ export function StreamRadioView({
                 </details>
               )}
               {currentBhajan?.lyricsSets?.[0]?.lines?.length ? (
-                <details key={currentBhajan.id}>
+                <details
+                  key={currentBhajan.id}
+                  open={expandFullLyrics}
+                  onToggle={(e) => setExpandFullLyrics(e.currentTarget.open)}
+                >
                   <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: '0.88rem' }}>
                     Show Lyrics ({currentBhajan.lyricsSets[0].language})
                   </summary>

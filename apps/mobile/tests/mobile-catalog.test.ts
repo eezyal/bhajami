@@ -13,6 +13,7 @@ import {
   cleanYouTubeDisplayTitle,
   filterBhajanIndexEntries,
   resolveDefaultApiBase,
+  resolveMiniDockLayout,
   resolvePlaybackAction,
 } from '../src/lib/search-and-playback';
 import { SPLASH_STATUS_STEPS, SPLASH_WORDMARK_SEQUENCE } from '../src/lib/splash-sequence';
@@ -379,4 +380,114 @@ test('BhajamiSplashOverlay exports multilingual BhaJamI wordmark sequence coveri
   assert.ok(SPLASH_WORDMARK_SEQUENCE.some((e) => e.scriptLabel === 'Telugu' && e.text === 'భజామి'));
   assert.ok(SPLASH_WORDMARK_SEQUENCE.some((e) => e.scriptLabel === 'Japanese' && e.text === 'バジャミ'));
   assert.equal(SPLASH_STATUS_STEPS.length, 4);
+});
+
+test('resolveMiniDockLayout adapts minimized audio & YouTube video cleanly across all 6 form factors', () => {
+  // 1. Ultra-compact / split screen (320x568): Audio gets 2-row slim bar; active YT stacks vertically
+  const ultraAudio = resolveMiniDockLayout({
+    width: 320,
+    height: 568,
+    isYouTube: false,
+    ytExpanded: false,
+    showMiniLyrics: true,
+  });
+  assert.equal(ultraAudio.formFactor, 'ultra_compact');
+  assert.equal(ultraAudio.slimBarTwoRow, true);
+  assert.equal(ultraAudio.showInlineLyrics, true);
+
+  const ultraYt = resolveMiniDockLayout({
+    width: 320,
+    height: 568,
+    isYouTube: true,
+    ytExpanded: true,
+    showMiniLyrics: false,
+  });
+  assert.equal(ultraYt.showVideoBox, true);
+  assert.equal(ultraYt.videoDockDirection, 'column_video_top');
+  assert.equal(ultraYt.lyricsAction, 'jump_to_stream');
+
+  // 2. Standard Phone Portrait (375x812): Audio uses compact single row; active YT uses 2x3 grid beside 200x200
+  const phoneAudio = resolveMiniDockLayout({
+    width: 375,
+    height: 812,
+    isYouTube: false,
+    ytExpanded: false,
+    showMiniLyrics: false,
+  });
+  assert.equal(phoneAudio.formFactor, 'phone_portrait');
+  assert.equal(phoneAudio.slimBarCompactControls, true);
+  assert.equal(phoneAudio.slimBarTwoRow, false);
+  assert.equal(phoneAudio.lyricsAction, 'toggle_inline');
+
+  // Paused YT collapses down into slim bar just like audio-only
+  const phoneYtPaused = resolveMiniDockLayout({
+    width: 375,
+    height: 812,
+    isYouTube: true,
+    ytExpanded: false,
+    showMiniLyrics: false,
+  });
+  assert.equal(phoneYtPaused.showVideoBox, false);
+  assert.equal(phoneYtPaused.slimBarCompactControls, true);
+
+  const phoneYtActive = resolveMiniDockLayout({
+    width: 375,
+    height: 812,
+    isYouTube: true,
+    ytExpanded: true,
+    showMiniLyrics: true,
+  });
+  assert.equal(phoneYtActive.showVideoBox, true);
+  assert.equal(phoneYtActive.videoDockDirection, 'row_video_left_grid');
+  assert.equal(phoneYtActive.showInlineLyrics, false);
+  assert.equal(phoneYtActive.lyricsAction, 'jump_to_stream');
+
+  // 3. Phone Wide (430x932 and 520x840): slim bar gets full controls; 520px YT flips to row_video_right
+  const widePortrait = resolveMiniDockLayout({
+    width: 430,
+    height: 932,
+    isYouTube: true,
+    ytExpanded: true,
+    showMiniLyrics: false,
+  });
+  assert.equal(widePortrait.formFactor, 'phone_portrait');
+  assert.equal(widePortrait.videoDockDirection, 'row_video_left_grid');
+
+  const foldableHalf = resolveMiniDockLayout({
+    width: 520,
+    height: 840,
+    isYouTube: true,
+    ytExpanded: true,
+    showMiniLyrics: false,
+  });
+  assert.equal(foldableHalf.formFactor, 'phone_wide');
+  assert.equal(foldableHalf.videoDockDirection, 'row_video_right');
+  assert.equal(foldableHalf.lyricsAction, 'jump_to_stream');
+
+  // 4. Phone Landscape (844x390): height < 500px MUST NOT trigger tablet mode; suppresses inline lyrics
+  const landscape = resolveMiniDockLayout({
+    width: 844,
+    height: 390,
+    isYouTube: true,
+    ytExpanded: true,
+    showMiniLyrics: true,
+  });
+  assert.equal(landscape.formFactor, 'phone_landscape');
+  assert.equal(landscape.showInlineLyrics, false);
+  assert.equal(landscape.lyricsAction, 'jump_to_stream');
+  assert.equal(landscape.videoDockDirection, 'row_video_right');
+
+  // 5. Tablet / Desktop wide (768x1024): allows inline lyrics right beside active YT video
+  const tablet = resolveMiniDockLayout({
+    width: 768,
+    height: 1024,
+    isYouTube: true,
+    ytExpanded: true,
+    showMiniLyrics: true,
+  });
+  assert.equal(tablet.formFactor, 'tablet_wide');
+  assert.equal(tablet.showVideoBox, true);
+  assert.equal(tablet.showInlineLyrics, true);
+  assert.equal(tablet.lyricsAction, 'toggle_inline');
+  assert.equal(tablet.videoDockDirection, 'row_video_right');
 });

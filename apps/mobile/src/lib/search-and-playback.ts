@@ -206,3 +206,83 @@ export function resolveDefaultApiBase(params: {
     ? `http://10.0.2.2:${port}`
     : `http://localhost:${port}`;
 }
+
+export type MiniDockFormFactor =
+  | 'ultra_compact'
+  | 'phone_portrait'
+  | 'phone_wide'
+  | 'phone_landscape'
+  | 'tablet_wide';
+
+export type MiniDockVideoDirection =
+  | 'column_video_top'
+  | 'row_video_left_grid'
+  | 'row_video_right';
+
+export interface MiniDockLayoutSpec {
+  formFactor: MiniDockFormFactor;
+  showVideoBox: boolean;
+  showInlineLyrics: boolean;
+  lyricsAction: 'jump_to_stream' | 'toggle_inline';
+  slimBarTwoRow: boolean;
+  slimBarCompactControls: boolean;
+  videoDockDirection: MiniDockVideoDirection;
+}
+
+/**
+ * Computes deterministic, non-overlapping minimized dock geometry across phone portrait,
+ * ultra-compact split screen, phone landscape, foldable, and tablet form factors.
+ */
+export function resolveMiniDockLayout(params: {
+  width: number;
+  height: number;
+  isYouTube: boolean;
+  ytExpanded: boolean;
+  showMiniLyrics: boolean;
+}): MiniDockLayoutSpec {
+  const width = Number.isFinite(params.width) && params.width > 0 ? params.width : 375;
+  const height = Number.isFinite(params.height) && params.height > 0 ? params.height : 812;
+
+  let formFactor: MiniDockFormFactor;
+  if (height < 500) {
+    formFactor = 'phone_landscape';
+  } else if (width >= 680) {
+    formFactor = 'tablet_wide';
+  } else if (width < 360) {
+    formFactor = 'ultra_compact';
+  } else if (width < 431) {
+    formFactor = 'phone_portrait';
+  } else {
+    formFactor = 'phone_wide';
+  }
+
+  const showVideoBox = Boolean(params.isYouTube && params.ytExpanded);
+  const showInlineLyrics = Boolean(
+    params.showMiniLyrics &&
+      formFactor !== 'phone_landscape' &&
+      (!showVideoBox || formFactor === 'tablet_wide'),
+  );
+  const lyricsAction: 'jump_to_stream' | 'toggle_inline' =
+    (showVideoBox && formFactor !== 'tablet_wide') || formFactor === 'phone_landscape'
+      ? 'jump_to_stream'
+      : 'toggle_inline';
+
+  let videoDockDirection: MiniDockVideoDirection;
+  if (formFactor === 'ultra_compact') {
+    videoDockDirection = 'column_video_top';
+  } else if (formFactor === 'phone_portrait' || (formFactor === 'phone_wide' && width < 480)) {
+    videoDockDirection = 'row_video_left_grid';
+  } else {
+    videoDockDirection = 'row_video_right';
+  }
+
+  return {
+    formFactor,
+    showVideoBox,
+    showInlineLyrics,
+    lyricsAction,
+    slimBarTwoRow: !showVideoBox && formFactor === 'ultra_compact',
+    slimBarCompactControls: !showVideoBox && formFactor === 'phone_portrait',
+    videoDockDirection,
+  };
+}

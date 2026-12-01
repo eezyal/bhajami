@@ -57,6 +57,7 @@ import {
 } from './src/lib/mobile-storage';
 import {
   resolveDefaultApiBase,
+  resolveMiniDockLayout,
   resolvePlaybackAction,
 } from './src/lib/search-and-playback';
 
@@ -130,8 +131,7 @@ const DARK_THEME: ThemePalette = {
 };
 
 export default function App() {
-  const { width: windowWidth } = useWindowDimensions();
-  const isTabletDock = windowWidth >= 680;
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const systemScheme = useColorScheme();
   const [themeMode, setThemeMode] = useState<'light' | 'dark'>(
     systemScheme === 'dark' ? 'dark' : 'light',
@@ -196,6 +196,8 @@ export default function App() {
   const [miniLyricsSetIdx, setMiniLyricsSetIdx] = useState(0);
   const miniLyricsScrollRef = useRef<ScrollView>(null);
   const [streamYtPlaying, setStreamYtPlaying] = useState(false);
+  const [ytMiniExpanded, setYtMiniExpanded] = useState(false);
+  const [pendingYtPlay, setPendingYtPlay] = useState(false);
   const ytStreamRef = useRef<MobileYouTubePlayerHandle>(null);
 
   // Direct MP3 playback via expo-av (shared cleanly with track URI tracking)
@@ -633,20 +635,98 @@ export default function App() {
   ]);
 
   const streamIsMinimized = activeTab !== 'stream';
+  const showPersistentStream = streamSessionActive && Boolean(activeStreamEntry);
+  const hasMinimizedStreamYt = Boolean(
+    streamIsMinimized && streamPlayback.kind === 'youtube',
+  );
+  const miniDockLayout = useMemo(
+    () =>
+      resolveMiniDockLayout({
+        width: windowWidth,
+        height: windowHeight,
+        isYouTube: hasMinimizedStreamYt,
+        ytExpanded: ytMiniExpanded,
+        showMiniLyrics,
+      }),
+    [hasMinimizedStreamYt, showMiniLyrics, windowHeight, windowWidth, ytMiniExpanded],
+  );
+
+  const prevMinimizedRef = useRef(streamIsMinimized);
+  const prevYtPlayingRef = useRef(streamYtPlaying);
+
+  useEffect(() => {
+    const wasMinimized = prevMinimizedRef.current;
+    prevMinimizedRef.current = streamIsMinimized;
+    if (!wasMinimized && streamIsMinimized) {
+      setShowStreamVersions(false);
+      setYtMiniExpanded(streamYtPlaying);
+    }
+  }, [streamIsMinimized, streamYtPlaying]);
+
+  useEffect(() => {
+    const wasPlaying = prevYtPlayingRef.current;
+    prevYtPlayingRef.current = streamYtPlaying;
+    if (streamYtPlaying) {
+      setYtMiniExpanded(true);
+    } else if (wasPlaying && !streamYtPlaying && streamIsMinimized) {
+      setYtMiniExpanded(false);
+    }
+  }, [streamIsMinimized, streamYtPlaying]);
+
+  useEffect(() => {
+    if (streamIsMinimized && streamPlayback.kind === 'youtube') {
+      setYtMiniExpanded(streamAutoPlay);
+    }
+  }, [activeStreamEntry?.id, streamAutoPlay, streamIsMinimized, streamPlayback.kind]);
+
+  useEffect(() => {
+    if (!pendingYtPlay || !ytMiniExpanded || streamPlayback.kind !== 'youtube') {
+      return;
+    }
+    const timer = setTimeout(() => {
+      ytStreamRef.current?.play();
+      setPendingYtPlay(false);
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [pendingYtPlay, streamPlayback.kind, ytMiniExpanded]);
 
   const handleToggleStreamPlayPause = useCallback(() => {
     if (streamPlayback.kind === 'audio') {
       void playAudioUri(streamPlayback.uri);
     } else if (streamPlayback.kind === 'youtube') {
-      ytStreamRef.current?.togglePlay();
+      if (streamIsMinimized && !ytMiniExpanded) {
+        setYtMiniExpanded(true);
+        setPendingYtPlay(true);
+      } else {
+        ytStreamRef.current?.togglePlay();
+      }
     } else if (streamIsMinimized) {
       setActiveTab('stream');
     }
-  }, [playAudioUri, streamIsMinimized, streamPlayback]);
+  }, [playAudioUri, streamIsMinimized, streamPlayback, ytMiniExpanded]);
+
+  const handleCollapseMiniYt = useCallback(() => {
+    ytStreamRef.current?.pause();
+    setPendingYtPlay(false);
+    setYtMiniExpanded(false);
+    setShowMiniLyrics(false);
+  }, []);
+
+  const handleMiniLyricsPress = useCallback(() => {
+    if (miniDockLayout.lyricsAction === 'jump_to_stream') {
+      setShowMiniLyrics(false);
+      setShowStreamLyrics(true);
+      setActiveTab('stream');
+    } else {
+      setShowMiniLyrics((v) => !v);
+    }
+  }, [miniDockLayout.lyricsAction]);
 
   const handleDismissStream = useCallback(() => {
     setStreamSessionActive(false);
     setStreamYtPlaying(false);
+    setPendingYtPlay(false);
+    setYtMiniExpanded(false);
     setShowMiniLyrics(false);
     void unloadAudio();
   }, [unloadAudio]);
@@ -701,10 +781,6 @@ export default function App() {
     );
   }
 
-  const showPersistentStream = streamSessionActive && Boolean(activeStreamEntry);
-  const hasMinimizedStreamYt = Boolean(
-    streamIsMinimized && streamPlayback.kind === 'youtube',
-  );
   const effectiveStreamPlaying =
     streamPlayback.kind === 'youtube' ? streamYtPlaying : isAudioPlaying;
   const activeStreamLiked = activeStreamEntry ? likedSet.has(activeStreamEntry.id) : false;
@@ -1635,23 +1711,30 @@ export default function App() {
           <View
             style={[
               streamIsMinimized
-                ? hasMinimizedStreamYt
-                  ? showMiniLyrics
-                    ? isTabletDock
-                      ? styles.miniDockCardWithVideo
-                      : styles.miniDockCardWithVideoLyrics
-                    : styles.miniDockCardWithVideo
-                  : styles.miniDockCard
+                ? miniDockLayout.showVideoBox
+                  ? miniDockLayout.videoDockDirection === 'column_video_top'
+                    ? styles.miniDockCardVideoTop
+                    : miniDockLayout.videoDockDirection === 'row_video_left_grid'
+                      ? styles.miniDockCardVideoLeftGrid
+                      : styles.miniDockCardVideoRight
+                  : [
+                      styles.miniDockCard,
+                      miniDockLayout.formFactor === 'phone_landscape'
+                        ? styles.miniDockCardLandscape
+                        : undefined,
+                    ]
                 : styles.streamStageCard,
               { backgroundColor: theme.surface, borderColor: theme.border },
             ]}
           >
             {streamIsMinimized ? (
-              showMiniLyrics ? (
+              miniDockLayout.showInlineLyrics ? (
                 <View
                   style={[
                     styles.miniLyricsPanel,
-                    hasMinimizedStreamYt && isTabletDock ? { flex: 1, minWidth: 0 } : undefined,
+                    miniDockLayout.showVideoBox && miniDockLayout.formFactor === 'tablet_wide'
+                      ? { flex: 1, minWidth: 0 }
+                      : undefined,
                     { backgroundColor: theme.surfaceRaised, borderColor: theme.border },
                   ]}
                 >
@@ -1661,7 +1744,7 @@ export default function App() {
                       { backgroundColor: theme.surface, borderBottomColor: theme.border },
                     ]}
                   >
-                    <View style={{ flex: 1, minWidth: 0 }}>
+                    <Pressable onPress={() => setActiveTab('stream')} style={{ flex: 1, minWidth: 0 }}>
                       <Text numberOfLines={1} style={[styles.miniKicker, { color: theme.accent }]}>
                         {activeStreamLyricsSet?.language
                           ? `Lyrics · ${activeStreamLyricsSet.language}`
@@ -1670,7 +1753,7 @@ export default function App() {
                       <Text numberOfLines={1} style={[styles.miniLyricsTitle, { color: theme.text }]}>
                         {activeStreamEntry.title}
                       </Text>
-                    </View>
+                    </Pressable>
                     {streamLyricsSets.length > 1 && (
                       <Pressable
                         onPress={() =>
@@ -1700,15 +1783,96 @@ export default function App() {
                       </Text>
                     </Pressable>
                   </View>
+
+                  <View
+                    style={[
+                      styles.miniLyricsTransportBar,
+                      { backgroundColor: theme.surface, borderBottomColor: theme.border },
+                    ]}
+                  >
+                    <Pressable
+                      onPress={() => advanceStream(-1)}
+                      style={[
+                        styles.miniIconBtnCompact,
+                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                      ]}
+                      accessibilityLabel="Previous bhajan"
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.text }]}>◀</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={handleToggleStreamPlayPause}
+                      style={[
+                        styles.miniIconBtnCompact,
+                        { borderColor: theme.accent, backgroundColor: theme.accent },
+                      ]}
+                      accessibilityLabel={effectiveStreamPlaying ? 'Pause' : 'Play'}
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.accentText }]}>
+                        {effectiveStreamPlaying ? '⏸' : '▶'}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => advanceStream(1)}
+                      style={[
+                        styles.miniIconBtnCompact,
+                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                      ]}
+                      accessibilityLabel="Next bhajan"
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.text }]}>▶▶</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => handleToggleLike(activeStreamEntry.id)}
+                      style={[
+                        styles.miniIconBtnCompact,
+                        {
+                          borderColor: activeStreamLiked ? theme.accent : theme.border,
+                          backgroundColor: theme.surfaceRaised,
+                        },
+                      ]}
+                      accessibilityLabel={activeStreamLiked ? 'Unlike bhajan' : 'Like bhajan'}
+                    >
+                      <Text
+                        style={[
+                          styles.smallBtnText,
+                          { color: activeStreamLiked ? theme.accent : theme.text },
+                        ]}
+                      >
+                        {activeStreamLiked ? '♥' : '♡'}
+                      </Text>
+                    </Pressable>
+                    {miniDockLayout.showVideoBox && (
+                      <Pressable
+                        onPress={handleCollapseMiniYt}
+                        style={[
+                          styles.miniIconBtnCompact,
+                          { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        ]}
+                        accessibilityLabel="Pause and collapse video"
+                      >
+                        <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>▾</Text>
+                      </Pressable>
+                    )}
+                    <Pressable
+                      onPress={handleDismissStream}
+                      style={[
+                        styles.miniIconBtnCompact,
+                        { borderColor: theme.border, backgroundColor: theme.bg },
+                      ]}
+                      accessibilityLabel="Close minimized stream"
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>✕</Text>
+                    </Pressable>
+                  </View>
+
                   <ScrollView
                     ref={miniLyricsScrollRef}
                     nestedScrollEnabled
                     style={
-                      hasMinimizedStreamYt
-                        ? isTabletDock
-                          ? styles.miniLyricsScrollTabletVideo
-                          : styles.miniLyricsScrollWithVideo
-                        : styles.miniLyricsScrollAudio
+                      miniDockLayout.showVideoBox
+                        ? styles.miniLyricsScrollTabletVideo
+                        : { maxHeight: Math.min(220, Math.max(120, Math.round(windowHeight * 0.34))) }
                     }
                     contentContainerStyle={styles.miniLyricsScrollContent}
                   >
@@ -1739,42 +1903,137 @@ export default function App() {
                     )}
                   </ScrollView>
                 </View>
-              ) : (
-                <View style={hasMinimizedStreamYt ? styles.miniDockVideoCol : styles.miniDockAudioCol}>
+              ) : miniDockLayout.showVideoBox &&
+                miniDockLayout.videoDockDirection === 'row_video_left_grid' ? (
+                <View style={styles.miniDockVideoCol}>
                   <View style={styles.miniDockTopRow}>
                     <Pressable onPress={() => setActiveTab('stream')} style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={[styles.miniKicker, { color: theme.accent }]}>
-                        {`${effectiveStreamPlaying ? 'Playing' : 'Paused'} ${streamPlayback.kind === 'audio' ? 'Audio' : 'Video'} · ${safeStreamIdx + 1}/${streamQueue.length}`}
+                      <Text numberOfLines={1} style={[styles.miniKicker, { color: theme.accent }]}>
+                        {`${effectiveStreamPlaying ? 'Playing' : 'Paused'} · ${safeStreamIdx + 1}/${streamQueue.length}`}
                       </Text>
-                      <Text
-                        numberOfLines={hasMinimizedStreamYt ? 2 : 1}
-                        style={[styles.listTitle, { color: theme.text }]}
-                      >
-                        {activeStreamEntry.title}
-                      </Text>
-                      {miniStreamMetaLine ? (
-                        <Text numberOfLines={1} style={[styles.miniMetaLine, { color: theme.textMuted }]}>
-                          {miniStreamMetaLine}
-                        </Text>
-                      ) : null}
                     </Pressable>
-                    {!hasMinimizedStreamYt && (
-                      <Pressable
-                        onPress={() => setShowMiniLyrics(true)}
-                        style={[
-                          styles.miniShowLyricsBtn,
-                          { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
-                        ]}
-                        accessibilityLabel="Show lyrics"
-                      >
-                        <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>
-                          Show Lyrics
-                        </Text>
-                      </Pressable>
-                    )}
+                    <Pressable
+                      onPress={handleDismissStream}
+                      style={[
+                        styles.miniGridCloseBtn,
+                        { borderColor: theme.border, backgroundColor: theme.bg },
+                      ]}
+                      accessibilityLabel="Close minimized stream"
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>✕</Text>
+                    </Pressable>
                   </View>
 
-                  <View style={[styles.miniControlsRow, hasMinimizedStreamYt ? styles.miniControlsWrap : undefined]}>
+                  <Pressable onPress={() => setActiveTab('stream')} style={{ minWidth: 0 }}>
+                    <Text numberOfLines={2} style={[styles.miniGridTitle, { color: theme.text }]}>
+                      {activeStreamEntry.title}
+                    </Text>
+                  </Pressable>
+
+                  <View style={styles.miniControlsGridRow}>
+                    <Pressable
+                      onPress={() => advanceStream(-1)}
+                      style={[
+                        styles.miniGridBtn,
+                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                      ]}
+                      accessibilityLabel="Previous bhajan"
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.text }]}>◀</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={handleToggleStreamPlayPause}
+                      style={[
+                        styles.miniGridBtn,
+                        { borderColor: theme.accent, backgroundColor: theme.accent },
+                      ]}
+                      accessibilityLabel={effectiveStreamPlaying ? 'Pause' : 'Play'}
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.accentText }]}>
+                        {effectiveStreamPlaying ? '⏸' : '▶'}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => advanceStream(1)}
+                      style={[
+                        styles.miniGridBtn,
+                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                      ]}
+                      accessibilityLabel="Next bhajan"
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.text }]}>▶▶</Text>
+                    </Pressable>
+                  </View>
+
+                  <View style={styles.miniControlsGridRow}>
+                    <Pressable
+                      onPress={() => handleToggleLike(activeStreamEntry.id)}
+                      style={[
+                        styles.miniGridBtn,
+                        {
+                          borderColor: activeStreamLiked ? theme.accent : theme.border,
+                          backgroundColor: theme.surfaceRaised,
+                        },
+                      ]}
+                      accessibilityLabel={activeStreamLiked ? 'Unlike bhajan' : 'Like bhajan'}
+                    >
+                      <Text
+                        style={[
+                          styles.smallBtnText,
+                          { color: activeStreamLiked ? theme.accent : theme.text },
+                        ]}
+                      >
+                        {activeStreamLiked ? '♥' : '♡'}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={handleMiniLyricsPress}
+                      style={[
+                        styles.miniGridBtn,
+                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                      ]}
+                      accessibilityLabel="Open lyrics in Stream view"
+                    >
+                      <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>Aa</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={handleCollapseMiniYt}
+                      style={[
+                        styles.miniGridBtn,
+                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                      ]}
+                      accessibilityLabel="Pause and collapse video"
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>▾</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : miniDockLayout.showVideoBox ? (
+                <View
+                  style={[
+                    styles.miniDockVideoCol,
+                    miniDockLayout.videoDockDirection === 'column_video_top'
+                      ? { width: '100%' }
+                      : undefined,
+                  ]}
+                >
+                  <Pressable onPress={() => setActiveTab('stream')} style={{ minWidth: 0 }}>
+                    <Text numberOfLines={1} style={[styles.miniKicker, { color: theme.accent }]}>
+                      {`${effectiveStreamPlaying ? 'Playing' : 'Paused'} Video · ${safeStreamIdx + 1}/${streamQueue.length}`}
+                    </Text>
+                    <Text
+                      numberOfLines={miniDockLayout.formFactor === 'phone_landscape' ? 1 : 2}
+                      style={[styles.listTitle, { color: theme.text }]}
+                    >
+                      {activeStreamEntry.title}
+                    </Text>
+                    {miniDockLayout.formFactor !== 'phone_landscape' && miniStreamMetaLine ? (
+                      <Text numberOfLines={1} style={[styles.miniMetaLine, { color: theme.textMuted }]}>
+                        {miniStreamMetaLine}
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                  <View style={[styles.miniControlsRow, { flexWrap: 'wrap' }]}>
                     <Pressable
                       onPress={() => advanceStream(-1)}
                       style={[
@@ -1828,6 +2087,28 @@ export default function App() {
                       </Text>
                     </Pressable>
                     <Pressable
+                      onPress={handleMiniLyricsPress}
+                      style={[
+                        styles.miniShowLyricsBtn,
+                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                      ]}
+                      accessibilityLabel="Show lyrics"
+                    >
+                      <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>
+                        Show Lyrics
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={handleCollapseMiniYt}
+                      style={[
+                        styles.miniIconBtn,
+                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                      ]}
+                      accessibilityLabel="Pause and collapse video"
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>▾</Text>
+                    </Pressable>
+                    <Pressable
                       onPress={handleDismissStream}
                       style={[
                         styles.miniIconBtn,
@@ -1838,21 +2119,222 @@ export default function App() {
                       <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>✕</Text>
                     </Pressable>
                   </View>
-
-                  {hasMinimizedStreamYt && (
+                </View>
+              ) : miniDockLayout.slimBarTwoRow ? (
+                <View style={styles.miniDockAudioCol}>
+                  <View style={styles.miniDockTopRow}>
+                    <Pressable onPress={() => setActiveTab('stream')} style={{ flex: 1, minWidth: 0 }}>
+                      <Text numberOfLines={1} style={[styles.miniKicker, { color: theme.accent }]}>
+                        {`${effectiveStreamPlaying ? 'Playing' : 'Paused'} ${streamPlayback.kind === 'audio' ? 'Audio' : 'Video'} · ${safeStreamIdx + 1}/${streamQueue.length}`}
+                      </Text>
+                      <Text numberOfLines={1} style={[styles.listTitle, { color: theme.text }]}>
+                        {activeStreamEntry.title}
+                      </Text>
+                    </Pressable>
                     <Pressable
-                      onPress={() => setShowMiniLyrics(true)}
+                      onPress={handleDismissStream}
                       style={[
-                        styles.miniShowLyricsBtn,
-                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised, alignSelf: 'flex-start' },
+                        styles.miniIconBtnCompact,
+                        { borderColor: theme.border, backgroundColor: theme.bg },
+                      ]}
+                      accessibilityLabel="Close minimized stream"
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>✕</Text>
+                    </Pressable>
+                  </View>
+                  <View style={styles.miniControlsEvenRow}>
+                    <Pressable
+                      onPress={() => advanceStream(-1)}
+                      style={[
+                        styles.miniGridBtn,
+                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                      ]}
+                      accessibilityLabel="Previous bhajan"
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.text }]}>◀</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={handleToggleStreamPlayPause}
+                      style={[
+                        styles.miniGridBtn,
+                        { borderColor: theme.accent, backgroundColor: theme.accent },
+                      ]}
+                      accessibilityLabel={effectiveStreamPlaying ? 'Pause' : 'Play'}
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.accentText }]}>
+                        {effectiveStreamPlaying ? '⏸' : '▶'}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => advanceStream(1)}
+                      style={[
+                        styles.miniGridBtn,
+                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                      ]}
+                      accessibilityLabel="Next bhajan"
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.text }]}>▶▶</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={handleMiniLyricsPress}
+                      style={[
+                        styles.miniGridBtn,
+                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
                       ]}
                       accessibilityLabel="Show lyrics"
                     >
-                      <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>
-                        Show Lyrics
+                      <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>Aa</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : miniDockLayout.slimBarCompactControls ? (
+                <View style={styles.miniDockTopRow}>
+                  <Pressable onPress={() => setActiveTab('stream')} style={{ flex: 1, minWidth: 0 }}>
+                    <Text numberOfLines={1} style={[styles.listTitle, { color: theme.text }]}>
+                      {activeStreamEntry.title}
+                    </Text>
+                    <Text numberOfLines={1} style={[styles.miniMetaLine, { color: theme.textMuted }]}>
+                      {`${effectiveStreamPlaying ? 'Playing' : 'Paused'} ${streamPlayback.kind === 'youtube' ? 'Video' : 'Audio'}${activeStreamEntry.ragaName ? ` · ${activeStreamEntry.ragaName.replace(/^[~\s]+/, '')}` : ''} · ${safeStreamIdx + 1}/${streamQueue.length}`}
+                    </Text>
+                  </Pressable>
+                  <View style={styles.miniControlsRowTight}>
+                    <Pressable
+                      onPress={handleToggleStreamPlayPause}
+                      style={[
+                        styles.miniIconBtnCompact,
+                        { borderColor: theme.accent, backgroundColor: theme.accent },
+                      ]}
+                      accessibilityLabel={effectiveStreamPlaying ? 'Pause' : 'Play'}
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.accentText }]}>
+                        {effectiveStreamPlaying ? '⏸' : '▶'}
                       </Text>
                     </Pressable>
-                  )}
+                    <Pressable
+                      onPress={() => advanceStream(1)}
+                      style={[
+                        styles.miniIconBtnCompact,
+                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                      ]}
+                      accessibilityLabel="Next bhajan"
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.text }]}>▶▶</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={handleMiniLyricsPress}
+                      style={[
+                        styles.miniIconBtnCompact,
+                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                      ]}
+                      accessibilityLabel="Show lyrics"
+                    >
+                      <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>Aa</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={handleDismissStream}
+                      style={[
+                        styles.miniIconBtnCompact,
+                        { borderColor: theme.border, backgroundColor: theme.bg },
+                      ]}
+                      accessibilityLabel="Close minimized stream"
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>✕</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.miniDockTopRow}>
+                  <Pressable onPress={() => setActiveTab('stream')} style={{ flex: 1, minWidth: 0 }}>
+                    <Text numberOfLines={1} style={[styles.miniKicker, { color: theme.accent }]}>
+                      {`${effectiveStreamPlaying ? 'Playing' : 'Paused'} ${streamPlayback.kind === 'audio' ? 'Audio' : 'Video'} · ${safeStreamIdx + 1}/${streamQueue.length}`}
+                    </Text>
+                    <Text numberOfLines={1} style={[styles.listTitle, { color: theme.text }]}>
+                      {activeStreamEntry.title}
+                    </Text>
+                    {miniDockLayout.formFactor !== 'phone_landscape' && miniStreamMetaLine ? (
+                      <Text numberOfLines={1} style={[styles.miniMetaLine, { color: theme.textMuted }]}>
+                        {miniStreamMetaLine}
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                  <View style={styles.miniControlsRow}>
+                    <Pressable
+                      onPress={() => advanceStream(-1)}
+                      style={[
+                        styles.miniIconBtn,
+                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                      ]}
+                      accessibilityLabel="Previous bhajan"
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.text }]}>◀</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={handleToggleStreamPlayPause}
+                      style={[
+                        styles.miniIconBtn,
+                        { borderColor: theme.accent, backgroundColor: theme.accent },
+                      ]}
+                      accessibilityLabel={effectiveStreamPlaying ? 'Pause' : 'Play'}
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.accentText }]}>
+                        {effectiveStreamPlaying ? '⏸' : '▶'}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => advanceStream(1)}
+                      style={[
+                        styles.miniIconBtn,
+                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                      ]}
+                      accessibilityLabel="Next bhajan"
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.text }]}>▶▶</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => handleToggleLike(activeStreamEntry.id)}
+                      style={[
+                        styles.miniIconBtn,
+                        {
+                          borderColor: activeStreamLiked ? theme.accent : theme.border,
+                          backgroundColor: theme.surfaceRaised,
+                        },
+                      ]}
+                      accessibilityLabel={activeStreamLiked ? 'Unlike bhajan' : 'Like bhajan'}
+                    >
+                      <Text
+                        style={[
+                          styles.smallBtnText,
+                          { color: activeStreamLiked ? theme.accent : theme.text },
+                        ]}
+                      >
+                        {activeStreamLiked ? '♥' : '♡'}
+                      </Text>
+                    </Pressable>
+                    {miniDockLayout.formFactor !== 'phone_landscape' && (
+                      <Pressable
+                        onPress={handleMiniLyricsPress}
+                        style={[
+                          styles.miniShowLyricsBtn,
+                          { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        ]}
+                        accessibilityLabel="Show lyrics"
+                      >
+                        <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>
+                          Lyrics
+                        </Text>
+                      </Pressable>
+                    )}
+                    <Pressable
+                      onPress={handleDismissStream}
+                      style={[
+                        styles.miniIconBtn,
+                        { borderColor: theme.border, backgroundColor: theme.bg },
+                      ]}
+                      accessibilityLabel="Close minimized stream"
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>✕</Text>
+                    </Pressable>
+                  </View>
                 </View>
               )
             ) : (
@@ -1944,7 +2426,7 @@ export default function App() {
               </View>
             )}
 
-            {/* Direct MP3 uses zero-video bar; YouTube stays mounted at >= 200x200px TOS floor inside minimized dock */}
+            {/* Direct MP3 uses zero-video bar; YouTube stays mounted at >= 200x200px TOS floor when playing and 0x0 collapsed when paused */}
             {streamPlayback.kind === 'youtube' ? (
               <MobileYouTubePlayer
                 ref={ytStreamRef}
@@ -1955,6 +2437,7 @@ export default function App() {
                 embeddable={streamPlayback.embeddable}
                 autoPlay={streamAutoPlay}
                 minimized={streamIsMinimized}
+                collapsed={streamIsMinimized && !ytMiniExpanded}
                 onMediaModeChange={
                   !streamIsMinimized && streamMediaMode === 'video'
                     ? handleMediaModeChange
@@ -2039,7 +2522,7 @@ export default function App() {
               </Text>
             )}
 
-            {(activeStreamBhajan?.recordings?.length ?? 0) > 1 && (
+            {!streamIsMinimized && (activeStreamBhajan?.recordings?.length ?? 0) > 1 && (
               <View style={styles.sectionStack}>
                 <Pressable
                   onPress={() => setShowStreamVersions((v) => !v)}
@@ -2207,21 +2690,33 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     gap: 8,
   },
-  miniDockCardWithVideo: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    borderTopWidth: 1,
+  miniDockCardLandscape: {
+    paddingVertical: 5,
     paddingHorizontal: 10,
-    paddingVertical: 8,
-    gap: 10,
   },
-  miniDockCardWithVideoLyrics: {
-    flexDirection: 'column',
+  miniDockCardVideoTop: {
+    flexDirection: 'column-reverse',
     alignItems: 'center',
     borderTopWidth: 1,
     paddingHorizontal: 10,
     paddingVertical: 8,
     gap: 8,
+  },
+  miniDockCardVideoLeftGrid: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    borderTopWidth: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  miniDockCardVideoRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderTopWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 10,
   },
   miniDockAudioCol: {
     gap: 8,
@@ -2322,6 +2817,62 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  miniIconBtnCompact: {
+    borderWidth: 1,
+    borderRadius: 9,
+    minWidth: 34,
+    minHeight: 34,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  miniControlsRowTight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  miniControlsEvenRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  miniControlsGridRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  miniGridBtn: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 38,
+    borderWidth: 1,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  miniGridCloseBtn: {
+    width: 30,
+    height: 30,
+    borderWidth: 1,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  miniGridTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    lineHeight: 18,
+  },
+  miniLyricsTransportBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderBottomWidth: 1,
   },
   miniYtWrap: {
     alignSelf: 'flex-start',

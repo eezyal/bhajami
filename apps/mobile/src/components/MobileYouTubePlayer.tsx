@@ -26,6 +26,7 @@ export interface MobileYouTubePlayerProps {
   embeddable?: boolean;
   autoPlay?: boolean;
   minimized?: boolean;
+  collapsed?: boolean;
   onMediaModeChange?: (next: StreamMediaMode) => void;
   onEnded?: () => void;
   onPlayStateChange?: (playing: boolean) => void;
@@ -191,6 +192,7 @@ export const MobileYouTubePlayer = forwardRef<
     embeddable = true,
     autoPlay = true,
     minimized = false,
+    collapsed = false,
     onMediaModeChange,
     onEnded,
     onPlayStateChange,
@@ -397,8 +399,16 @@ export const MobileYouTubePlayer = forwardRef<
     );
   }
 
+  const isCollapsedMini = Boolean(minimized && collapsed);
+
   return (
-    <View style={[styles.shell, minimized ? styles.shellMini : undefined]}>
+    <View
+      pointerEvents={isCollapsedMini ? 'none' : 'auto'}
+      style={[
+        styles.shell,
+        minimized ? (isCollapsedMini ? styles.shellMiniCollapsed : styles.shellMini) : undefined,
+      ]}
+    >
       <View
         style={[
           minimized ? styles.frameMini : styles.frameFull,
@@ -452,6 +462,15 @@ export const MobileYouTubePlayer = forwardRef<
 const styles = StyleSheet.create({
   shell: { gap: 8, width: '100%' },
   shellMini: { width: 200, gap: 0 },
+  shellMiniCollapsed: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    width: 0,
+    height: 0,
+    overflow: 'hidden',
+    opacity: 0,
+  },
   frameFull: {
     width: '100%',
     aspectRatio: 16 / 9,
