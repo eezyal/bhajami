@@ -93,9 +93,26 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _clean_search_snippet(text: str, max_len: int = 240) -> str:
+def _clean_search_snippet(text: str, max_len: int = 800) -> str:
     collapsed = re.sub(r"\s+", " ", text).strip()
     return collapsed[:max_len].strip()
+
+
+def _collect_deduplicated_lyric_lines(lyrics_sets: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Collect unique lyric lines across scripts while preserving line order and multi-word phrases."""
+    unique_lines: list[str] = []
+    seen_norm: set[str] = set()
+    for lset in lyrics_sets:
+        for raw_line in lset.get("lines") or []:
+            cleaned = re.sub(r"\s+", " ", str(raw_line or "")).strip()
+            if not cleaned:
+                continue
+            norm = cleaned.lower()
+            if norm in seen_norm:
+                continue
+            seen_norm.add(norm)
+            unique_lines.append(cleaned)
+    return unique_lines
 
 
 def _extract_title_from_recording_label(label: str) -> str:
@@ -165,20 +182,15 @@ def project_bhajan_to_index_entry(
         lines = [ln.strip() for ln in bhajan["lyrics"].splitlines() if ln.strip()]
         if lines:
             lyrics_sets = [{"language": "Roman", "script": crawler.infer_script_kind(lines, "Roman"), "lines": lines}]
-    first_two_lines: list[str] = []
-    for lset in lyrics_sets:
-        lines = [str(ln).strip() for ln in (lset.get("lines") or []) if str(ln).strip()]
-        if lines:
-            first_two_lines = lines[:2]
-            break
+    unique_lyric_lines = _collect_deduplicated_lyric_lines(lyrics_sets)
 
     deity_search = (
         f"{deity} Anjaneya"
         if "hanuman" in deity.lower() and "anjaneya" not in title.lower()
         else deity
     )
-    raw_search = " ".join(part for part in (title, deity_search, raga_name, " ".join(first_two_lines)) if part)
-    search_text = _clean_search_snippet(raw_search, max_len=240)
+    raw_search = " ".join(part for part in (title, deity_search, raga_name, " ".join(unique_lyric_lines)) if part)
+    search_text = _clean_search_snippet(raw_search, max_len=800)
 
     token_set: list[str] = []
     seen_tokens: set[str] = set()

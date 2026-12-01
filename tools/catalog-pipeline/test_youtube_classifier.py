@@ -536,6 +536,39 @@ class YouTubeClassifierAndTwoPassTests(unittest.TestCase):
         self.assertEqual(projected["deity"], "Hanuman")
         self.assertIn("Anjaneya", projected["searchText"])
 
+    def test_project_bhajan_indexes_full_deduplicated_lyrics_beyond_two_lines(self) -> None:
+        import index_builder
+
+        doc = {
+            "id": "bhavanasha-puttaparthi-purisha",
+            "slug": "bhavanasha-puttaparthi-purisha",
+            "title": "Bhavanasha Puttaparthi Purisha",
+            "deity": "Shiva",
+            "raga": {"name": "Chakravakam / Ahir Bhairav"},
+            "metadataSource": "sairhythms_verified",
+            "matchStatus": "verified",
+            "lyricsSets": [
+                {
+                    "language": "Roman",
+                    "script": "roman",
+                    "lines": [
+                        "Bhavanasha Puttaparthipurisha",
+                        "Jaya Shiva Shankara Hey Paramesha",
+                        "Bhavanasha Puttaparthipurisha",
+                        "Mrityumjaya Himashailagireesha",
+                        "Mohanakara Mana Mohana Vinasha",
+                        "Jyothi Prakasha Sathya Saisha",
+                        "Jaya Shiva Shankara Hey Paramesha",
+                    ],
+                }
+            ],
+            "recordings": [{"id": "sair_1", "collection": "sairhythms_ref", "label": "Ref"}],
+        }
+        projected = index_builder.project_bhajan_to_index_entry(doc)
+        self.assertIn("Jyothi Prakasha Sathya Saisha", projected["searchText"])
+        self.assertEqual(projected["searchText"].count("Jaya Shiva Shankara Hey Paramesha"), 1)
+        self.assertEqual(projected["searchText"].count("Bhavanasha Puttaparthipurisha"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
