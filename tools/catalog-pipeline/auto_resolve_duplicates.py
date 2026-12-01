@@ -1611,14 +1611,55 @@ def collect_curated_admin_patches(
             continue
 
         patch_spec = raw.get("patch") if isinstance(raw.get("patch"), Mapping) else {}
-        needs_doc_patch = False
-        for k, v in patch_spec.items():
-            if existing.get(k) != v:
+        patch = dict(patch_spec)
+        needs_doc_patch = any(existing.get(k) != v for k, v in patch_spec.items())
+
+        append_recs = raw.get("appendRecordings")
+        if (
+            isinstance(append_recs, Sequence)
+            and not isinstance(append_recs, (str, bytes))
+            and append_recs
+        ):
+            base_recs_raw = (
+                patch.get("recordings") if "recordings" in patch else existing.get("recordings")
+            )
+            merged_recs = [dict(r) for r in (base_recs_raw or []) if isinstance(r, Mapping)]
+            existing_ids = {
+                str(r.get("id") or "").strip()
+                for r in merged_recs
+                if str(r.get("id") or "").strip()
+            }
+            existing_yt_ids = {
+                str(r.get("youtubeVideoId") or "").strip()
+                for r in merged_recs
+                if str(r.get("youtubeVideoId") or "").strip()
+            }
+            needs_append = False
+            for rec in append_recs:
+                if not isinstance(rec, Mapping):
+                    continue
+                rec_id = str(rec.get("id") or "").strip()
+                yt_id = str(rec.get("youtubeVideoId") or "").strip()
+                if (rec_id and rec_id in existing_ids) or (yt_id and yt_id in existing_yt_ids):
+                    continue
+                merged_recs.append(dict(rec))
+                if rec_id:
+                    existing_ids.add(rec_id)
+                if yt_id:
+                    existing_yt_ids.add(yt_id)
+                needs_append = True
+
+            if needs_append:
+                patch["recordings"] = merged_recs
                 needs_doc_patch = True
-                break
+                default_if_missing = str(raw.get("defaultRecordingIdIfMissing") or "").strip()
+                if default_if_missing and not (
+                    str(existing.get("defaultRecordingId") or "").strip()
+                    or str(patch.get("defaultRecordingId") or "").strip()
+                ):
+                    patch["defaultRecordingId"] = default_if_missing
 
         if needs_doc_patch:
-            patch = dict(patch_spec)
             patch["updatedAt"] = ts_now
             preview = {**existing, **patch}
             patch["missingFields"] = crawler.compute_missing_bhajan_fields(preview)

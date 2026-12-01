@@ -177,5 +177,21 @@
         }
       ]
     }
+  },
+  {
+    "bhajanId": "allah-sai-allah-maulah-sai",
+    "appendRecordings": [
+      {
+        "id": "yt_eC9t2mFqp5A",
+        "youtubeVideoId": "eC9t2mFqp5A",
+        "collection": "community_upload",
+        "label": "Sai Roma Sai Bhajans: Allah Sai Allah Maula Sai Maula",
+        "externalUrl": "https://www.youtube.com/watch?v=eC9t2mFqp5A",
+        "channelId": "UCLIqIY42dVRx5AC33lDHRGw",
+        "durationSec": 248,
+        "embeddable": true
+      }
+    ],
+    "note": "Link YouTube recording eC9t2mFqp5A (Sai Roma Sai Bhajans) to exact matching bhajan Allah Sai Allah Maulah Sai."
   }
 ]

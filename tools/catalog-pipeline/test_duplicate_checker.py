@@ -1213,6 +1213,35 @@ class DuplicateCheckerTests(unittest.TestCase):
         self.assertEqual(cur_second["bhajanPatches"], {})
         self.assertEqual(cur_second["doNotMergeDocs"], [])
 
+        # Curated appendRecordings idempotency test (allah-sai-allah-maulah-sai)
+        append_docs = {
+            "allah-sai-allah-maulah-sai": {
+                "id": "allah-sai-allah-maulah-sai",
+                "slug": "allah-sai-allah-maulah-sai",
+                "title": "Allah Sai Allah Maulah Sai",
+                "deity": "Sarva Dharma",
+                "lyricsMissing": False,
+                "lyricsSets": [{"language": "Sanskrit / Hindi", "script": "roman", "lines": ["Allah Sai Allah"]}],
+                "recordings": [],
+            }
+        }
+        append_first = ar.collect_curated_admin_patches(append_docs, frozenset())
+        self.assertIn("allah-sai-allah-maulah-sai", append_first["bhajanPatches"])
+        appended_recs = append_first["bhajanPatches"]["allah-sai-allah-maulah-sai"]["recordings"]
+        self.assertEqual([r["id"] for r in appended_recs], ["yt_eC9t2mFqp5A"])
+        self.assertEqual(appended_recs[0]["youtubeVideoId"], "eC9t2mFqp5A")
+
+        # Second pass with existing recording + another recording emits no patch and preserves other recordings
+        other_rec = {"id": "other_rec", "label": "Other Recording", "externalUrl": "https://example.com/other.mp3"}
+        append_docs_after = {
+            "allah-sai-allah-maulah-sai": {
+                **append_docs["allah-sai-allah-maulah-sai"],
+                "recordings": [other_rec, *appended_recs],
+            }
+        }
+        append_second = ar.collect_curated_admin_patches(append_docs_after, frozenset())
+        self.assertNotIn("allah-sai-allah-maulah-sai", append_second["bhajanPatches"])
+
     def test_youtube_boilerplate_stripping_and_hardened_cross_title_criterion(self) -> None:
         import sync_youtube as yt_sync
 
