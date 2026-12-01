@@ -6,6 +6,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import {
   buildStreamQueue,
+  buildTemporaryPlaylistQueue,
   computeSimilarBhajans,
   createBhajanSearchIndex,
   formatSearchMatchBadge,
@@ -110,6 +111,11 @@ export function JamStudioClient({
   const [streamSessionActive, setStreamSessionActive] = useState(false);
   const [streamMediaMode, setStreamMediaMode] = useState<StreamMediaMode>('audio');
   const [streamLoadingDetail, setStreamLoadingDetail] = useState(false);
+  const [tempPlaylist, setTempPlaylist] = useState<{
+    label: string;
+    entries: BhajanIndexEntry[];
+    shuffleSeed: number;
+  } | null>(null);
   const [likedRagaFilter, setLikedRagaFilter] = useState<string>('');
   const [homeQuery, setHomeQuery] = useState('');
   const deferredHomeQuery = useDeferredValue(homeQuery);
@@ -439,7 +445,18 @@ export function JamStudioClient({
     setStreamIdx(0);
   }, [catalogIndex.entries, streamDeity, streamMode, streamRaga, streamSeed]);
 
-  const activeStreamEntry = streamQueue[streamIdx] || streamQueue[0] || null;
+  const activeStreamQueue = useMemo(() => {
+    if (tempPlaylist) {
+      return buildTemporaryPlaylistQueue(tempPlaylist.entries, {
+        shuffleSeed: tempPlaylist.shuffleSeed,
+      });
+    }
+    return streamQueue;
+  }, [streamQueue, tempPlaylist]);
+
+  const safeStreamIdx =
+    activeStreamQueue.length > 0 ? Math.min(streamIdx, activeStreamQueue.length - 1) : 0;
+  const activeStreamEntry = activeStreamQueue[safeStreamIdx] || null;
   const activeStreamBhajan = activeStreamEntry ? bhajanCache[activeStreamEntry.id] || null : null;
 
   useEffect(() => {
@@ -509,6 +526,7 @@ export function JamStudioClient({
 
   const playEntryInStream = useCallback(
     (entry: BhajanIndexEntry) => {
+      setTempPlaylist(null);
       setStreamQueue((prev) => {
         const existingIdx = prev.findIndex((item) => item.id === entry.id);
         if (existingIdx >= 0) {
@@ -518,6 +536,22 @@ export function JamStudioClient({
         setStreamIdx(0);
         return [entry, ...prev];
       });
+      setStreamSessionActive(true);
+      setActiveView('stream');
+    },
+    [],
+  );
+
+  const startTemporaryPlaylist = useCallback(
+    (label: string, entries: readonly BhajanIndexEntry[]) => {
+      const playlistQueue = buildTemporaryPlaylistQueue(entries);
+      if (playlistQueue.length === 0) return;
+      setTempPlaylist({
+        label,
+        entries: playlistQueue,
+        shuffleSeed: 0,
+      });
+      setStreamIdx(0);
       setStreamSessionActive(true);
       setActiveView('stream');
     },
@@ -565,7 +599,10 @@ export function JamStudioClient({
       return {
         results: [],
         totalMatches: 0,
+        allMatchedEntries: [],
         ragaProximityResults: [],
+        allRagaProximityEntries: [],
+        totalRagaMatches: 0,
         seedRagas: [],
         ragaContextLabel: null,
         closeEnoughResults: [],
@@ -580,8 +617,24 @@ export function JamStudioClient({
   const homeSearchResults = homeSearch.results;
   const homeSearchTotal = homeSearch.totalMatches;
   const homeRagaResults = homeSearch.ragaProximityResults;
+  const homeTotalRagaMatches = homeSearch.totalRagaMatches;
   const homeRagaContext = homeSearch.ragaContextLabel;
   const homeCloseResults = homeSearch.closeEnoughResults;
+
+  const mainPlaylistEntries = useMemo(
+    () => buildTemporaryPlaylistQueue(homeSearch.allMatchedEntries),
+    [homeSearch.allMatchedEntries],
+  );
+  const sameRagaPlaylistEntries = useMemo(
+    () => buildTemporaryPlaylistQueue(homeSearch.allRagaProximityEntries),
+    [homeSearch.allRagaProximityEntries],
+  );
+  const trimmedDeferredQuery = deferredHomeQuery.trim();
+  const mainPlaylistLabel = trimmedDeferredQuery ? `Search: "${trimmedDeferredQuery}"` : 'Search Results';
+  const sameRagaPlaylistLabel =
+    homeSearch.seedRagas.length > 0
+      ? `Same Raga: ${homeSearch.seedRagas.slice(0, 2).join(' · ')}`
+      : `Same Raga as "${trimmedDeferredQuery}"`;
 
   const targetId =
     respondToCorrection?.bhajanId ||
@@ -689,6 +742,7 @@ export function JamStudioClient({
                   type="button"
                   className="btn btn-primary"
                   onClick={() => {
+                    setTempPlaylist(null);
                     setStreamMode('discovery');
                     setStreamSeed((s) => s + 1);
                     setActiveView('stream');
@@ -701,6 +755,7 @@ export function JamStudioClient({
                     type="button"
                     className="btn btn-success"
                     onClick={() => {
+                      setTempPlaylist(null);
                       setStreamMode('for_you');
                       setStreamSeed((s) => s + 1);
                       setActiveView('stream');
@@ -719,12 +774,12 @@ export function JamStudioClient({
               </div>
 
               <div className="form-field" style={{ marginBottom: 0 }}>
-                <label htmlFor="home-quick-search">Quick Search Across All Scripts &amp; Ragas</label>
+                <label htmlFor="home-quick-search">Quick Search Across All Scripts, Ragas &amp; Beats</label>
                 <input
                   id="home-quick-search"
                   type="search"
                   className="input-control"
-                  placeholder="Try Vittala, Gauri, Bhajorey, Mohanam, साई राम, Japanese..."
+                  placeholder="Try Vittala, Mohanam, keherwa beat bhajans in bhoop, साई राम..."
                   value={homeQuery}
                   onChange={(e) => setHomeQuery(e.target.value)}
                 />
@@ -749,32 +804,46 @@ export function JamStudioClient({
                           }`
                         : homeCloseResults.length > 0
                           ? `No exact matches found for "${deferredHomeQuery.trim()}".`
-                          : `No exact matches found for "${deferredHomeQuery.trim()}". Try another spelling, deity, raga, or language.`}
+                          : `No exact matches found for "${deferredHomeQuery.trim()}". Try another spelling, deity, raga, beat, or language.`}
                     </span>
-                    {homeSearchTotal > 9 && (
-                      <div style={{ display: 'flex', gap: '0.4rem' }}>
-                        {homeSearchResults.length < Math.min(homeSearchTotal, 60) && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() =>
-                              setHomeSearchLimit((prev) => Math.min(prev + 15, 60))
-                            }
-                          >
-                            Show more
-                          </button>
-                        )}
-                        {homeSearchLimit > 9 && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => setHomeSearchLimit(9)}
-                          >
-                            Show fewer
-                          </button>
-                        )}
-                      </div>
-                    )}
+                    <div className="search-results-actions">
+                      {mainPlaylistEntries.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          aria-label={`Play as Playlist (${mainPlaylistEntries.length}) for search results`}
+                          onClick={() =>
+                            startTemporaryPlaylist(mainPlaylistLabel, mainPlaylistEntries)
+                          }
+                        >
+                          <span aria-hidden="true">▶</span> Play as Playlist ({mainPlaylistEntries.length})
+                        </button>
+                      )}
+                      {homeSearchTotal > 9 && (
+                        <>
+                          {homeSearchResults.length < Math.min(homeSearchTotal, 60) && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() =>
+                                setHomeSearchLimit((prev) => Math.min(prev + 15, 60))
+                              }
+                            >
+                              Show more
+                            </button>
+                          )}
+                          {homeSearchLimit > 9 && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => setHomeSearchLimit(9)}
+                            >
+                              Show fewer
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
                   </div>
 
                   {homeSearchResults.length > 0 && (
@@ -793,7 +862,7 @@ export function JamStudioClient({
                               )}
                               <h3 className="rec-card-title">{entry.title}</h3>
                               <p className="field-hint" style={{ margin: '0.2rem 0 0' }}>
-                                {[entry.deity, entry.language, entry.ragaName, `${entry.recordingCount} audio`]
+                                {[entry.deity, entry.language, entry.ragaName, entry.beat, `${entry.recordingCount} audio`]
                                   .filter(Boolean)
                                   .join(' · ')}
                               </p>
@@ -828,13 +897,34 @@ export function JamStudioClient({
                       aria-label="You may also like these Bhajans in the same Raga"
                     >
                       <div className="search-secondary-header">
-                        <h3 className="search-secondary-heading">
-                          You may also like these Bhajans in the same Raga
-                        </h3>
-                        {homeRagaContext && (
-                          <span className="field-hint" style={{ margin: 0 }}>
-                            {homeRagaContext}
-                          </span>
+                        <div className="search-secondary-header-copy">
+                          <h3 className="search-secondary-heading">
+                            You may also like these Bhajans in the same Raga
+                          </h3>
+                          {(homeRagaContext || homeTotalRagaMatches > homeRagaResults.length) && (
+                            <span className="field-hint" style={{ margin: 0 }}>
+                              {[
+                                homeRagaContext,
+                                homeTotalRagaMatches > homeRagaResults.length
+                                  ? `Showing ${homeRagaResults.length} of ${homeTotalRagaMatches}`
+                                  : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </span>
+                          )}
+                        </div>
+                        {sameRagaPlaylistEntries.length > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            aria-label={`Play as Playlist (${sameRagaPlaylistEntries.length}) for same Raga bhajans`}
+                            onClick={() =>
+                              startTemporaryPlaylist(sameRagaPlaylistLabel, sameRagaPlaylistEntries)
+                            }
+                          >
+                            <span aria-hidden="true">▶</span> Play as Playlist ({sameRagaPlaylistEntries.length})
+                          </button>
                         )}
                       </div>
                       <div className="search-secondary-grid">
@@ -943,6 +1033,7 @@ export function JamStudioClient({
                     type="button"
                     className="btn btn-sm"
                     onClick={() => {
+                      setTempPlaylist(null);
                       setStreamRaga(shelf.ragaName);
                       setStreamDeity('All');
                       setStreamMode('discovery');
@@ -1064,6 +1155,7 @@ export function JamStudioClient({
                     type="button"
                     className="chip"
                     onClick={() => {
+                      setTempPlaylist(null);
                       setStreamDeity(d);
                       setStreamRaga('');
                       setStreamMode('discovery');
@@ -1085,35 +1177,64 @@ export function JamStudioClient({
             mediaMode={streamMediaMode}
             onMediaModeChange={handleStreamMediaModeChange}
             mode={streamMode}
-            onModeChange={(next) => setStreamMode(next)}
+            onModeChange={(next) => {
+              setTempPlaylist(null);
+              setStreamMode(next);
+            }}
             deityFilter={streamDeity}
-            onDeityFilterChange={(next) => setStreamDeity(next)}
+            onDeityFilterChange={(next) => {
+              setTempPlaylist(null);
+              setStreamDeity(next);
+            }}
             ragaFilter={streamRaga}
-            onRagaFilterChange={(next) => setStreamRaga(next)}
+            onRagaFilterChange={(next) => {
+              setTempPlaylist(null);
+              setStreamRaga(next);
+            }}
             deityChoices={DEITY_FILTERS}
             availableRagas={availableRagas}
             currentEntry={activeStreamEntry}
             currentBhajan={activeStreamBhajan}
             loadingDetail={streamLoadingDetail}
-            queue={streamQueue}
-            queueIndex={streamIdx}
+            queue={activeStreamQueue}
+            queueIndex={safeStreamIdx}
             likedSet={likedSet}
             autoPlay={streamAutoPlay}
             onToggleAutoPlay={() => setStreamAutoPlay((v) => !v)}
             onToggleLike={handleToggleLike}
             onPrev={() =>
-              setStreamIdx((idx) => (streamQueue.length > 0 ? (idx - 1 + streamQueue.length) % streamQueue.length : 0))
+              setStreamIdx((idx) =>
+                activeStreamQueue.length > 0
+                  ? (idx - 1 + activeStreamQueue.length) % activeStreamQueue.length
+                  : 0,
+              )
             }
             onNext={() =>
-              setStreamIdx((idx) => (streamQueue.length > 0 ? (idx + 1) % streamQueue.length : 0))
+              setStreamIdx((idx) =>
+                activeStreamQueue.length > 0 ? (idx + 1) % activeStreamQueue.length : 0,
+              )
             }
-            onReshuffle={() => setStreamSeed((s) => s + 1)}
+            onReshuffle={() => {
+              if (tempPlaylist) {
+                setTempPlaylist((prev) =>
+                  prev ? { ...prev, shuffleSeed: prev.shuffleSeed + 1 } : null,
+                );
+                setStreamIdx(0);
+              } else {
+                setStreamSeed((s) => s + 1);
+              }
+            }}
             onSelectQueueIndex={(idx) => setStreamIdx(idx)}
             onPlayEntry={playEntryInStream}
             onRetryDetail={handleRetryStreamDetail}
             onExpand={() => setActiveView('stream')}
             onDismiss={() => setStreamSessionActive(false)}
             onOpenRelatedBhajan={openBhajanById}
+            tempPlaylistLabel={tempPlaylist?.label ?? null}
+            onExitTempPlaylist={() => {
+              setTempPlaylist(null);
+              setStreamIdx(0);
+            }}
             similarRecs={similarRecs}
           />
         )}
@@ -1150,6 +1271,7 @@ export function JamStudioClient({
                     className="btn btn-primary"
                     disabled={likedEntries.length === 0}
                     onClick={() => {
+                      setTempPlaylist(null);
                       setStreamMode('liked_only');
                       setStreamDeity('All');
                       setStreamRaga(likedRagaFilter);

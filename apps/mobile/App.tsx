@@ -20,6 +20,7 @@ import { StatusBar } from 'expo-status-bar';
 import { BhajamiSplashOverlay } from './src/components/BhajamiSplashOverlay';
 import {
   buildStreamQueue,
+  buildTemporaryPlaylistQueue,
   computeSimilarBhajans,
   createBhajanSearchIndex,
   formatSearchMatchBadge,
@@ -186,6 +187,11 @@ export default function App() {
   const [streamRaga, setStreamRaga] = useState<string>('');
   const [streamSeed, setStreamSeed] = useState(1);
   const [pinnedStreamEntry, setPinnedStreamEntry] = useState<BhajanIndexEntry | null>(null);
+  const [tempPlaylist, setTempPlaylist] = useState<{
+    label: string;
+    entries: BhajanIndexEntry[];
+    shuffleSeed: number;
+  } | null>(null);
   const [streamIdx, setStreamIdx] = useState(0);
   const [streamLoadingDetail, setStreamLoadingDetail] = useState(false);
   const [streamDetailFailed, setStreamDetailFailed] = useState(false);
@@ -367,7 +373,10 @@ export default function App() {
       return {
         results: [],
         totalMatches: 0,
+        allMatchedEntries: [],
         ragaProximityResults: [],
+        allRagaProximityEntries: [],
+        totalRagaMatches: 0,
         seedRagas: [],
         ragaContextLabel: null,
         closeEnoughResults: [],
@@ -382,13 +391,34 @@ export default function App() {
   const homeSearchResults = homeSearch.results;
   const homeSearchTotal = homeSearch.totalMatches;
   const homeRagaResults = homeSearch.ragaProximityResults;
+  const homeTotalRagaMatches = homeSearch.totalRagaMatches;
   const homeRagaContext = homeSearch.ragaContextLabel;
   const homeCloseResults = homeSearch.closeEnoughResults;
+
+  const mainPlaylistEntries = useMemo(
+    () => buildTemporaryPlaylistQueue(homeSearch.allMatchedEntries),
+    [homeSearch.allMatchedEntries],
+  );
+  const sameRagaPlaylistEntries = useMemo(
+    () => buildTemporaryPlaylistQueue(homeSearch.allRagaProximityEntries),
+    [homeSearch.allRagaProximityEntries],
+  );
+  const trimmedDeferredQuery = deferredHomeQuery.trim();
+  const mainPlaylistLabel = trimmedDeferredQuery ? `Search: "${trimmedDeferredQuery}"` : 'Search Results';
+  const sameRagaPlaylistLabel =
+    homeSearch.seedRagas.length > 0
+      ? `Same Raga: ${homeSearch.seedRagas.slice(0, 2).join(' · ')}`
+      : `Same Raga as "${trimmedDeferredQuery}"`;
 
   const likedIdsRef = useRef(likedIds);
   likedIdsRef.current = likedIds;
 
   const streamQueue = useMemo(() => {
+    if (tempPlaylist) {
+      return buildTemporaryPlaylistQueue(tempPlaylist.entries, {
+        shuffleSeed: tempPlaylist.shuffleSeed,
+      });
+    }
     const base = buildStreamQueue(catalogIndex.entries, {
       mode: streamMode,
       likedIds: likedIdsRef.current,
@@ -398,7 +428,15 @@ export default function App() {
     });
     if (!pinnedStreamEntry) return base;
     return [pinnedStreamEntry, ...base.filter((item) => item.id !== pinnedStreamEntry.id)];
-  }, [catalogIndex.entries, pinnedStreamEntry, streamDeity, streamMode, streamRaga, streamSeed]);
+  }, [
+    catalogIndex.entries,
+    pinnedStreamEntry,
+    streamDeity,
+    streamMode,
+    streamRaga,
+    streamSeed,
+    tempPlaylist,
+  ]);
 
   useEffect(() => {
     setPinnedStreamEntry(null);
@@ -481,17 +519,40 @@ export default function App() {
 
   const playEntryInStream = useCallback(
     (entry: BhajanIndexEntry) => {
-      const existingIdx = streamQueue.findIndex((item) => item.id === entry.id);
-      if (existingIdx >= 0) {
-        setStreamIdx(existingIdx);
-      } else {
+      if (tempPlaylist) {
+        setTempPlaylist(null);
         setPinnedStreamEntry(entry);
         setStreamIdx(0);
+      } else {
+        const existingIdx = streamQueue.findIndex((item) => item.id === entry.id);
+        if (existingIdx >= 0) {
+          setStreamIdx(existingIdx);
+        } else {
+          setPinnedStreamEntry(entry);
+          setStreamIdx(0);
+        }
       }
       setStreamSessionActive(true);
       setActiveTab('stream');
     },
-    [streamQueue],
+    [streamQueue, tempPlaylist],
+  );
+
+  const startTemporaryPlaylist = useCallback(
+    (label: string, entries: readonly BhajanIndexEntry[]) => {
+      const playlistQueue = buildTemporaryPlaylistQueue(entries);
+      if (playlistQueue.length === 0) return;
+      setPinnedStreamEntry(null);
+      setTempPlaylist({
+        label,
+        entries: playlistQueue,
+        shuffleSeed: 0,
+      });
+      setStreamIdx(0);
+      setStreamSessionActive(true);
+      setActiveTab('stream');
+    },
+    [],
   );
 
   const openBhajanById = useCallback(
@@ -913,6 +974,7 @@ export default function App() {
                 <View style={styles.heroActions}>
                   <Pressable
                     onPress={() => {
+                      setTempPlaylist(null);
                       setStreamMode('discovery');
                       setStreamSeed((s) => s + 1);
                       setStreamSessionActive(true);
@@ -928,6 +990,7 @@ export default function App() {
                   {canShowForYou && (
                     <Pressable
                       onPress={() => {
+                        setTempPlaylist(null);
                         setStreamMode('for_you');
                         setStreamSeed((s) => s + 1);
                         setStreamSessionActive(true);
@@ -955,7 +1018,7 @@ export default function App() {
                 <TextInput
                   value={homeQuery}
                   onChangeText={setHomeQuery}
-                  placeholder="Try Vittala, Gauri, Bhajorey, Mohanam, साई राम..."
+                  placeholder="Try Vittala, Mohanam, keherwa beat in bhoop, साई राम..."
                   placeholderTextColor={theme.textMuted}
                   style={[
                     styles.searchInput,
@@ -965,56 +1028,71 @@ export default function App() {
 
                 {deferredHomeQuery.trim().length > 0 && (
                   <View style={styles.sectionStack}>
-                    <View style={styles.sectionHeaderRow}>
-                      <Text style={[styles.statusText, { color: theme.textMuted, flex: 1 }]}>
+                    <View style={styles.searchHeaderRow}>
+                      <Text style={[styles.statusText, { color: theme.textMuted, flexGrow: 1 }]}>
                         {homeSearchTotal > 0
                           ? `Showing ${homeSearchResults.length} of ${homeSearchTotal} ${
                               homeSearchTotal === 1 ? 'match' : 'matches'
                             }`
                           : homeCloseResults.length > 0
                             ? `No exact matches found for "${deferredHomeQuery.trim()}".`
-                            : `No exact matches found for "${deferredHomeQuery.trim()}". Try another spelling, deity, raga, or language.`}
+                            : `No exact matches found for "${deferredHomeQuery.trim()}". Try another spelling, deity, raga, beat, or language.`}
                       </Text>
-                      {homeSearchTotal > 8 && (
-                        <View style={styles.inlineRow}>
-                          {homeSearchResults.length < Math.min(homeSearchTotal, 48) && (
-                            <Pressable
-                              onPress={() =>
-                                setHomeSearchLimit((prev) => Math.min(prev + 12, 48))
-                              }
-                              style={[
-                                styles.smallBtn,
-                                {
-                                  borderWidth: 1,
-                                  borderColor: theme.border,
-                                  backgroundColor: theme.surfaceRaised,
-                                },
-                              ]}
-                            >
-                              <Text style={[styles.smallBtnText, { color: theme.text }]}>
-                                Show more
-                              </Text>
-                            </Pressable>
-                          )}
-                          {homeSearchLimit > 8 && (
-                            <Pressable
-                              onPress={() => setHomeSearchLimit(8)}
-                              style={[
-                                styles.smallBtn,
-                                {
-                                  borderWidth: 1,
-                                  borderColor: theme.border,
-                                  backgroundColor: theme.surfaceRaised,
-                                },
-                              ]}
-                            >
-                              <Text style={[styles.smallBtnText, { color: theme.text }]}>
-                                Show fewer
-                              </Text>
-                            </Pressable>
-                          )}
-                        </View>
-                      )}
+                      <View style={styles.searchActionWrap}>
+                        {mainPlaylistEntries.length > 0 && (
+                          <Pressable
+                            onPress={() =>
+                              startTemporaryPlaylist(mainPlaylistLabel, mainPlaylistEntries)
+                            }
+                            style={[styles.smallBtn, { backgroundColor: theme.accent }]}
+                            accessibilityLabel={`Play as Playlist (${mainPlaylistEntries.length}) for search results`}
+                          >
+                            <Text style={[styles.smallBtnText, { color: theme.accentText }]}>
+                              ▶ Play as Playlist ({mainPlaylistEntries.length})
+                            </Text>
+                          </Pressable>
+                        )}
+                        {homeSearchTotal > 8 && (
+                          <>
+                            {homeSearchResults.length < Math.min(homeSearchTotal, 48) && (
+                              <Pressable
+                                onPress={() =>
+                                  setHomeSearchLimit((prev) => Math.min(prev + 12, 48))
+                                }
+                                style={[
+                                  styles.smallBtn,
+                                  {
+                                    borderWidth: 1,
+                                    borderColor: theme.border,
+                                    backgroundColor: theme.surfaceRaised,
+                                  },
+                                ]}
+                              >
+                                <Text style={[styles.smallBtnText, { color: theme.text }]}>
+                                  Show more
+                                </Text>
+                              </Pressable>
+                            )}
+                            {homeSearchLimit > 8 && (
+                              <Pressable
+                                onPress={() => setHomeSearchLimit(8)}
+                                style={[
+                                  styles.smallBtn,
+                                  {
+                                    borderWidth: 1,
+                                    borderColor: theme.border,
+                                    backgroundColor: theme.surfaceRaised,
+                                  },
+                                ]}
+                              >
+                                <Text style={[styles.smallBtnText, { color: theme.text }]}>
+                                  Show fewer
+                                </Text>
+                              </Pressable>
+                            )}
+                          </>
+                        )}
+                      </View>
                     </View>
 
                     {homeSearchResults.map((match) => {
@@ -1045,7 +1123,7 @@ export default function App() {
                           )}
                           <Text style={[styles.listTitle, { color: theme.text }]}>{entry.title}</Text>
                           <Text style={[styles.listMeta, { color: theme.textMuted }]}>
-                            {[entry.deity, entry.language, entry.ragaName, `${entry.recordingCount} audio`]
+                            {[entry.deity, entry.language, entry.ragaName, entry.beat, `${entry.recordingCount} audio`]
                               .filter(Boolean)
                               .join(' · ')}
                           </Text>
@@ -1085,14 +1163,38 @@ export default function App() {
                           { backgroundColor: theme.surfaceRaised, borderColor: theme.border },
                         ]}
                       >
-                        <Text style={[styles.secondarySearchHeading, { color: theme.text }]}>
-                          You may also like these Bhajans in the same Raga
-                        </Text>
-                        {homeRagaContext ? (
-                          <Text style={[styles.secondarySearchSub, { color: theme.textMuted }]}>
-                            {homeRagaContext}
-                          </Text>
-                        ) : null}
+                        <View style={styles.searchHeaderRow}>
+                          <View style={{ flex: 1, minWidth: 180 }}>
+                            <Text style={[styles.secondarySearchHeading, { color: theme.text }]}>
+                              You may also like these Bhajans in the same Raga
+                            </Text>
+                            {(homeRagaContext || homeTotalRagaMatches > homeRagaResults.length) ? (
+                              <Text style={[styles.secondarySearchSub, { color: theme.textMuted }]}>
+                                {[
+                                  homeRagaContext,
+                                  homeTotalRagaMatches > homeRagaResults.length
+                                    ? `Showing ${homeRagaResults.length} of ${homeTotalRagaMatches}`
+                                    : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </Text>
+                            ) : null}
+                          </View>
+                          {sameRagaPlaylistEntries.length > 0 && (
+                            <Pressable
+                              onPress={() =>
+                                startTemporaryPlaylist(sameRagaPlaylistLabel, sameRagaPlaylistEntries)
+                              }
+                              style={[styles.smallBtn, { backgroundColor: theme.accent }]}
+                              accessibilityLabel={`Play as Playlist (${sameRagaPlaylistEntries.length}) for same Raga bhajans`}
+                            >
+                              <Text style={[styles.smallBtnText, { color: theme.accentText }]}>
+                                ▶ Play as Playlist ({sameRagaPlaylistEntries.length})
+                              </Text>
+                            </Pressable>
+                          )}
+                        </View>
                         <View style={styles.secondarySearchList}>
                           {homeRagaResults.map((item, idx) => {
                             const { entry } = item;
@@ -1267,6 +1369,7 @@ export default function App() {
                     </Text>
                     <Pressable
                       onPress={() => {
+                        setTempPlaylist(null);
                         setStreamRaga(shelf.ragaName);
                         setStreamDeity('All');
                         setStreamMode('discovery');
@@ -1309,12 +1412,17 @@ export default function App() {
               >
                 <View style={styles.heroActions}>
                   <Pressable
-                    onPress={() => setStreamMode('discovery')}
+                    onPress={() => {
+                      setTempPlaylist(null);
+                      setStreamMode('discovery');
+                    }}
                     style={[
                       styles.smallBtn,
                       {
                         backgroundColor:
-                          streamMode === 'discovery' ? theme.accent : theme.surfaceRaised,
+                          !tempPlaylist && streamMode === 'discovery'
+                            ? theme.accent
+                            : theme.surfaceRaised,
                         borderWidth: 1,
                         borderColor: theme.border,
                       },
@@ -1323,7 +1431,12 @@ export default function App() {
                     <Text
                       style={[
                         styles.smallBtnText,
-                        { color: streamMode === 'discovery' ? theme.accentText : theme.text },
+                        {
+                          color:
+                            !tempPlaylist && streamMode === 'discovery'
+                              ? theme.accentText
+                              : theme.text,
+                        },
                       ]}
                     >
                       Random Stream
@@ -1331,12 +1444,17 @@ export default function App() {
                   </Pressable>
                   {canShowForYou && (
                     <Pressable
-                      onPress={() => setStreamMode('for_you')}
+                      onPress={() => {
+                        setTempPlaylist(null);
+                        setStreamMode('for_you');
+                      }}
                       style={[
                         styles.smallBtn,
                         {
                           backgroundColor:
-                            streamMode === 'for_you' ? theme.accent : theme.surfaceRaised,
+                            !tempPlaylist && streamMode === 'for_you'
+                              ? theme.accent
+                              : theme.surfaceRaised,
                           borderWidth: 1,
                           borderColor: theme.border,
                         },
@@ -1345,7 +1463,12 @@ export default function App() {
                       <Text
                         style={[
                           styles.smallBtnText,
-                          { color: streamMode === 'for_you' ? theme.accentText : theme.text },
+                          {
+                            color:
+                              !tempPlaylist && streamMode === 'for_you'
+                                ? theme.accentText
+                                : theme.text,
+                          },
                         ]}
                       >
                         For You
@@ -1353,12 +1476,17 @@ export default function App() {
                     </Pressable>
                   )}
                   <Pressable
-                    onPress={() => setStreamMode('liked_only')}
+                    onPress={() => {
+                      setTempPlaylist(null);
+                      setStreamMode('liked_only');
+                    }}
                     style={[
                       styles.smallBtn,
                       {
                         backgroundColor:
-                          streamMode === 'liked_only' ? theme.accent : theme.surfaceRaised,
+                          !tempPlaylist && streamMode === 'liked_only'
+                            ? theme.accent
+                            : theme.surfaceRaised,
                         borderWidth: 1,
                         borderColor: theme.border,
                       },
@@ -1367,7 +1495,12 @@ export default function App() {
                     <Text
                       style={[
                         styles.smallBtnText,
-                        { color: streamMode === 'liked_only' ? theme.accentText : theme.text },
+                        {
+                          color:
+                            !tempPlaylist && streamMode === 'liked_only'
+                              ? theme.accentText
+                              : theme.text,
+                        },
                       ]}
                     >
                       Liked Radio ({likedSet.size})
@@ -1422,7 +1555,16 @@ export default function App() {
                     </Text>
                   </Pressable>
                   <Pressable
-                    onPress={() => setStreamSeed((s) => s + 1)}
+                    onPress={() => {
+                      if (tempPlaylist) {
+                        setTempPlaylist((prev) =>
+                          prev ? { ...prev, shuffleSeed: prev.shuffleSeed + 1 } : null,
+                        );
+                        setStreamIdx(0);
+                      } else {
+                        setStreamSeed((s) => s + 1);
+                      }
+                    }}
                     style={[
                       styles.smallBtn,
                       { borderWidth: 1, borderColor: theme.border, backgroundColor: theme.bg },
@@ -1432,41 +1574,85 @@ export default function App() {
                   </Pressable>
                 </View>
 
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  style={styles.chipsRow}
-                >
-                  {deities.map((deity) => (
+                {tempPlaylist && (
+                  <View
+                    style={[
+                      styles.tempPlaylistBanner,
+                      { backgroundColor: theme.bg, borderColor: theme.accent },
+                    ]}
+                  >
+                    <View style={{ flex: 1, minWidth: 170 }}>
+                      <Text style={[styles.tempPlaylistTitle, { color: theme.text }]}>
+                        Temporary Playlist · {tempPlaylist.label} ({streamQueue.length})
+                      </Text>
+                      <Text style={[styles.listMeta, { color: theme.textMuted }]}>
+                        Clears automatically when you switch streams or leave
+                      </Text>
+                    </View>
                     <Pressable
-                      key={deity}
-                      onPress={() => setStreamDeity(deity)}
+                      onPress={() => {
+                        setTempPlaylist(null);
+                        setStreamIdx(0);
+                      }}
                       style={[
-                        styles.chip,
-                        { backgroundColor: streamDeity === deity ? theme.accent : theme.chipBg },
+                        styles.smallBtn,
+                        {
+                          borderWidth: 1,
+                          borderColor: theme.border,
+                          backgroundColor: theme.surfaceRaised,
+                        },
                       ]}
                     >
-                      <Text
-                        style={{
-                          color: streamDeity === deity ? theme.accentText : theme.text,
-                          fontSize: 12,
-                          fontWeight: '600',
-                        }}
-                      >
-                        {deity}
+                      <Text style={[styles.smallBtnText, { color: theme.text }]}>
+                        Exit Playlist
                       </Text>
                     </Pressable>
-                  ))}
-                </ScrollView>
+                  </View>
+                )}
 
-                {availableRagas.length > 0 && (
+                {!tempPlaylist && (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={styles.chipsRow}
+                  >
+                    {deities.map((deity) => (
+                      <Pressable
+                        key={deity}
+                        onPress={() => {
+                          setTempPlaylist(null);
+                          setStreamDeity(deity);
+                        }}
+                        style={[
+                          styles.chip,
+                          { backgroundColor: streamDeity === deity ? theme.accent : theme.chipBg },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            color: streamDeity === deity ? theme.accentText : theme.text,
+                            fontSize: 12,
+                            fontWeight: '600',
+                          }}
+                        >
+                          {deity}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                )}
+
+                {!tempPlaylist && availableRagas.length > 0 && (
                   <ScrollView
                     horizontal
                     showsHorizontalScrollIndicator={false}
                     style={styles.chipsRow}
                   >
                     <Pressable
-                      onPress={() => setStreamRaga('')}
+                      onPress={() => {
+                        setTempPlaylist(null);
+                        setStreamRaga('');
+                      }}
                       style={[
                         styles.chip,
                         { backgroundColor: streamRaga === '' ? theme.accent : theme.chipBg },
@@ -1485,7 +1671,10 @@ export default function App() {
                     {availableRagas.slice(0, 15).map((raga) => (
                       <Pressable
                         key={raga}
-                        onPress={() => setStreamRaga(raga)}
+                        onPress={() => {
+                          setTempPlaylist(null);
+                          setStreamRaga(raga);
+                        }}
                         style={[
                           styles.chip,
                           { backgroundColor: streamRaga === raga ? theme.accent : theme.chipBg },
@@ -1543,7 +1732,7 @@ export default function App() {
               {streamQueue.length > 1 && (
                 <View style={styles.sectionStack}>
                   <Text style={[styles.sectionHeading, { color: theme.text }]}>
-                    Up Next in Stream
+                    {tempPlaylist ? 'Up Next in Playlist' : 'Up Next in Stream'}
                   </Text>
                   {streamQueue
                     .slice(safeStreamIdx + 1, safeStreamIdx + 7)
@@ -1583,6 +1772,7 @@ export default function App() {
                   <View style={styles.heroActions}>
                     <Pressable
                       onPress={() => {
+                        setTempPlaylist(null);
                         setStreamMode('liked_only');
                         setStreamSeed((s) => s + 1);
                         setStreamSessionActive(true);
@@ -2670,6 +2860,34 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
+  },
+  searchHeaderRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  searchActionWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+  },
+  tempPlaylistBanner: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  tempPlaylistTitle: {
+    fontSize: 13,
+    fontWeight: '700',
   },
   sectionHeading: { fontSize: 16, fontWeight: '700' },
   card: {

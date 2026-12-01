@@ -41,6 +41,8 @@ interface StreamRadioViewProps {
   onExpand?: () => void;
   onDismiss?: () => void;
   onOpenRelatedBhajan?: (bhajanId: string, fallbackTitle?: string) => void;
+  tempPlaylistLabel?: string | null;
+  onExitTempPlaylist?: () => void;
   similarRecs: BhajanRecommendation[];
 }
 
@@ -124,6 +126,8 @@ export function StreamRadioView({
   onExpand,
   onDismiss,
   onOpenRelatedBhajan,
+  tempPlaylistLabel = null,
+  onExitTempPlaylist,
   similarRecs,
 }: StreamRadioViewProps) {
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -330,8 +334,8 @@ export function StreamRadioView({
             <div className="stream-controls-row">
               <button
                 type="button"
-                className={`btn btn-sm ${mode === 'discovery' ? 'btn-primary' : ''}`}
-                aria-pressed={mode === 'discovery'}
+                className={`btn btn-sm ${!tempPlaylistLabel && mode === 'discovery' ? 'btn-primary' : ''}`}
+                aria-pressed={!tempPlaylistLabel && mode === 'discovery'}
                 onClick={() => onModeChange('discovery')}
               >
                 Random Stream
@@ -339,8 +343,8 @@ export function StreamRadioView({
               {likedSet.size >= 3 && (
                 <button
                   type="button"
-                  className={`btn btn-sm ${mode === 'for_you' ? 'btn-primary' : ''}`}
-                  aria-pressed={mode === 'for_you'}
+                  className={`btn btn-sm ${!tempPlaylistLabel && mode === 'for_you' ? 'btn-primary' : ''}`}
+                  aria-pressed={!tempPlaylistLabel && mode === 'for_you'}
                   onClick={() => onModeChange('for_you')}
                 >
                   For You
@@ -348,8 +352,8 @@ export function StreamRadioView({
               )}
               <button
                 type="button"
-                className={`btn btn-sm ${mode === 'liked_only' ? 'btn-primary' : ''}`}
-                aria-pressed={mode === 'liked_only'}
+                className={`btn btn-sm ${!tempPlaylistLabel && mode === 'liked_only' ? 'btn-primary' : ''}`}
+                aria-pressed={!tempPlaylistLabel && mode === 'liked_only'}
                 onClick={() => onModeChange('liked_only')}
               >
                 Liked Radio ({likedSet.size})
@@ -357,41 +361,68 @@ export function StreamRadioView({
             </div>
           </div>
 
-          <div className="stream-controls-row">
-            <label htmlFor="stream-deity-filter" className="field-hint" style={{ margin: 0 }}>
-              Deity:
-            </label>
-            <select
-              id="stream-deity-filter"
-              className="select-control"
-              style={{ width: 'auto', maxWidth: '180px' }}
-              value={deityFilter}
-              onChange={(e) => onDeityFilterChange(e.target.value)}
-            >
-              {deityChoices.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
+          {tempPlaylistLabel && (
+            <div className="temp-playlist-banner" role="status" aria-live="polite">
+              <div className="temp-playlist-banner-text">
+                <span className="temp-playlist-banner-title">
+                  Temporary Playlist · {tempPlaylistLabel} ({queue.length}{' '}
+                  {queue.length === 1 ? 'bhajan' : 'bhajans'})
+                </span>
+                <span className="temp-playlist-banner-sub">
+                  Temporary queue — clears automatically when you switch streams or leave
+                </span>
+              </div>
+              {onExitTempPlaylist && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={onExitTempPlaylist}
+                >
+                  Exit Playlist
+                </button>
+              )}
+            </div>
+          )}
 
-            <label htmlFor="stream-raga-filter" className="field-hint" style={{ margin: 0 }}>
-              Raga:
-            </label>
-            <select
-              id="stream-raga-filter"
-              className="select-control"
-              style={{ width: 'auto', maxWidth: '200px' }}
-              value={ragaFilter}
-              onChange={(e) => onRagaFilterChange(e.target.value)}
-            >
-              <option value="">All Ragas</option>
-              {availableRagas.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
+          <div className="stream-controls-row">
+            {!tempPlaylistLabel && (
+              <>
+                <label htmlFor="stream-deity-filter" className="field-hint" style={{ margin: 0 }}>
+                  Deity:
+                </label>
+                <select
+                  id="stream-deity-filter"
+                  className="select-control"
+                  style={{ width: 'auto', maxWidth: '180px' }}
+                  value={deityFilter}
+                  onChange={(e) => onDeityFilterChange(e.target.value)}
+                >
+                  {deityChoices.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+
+                <label htmlFor="stream-raga-filter" className="field-hint" style={{ margin: 0 }}>
+                  Raga:
+                </label>
+                <select
+                  id="stream-raga-filter"
+                  className="select-control"
+                  style={{ width: 'auto', maxWidth: '200px' }}
+                  value={ragaFilter}
+                  onChange={(e) => onRagaFilterChange(e.target.value)}
+                >
+                  <option value="">All Ragas</option>
+                  {availableRagas.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
 
             <button
               type="button"
@@ -882,10 +913,17 @@ export function StreamRadioView({
       ) : null}
 
       {!minimized && queue.length > 0 && (
-        <section className="rec-shelf-section" aria-label="Up Next in Stream">
+        <section
+          className="rec-shelf-section"
+          aria-label={tempPlaylistLabel ? 'Up Next in Playlist' : 'Up Next in Stream'}
+        >
           <div className="rec-shelf-header">
-            <h2>Up Next in Stream</h2>
-            <span className="field-hint">Tap any item to jump directly</span>
+            <h2>{tempPlaylistLabel ? 'Up Next in Playlist' : 'Up Next in Stream'}</h2>
+            <span className="field-hint">
+              {tempPlaylistLabel
+                ? `${Math.max(0, queue.length - (queueIndex + 1))} remaining · tap any item to jump directly`
+                : 'Tap any item to jump directly'}
+            </span>
           </div>
           <div className="rec-shelf-grid">
             {queue

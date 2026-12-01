@@ -10,6 +10,7 @@ export type BhajanSearchMatchField =
   | 'raga'
   | 'deity'
   | 'language'
+  | 'beat'
   | 'lyrics';
 
 export interface BhajanSearchMatch {
@@ -44,21 +45,26 @@ export interface BhajanSearchOptions {
 export interface BhajanSearchResult {
   results: BhajanSearchMatch[];
   totalMatches: number;
+  allMatchedEntries: BhajanIndexEntry[];
   ragaProximityResults: BhajanRagaProximityMatch[];
+  allRagaProximityEntries: BhajanIndexEntry[];
+  totalRagaMatches: number;
   seedRagas: string[];
   ragaContextLabel: string | null;
   closeEnoughResults: BhajanCloseMatch[];
 }
 
-type SearchIntent = 'raga' | 'deity' | 'language' | null;
+type SearchIntent = 'raga' | 'deity' | 'language' | 'beat' | null;
 
 interface ParsedFacetQuery {
-  deitySkel?: string;
+  deitySkels?: string[];
   deityLabel?: string;
   ragaKeys?: string[];
   ragaLabel?: string;
   langSkel?: string;
   langLabel?: string;
+  beatKeys?: string[];
+  beatLabel?: string;
 }
 
 const FIELD_RANK: Record<BhajanSearchMatchField, number> = {
@@ -67,24 +73,27 @@ const FIELD_RANK: Record<BhajanSearchMatchField, number> = {
   raga: 4,
   deity: 4,
   language: 4,
+  beat: 4,
   lyrics: 3,
 };
 
 const FIELD_BY_CODE: Record<number, BhajanSearchMatchField> = {
   1: 'lyrics',
-  2: 'language',
-  3: 'raga',
-  4: 'deity',
-  5: 'alias',
-  6: 'title',
+  2: 'beat',
+  3: 'language',
+  4: 'raga',
+  5: 'deity',
+  6: 'alias',
+  7: 'title',
 };
 
 const CODE_LYRICS = 1;
-const CODE_LANGUAGE = 2;
-const CODE_RAGA = 3;
-const CODE_DEITY = 4;
-const CODE_ALIAS = 5;
-const CODE_TITLE = 6;
+const CODE_BEAT = 2;
+const CODE_LANGUAGE = 3;
+const CODE_RAGA = 4;
+const CODE_DEITY = 5;
+const CODE_ALIAS = 6;
+const CODE_TITLE = 7;
 
 const NON_ASCII_RE = /[^\x00-\x7f]/;
 const ASCII_SPLIT_RE = /[^a-z0-9]+/;
@@ -96,6 +105,25 @@ const SPECIAL_QUERY_RE =
 const INTENT_RAGA_RE = /^(?:raga|ragam|raaga)\s*(?::\s*|\s+)(.+)$/i;
 const INTENT_DEITY_RE = /^deity\s*(?::\s*|\s+)(.+)$/i;
 const INTENT_LANG_RE = /^(?:lang|language)\s*(?::\s*|\s+)(.+)$/i;
+const INTENT_BEAT_RE = /^(?:beat|beats|tala|taal|talam)\s*(?::\s*|\s+)(.+)$/i;
+
+const BEAT_FAMILY_8_RE =
+  /\b(?:8[\s-]*beats?|8beat|eight[\s-]*beats?|(?:keherw|keherv|keharw|kaharw|kaherw|kehrw)[a-z]*|adi(?:\s*(?:tala|taal|talam|beat))?|adital[a-z]*)\b/i;
+const BEAT_FAMILY_6_RE = /\b(?:6[\s-]*beats?|6beat|six[\s-]*beats?|dadra|dadar)\b/i;
+const BEAT_FAMILY_7_RE =
+  /\b(?:7[\s-]*beats?|7beat|seven[\s-]*beats?|rupak[a-z]*|misra[\s-]*chapu|mishra[\s-]*chapu|misrachapu|mishrachapu)\b/i;
+const BEAT_FAMILY_10_RE =
+  /\b(?:10[\s-]*beats?|10beat|ten[\s-]*beats?|jhap[\s-]*(?:taal|tala|talam|beat)|jhaptaal|jhaptal)\b/i;
+
+const DISTINCTIVE_BEAT_TOKENS: Record<string, readonly string[]> = {
+  '8_beat': ['keherv', 'kaharv', 'kaherv', 'kehrv', 'adital'],
+  '6_beat': ['dadr', 'dadar'],
+  '7_beat': ['rupak', 'misracapu'],
+  '10_beat': ['japtal'],
+};
+
+const FACET_BEAT_PHRASE_RE =
+  /\b(?:(?:8|6|7|10|eight|six|seven|ten|\d+)[\s-]*beats?|(?:8|6|7|10)beat|(?:(?:keherw|keherv|keharw|kaharw|kaherw|kehrw)[a-z]*|dadra|dadar|rupak[a-z]*|misra[\s-]*chapu|mishra[\s-]*chapu|misrachapu|mishrachapu|adital[a-z]*|jhaptaal|jhaptal)(?:\s+(?:beats?|tala|taal|talam))?|(?:adi|jhap)\s+(?:beats?|tala|taal|talam))\b/gi;
 
 const FACET_STOP_WORDS = new Set([
   'bhajan',
@@ -203,6 +231,39 @@ export function extractRagaFamilyKeys(ragaName?: string | null): string[] {
 /** Formats a clean display name for a raga (strips leading `~` noise). */
 function formatCleanRagaLabel(ragaName?: string | null): string {
   return (ragaName || '').replace(/^[~\s]+/, '').trim();
+}
+
+/**
+ * Extracts canonical beat / tala family keys from a beat metadata string
+ * (e.g. `"8 Beat / Keherwa / Adi"` -> `['8_beat']`, `"6 Beat / Dadra"` -> `['6_beat']`,
+ * `"7 Beat / Rupak / Misrachapu"` -> `['7_beat']`, `"10 Beat / Jhap Taal"` -> `['10_beat']`).
+ */
+export function extractBeatFamilyKeys(beat?: string | null): string[] {
+  if (!beat) return [];
+  const cleaned = beat.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return [];
+
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  const addKey = (key: string) => {
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      keys.push(key);
+    }
+  };
+
+  if (BEAT_FAMILY_8_RE.test(cleaned)) addKey('8_beat');
+  if (BEAT_FAMILY_6_RE.test(cleaned)) addKey('6_beat');
+  if (BEAT_FAMILY_7_RE.test(cleaned)) addKey('7_beat');
+  if (BEAT_FAMILY_10_RE.test(cleaned)) addKey('10_beat');
+
+  if (keys.length === 0) {
+    const numMatches = cleaned.matchAll(/\b(\d+)[\s-]*beats?\b/gi);
+    for (const m of numMatches) {
+      if (m[1]) addKey(`${m[1]}_beat`);
+    }
+  }
+  return keys;
 }
 
 function charBitmask(s: string): number {
@@ -318,6 +379,8 @@ export interface PreparedCatalogSearchIndex {
   readonly ragaTokenDocs: Map<string, number[]>;
   readonly ragaKeyToDocs: Map<string, number[]>;
   readonly langTokenDocs: Map<string, number[]>;
+  readonly beatKeyToDocs: Map<string, number[]>;
+  readonly beatTokenDocs: Map<string, number[]>;
   readonly lyricsTokenDocs: Map<string, number[]>;
   readonly lyricsBigramDocs: Map<string, number[]>;
   readonly vocab: string[];
@@ -364,6 +427,8 @@ export function createBhajanSearchIndex(
   const ragaTokenDocs = new Map<string, number[]>();
   const ragaKeyToDocs = new Map<string, number[]>();
   const langTokenDocs = new Map<string, number[]>();
+  const beatKeyToDocs = new Map<string, number[]>();
+  const beatTokenDocs = new Map<string, number[]>();
   const lyricsTokenDocs = new Map<string, number[]>();
   const lyricsBigramDocs = new Map<string, number[]>();
 
@@ -525,7 +590,24 @@ export function createBhajanSearchIndex(
     }
     entryLangSkels[i] = lSkels;
 
-    // 6. Lyrics / searchText snippet (first 2 lines + beat)
+    // 5b. Beat / Tala canonical families & non-colliding tala tokens
+    if (e.beat) {
+      const bKeys = extractBeatFamilyKeys(e.beat);
+      for (let k = 0; k < bKeys.length; k++) {
+        const bk = bKeys[k];
+        addPosting(beatKeyToDocs, bk, i);
+        const distinctive = DISTINCTIVE_BEAT_TOKENS[bk];
+        if (distinctive) {
+          for (let t = 0; t < distinctive.length; t++) {
+            const dTok = distinctive[t];
+            vocabSet.add(dTok);
+            addPosting(beatTokenDocs, dTok, i);
+          }
+        }
+      }
+    }
+
+    // 6. Lyrics / searchText snippet (first 2 lines)
     if (e.searchText) {
       const sRaw = splitToRawWords(e.searchText);
       const sSk: string[] = [];
@@ -560,6 +642,8 @@ export function createBhajanSearchIndex(
     ragaTokenDocs,
     ragaKeyToDocs,
     langTokenDocs,
+    beatKeyToDocs,
+    beatTokenDocs,
     lyricsTokenDocs,
     lyricsBigramDocs,
     vocab,
@@ -694,6 +778,12 @@ function resolveRagaPhraseKeys(
   }
   if (matched.size > 0) return Array.from(matched);
 
+  // Common Bhoopali <-> Bhoop normalization when catalog labels "Mohanam / Bhoop"
+  if (joined === 'bupali' || joined === 'bopali') {
+    if (index.ragaKeyToDocs.has('bup')) matched.add('bup');
+    if (matched.size > 0) return Array.from(matched);
+  }
+
   // Fuzzy 1-edit raga match for minor raga spelling variants (e.g. "hamsadhvani" -> "hamsadvani")
   if (joined.length >= 5) {
     for (const rKey of index.ragaKeyToDocs.keys()) {
@@ -705,14 +795,53 @@ function resolveRagaPhraseKeys(
   return Array.from(matched);
 }
 
+function resolveBeatPhraseKeys(
+  phrase: string,
+  index: PreparedCatalogSearchIndex,
+  allowBareBeat = false,
+): string[] {
+  const cleanPhrase = phrase.replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleanPhrase) return [];
+
+  const candidates = new Set<string>();
+  if (BEAT_FAMILY_8_RE.test(cleanPhrase)) candidates.add('8_beat');
+  if (BEAT_FAMILY_6_RE.test(cleanPhrase)) candidates.add('6_beat');
+  if (BEAT_FAMILY_7_RE.test(cleanPhrase)) candidates.add('7_beat');
+  if (BEAT_FAMILY_10_RE.test(cleanPhrase)) candidates.add('10_beat');
+
+  if (allowBareBeat) {
+    const bareWords = splitToRawWords(cleanPhrase);
+    for (const bw of bareWords) {
+      if (bw === '8' || bw === 'eight' || bw === 'adi' || bw === 'keherwa' || bw === 'keherva' || bw === 'kaharwa') {
+        candidates.add('8_beat');
+      } else if (bw === '6' || bw === 'six' || bw === 'dadra' || bw === 'dadar') {
+        candidates.add('6_beat');
+      } else if (bw === '7' || bw === 'seven' || bw === 'rupak' || bw === 'misra' || bw === 'chapu' || bw === 'misrachapu') {
+        candidates.add('7_beat');
+      } else if (bw === '10' || bw === 'ten' || bw === 'jhap' || bw === 'jhaptaal' || bw === 'jhaptal') {
+        candidates.add('10_beat');
+      } else if (/^\d+$/.test(bw)) {
+        candidates.add(`${bw}_beat`);
+      }
+    }
+  } else {
+    for (const k of extractBeatFamilyKeys(cleanPhrase)) {
+      candidates.add(k);
+    }
+  }
+
+  return Array.from(candidates).filter((k) => (index.beatKeyToDocs.get(k)?.length ?? 0) > 0);
+}
+
 /**
  * Parses natural-language devotional browse queries like:
  *   - "Shiva Bhajans in Mohanam"
- *   - "Krishna songs in Kalyani"
+ *   - "keherwa beat bhajans in bhoop"
+ *   - "Shiva 8 beat bhajans in Mohanam"
+ *   - "dadra bhajans" / "6 beat songs" / "adi tala bhajans"
  *   - "Sai bhajans in Japanese"
- *   - "Shiva in Mohanam"
  *   - "Ganesha bhajans" / "Japanese bhajans" / "Bhajans in Mohanam"
- * Returns `null` for normal bhajan titles (e.g. "In Times Like This", "Hari Bhajan Bina").
+ * Returns `null` for normal bhajan titles (e.g. "In Times Like This", "Hari Bhajan Bina", "Adi Narayana").
  */
 function parseNaturalFacetQuery(
   rawQuery: string,
@@ -721,110 +850,124 @@ function parseNaturalFacetQuery(
   const clean = rawQuery.trim().replace(/\s+/g, ' ');
   if (!clean) return null;
 
+  if (/^(?:raga|ragam|raaga|deity|lang|language|beat|beats|tala|taal|talam)\s*:/i.test(clean)) {
+    return null;
+  }
+
   const hasFacetTrigger = /\b(?:bhajan|bhajans|song|songs|track|tracks)\b/i.test(clean);
-  const hasInConnector = /\s+in\s+/i.test(clean);
-  if (!hasFacetTrigger && !hasInConnector) return null;
+  const hasConnector = /\s+(?:in|with)\s+/i.test(clean);
+  const hasBeatCue = /\b(?:beat|beats|tala|taal|talam)\b/i.test(clean);
+  if (!hasFacetTrigger && !hasConnector && !hasBeatCue) return null;
 
-  // Pattern A: "<left> [bhajans/songs] in <right>" OR "<left> in <right>"
-  const splitIn = clean.match(
-    /^(.*?)(?:\s+(?:bhajans?|songs?|tracks?))?\s+in\s+(?:(?:raga|ragam|raaga)\s+)?(.+)$/i,
-  );
-  if (splitIn) {
-    const leftRaw = splitIn[1]
-      .replace(/\b(?:bhajans?|songs?|tracks?)\b/gi, '')
-      .trim();
-    const rightRaw = splitIn[2]
-      .replace(/\b(?:bhajans?|songs?|tracks?|raga|ragam|raaga)\b/gi, '')
-      .trim();
+  // Explicit intent prefixes without bhajan/connector words ("raga mohanam", "beat rupak", "tala dadra", "deity shiva")
+  // are handled by the dedicated intent prefix matcher below.
+  if (
+    /^(?:raga|ragam|raaga|deity|lang|language|beat|beats|tala|taal|talam)\s+/i.test(clean) &&
+    !hasFacetTrigger &&
+    !hasConnector
+  ) {
+    return null;
+  }
 
-    if (rightRaw) {
-      const rightSkel = indicPhoneticSkeleton(rightRaw);
-      const rightRagaKeys = resolveRagaPhraseKeys(rightRaw, index);
-      const rightIsLang =
-        rightSkel.length >= 3 && (index.langTokenDocs.get(rightSkel)?.length ?? 0) > 0;
+  const parsed: ParsedFacetQuery = {};
+  const beatKeysSet = new Set<string>();
+  const beatLabels: string[] = [];
 
-      if (!leftRaw && (rightRagaKeys.length > 0 || rightIsLang)) {
-        // e.g. "Bhajans in Mohanam" or "Songs in Japanese"
-        if (hasFacetTrigger) {
-          return rightRagaKeys.length > 0
-            ? { ragaKeys: rightRagaKeys, ragaLabel: rightRaw }
-            : { langSkel: rightSkel, langLabel: rightRaw };
+  // 1. Extract explicit beat / tala phrases before tokenizing remaining clauses
+  const remaining = clean.replace(FACET_BEAT_PHRASE_RE, (matchedPhrase) => {
+    const resolved = resolveBeatPhraseKeys(matchedPhrase, index, false);
+    if (resolved.length === 0) return matchedPhrase;
+    for (const bk of resolved) beatKeysSet.add(bk);
+    beatLabels.push(matchedPhrase.trim());
+    return ' ';
+  });
+
+  if (beatKeysSet.size > 0) {
+    parsed.beatKeys = Array.from(beatKeysSet);
+    parsed.beatLabel = beatLabels.join(', ');
+  }
+
+  // 2. Parse remaining clauses split by "in" / "with"
+  const clauses = remaining.split(/\b(?:in|with)\b/i);
+  for (let clauseIdx = 0; clauseIdx < clauses.length; clauseIdx++) {
+    const clauseRaw = clauses[clauseIdx].trim();
+    if (!clauseRaw) continue;
+    const explicitRagaCue = /\b(?:raga|ragam|raaga)\b/i.test(clauseRaw);
+    const words = splitToRawWords(clauseRaw).filter((w) => !FACET_STOP_WORDS.has(w));
+    if (words.length === 0) continue;
+
+    const tryClauseAsRaga = () => {
+      if (parsed.ragaKeys) return false;
+      const rk = resolveRagaPhraseKeys(words.join(' '), index);
+      if (rk.length === 0) return false;
+      parsed.ragaKeys = rk;
+      parsed.ragaLabel = words.join(' ');
+      return true;
+    };
+
+    if ((clauseIdx > 0 || explicitRagaCue) && tryClauseAsRaga()) {
+      continue;
+    }
+
+    if (clauseIdx === 0 && !explicitRagaCue) {
+      const singleSk = words.length === 1 ? indicPhoneticSkeleton(words[0]) : '';
+      const isSingleDeity = Boolean(
+        singleSk && (index.deityTokenDocs.get(singleSk)?.length ?? 0) > 0,
+      );
+      if (!isSingleDeity && tryClauseAsRaga()) {
+        continue;
+      }
+    }
+
+    const leftover: string[] = [];
+    for (const w of words) {
+      const sk = indicPhoneticSkeleton(w);
+      if (!sk) return null;
+      const isLang =
+        !parsed.langSkel &&
+        sk.length >= 3 &&
+        (index.langTokenDocs.get(sk)?.length ?? 0) > 0;
+      const isDeity = (index.deityTokenDocs.get(sk)?.length ?? 0) > 0;
+
+      if (clauseIdx > 0 ? isLang : isLang && !isDeity) {
+        parsed.langSkel = sk;
+        parsed.langLabel = w;
+      } else if (isDeity && !(clauseIdx > 0 && explicitRagaCue)) {
+        if (!parsed.deitySkels) parsed.deitySkels = [];
+        if (!parsed.deitySkels.includes(sk)) {
+          parsed.deitySkels.push(sk);
+        }
+        parsed.deityLabel = parsed.deityLabel ? `${parsed.deityLabel} ${w}` : w;
+      } else {
+        leftover.push(w);
+      }
+    }
+
+    if (leftover.length > 0) {
+      if (!parsed.ragaKeys) {
+        const rk = resolveRagaPhraseKeys(leftover.join(' '), index);
+        if (rk.length > 0) {
+          parsed.ragaKeys = rk;
+          parsed.ragaLabel = leftover.join(' ');
+          continue;
         }
       }
-
-      if (leftRaw && (rightRagaKeys.length > 0 || rightIsLang)) {
-        const leftWords = splitToRawWords(leftRaw);
-        if (leftWords.length <= 2) {
-          const leftSkel = indicPhoneticSkeleton(leftWords[leftWords.length - 1]);
-          const leftIsDeity =
-            leftSkel.length >= 2 && (index.deityTokenDocs.get(leftSkel)?.length ?? 0) > 0;
-          const leftIsLang =
-            leftSkel.length >= 3 && (index.langTokenDocs.get(leftSkel)?.length ?? 0) > 0;
-
-          if (leftIsDeity || leftIsLang) {
-            const parsed: ParsedFacetQuery = {};
-            if (leftIsDeity) {
-              parsed.deitySkel = leftSkel;
-              parsed.deityLabel = leftRaw;
-            } else if (leftIsLang) {
-              parsed.langSkel = leftSkel;
-              parsed.langLabel = leftRaw;
-            }
-            if (rightRagaKeys.length > 0) {
-              parsed.ragaKeys = rightRagaKeys;
-              parsed.ragaLabel = rightRaw;
-            } else if (rightIsLang && !parsed.langSkel) {
-              parsed.langSkel = rightSkel;
-              parsed.langLabel = rightRaw;
-            }
-            return parsed;
-          }
-        }
-      }
+      return null;
     }
   }
 
-  // Pattern B: "<facet(s)> bhajans/songs" (e.g. "Shiva bhajans", "Japanese Sai bhajans", "Mohanam bhajans")
-  const trailingTrigger = clean.match(/^(.+?)\s+(?:bhajans?|songs?|tracks?)$/i);
-  if (trailingTrigger) {
-    const body = trailingTrigger[1].trim();
-    const words = splitToRawWords(body).filter((w) => !FACET_STOP_WORDS.has(w));
-    if (words.length >= 1 && words.length <= 3) {
-      // First check if the entire body is a Raga name ("Mohanam bhajans", "Yaman Kalyan bhajans")
-      const fullRaga = resolveRagaPhraseKeys(words.join(' '), index);
-      if (fullRaga.length > 0) {
-        return { ragaKeys: fullRaga, ragaLabel: body };
-      }
+  const facetCount =
+    (parsed.deitySkels?.length ? 1 : 0) +
+    (parsed.ragaKeys?.length ? 1 : 0) +
+    (parsed.langSkel ? 1 : 0) +
+    (parsed.beatKeys?.length ? 1 : 0);
 
-      const parsed: ParsedFacetQuery = {};
-      let recognized = 0;
-      for (const w of words) {
-        const sk = indicPhoneticSkeleton(w);
-        if (!sk) continue;
-        if (!parsed.langSkel && sk.length >= 3 && (index.langTokenDocs.get(sk)?.length ?? 0) > 0) {
-          parsed.langSkel = sk;
-          parsed.langLabel = w;
-          recognized++;
-        } else if (!parsed.deitySkel && (index.deityTokenDocs.get(sk)?.length ?? 0) > 0) {
-          parsed.deitySkel = sk;
-          parsed.deityLabel = w;
-          recognized++;
-        } else if (!parsed.ragaKeys) {
-          const rk = resolveRagaPhraseKeys(w, index);
-          if (rk.length > 0) {
-            parsed.ragaKeys = rk;
-            parsed.ragaLabel = w;
-            recognized++;
-          }
-        }
-      }
-      if (recognized === words.length && recognized > 0) {
-        return parsed;
-      }
-    }
+  if (facetCount === 0) return null;
+  if (!hasFacetTrigger && facetCount < 2 && !parsed.beatKeys?.length) {
+    return null;
   }
 
-  return null;
+  return parsed;
 }
 
 function buildSameRagaSuggestions(params: {
@@ -839,6 +982,8 @@ function buildSameRagaSuggestions(params: {
   wantsSpecial: boolean;
 }): {
   ragaProximityResults: BhajanRagaProximityMatch[];
+  allRagaProximityEntries: BhajanIndexEntry[];
+  totalRagaMatches: number;
   seedRagas: string[];
   ragaContextLabel: string | null;
 } {
@@ -854,72 +999,67 @@ function buildSameRagaSuggestions(params: {
     wantsSpecial,
   } = params;
 
+  const empty = {
+    ragaProximityResults: [],
+    allRagaProximityEntries: [],
+    totalRagaMatches: 0,
+    seedRagas: [],
+    ragaContextLabel: null,
+  };
+
   if (mainMatches.length === 0 || ragaLimit <= 0) {
-    return { ragaProximityResults: [], seedRagas: [], ragaContextLabel: null };
+    return empty;
   }
 
-  // Suppress on pure Raga / Deity / Language browse queries
-  if (intent !== null) {
-    return { ragaProximityResults: [], seedRagas: [], ragaContextLabel: null };
+  // Suppress Same-Raga box for ALL generic facet or intent browse queries
+  if (intent !== null || facetQuery !== null) {
+    return empty;
   }
 
-  const isCombinedDeityAndRaga = Boolean(
-    facetQuery?.ragaKeys && facetQuery.ragaKeys.length > 0 && (facetQuery.deitySkel || facetQuery.langSkel),
-  );
-  if (facetQuery && !isCombinedDeityAndRaga) {
-    // Pure "Shiva bhajans", "Japanese bhajans", or "Bhajans in Mohanam" -> suppress
-    return { ragaProximityResults: [], seedRagas: [], ragaContextLabel: null };
+  // Show Same-Raga ONLY when at least one top search hit matched a bhajan's title, alias, or lyrics
+  const topTitleOrLyricMatches = mainMatches
+    .slice(0, 5)
+    .filter(
+      (m) =>
+        m.matchedField === 'title' ||
+        m.matchedField === 'alias' ||
+        m.matchedField === 'lyrics',
+    );
+  if (topTitleOrLyricMatches.length === 0) {
+    return empty;
   }
 
-  // Suppress if every top result is already a pure Raga/Deity/Language browse match (not a specific bhajan search)
-  if (
-    !isCombinedDeityAndRaga &&
-    mainMatches.slice(0, 5).every((m) => m.matchedField === 'raga' || m.matchedField === 'language' || m.matchedField === 'deity')
-  ) {
-    return { ragaProximityResults: [], seedRagas: [], ragaContextLabel: null };
-  }
-
-  // Gather weighted seed raga keys from top 5 main results (or from the combined facet query's raga)
+  // Gather weighted seed raga keys from top specific bhajan hits
   const ragaWeights = new Map<string, { weight: number; displayLabel: string }>();
   const seedDeities = new Set<string>();
   const seedLangs = new Set<string>();
 
-  if (isCombinedDeityAndRaga && facetQuery?.ragaKeys) {
-    const cleanLabel = formatCleanRagaLabel(
-      mainMatches[0]?.entry.ragaName || facetQuery.ragaLabel || '',
-    );
-    for (const rk of facetQuery.ragaKeys) {
-      ragaWeights.set(rk, { weight: 10, displayLabel: cleanLabel || rk });
+  for (let i = 0; i < topTitleOrLyricMatches.length; i++) {
+    const m = topTitleOrLyricMatches[i];
+    const rankWeight = Math.max(1, 5 - i);
+    const rKeys = extractRagaFamilyKeys(m.entry.ragaName);
+    const label = formatCleanRagaLabel(m.entry.ragaName);
+    for (const rk of rKeys) {
+      const prev = ragaWeights.get(rk);
+      ragaWeights.set(rk, {
+        weight: (prev?.weight ?? 0) + rankWeight,
+        displayLabel: prev?.displayLabel || label || rk,
+      });
     }
-  } else {
-    const topSlice = mainMatches.slice(0, 5);
-    for (let i = 0; i < topSlice.length; i++) {
-      const m = topSlice[i];
-      const rankWeight = Math.max(1, 5 - i);
-      const rKeys = extractRagaFamilyKeys(m.entry.ragaName);
-      const label = formatCleanRagaLabel(m.entry.ragaName);
-      for (const rk of rKeys) {
-        const prev = ragaWeights.get(rk);
-        ragaWeights.set(rk, {
-          weight: (prev?.weight ?? 0) + rankWeight,
-          displayLabel: prev?.displayLabel || label || rk,
-        });
+    if (i < 3) {
+      for (const w of splitToRawWords(m.entry.deity || '')) {
+        const sk = indicPhoneticSkeleton(w);
+        if (sk && sk !== 'universal') seedDeities.add(sk);
       }
-      if (i < 3) {
-        for (const w of splitToRawWords(m.entry.deity || '')) {
-          const sk = indicPhoneticSkeleton(w);
-          if (sk && sk !== 'universal') seedDeities.add(sk);
-        }
-        for (const w of splitToRawWords(m.entry.language || '')) {
-          const sk = indicPhoneticSkeleton(w);
-          if (sk) seedLangs.add(sk);
-        }
+      for (const w of splitToRawWords(m.entry.language || '')) {
+        const sk = indicPhoneticSkeleton(w);
+        if (sk) seedLangs.add(sk);
       }
     }
   }
 
   if (ragaWeights.size === 0) {
-    return { ragaProximityResults: [], seedRagas: [], ragaContextLabel: null };
+    return empty;
   }
 
   // Keep up to top 3 strongest seed ragas
@@ -945,13 +1085,10 @@ function buildSameRagaSuggestions(params: {
       if (index.isSpecial[docIdx] && !wantsSpecial) continue;
 
       let score = info.weight * 20;
-      if (!isCombinedDeityAndRaga) {
-        // Prefer same language / deity when browsing from a specific bhajan
-        const dSkels = index.entryDeitySkels[docIdx];
-        if (dSkels.some((d) => seedDeities.has(d))) score += 18;
-        const lSkels = index.entryLangSkels[docIdx];
-        if (lSkels.some((l) => seedLangs.has(l))) score += 22;
-      }
+      const dSkels = index.entryDeitySkels[docIdx];
+      if (dSkels.some((d) => seedDeities.has(d))) score += 18;
+      const lSkels = index.entryLangSkels[docIdx];
+      if (lSkels.some((l) => seedLangs.has(l))) score += 22;
       score += index.qualityBoost[docIdx];
 
       const prev = candidateScores.get(docIdx);
@@ -963,10 +1100,10 @@ function buildSameRagaSuggestions(params: {
   }
 
   if (candidateScores.size === 0) {
-    return { ragaProximityResults: [], seedRagas: [], ragaContextLabel: null };
+    return empty;
   }
 
-  const sorted: BhajanRagaProximityMatch[] = Array.from(candidateScores.entries())
+  const sortedAll: BhajanRagaProximityMatch[] = Array.from(candidateScores.entries())
     .map(([docIdx, meta]) => ({
       entry: index.entries[docIdx],
       ragaLabel: meta.ragaLabel,
@@ -978,8 +1115,7 @@ function buildSameRagaSuggestions(params: {
       const cmp = a.entry.title.localeCompare(b.entry.title);
       if (cmp !== 0) return cmp;
       return a.entry.id < b.entry.id ? -1 : a.entry.id > b.entry.id ? 1 : 0;
-    })
-    .slice(0, ragaLimit);
+    });
 
   // Deduplicate display labels for seedRagas
   const seedRagas: string[] = [];
@@ -993,14 +1129,14 @@ function buildSameRagaSuggestions(params: {
   }
 
   const topRagaSummary = seedRagas.slice(0, 2).join(' · ');
-  const ragaContextLabel = isCombinedDeityAndRaga
-    ? `More in ${topRagaSummary} (other deities)`
-    : topRagaSummary
-      ? `Same Raga as top results · ${topRagaSummary}`
-      : null;
+  const ragaContextLabel = topRagaSummary
+    ? `Same Raga as top results · ${topRagaSummary}`
+    : null;
 
   return {
-    ragaProximityResults: sorted,
+    ragaProximityResults: sortedAll.slice(0, ragaLimit),
+    allRagaProximityEntries: sortedAll.map((m) => m.entry),
+    totalRagaMatches: sortedAll.length,
     seedRagas,
     ragaContextLabel,
   };
@@ -1031,8 +1167,15 @@ function buildCloseEnoughFallback(params: {
 
   if (closeLimit <= 0) return [];
 
+  const activeFacetCount = facetQuery
+    ? (facetQuery.deitySkels?.length ? 1 : 0) +
+      (facetQuery.ragaKeys?.length ? 1 : 0) +
+      (facetQuery.langSkel ? 1 : 0) +
+      (facetQuery.beatKeys?.length ? 1 : 0)
+    : 0;
+
   // Case 1: Combined facet query had 0 exact intersection (e.g. "Hanuman bhajans in Hamsadhwani")
-  if (facetQuery && ((facetQuery.deitySkel && facetQuery.ragaKeys?.length) || (facetQuery.langSkel && facetQuery.ragaKeys?.length) || (facetQuery.deitySkel && facetQuery.langSkel))) {
+  if (facetQuery && activeFacetCount >= 2) {
     const out: BhajanCloseMatch[] = [];
     const seen = new Set<number>();
     const addFacetPool = (docs: number[] | undefined, label: string, maxTake: number, bonus: number) => {
@@ -1057,8 +1200,13 @@ function buildCloseEnoughFallback(params: {
     };
 
     const half = Math.max(2, Math.ceil(closeLimit / 2));
-    if (facetQuery.deitySkel) {
-      addFacetPool(index.deityTokenDocs.get(facetQuery.deitySkel), facetQuery.deityLabel || facetQuery.deitySkel, half, 200);
+    if (facetQuery.deitySkels?.length) {
+      let deityDocs = index.deityTokenDocs.get(facetQuery.deitySkels[0]) ?? [];
+      for (let d = 1; d < facetQuery.deitySkels.length; d++) {
+        const nextSet = new Set(index.deityTokenDocs.get(facetQuery.deitySkels[d]) ?? []);
+        deityDocs = deityDocs.filter((idx) => nextSet.has(idx));
+      }
+      addFacetPool(deityDocs, facetQuery.deityLabel || facetQuery.deitySkels.join(' '), half, 200);
     }
     if (facetQuery.ragaKeys) {
       const ragaDocs: number[] = [];
@@ -1067,6 +1215,14 @@ function buildCloseEnoughFallback(params: {
         if (list) ragaDocs.push(...list);
       }
       addFacetPool(ragaDocs, facetQuery.ragaLabel || facetQuery.ragaKeys[0], half, 190);
+    }
+    if (facetQuery.beatKeys) {
+      const beatDocs: number[] = [];
+      for (const bk of facetQuery.beatKeys) {
+        const list = index.beatKeyToDocs.get(bk);
+        if (list) beatDocs.push(...list);
+      }
+      addFacetPool(beatDocs, facetQuery.beatLabel || facetQuery.beatKeys[0], half, 185);
     }
     if (facetQuery.langSkel) {
       addFacetPool(index.langTokenDocs.get(facetQuery.langSkel), facetQuery.langLabel || facetQuery.langSkel, half, 180);
@@ -1268,7 +1424,10 @@ export function searchBhajanIndexEntries(
     return {
       results: matched.slice(0, limit),
       totalMatches: matched.length,
+      allMatchedEntries: matched.map((m) => m.entry),
       ragaProximityResults: [],
+      allRagaProximityEntries: [],
+      totalRagaMatches: 0,
       seedRagas: [],
       ragaContextLabel: null,
       closeEnoughResults: [],
@@ -1281,14 +1440,14 @@ export function searchBhajanIndexEntries(
     ? transliterateIndicScriptToRoman(trimmedRaw)
     : trimmedRaw;
 
-  // Step 0: Check natural multi-facet devotional queries ("Shiva bhajans in Mohanam", "Japanese Sai bhajans")
+  // Step 0: Check natural multi-facet devotional queries ("Shiva bhajans in Mohanam", "keherwa beat bhajans in bhoop")
   const facetQuery = parseNaturalFacetQuery(romanizedRaw, index);
   const wantsSpecial = SPECIAL_QUERY_RE.test(romanizedRaw);
 
   if (facetQuery) {
     const sets: Set<number>[] = [];
-    if (facetQuery.deitySkel) {
-      const docs = index.deityTokenDocs.get(facetQuery.deitySkel) ?? [];
+    for (const deitySkel of facetQuery.deitySkels ?? []) {
+      const docs = index.deityTokenDocs.get(deitySkel) ?? [];
       sets.push(new Set(docs));
     }
     if (facetQuery.ragaKeys && facetQuery.ragaKeys.length > 0) {
@@ -1297,6 +1456,13 @@ export function searchBhajanIndexEntries(
         for (const d of index.ragaKeyToDocs.get(rk) ?? []) rSet.add(d);
       }
       sets.push(rSet);
+    }
+    if (facetQuery.beatKeys && facetQuery.beatKeys.length > 0) {
+      const bSet = new Set<number>();
+      for (const bk of facetQuery.beatKeys) {
+        for (const d of index.beatKeyToDocs.get(bk) ?? []) bSet.add(d);
+      }
+      sets.push(bSet);
     }
     if (facetQuery.langSkel) {
       const docs = index.langTokenDocs.get(facetQuery.langSkel) ?? [];
@@ -1327,9 +1493,11 @@ export function searchBhajanIndexEntries(
     const matchedField: BhajanSearchMatchField =
       facetQuery.ragaKeys?.length
         ? 'raga'
-        : facetQuery.langSkel
-          ? 'language'
-          : 'deity';
+        : facetQuery.beatKeys?.length
+          ? 'beat'
+          : facetQuery.langSkel
+            ? 'language'
+            : 'deity';
 
     const facetScored: BhajanSearchMatch[] = intersected
       .map((docIdx) => ({
@@ -1351,24 +1519,15 @@ export function searchBhajanIndexEntries(
       });
 
     if (facetScored.length > 0) {
-      const allMainIds = new Set(facetScored.map((m) => m.entry.id));
-      const ragaBox = buildSameRagaSuggestions({
-        index,
-        mainMatches: facetScored,
-        allMainMatchIds: allMainIds,
-        deityFilterLow,
-        onlyVerified,
-        ragaLimit,
-        facetQuery,
-        intent: null,
-        wantsSpecial,
-      });
       return {
         results: facetScored.slice(0, limit),
         totalMatches: facetScored.length,
-        ragaProximityResults: ragaBox.ragaProximityResults,
-        seedRagas: ragaBox.seedRagas,
-        ragaContextLabel: ragaBox.ragaContextLabel,
+        allMatchedEntries: facetScored.map((m) => m.entry),
+        ragaProximityResults: [],
+        allRagaProximityEntries: [],
+        totalRagaMatches: 0,
+        seedRagas: [],
+        ragaContextLabel: null,
         closeEnoughResults: [],
       };
     }
@@ -1388,14 +1547,17 @@ export function searchBhajanIndexEntries(
     return {
       results: [],
       totalMatches: 0,
+      allMatchedEntries: [],
       ragaProximityResults: [],
+      allRagaProximityEntries: [],
+      totalRagaMatches: 0,
       seedRagas: [],
       ragaContextLabel: null,
       closeEnoughResults,
     };
   }
 
-  // Detect optional natural field intent prefixes ("raga mohanam", "deity shiva", "language japanese")
+  // Detect optional natural field intent prefixes ("raga mohanam", "deity shiva", "language japanese", "beat rupak")
   let intent: SearchIntent = null;
   let effectiveQuery = trimmedRaw;
   const ragaMatch = INTENT_RAGA_RE.exec(trimmedRaw);
@@ -1412,6 +1574,12 @@ export function searchBhajanIndexEntries(
       if (langMatch?.[1]?.trim()) {
         intent = 'language';
         effectiveQuery = langMatch[1].trim();
+      } else {
+        const beatMatch = INTENT_BEAT_RE.exec(trimmedRaw);
+        if (beatMatch?.[1]?.trim()) {
+          intent = 'beat';
+          effectiveQuery = beatMatch[1].trim();
+        }
       }
     }
   }
@@ -1420,6 +1588,55 @@ export function searchBhajanIndexEntries(
     ? transliterateIndicScriptToRoman(effectiveQuery)
     : effectiveQuery;
   const cleanQueryLower = romanized.toLowerCase().replace(/\s+/g, ' ').trim();
+
+  if (intent === 'beat') {
+    const resolvedBeatKeys = resolveBeatPhraseKeys(romanized, index, true);
+    if (resolvedBeatKeys.length > 0) {
+      const seenBeatDocs = new Set<number>();
+      for (const bk of resolvedBeatKeys) {
+        for (const docIdx of index.beatKeyToDocs.get(bk) ?? []) {
+          seenBeatDocs.add(docIdx);
+        }
+      }
+      const beatScored: BhajanSearchMatch[] = [];
+      for (const docIdx of seenBeatDocs) {
+        const entry = entries[docIdx];
+        if (!passesEntryFilters(entry, index.deityLower[docIdx], deityFilterLow, onlyVerified)) {
+          continue;
+        }
+        beatScored.push({
+          entry,
+          score:
+            Math.round(
+              (820 +
+                index.qualityBoost[docIdx] +
+                (!index.isSpecial[docIdx] && !wantsSpecial ? 10 : 0)) *
+                100,
+            ) / 100,
+          matchedField: 'beat',
+        });
+      }
+      beatScored.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        const cmp = a.entry.title.localeCompare(b.entry.title);
+        if (cmp !== 0) return cmp;
+        return a.entry.id < b.entry.id ? -1 : a.entry.id > b.entry.id ? 1 : 0;
+      });
+      if (beatScored.length > 0) {
+        return {
+          results: beatScored.slice(0, limit),
+          totalMatches: beatScored.length,
+          allMatchedEntries: beatScored.map((m) => m.entry),
+          ragaProximityResults: [],
+          allRagaProximityEntries: [],
+          totalRagaMatches: 0,
+          seedRagas: [],
+          ragaContextLabel: null,
+          closeEnoughResults: [],
+        };
+      }
+    }
+  }
 
   const rawWordsAll = splitToRawWords(romanized);
   const qRawWords: string[] = [];
@@ -1444,7 +1661,10 @@ export function searchBhajanIndexEntries(
     return {
       results: [],
       totalMatches: 0,
+      allMatchedEntries: [],
       ragaProximityResults: [],
+      allRagaProximityEntries: [],
+      totalRagaMatches: 0,
       seedRagas: [],
       ragaContextLabel: null,
       closeEnoughResults: [],
@@ -1493,7 +1713,8 @@ export function searchBhajanIndexEntries(
     if (
       (intent === 'raga' && fieldCode === CODE_RAGA) ||
       (intent === 'deity' && fieldCode === CODE_DEITY) ||
-      (intent === 'language' && fieldCode === CODE_LANGUAGE)
+      (intent === 'language' && fieldCode === CODE_LANGUAGE) ||
+      (intent === 'beat' && fieldCode === CODE_BEAT)
     ) {
       acc.intentMatched = true;
     }
@@ -1519,6 +1740,7 @@ export function searchBhajanIndexEntries(
   const ragaExactScore = intent === 'raga' ? 820 : 400;
   const deityExactScore = intent === 'deity' ? 820 : 420;
   const langExactScore = intent === 'language' ? 820 : 400;
+  const beatExactScore = intent === 'beat' ? 820 : 400;
 
   const lookupExactAcrossFields = (
     skel: string,
@@ -1540,6 +1762,9 @@ export function searchBhajanIndexEntries(
       any = true;
     }
     if (applyPostingList(index.langTokenDocs.get(skel), tokenBits, Math.round(langExactScore * scoreScale), CODE_LANGUAGE, isFuzzy)) {
+      any = true;
+    }
+    if (applyPostingList(index.beatTokenDocs.get(skel), tokenBits, Math.round(beatExactScore * scoreScale), CODE_BEAT, isFuzzy)) {
       any = true;
     }
     if (applyPostingList(index.lyricsTokenDocs.get(skel), tokenBits, Math.round(300 * scoreScale), CODE_LYRICS, isFuzzy)) {
@@ -1611,6 +1836,7 @@ export function searchBhajanIndexEntries(
         applyPostingList(index.deityTokenDocs.get(candidate), bits, intent === 'deity' ? 680 : 360, CODE_DEITY);
         applyPostingList(index.ragaTokenDocs.get(candidate), bits, intent === 'raga' ? 680 : 350, CODE_RAGA);
         applyPostingList(index.langTokenDocs.get(candidate), bits, intent === 'language' ? 680 : 350, CODE_LANGUAGE);
+        applyPostingList(index.beatTokenDocs.get(candidate), bits, intent === 'beat' ? 680 : 350, CODE_BEAT);
         applyPostingList(index.lyricsTokenDocs.get(candidate), bits, 240, CODE_LYRICS);
       }
 
@@ -1791,7 +2017,13 @@ export function searchBhajanIndexEntries(
     } else if (acc.intentMatched) {
       score += 400;
       dominantFieldCode =
-        intent === 'raga' ? CODE_RAGA : intent === 'deity' ? CODE_DEITY : CODE_LANGUAGE;
+        intent === 'raga'
+          ? CODE_RAGA
+          : intent === 'deity'
+            ? CODE_DEITY
+            : intent === 'beat'
+              ? CODE_BEAT
+              : CODE_LANGUAGE;
     }
 
     score += index.qualityBoost[docIdx];
@@ -1834,7 +2066,10 @@ export function searchBhajanIndexEntries(
     return {
       results: scored.slice(0, limit),
       totalMatches: scored.length,
+      allMatchedEntries: scored.map((m) => m.entry),
       ragaProximityResults: ragaBox.ragaProximityResults,
+      allRagaProximityEntries: ragaBox.allRagaProximityEntries,
+      totalRagaMatches: ragaBox.totalRagaMatches,
       seedRagas: ragaBox.seedRagas,
       ragaContextLabel: ragaBox.ragaContextLabel,
       closeEnoughResults: [],
@@ -1856,7 +2091,10 @@ export function searchBhajanIndexEntries(
   return {
     results: [],
     totalMatches: 0,
+    allMatchedEntries: [],
     ragaProximityResults: [],
+    allRagaProximityEntries: [],
+    totalRagaMatches: 0,
     seedRagas: [],
     ragaContextLabel: null,
     closeEnoughResults,
@@ -1874,6 +2112,8 @@ export function formatSearchMatchBadge(field: BhajanSearchMatchField): string | 
       return 'Matched Deity';
     case 'language':
       return 'Matched Language';
+    case 'beat':
+      return 'Matched Beat / Tala';
     case 'alias':
       return 'Matched Alias';
     case 'title':

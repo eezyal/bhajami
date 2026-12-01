@@ -2242,9 +2242,70 @@ html:has(.mini-stream-dock-with-video) {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  align-items: baseline;
-  gap: 0.35rem 0.75rem;
+  align-items: center;
+  gap: 0.45rem 0.75rem;
   margin-bottom: 0.65rem;
+}
+
+.search-secondary-header-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.search-results-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.search-results-actions .btn-sm,
+.search-secondary-header .btn-sm,
+.temp-playlist-banner .btn-sm {
+  min-block-size: 36px;
+}
+
+@media (pointer: coarse) {
+  .search-results-actions .btn-sm,
+  .search-secondary-header .btn-sm,
+  .temp-playlist-banner .btn-sm {
+    min-block-size: 44px;
+  }
+}
+
+.temp-playlist-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.85rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 12px;
+  border: 1px solid var(--accent);
+  background: var(--bg);
+}
+
+.temp-playlist-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.temp-playlist-banner-title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.temp-playlist-banner-sub {
+  font-size: 0.76rem;
+  color: var(--muted);
 }
 
 .search-secondary-heading {

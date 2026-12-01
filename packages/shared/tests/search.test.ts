@@ -8,6 +8,7 @@ import {
 import { indicPhoneticSkeleton } from '../src/phonetics';
 import {
   createBhajanSearchIndex,
+  extractBeatFamilyKeys,
   extractRagaFamilyKeys,
   formatSearchMatchBadge,
   searchBhajanIndexEntries,
@@ -52,6 +53,7 @@ const CORPUS: BhajanIndexEntry[] = [
     deity: 'Shiva',
     language: 'Sanskrit / Hindi',
     ragaName: 'Hamsadhwani',
+    beat: '7 Beat / Rupak / Misrachapu',
     searchText: 'Shankara Shankara Sada Shiva Shiva Hamsadhwani Shankara Shankara Sada Shiva',
     hasDirectAudio: true,
   }),
@@ -61,6 +63,7 @@ const CORPUS: BhajanIndexEntry[] = [
     deity: 'Ganesha',
     language: 'Sanskrit / Hindi',
     ragaName: 'Bowli',
+    beat: '8 Beat / Keherwa / Adi',
     searchText: 'Sundara Sundara Vinayaka Ganesha Bowli Sundara Sundara Vinayaka',
   }),
   makeEntry({
@@ -69,6 +72,7 @@ const CORPUS: BhajanIndexEntry[] = [
     deity: 'Ganesha',
     language: 'Sanskrit / Hindi',
     ragaName: 'Mohanam',
+    beat: '6 Beat / Dadra',
     searchText: 'Gowri Ganesh Uma Ganesh Ganesha Mohanam Gowri Ganesh Uma Ganesh',
     hasDirectAudio: true,
   }),
@@ -78,6 +82,7 @@ const CORPUS: BhajanIndexEntry[] = [
     deity: 'Shiva',
     language: 'Sanskrit / Hindi',
     ragaName: 'Mohanam',
+    beat: '8 Beat / Keherwa / Adi',
     searchText: 'Gauri Manohara Hey Nataraja Shiva Mohanam Paahi Mahesha',
   }),
   makeEntry({
@@ -86,6 +91,7 @@ const CORPUS: BhajanIndexEntry[] = [
     deity: 'Rama',
     language: 'Sanskrit / Hindi',
     ragaName: 'Yaman Kalyan',
+    beat: '6 Beat',
     searchText:
       'Rama Naama Tarakam Sada Bhajorey Rama Yaman Kalyan Rama Naama Tarakam Sada Bhajorey Sada Japo Rey',
   }),
@@ -94,6 +100,7 @@ const CORPUS: BhajanIndexEntry[] = [
     title: 'Bhajo Rey Bhaiya Sai Govinda',
     deity: 'Sai',
     language: 'Sanskrit / Hindi',
+    beat: '8 Beat',
     searchText: 'Bhajo Rey Bhaiya Sai Govinda Sai Bhajo Rey Bhaiya',
   }),
   makeEntry({
@@ -102,6 +109,7 @@ const CORPUS: BhajanIndexEntry[] = [
     deity: 'Krishna',
     language: 'Sanskrit / Hindi',
     ragaName: 'Mohanam',
+    beat: 'Keherva',
     searchText: 'Panduranga Vitthala Hari Narayana Krishna Mohanam Vittala Vittala',
     slugAliases: ['panduranga-vittala-bhajan'],
   }),
@@ -262,6 +270,7 @@ const CORPUS: BhajanIndexEntry[] = [
     deity: 'Shiva',
     language: 'Sanskrit / Hindi',
     ragaName: 'Major (Mohanam / Bhoop)',
+    beat: '8 Beat',
     searchText: 'Bhola Bhandari Baba Shiva Major (Mohanam / Bhoop)',
     hasDirectAudio: true,
   }),
@@ -271,6 +280,7 @@ const CORPUS: BhajanIndexEntry[] = [
     deity: 'Sai',
     language: 'English',
     ragaName: 'Mohanam / Bhoop',
+    beat: '6 Beat / Dadra',
     searchText: 'In Times Like This Sai Mohanam / Bhoop',
   }),
   makeEntry({
@@ -279,7 +289,16 @@ const CORPUS: BhajanIndexEntry[] = [
     deity: 'Krishna',
     language: 'Sanskrit / Hindi',
     ragaName: 'Kalyani / Yaman',
+    beat: '10 Beat / Jhap Taal',
     searchText: 'Hari Bhajan Bina Sukh Shanti Nahin Krishna Kalyani / Yaman',
+  }),
+  makeEntry({
+    id: 'adi-narayana-sai-narayana',
+    title: 'Adi Narayana Sai Narayana',
+    deity: 'Narayana',
+    language: 'Sanskrit / Hindi',
+    beat: '6 Beat / Dadra',
+    searchText: 'Adi Narayana Sai Narayana',
   }),
   makeEntry({
     id: 'man-mandir-mey-sai-ram',
@@ -287,6 +306,7 @@ const CORPUS: BhajanIndexEntry[] = [
     deity: 'Sai',
     language: 'Sanskrit / Hindi',
     ragaName: 'Gavati',
+    beat: '7 Beat',
     searchText: 'Man Mandir Mey Sai Ram Sai Gavati Megha Shyam Radhey Shyam',
   }),
 ];
@@ -521,23 +541,125 @@ describe('Unified Indic catalog search engine', () => {
     assert.equal(searchBhajanIndexEntries(CORPUS, 'Shiva bhajans').ragaProximityResults.length, 0);
   });
 
-  it('handles natural multi-facet queries ("Shiva Bhajans in Mohanam") without breaking English titles', () => {
+  it('handles natural multi-facet queries ("Shiva Bhajans in Mohanam", "keherwa beat bhajans in bhoop") without breaking titles and suppresses Same-Raga', () => {
+    assert.deepEqual(extractBeatFamilyKeys('8 Beat / Keherwa / Adi'), ['8_beat']);
+    assert.deepEqual(extractBeatFamilyKeys('8 Beat'), ['8_beat']);
+    assert.deepEqual(extractBeatFamilyKeys('Keherva'), ['8_beat']);
+    assert.deepEqual(extractBeatFamilyKeys('6 Beat / Dadra'), ['6_beat']);
+    assert.deepEqual(extractBeatFamilyKeys('6 Beat'), ['6_beat']);
+    assert.deepEqual(extractBeatFamilyKeys('7 Beat / Rupak / Misrachapu'), ['7_beat']);
+    assert.deepEqual(extractBeatFamilyKeys('7 Beat'), ['7_beat']);
+    assert.deepEqual(extractBeatFamilyKeys('10 Beat / Jhap Taal'), ['10_beat']);
+
     const shivaMohanam = searchBhajanIndexEntries(CORPUS, 'Shiva Bhajans in Mohanam');
     assert.ok(shivaMohanam.totalMatches >= 2);
     const hitIds = shivaMohanam.results.map((r) => r.entry.id);
     assert.ok(hitIds.includes('gauri-manohara-hey-nataraja'));
     assert.ok(hitIds.includes('shiva-mohanam-bhajan'));
     assert.ok(!hitIds.includes('gowri-ganesh-uma-ganesh'), 'Ganesha bhajan must not be in main Shiva results');
-    // Same-Raga box cleanly surfaces other deities in Mohanam
-    assert.ok(shivaMohanam.ragaProximityResults.some((r) => r.entry.id === 'gowri-ganesh-uma-ganesh'));
-    assert.ok(shivaMohanam.ragaContextLabel?.includes('other deities'));
+    // Generic facet search MUST suppress Same-Raga results
+    assert.equal(shivaMohanam.ragaProximityResults.length, 0);
+    assert.equal(shivaMohanam.allRagaProximityEntries.length, 0);
+    assert.equal(shivaMohanam.totalRagaMatches, 0);
+    assert.equal(shivaMohanam.ragaContextLabel, null);
+
+    // Beat + Raga multi-facet search ("keherwa beat bhajans in bhoop")
+    const keherwaBhoop = searchBhajanIndexEntries(CORPUS, 'keherwa beat bhajans in bhoop');
+    const kbIds = keherwaBhoop.results.map((r) => r.entry.id);
+    assert.ok(kbIds.includes('shiva-mohanam-bhajan'));
+    assert.ok(!kbIds.includes('in-times-like-this'), '6-beat Bhoop entry must not match keherwa');
+    assert.equal(keherwaBhoop.ragaProximityResults.length, 0);
+    assert.equal(keherwaBhoop.allRagaProximityEntries.length, 0);
+    assert.equal(keherwaBhoop.ragaContextLabel, null);
+
+    // Deity + Beat + Raga ("Shiva 8 beat bhajans in Mohanam")
+    const shiva8Mohanam = searchBhajanIndexEntries(CORPUS, 'Shiva 8 beat bhajans in Mohanam');
+    const s8mIds = shiva8Mohanam.results.map((r) => r.entry.id);
+    assert.ok(s8mIds.includes('gauri-manohara-hey-nataraja'));
+    assert.ok(s8mIds.includes('shiva-mohanam-bhajan'));
+    assert.ok(!s8mIds.includes('gowri-ganesh-uma-ganesh'));
+    assert.equal(shiva8Mohanam.ragaProximityResults.length, 0);
+
+    // Beat / Tala facet variants
+    const dadraBhajans = searchBhajanIndexEntries(CORPUS, 'dadra bhajans');
+    assert.ok(dadraBhajans.results.some((r) => r.entry.id === 'gowri-ganesh-uma-ganesh'));
+    assert.ok(dadraBhajans.results.some((r) => r.entry.id === 'rama-naama-tarakam-sada-bhajorey'));
+    assert.equal(dadraBhajans.ragaProximityResults.length, 0);
+
+    const sixBeatSongs = searchBhajanIndexEntries(CORPUS, '6 beat songs');
+    assert.ok(sixBeatSongs.results.some((r) => r.entry.id === 'gowri-ganesh-uma-ganesh'));
+    assert.ok(sixBeatSongs.results.some((r) => r.entry.id === 'rama-naama-tarakam-sada-bhajorey'));
+    assert.equal(sixBeatSongs.ragaProximityResults.length, 0);
+
+    const rupakBhajans = searchBhajanIndexEntries(CORPUS, 'rupak tala bhajans');
+    assert.ok(rupakBhajans.results.some((r) => r.entry.id === 'shankara-shankara-sada-shiva'));
+    assert.ok(rupakBhajans.results.some((r) => r.entry.id === 'man-mandir-mey-sai-ram'));
+    assert.equal(rupakBhajans.ragaProximityResults.length, 0);
+
+    const jhapBhajans = searchBhajanIndexEntries(CORPUS, 'jhap taal bhajans');
+    assert.equal(jhapBhajans.results[0]?.entry.id, 'hari-bhajan-bina');
+    assert.equal(jhapBhajans.ragaProximityResults.length, 0);
+
+    const adiTala = searchBhajanIndexEntries(CORPUS, 'adi tala bhajans');
+    assert.ok(adiTala.results.some((r) => r.entry.id === 'panduranga-vitthala-hari-narayana'));
+    assert.equal(adiTala.ragaProximityResults.length, 0);
+
+    const keherwaBhoopShort = searchBhajanIndexEntries(CORPUS, 'keherwa in bhoop');
+    assert.ok(keherwaBhoopShort.results.some((r) => r.entry.id === 'shiva-mohanam-bhajan'));
+    assert.equal(keherwaBhoopShort.ragaProximityResults.length, 0);
+
+    const bhajansInDadra = searchBhajanIndexEntries(CORPUS, 'bhajans in dadra');
+    assert.ok(bhajansInDadra.results.some((r) => r.entry.id === 'gowri-ganesh-uma-ganesh'));
+    assert.equal(bhajansInDadra.ragaProximityResults.length, 0);
+
+    // Beat intent prefixes & bare distinctive beat tokens
+    const beatRupak = searchBhajanIndexEntries(CORPUS, 'beat: rupak');
+    assert.ok(beatRupak.results.some((r) => r.entry.id === 'shankara-shankara-sada-shiva'));
+    assert.equal(beatRupak.results[0]?.matchedField, 'beat');
+    assert.equal(formatSearchMatchBadge('beat'), 'Matched Beat / Tala');
+    assert.equal(beatRupak.ragaProximityResults.length, 0);
+
+    const talaDadra = searchBhajanIndexEntries(CORPUS, 'tala dadra');
+    assert.ok(talaDadra.results.some((r) => r.entry.id === 'gowri-ganesh-uma-ganesh'));
+    assert.equal(talaDadra.ragaProximityResults.length, 0);
+
+    const bareDadra = searchBhajanIndexEntries(CORPUS, 'dadra');
+    assert.ok(bareDadra.results.some((r) => r.entry.id === 'gowri-ganesh-uma-ganesh'));
+    assert.equal(bareDadra.ragaProximityResults.length, 0);
+
+    const bareKeherwa = searchBhajanIndexEntries(CORPUS, 'keherwa');
+    assert.ok(bareKeherwa.results.some((r) => r.entry.id === 'shiva-mohanam-bhajan'));
+    assert.equal(bareKeherwa.ragaProximityResults.length, 0);
+
+    const sarvaDharma = searchBhajanIndexEntries(CORPUS, 'Sarva Dharma bhajans');
+    assert.ok(sarvaDharma.results.some((r) => r.entry.id === 'sarva-dharma-priya-deva'));
+    assert.equal(sarvaDharma.ragaProximityResults.length, 0);
 
     const saiJapanese = searchBhajanIndexEntries(CORPUS, 'Sai bhajans in Japanese');
     assert.equal(saiJapanese.results[0]?.entry.id, 'ai-no-kami-sama');
+    assert.equal(saiJapanese.ragaProximityResults.length, 0);
 
-    // Real English / Sanskrit titles containing "In" or "Bhajan" still search normally
+    // Non-colliding title guards: "Adi Narayana", "In Times Like This", "Hari Bhajan Bina"
+    const adiTitle = searchBhajanIndexEntries(CORPUS, 'Adi Narayana');
+    assert.deepEqual(
+      adiTitle.results.map((r) => r.entry.id),
+      ['adi-narayana-sai-narayana'],
+    );
     assert.equal(searchBhajanIndexEntries(CORPUS, 'In Times Like This').results[0]?.entry.id, 'in-times-like-this');
     assert.equal(searchBhajanIndexEntries(CORPUS, 'Hari Bhajan Bina').results[0]?.entry.id, 'hari-bhajan-bina');
+
+    // Full match & full Same-Raga arrays expose ALL hits beyond display limits for playlist conversion
+    const saiLimited = searchBhajanIndexEntries(CORPUS, 'sai', { limit: 2 });
+    assert.equal(saiLimited.results.length, 2);
+    assert.ok(saiLimited.totalMatches > 2);
+    assert.equal(saiLimited.allMatchedEntries.length, saiLimited.totalMatches);
+
+    const ragaLimited = searchBhajanIndexEntries(CORPUS, 'Gauri Manohara', { limit: 9, ragaLimit: 1 });
+    assert.equal(ragaLimited.ragaProximityResults.length, 1);
+    assert.ok(ragaLimited.totalRagaMatches >= 2);
+    assert.equal(ragaLimited.allRagaProximityEntries.length, ragaLimited.totalRagaMatches);
+    const mainSet = new Set(ragaLimited.allMatchedEntries.map((e) => e.id));
+    assert.ok(ragaLimited.allRagaProximityEntries.every((e) => !mainSet.has(e.id)));
   });
 
   it('returns helpful Close-Enough fallback on 0 main hits without noisy stopword dumps', () => {

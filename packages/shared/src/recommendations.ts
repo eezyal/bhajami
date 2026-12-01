@@ -393,6 +393,29 @@ export function buildStreamQueue(
   return interleaved;
 }
 
+/**
+ * Builds an ephemeral playlist queue from search or same-Raga matches.
+ * Preserves input order by default, prefers playable (`recordingCount > 0`) entries,
+ * deduplicates by ID, and shuffles deterministically when `shuffleSeed > 0`.
+ */
+export function buildTemporaryPlaylistQueue(
+  entries: readonly BhajanIndexEntry[],
+  options: { shuffleSeed?: number } = {},
+): BhajanIndexEntry[] {
+  const unique: BhajanIndexEntry[] = [];
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    if (!entry?.id || seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    unique.push(entry);
+  }
+  if (unique.length === 0) return [];
+  const playable = unique.filter((e) => e.recordingCount > 0);
+  const pool = playable.length > 0 ? playable : unique;
+  const seed = options.shuffleSeed ?? 0;
+  return seed > 0 ? shuffleWithRng(pool, makeRng(seed)) : pool;
+}
+
 /** Returns true if a recording provides a direct non-YouTube audio stream or file. */
 export function isDirectAudioRecording(rec: RecordingSource): boolean {
   if (rec.youtubeVideoId) return false;

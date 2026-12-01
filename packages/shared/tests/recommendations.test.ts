@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import type { Bhajan, BhajanIndexEntry } from '../src/types';
 import {
   buildStreamQueue,
+  buildTemporaryPlaylistQueue,
   computeSimilarBhajans,
   groupRecommendationsByRaga,
   isKaraokeOrInstrumentalRecording,
@@ -465,5 +466,39 @@ describe('Similar-Raga Recommendations & Stream Queue Engine', () => {
       seed: 3,
     });
     assert.deepEqual(filtered.map((e) => e.id).sort(), ['anjaneya-1', 'hanuman-1']);
+  });
+
+  it('builds deduplicated playable-first temporary playlists preserving order or deterministic shuffle', () => {
+    const playlistEntries: BhajanIndexEntry[] = [
+      { ...SAMPLE_ENTRIES[0], id: 'p1', recordingCount: 2 },
+      { ...SAMPLE_ENTRIES[0], id: 'p1', recordingCount: 2 },
+      { ...SAMPLE_ENTRIES[0], id: 'lyrics-only', recordingCount: 0 },
+      { ...SAMPLE_ENTRIES[0], id: 'p2', recordingCount: 1 },
+      { ...SAMPLE_ENTRIES[0], id: 'p3', recordingCount: 3 },
+    ];
+
+    const ordered = buildTemporaryPlaylistQueue(playlistEntries);
+    assert.deepEqual(
+      ordered.map((e) => e.id),
+      ['p1', 'p2', 'p3'],
+    );
+
+    const shuffled1 = buildTemporaryPlaylistQueue(playlistEntries, { shuffleSeed: 5 });
+    const shuffled2 = buildTemporaryPlaylistQueue(playlistEntries, { shuffleSeed: 5 });
+    assert.deepEqual(
+      shuffled1.map((e) => e.id),
+      shuffled2.map((e) => e.id),
+    );
+    assert.deepEqual(shuffled1.map((e) => e.id).sort(), ['p1', 'p2', 'p3']);
+
+    // Falls back to non-playable entries only if zero entries have audio/video recordings
+    const zeroPlayable = buildTemporaryPlaylistQueue([
+      { ...SAMPLE_ENTRIES[0], id: 'only-text-1', recordingCount: 0 },
+      { ...SAMPLE_ENTRIES[0], id: 'only-text-2', recordingCount: 0 },
+    ]);
+    assert.deepEqual(
+      zeroPlayable.map((e) => e.id),
+      ['only-text-1', 'only-text-2'],
+    );
   });
 });
