@@ -94,7 +94,8 @@ export function AdminModerationClient({
   const [activeTab, setActiveTab] = useState<AdminTab>(() =>
     !initialSelectedId &&
     !initialCorrections.some((c) => c.status === 'pending') &&
-    (catalogStats?.needsVerificationCount ?? 0) > 0
+    ((catalogStats?.needsVerificationCount ?? 0) > 0 ||
+      (catalogStats?.missingTempoCount ?? 0) > 0)
       ? 'daily_curation'
       : 'pending',
   );
@@ -119,7 +120,13 @@ export function AdminModerationClient({
   const reviewNoteRef = useRef<HTMLTextAreaElement>(null);
 
   // Daily Curation & Pipeline Health state
-  const [curationView, setCurationView] = useState<CurationQueueView>('needs_verification');
+  const [curationView, setCurationView] = useState<CurationQueueView>(() =>
+    (catalogStats?.needsVerificationCount ?? 0) > 0
+      ? 'needs_verification'
+      : (catalogStats?.missingTempoCount ?? 0) > 0
+        ? 'missing_tempo'
+        : 'needs_verification',
+  );
   const [curationItems, setCurationItems] = useState<Bhajan[]>([]);
   const [selectedCurationId, setSelectedCurationId] = useState('');
   const [curationLoading, setCurationLoading] = useState(false);
@@ -161,6 +168,7 @@ export function AdminModerationClient({
   } | null>(null);
   const [tempoIndexSyncing, setTempoIndexSyncing] = useState(false);
   const [tempoPreviewId, setTempoPreviewId] = useState<string | null>(null);
+  const [tempoPreviewDocs, setTempoPreviewDocs] = useState<Record<string, Bhajan | 'loading' | null>>({});
   const [selectedCandidateIdx, setSelectedCandidateIdx] = useState(0);
   const [curationFormDirty, setCurationFormDirty] = useState(false);
   const fetchedTargetIdsRef = useRef<Set<string>>(new Set());
@@ -243,8 +251,11 @@ export function AdminModerationClient({
       else setCurationLoading(true);
       setCurationError(null);
       try {
-        const token =
+        let token =
           explicitToken !== undefined ? explicitToken : await getCurrentFirebaseIdToken();
+        if (cloudMode && !token && explicitToken === undefined) {
+          token = await getCurrentFirebaseIdToken(true);
+        }
         const limit =
           view === 'needs_verification' || view === 'duplicate_log' || view === 'missing_tempo'
             ? 50
@@ -256,10 +267,20 @@ export function AdminModerationClient({
         if (opts?.cursor) params.set('cursor', opts.cursor);
         if (opts?.search?.trim()) params.set('q', opts.search.trim());
 
-        const res = await fetch(`/api/admin/curation?${params.toString()}`, {
-          cache: 'no-store',
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        });
+        const fetchQueue = (authToken: string | null) =>
+          fetch(`/api/admin/curation?${params.toString()}`, {
+            cache: 'no-store',
+            headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+          });
+
+        let res = await fetchQueue(token);
+        if (res.status === 401 && cloudMode && explicitToken === undefined) {
+          const refreshed = await getCurrentFirebaseIdToken(true);
+          if (refreshed) {
+            token = refreshed;
+            res = await fetchQueue(token);
+          }
+        }
         const data = await res.json();
         if (!res.ok) {
           setCurationError(data.error || 'Failed loading curation queue.');
@@ -294,12 +315,12 @@ export function AdminModerationClient({
         else setCurationLoading(false);
       }
     },
-    [],
+    [cloudMode],
   );
 
   useEffect(() => {
     if (cloudMode && !isAuthorizedAdmin) return;
-    if (activeTab === 'daily_curation') {
+    if (activeTab === 'daily_curation' && curationView !== 'missing_tempo') {
       void loadCurationData(curationView);
     } else if (activeTab === 'pipeline_health') {
       void loadCurationData('runs');
@@ -309,6 +330,10 @@ export function AdminModerationClient({
   useEffect(() => {
     if (cloudMode && !isAuthorizedAdmin) return;
     if (activeTab !== 'daily_curation' || curationView !== 'missing_tempo') return;
+    if (!tempoSearch.trim()) {
+      void loadCurationData('missing_tempo');
+      return;
+    }
     const handle = window.setTimeout(() => {
       void loadCurationData('missing_tempo', undefined, { search: tempoSearch });
     }, 250);
@@ -892,6 +917,27 @@ export function AdminModerationClient({
     }
   };
 
+  const handleToggleTempoPreview = async (item: Bhajan) => {
+    if (tempoPreviewId === item.id) {
+      setTempoPreviewId(null);
+      return;
+    }
+    setTempoPreviewId(item.id);
+    if (item.recordings.length > 0 || item.id in tempoPreviewDocs) return;
+    setTempoPreviewDocs((prev) => ({ ...prev, [item.id]: 'loading' }));
+    try {
+      const res = await fetch(`/api/bhajans/${encodeURIComponent(item.id)}`, { cache: 'no-store' });
+      const data = res.ok ? ((await res.json()) as { bhajan?: Bhajan }) : {};
+      if (mountedRef.current) {
+        setTempoPreviewDocs((prev) => ({ ...prev, [item.id]: data.bhajan ?? null }));
+      }
+    } catch {
+      if (mountedRef.current) {
+        setTempoPreviewDocs((prev) => ({ ...prev, [item.id]: null }));
+      }
+    }
+  };
+
   const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype, 'focusGroup')) {
       return;
@@ -1110,6 +1156,11 @@ export function AdminModerationClient({
                 Needs Verification (Duplicates): {catalogStats.needsVerificationCount}
               </span>
             )}
+            {tempoRemainingCount > 0 && (
+              <span className="badge badge-pending">
+                Missing Speed / Cadence: {tempoRemainingCount}
+              </span>
+            )}
             {(catalogStats.missingLyricsCount ?? 0) > 0 && (
               <span className="badge">Missing Lyrics: {catalogStats.missingLyricsCount}</span>
             )}
@@ -1229,9 +1280,16 @@ export function AdminModerationClient({
               onClick={() => setActiveTab('daily_curation')}
             >
               Daily Curation
-              {(catalogStats?.needsVerificationCount ?? 0) > 0
-                ? ` (${catalogStats!.needsVerificationCount} Doubt)`
-                : ''}
+              {(() => {
+                const badges: string[] = [];
+                if ((catalogStats?.needsVerificationCount ?? 0) > 0) {
+                  badges.push(`${catalogStats!.needsVerificationCount} Doubt`);
+                }
+                if (tempoRemainingCount > 0) {
+                  badges.push(`${tempoRemainingCount} Speed`);
+                }
+                return badges.length > 0 ? ` (${badges.join(' · ')})` : '';
+              })()}
             </button>
             <button
               id="admin-tab-pipeline_health"
@@ -1558,28 +1616,31 @@ export function AdminModerationClient({
                       <div className="tempo-queue-list">
                         {curationItems.map((item) => {
                           const savingThis = tempoSavingId === item.id;
-                          const audioRec =
-                            item.recordings.find((r) => Boolean(r.externalUrl || r.localPath)) ??
-                            item.recordings[0];
                           const previewOpen = tempoPreviewId === item.id;
+                          const cachedPreview = tempoPreviewDocs[item.id];
+                          const previewLoading = cachedPreview === 'loading';
+                          const resolvedPreview =
+                            item.recordings.length > 0
+                              ? item
+                              : cachedPreview && cachedPreview !== 'loading'
+                                ? cachedPreview
+                                : null;
+                          const audioRec =
+                            resolvedPreview?.recordings.find((r) =>
+                              Boolean(r.youtubeVideoId || r.externalUrl || r.localPath),
+                            ) ?? resolvedPreview?.recordings[0];
                           return (
                             <article key={item.id} className="tempo-queue-row">
                               <div className="tempo-queue-meta">
                                 <div className="tempo-queue-title-line">
                                   <strong>{item.title}</strong>
-                                  {item.recordings.length > 0 && (
-                                    <button
-                                      type="button"
-                                      className="btn btn-sm"
-                                      onClick={() =>
-                                        setTempoPreviewId((prev) =>
-                                          prev === item.id ? null : item.id,
-                                        )
-                                      }
-                                    >
-                                      {previewOpen ? 'Hide Audio' : '▶ Listen'}
-                                    </button>
-                                  )}
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    onClick={() => void handleToggleTempoPreview(item)}
+                                  >
+                                    {previewOpen ? 'Hide Audio' : '▶ Listen'}
+                                  </button>
                                 </div>
                                 <div className="tempo-queue-sub">
                                   {[
@@ -1592,9 +1653,13 @@ export function AdminModerationClient({
                                     .filter(Boolean)
                                     .join(' · ')}
                                 </div>
-                                {previewOpen && audioRec && (
+                                {previewOpen && (
                                   <div style={{ marginTop: '0.45rem' }}>
-                                    {audioRec.youtubeVideoId ? (
+                                    {previewLoading ? (
+                                      <p className="field-hint" style={{ margin: 0 }}>
+                                        Loading audio preview…
+                                      </p>
+                                    ) : audioRec?.youtubeVideoId ? (
                                       <YouTubeSegmentPlayer
                                         videoId={audioRec.youtubeVideoId}
                                         title={audioRec.label}
@@ -1602,14 +1667,18 @@ export function AdminModerationClient({
                                         endSec={audioRec.endSec}
                                         embeddable={audioRec.embeddable}
                                       />
-                                    ) : audioRec.externalUrl ? (
+                                    ) : audioRec?.externalUrl ? (
                                       <audio
                                         controls
                                         preload="metadata"
                                         src={audioRec.externalUrl}
                                         style={{ width: '100%' }}
                                       />
-                                    ) : null}
+                                    ) : (
+                                      <p className="field-hint" style={{ margin: 0 }}>
+                                        No playable cloud audio linked yet for this bhajan.
+                                      </p>
+                                    )}
                                   </div>
                                 )}
                               </div>

@@ -1145,7 +1145,7 @@ export async function fetchCatalogMeta(): Promise<CatalogMetaDoc | null> {
   if (isCloudSyncDisabled()) return null;
   try {
     const url = withKey(`${BASE_DOC_URL}/catalogMeta/latest`);
-    const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
+    const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(4000) });
     if (res.status === 404) return null;
     if (!res.ok) {
       logEvent('warn', {
@@ -1175,6 +1175,12 @@ export async function fetchCatalogMeta(): Promise<CatalogMetaDoc | null> {
       shardIds: parsed.shardIds as string[],
       stats: parsed.stats as CatalogMetaDoc['stats'],
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+      ...(Array.isArray(parsed.pendingBhajanIds)
+        ? { pendingBhajanIds: parsed.pendingBhajanIds.map((v) => String(v)) }
+        : {}),
+      ...(typeof parsed.lastAdminChangeAt === 'string'
+        ? { lastAdminChangeAt: parsed.lastAdminChangeAt }
+        : {}),
     };
   } catch (err) {
     logEvent('warn', {
@@ -1195,7 +1201,7 @@ export async function fetchCatalogIndexShards(
     const docs = await Promise.all(
       shardIds.map(async (shardId) => {
         const url = withKey(`${BASE_DOC_URL}/catalogIndexShards/${encodeURIComponent(shardId)}`);
-        const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+        const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
         if (!res.ok) {
           logEvent('warn', {
             route: 'firestore-rest.fetchCatalogIndexShards',

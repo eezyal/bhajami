@@ -566,21 +566,7 @@ async function listMissingTempoCloudPage(params: {
       ? pageEntries[pageEntries.length - 1]?.id ?? null
       : null;
 
-  const items: Bhajan[] = [];
-  for (let i = 0; i < pageEntries.length; i += 15) {
-    const chunk = pageEntries.slice(i, i + 15);
-    const hydrated = await Promise.all(
-      chunk.map(async (e) => {
-        try {
-          const full = await fetchCloudBhajanDoc(e.id, params.db, params.idToken);
-          return full ?? indexEntryToStubBhajan(e);
-        } catch {
-          return indexEntryToStubBhajan(e);
-        }
-      }),
-    );
-    items.push(...hydrated);
-  }
+  const items = pageEntries.map(indexEntryToStubBhajan);
 
   return {
     view: 'missing_tempo',
