@@ -61,7 +61,12 @@ ISO_DURATION_RE = re.compile(
 TIMESTAMP_TOKEN_RE = re.compile(r"(?<!\d)(\d{1,2}:[0-5]\d(?::[0-5]\d)?)(?!\d)")
 
 LYRICS_MARKER_RE = re.compile(
-    r"^\s*(?:[^\w\n]{0,4}\s*)?(?:(?:song|bhajan)\s+)?lyrics(?:\s*[:\-–—]+\s*(.*)|\s*$)",
+    r"^\s*(?:[^\w\n]{0,4}\s*)?(?:(?:song|bhajan)\s+)?lyrics(?:\s*(?:&|and)\s*meaning)?(?:\s*[:\-–—]+\s*(.*)|\s*$)",
+    re.I,
+)
+
+MEANING_MARKER_RE = re.compile(
+    r"^\s*(?:[^\w\n]{0,4}\s*)?(?:meaning|translation)(?:\s*[:\-–—]+\s*(.*)|\s*$)",
     re.I,
 )
 
@@ -162,11 +167,15 @@ def _parse_timestamp_str(ts: str) -> int:
 
 
 def strip_youtube_lyrics_footer(lines: Iterable[str]) -> list[str]:
-    """Strip trailing schedule/channel boilerplate, URLs, and hashtag footers from lyric lines."""
+    """Strip trailing schedule/channel boilerplate, URLs, meaning headers, and hashtag footers from lyric lines."""
     collected: list[str] = []
     for raw_line in lines:
         stripped = str(raw_line or "").strip()
         if not stripped:
+            continue
+        if MEANING_MARKER_RE.match(stripped):
+            if collected:
+                break
             continue
         if SEPARATOR_LINE_RE.match(stripped) or FOOTER_STOP_RE.search(stripped):
             if collected:
@@ -200,6 +209,40 @@ def extract_mandir_lyrics(description: str | None) -> list[str]:
             collected = strip_youtube_lyrics_footer(candidate_lines)
             return collected if len(collected) >= 2 else []
     return []
+
+
+def extract_youtube_meaning(description: str | None) -> str | None:
+    """Extract clean meaning/translation prose following a `Meaning:` header in a YouTube description."""
+    if not description:
+        return None
+    raw_lines = description.splitlines()
+    for idx, raw_line in enumerate(raw_lines):
+        m = MEANING_MARKER_RE.match(raw_line.strip())
+        if not m:
+            continue
+        first_tail = (m.group(1) or "").strip()
+        candidate_lines = ([first_tail] if first_tail else []) + raw_lines[idx + 1 :]
+        collected: list[str] = []
+        for cand_raw in candidate_lines:
+            stripped = str(cand_raw or "").strip()
+            if not stripped:
+                continue
+            if SEPARATOR_LINE_RE.match(stripped) or FOOTER_STOP_RE.search(stripped) or PURE_HASHTAGS_RE.match(stripped):
+                if collected:
+                    break
+                continue
+            if len(stripped) >= 140 and PROMO_PROSE_RE.search(stripped):
+                if collected:
+                    break
+                continue
+            cleaned = re.sub(r"\s*#[^\s#]+", "", stripped).strip()
+            if cleaned:
+                collected.append(cleaned)
+        joined = re.sub(r"\s+", " ", " ".join(collected)).strip()
+        if len(joined) >= 12:
+            return joined
+        return None
+    return None
 
 
 def _extract_chapter_title_from_line(line: str, ts_match: re.Match[str]) -> str:
@@ -524,6 +567,14 @@ def _merge_recording_into_bhajan(
     else:
         recs.append(recording)
     merged["recordings"] = recs
+    if not str(merged.get("title") or "").strip():
+        raw_label = str(recording.get("label") or "").strip()
+        raw_label = re.sub(r"^(?:Prasanthi\s+Mandir\s+Live|SSS\s+Bhajans)\s*[:\-–—]\s*", "", raw_label, flags=re.I).strip()
+        derived_title = clean_youtube_display_title(raw_label) or raw_label
+        if derived_title:
+            merged["title"] = derived_title
+    if not str(merged.get("slug") or "").strip() and str(merged.get("id") or "").strip():
+        merged["slug"] = str(merged["id"]).strip()
     merged["updatedAt"] = now_iso
     merged["missingFields"] = crawler.compute_missing_bhajan_fields(merged)
     return merged

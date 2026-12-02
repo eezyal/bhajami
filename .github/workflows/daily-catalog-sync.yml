@@ -50,6 +50,11 @@ on:
         required: false
         default: false
         type: boolean
+      run_enrich_missing_lyrics:
+        description: 'Reconcile & enrich missing-lyrics bhajans via multi-source YouTube/Sai Rhythms lyrics proximity (SSS Media default)'
+        required: false
+        default: true
+        type: boolean
       run_auto_resolve_duplicates:
         description: 'Run heuristic auto-resolver right after duplicate check (always enabled on daily schedule)'
         required: false
@@ -113,6 +118,7 @@ jobs:
           MAX_SSSMC_ITEMS: ${{ inputs.max_sssmediacentre_items || '200' }}
           RUN_DUPLICATE_CHECK: ${{ github.event_name == 'schedule' && 'true' || inputs.run_duplicate_check }}
           CLASSIFY_SPECIAL_TRACKS: ${{ inputs.classify_special_tracks || 'false' }}
+          RUN_ENRICH_MISSING_LYRICS: ${{ github.event_name == 'schedule' && 'true' || inputs.run_enrich_missing_lyrics }}
           RUN_AUTO_RESOLVE_DUPLICATES: ${{ github.event_name == 'schedule' && 'true' || inputs.run_auto_resolve_duplicates }}
         run: |
           if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
@@ -181,6 +187,19 @@ jobs:
               --source firestore \
               --publish-firestore \
               --max-firestore-writes 800
+          fi
+
+          if [ "$RUN_ENRICH_MISSING_LYRICS" != "false" ]; then
+            echo "Running multi-source missing-lyrics reconciliation & enrichment..."
+            python3 tools/catalog-pipeline/enrich_missing_lyrics.py \
+              --source firestore \
+              --apply \
+              --publish-firestore \
+              --search-sss-youtube \
+              --max-writes 1500 \
+              --format summary
+          else
+            echo "Missing-lyrics enricher skipped (run_enrich_missing_lyrics=false)."
           fi
 
           if [ "$RUN_DUPLICATE_CHECK" != "false" ]; then

@@ -227,11 +227,32 @@ class PreparedBhajan:
     do_not_merge_with: frozenset[str]
 
 
+_RECORDING_LABEL_PREFIX_RE = re.compile(
+    r"^(?:Prasanthi\s+Mandir\s+Live|SSS\s+Bhajans|SSS\s+Media\s+Centre(?:\s*[—\-–:]\s*A\s+Bhajan\s+A\s+Day(?:\s*\([^)]*\))?)?|Sai\s+Rhythms\s+Reference\s+(?:Audio|Video))\s*[:\-–—]?\s*",
+    re.I,
+)
+
+
+def _derive_fallback_title(doc: Mapping[str, Any], doc_id: str) -> str:
+    for rec in list(doc.get("recordings") or []) + list(doc.get("addedRecordings") or []):
+        if not isinstance(rec, Mapping):
+            continue
+        label = str(rec.get("label") or "").strip()
+        if not label:
+            continue
+        stripped = _RECORDING_LABEL_PREFIX_RE.sub("", label).strip()
+        if stripped and not re.match(r"^(?:https?://|.+\.(?:mp3|m4a|wav)$)", stripped, re.I):
+            cleaned = yt_sync.clean_youtube_display_title(stripped) or stripped
+            if cleaned:
+                return cleaned
+    return re.sub(r"[-_]+", " ", doc_id).strip().title()
+
+
 def prepare_bhajan(doc: Mapping[str, Any]) -> PreparedBhajan | None:
     doc_id = str(doc.get("id") or doc.get("slug") or "").strip()
     if not doc_id:
         return None
-    raw_title = str(doc.get("title") or "").strip()
+    raw_title = str(doc.get("title") or "").strip() or _derive_fallback_title(doc, doc_id)
     cleaned_title = sssmc.clean_bhajan_title_for_match(raw_title) or phonetics.sanitize_title(raw_title)
     canonical = phonetics.canonicalize_phrase(cleaned_title)
     tokens = tuple(canonical.split()) if canonical else ()
