@@ -25,6 +25,7 @@ import {
   mergeRecentlyPlayedIds,
   mergeUserPreferencesOnSignIn,
   normalizeRagaKey,
+  pickStreamRecording,
   recordRecentlyPlayed,
   removeFromUserQueue,
   reorderSetlistItems,
@@ -196,6 +197,10 @@ export function JamStudioClient({
   const [streamAutoPlay, setStreamAutoPlay] = useState(true);
   const [streamSessionActive, setStreamSessionActive] = useState(false);
   const [streamMediaMode, setStreamMediaMode] = useState<StreamMediaMode>('audio');
+  const [selectedStreamRecording, setSelectedStreamRecording] = useState<{
+    bhajanId: string;
+    recordingId: string;
+  } | null>(null);
   const [streamLoadingDetail, setStreamLoadingDetail] = useState(false);
   const [tempPlaylist, setTempPlaylist] = useState<{
     label: string;
@@ -276,6 +281,7 @@ export function JamStudioClient({
   }, [activeView]);
 
   const handleStreamMediaModeChange = useCallback((next: StreamMediaMode) => {
+    setSelectedStreamRecording(null);
     setStreamMediaMode(next);
     try {
       window.localStorage.setItem('bhajami_stream_media_mode_v1', next);
@@ -818,6 +824,14 @@ export function JamStudioClient({
     activeStreamQueue.length > 0 ? Math.min(streamIdx, activeStreamQueue.length - 1) : 0;
   const activeStreamEntry = activeUserEntry ?? (activeStreamQueue[safeStreamIdx] || null);
   const activeStreamBhajan = activeStreamEntry ? bhajanCache[activeStreamEntry.id] || null : null;
+  const selectedStreamRecordingId =
+    selectedStreamRecording && selectedStreamRecording.bhajanId === activeStreamEntry?.id
+      ? selectedStreamRecording.recordingId
+      : null;
+  const activeStreamRecPick = useMemo(
+    () => pickStreamRecording(activeStreamBhajan, streamMediaMode, selectedStreamRecordingId),
+    [activeStreamBhajan, selectedStreamRecordingId, streamMediaMode],
+  );
 
   const currentSameRagaEntries = useMemo(
     () => computeSameRagaEntries(activeStreamEntry, catalogIndex.entries, 12),
@@ -2372,6 +2386,13 @@ export function JamStudioClient({
             minimized={activeView !== 'stream'}
             mediaMode={streamMediaMode}
             onMediaModeChange={handleStreamMediaModeChange}
+            selectedRecordingId={selectedStreamRecordingId}
+            onSelectRecording={(recId) => {
+              if (!activeStreamEntry) return;
+              setSelectedStreamRecording(
+                recId ? { bhajanId: activeStreamEntry.id, recordingId: recId } : null,
+              );
+            }}
             mode={streamMode}
             onModeChange={(next) => {
               setTempPlaylist(null);
@@ -2983,6 +3004,15 @@ export function JamStudioClient({
         }
         onPrevTrack={() => handleAdvanceStream(-1)}
         onNextTrack={() => handleAdvanceStream(1)}
+        activeStreamRecordingId={activeStreamRecPick.recording?.id ?? null}
+        streamMediaMode={streamMediaMode}
+        onSelectRecording={(bhajanId, recordingId) => {
+          setSelectedStreamRecording({ bhajanId, recordingId });
+          if (bhajanId !== activeStreamEntry?.id) {
+            const target = catalogIndex.entries.find((e) => e.id === bhajanId);
+            if (target) playEntryInStream(target, { openPlayer: false });
+          }
+        }}
       />
     </>
   );

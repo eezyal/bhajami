@@ -3,13 +3,18 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_DARK_THEME_ID,
   DEFAULT_LIGHT_THEME_ID,
+  DEFAULT_SKETCH_ID,
+  DEVOTIONAL_SKETCH_IDS,
   DEVOTIONAL_THEMES,
   DEVOTIONAL_THEMES_BY_ID,
   detectWebPlatformStyle,
+  isValidDevotionalSketchId,
   isValidDevotionalThemeId,
   isValidThemePreference,
+  pickRandomSketchId,
   resolveDevotionalTheme,
   resolvePlatformVisualStyle,
+  withHexAlpha,
 } from '../src/themes';
 
 function hexLuminance(hex: string): number {
@@ -52,8 +57,8 @@ describe('Devotional themes & platform style detection', () => {
       assert.match(theme.accentText, hexRegex);
       assert.match(theme.sketchInk, hexRegex);
       assert.ok(
-        theme.sketchOpacity > 0 && theme.sketchOpacity <= 0.25,
-        `${theme.id} sketchOpacity out of range (0, 0.25]`,
+        theme.sketchOpacity > 0 && theme.sketchOpacity <= 0.45,
+        `${theme.id} sketchOpacity out of range (0, 0.45]`,
       );
 
       assert.ok(
@@ -166,5 +171,25 @@ describe('Devotional themes & platform style detection', () => {
     assert.equal(resolvePlatformVisualStyle('auto', 'android'), 'android');
     assert.equal(resolvePlatformVisualStyle('ios', 'android'), 'ios');
     assert.equal(resolvePlatformVisualStyle('android', 'ios'), 'android');
+  });
+
+  it('supports 14 devotional sketch IDs, non-repeating random picks, and translucent hex conversion', () => {
+    assert.equal(DEVOTIONAL_SKETCH_IDS.length, 14);
+    assert.equal(isValidDevotionalSketchId(DEFAULT_SKETCH_ID), true);
+    assert.equal(isValidDevotionalSketchId('09-walking-shadow'), true);
+    assert.equal(isValidDevotionalSketchId('14-silence-contemplation'), true);
+    assert.equal(isValidDevotionalSketchId('non-existent'), false);
+
+    for (const prev of DEVOTIONAL_SKETCH_IDS) {
+      const pickedLow = pickRandomSketchId(prev, () => 0);
+      const pickedHigh = pickRandomSketchId(prev, () => 0.999);
+      assert.notEqual(pickedLow, prev);
+      assert.notEqual(pickedHigh, prev);
+      assert.equal(isValidDevotionalSketchId(pickedLow), true);
+      assert.equal(isValidDevotionalSketchId(pickedHigh), true);
+    }
+
+    assert.equal(withHexAlpha('#F2ECE1', 0.82), 'rgba(242, 236, 225, 0.82)');
+    assert.equal(withHexAlpha('#112645', 0.86), 'rgba(17, 38, 69, 0.86)');
   });
 });

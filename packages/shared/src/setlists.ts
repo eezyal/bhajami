@@ -61,7 +61,12 @@ export interface SlideshowBroadcastPayload {
   isPlaying: boolean;
   preferredPitchVoice: UserPitchVoicePreference;
   themeId?: string;
+  sketchId?: string;
 }
+
+export type SlideshowBroadcastMessage =
+  | SlideshowBroadcastPayload
+  | { type: 'REQUEST_STATE' };
 
 function utcNowIso(): string {
   return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');

@@ -80,10 +80,15 @@
   --slider-thumb-bg-dark: #FDF6E3;
   --slider-thumb-border-light: #B85614;
   --slider-thumb-border-dark: #E5B85C;
-  --sketch-bg-image-light: url("/images/sketch/sai-sketch-dawn-warmth.png");
-  --sketch-bg-image-dark: url("/images/sketch/sai-sketch-evening-sanctuary.png");
-  --sketch-bg-opacity-light: 0.13;
-  --sketch-bg-opacity-dark: 0.11;
+  --sketch-ink-light: #B85A18;
+  --sketch-ink-dark: #E5B85C;
+  --sketch-bg-opacity-light: 0.4;
+  --sketch-bg-opacity-dark: 0.4;
+  --sketch-projector-opacity-light: 0.43;
+  --sketch-projector-opacity-dark: 0.45;
+  --sketch-bg-mask: url("/images/sketch/mask-01-krishna-idol.png");
+  --sketch-bg-mask-dark: url("/images/sketch/mask-dark-01-krishna-idol.png");
+  --sketch-active-mask: var(--sketch-bg-mask);
 
   --bg: var(--bg-light);
   --surface: var(--surface-light);
@@ -113,8 +118,9 @@
   --slider-fill-end: var(--slider-fill-end-light);
   --slider-thumb-bg: var(--slider-thumb-bg-light);
   --slider-thumb-border: var(--slider-thumb-border-light);
-  --sketch-bg-image: var(--sketch-bg-image-light);
+  --sketch-ink: var(--sketch-ink-light);
   --sketch-bg-opacity: var(--sketch-bg-opacity-light);
+  --sketch-projector-opacity: var(--sketch-projector-opacity-light);
 
   --spring-easing: linear(
     0, 0.016 0.5%, 0.06 1%, 0.226 2%, 1.08 6%, 1.16 9%,
@@ -180,8 +186,10 @@ html {
     --slider-fill-end: var(--slider-fill-end-dark);
     --slider-thumb-bg: var(--slider-thumb-bg-dark);
     --slider-thumb-border: var(--slider-thumb-border-dark);
-    --sketch-bg-image: var(--sketch-bg-image-dark);
+    --sketch-ink: var(--sketch-ink-dark);
     --sketch-bg-opacity: var(--sketch-bg-opacity-dark);
+    --sketch-projector-opacity: var(--sketch-projector-opacity-dark);
+    --sketch-active-mask: var(--sketch-bg-mask-dark);
   }
 }
 
@@ -214,8 +222,10 @@ html {
   --slider-fill-end: var(--slider-fill-end-dark);
   --slider-thumb-bg: var(--slider-thumb-bg-dark);
   --slider-thumb-border: var(--slider-thumb-border-dark);
-  --sketch-bg-image: var(--sketch-bg-image-dark);
+  --sketch-ink: var(--sketch-ink-dark);
   --sketch-bg-opacity: var(--sketch-bg-opacity-dark);
+  --sketch-projector-opacity: var(--sketch-projector-opacity-dark);
+  --sketch-active-mask: var(--sketch-bg-mask-dark);
 }
 
 @supports (color: light-dark(white, black)) {
@@ -282,8 +292,10 @@ html {
   --slider-fill-end: #C4631D;
   --slider-thumb-bg: #FFFDF9;
   --slider-thumb-border: #B85614;
-  --sketch-bg-image: url("/images/sketch/sai-sketch-dawn-warmth.png");
-  --sketch-bg-opacity: 0.13;
+  --sketch-ink: #B85A18;
+  --sketch-bg-opacity: 0.4;
+  --sketch-projector-opacity: 0.43;
+  --sketch-active-mask: var(--sketch-bg-mask);
 }
 
 :root[data-theme="stillness-minimal"] {
@@ -316,8 +328,10 @@ html {
   --slider-fill-end: #8C6A4A;
   --slider-thumb-bg: #FFFFFF;
   --slider-thumb-border: #745539;
-  --sketch-bg-image: url("/images/sketch/sai-sketch-stillness-minimal.png");
-  --sketch-bg-opacity: 0.13;
+  --sketch-ink: #7A5E44;
+  --sketch-bg-opacity: 0.4;
+  --sketch-projector-opacity: 0.43;
+  --sketch-active-mask: var(--sketch-bg-mask);
 }
 
 :root[data-theme="evening-sanctuary"] {
@@ -350,8 +364,10 @@ html {
   --slider-fill-end: #E5B85C;
   --slider-thumb-bg: #FDF6E3;
   --slider-thumb-border: #E5B85C;
-  --sketch-bg-image: url("/images/sketch/sai-sketch-evening-sanctuary.png");
-  --sketch-bg-opacity: 0.11;
+  --sketch-ink: #E5B85C;
+  --sketch-bg-opacity: 0.4;
+  --sketch-projector-opacity: 0.45;
+  --sketch-active-mask: var(--sketch-bg-mask-dark);
 }
 
 :root[data-theme="heritage-reverence"] {
@@ -384,8 +400,10 @@ html {
   --slider-fill-end: #7A1F2B;
   --slider-thumb-bg: #FFFDF9;
   --slider-thumb-border: #7A1F2B;
-  --sketch-bg-image: url("/images/sketch/sai-sketch-heritage-reverence.png");
-  --sketch-bg-opacity: 0.12;
+  --sketch-ink: #7A1F2B;
+  --sketch-bg-opacity: 0.39;
+  --sketch-projector-opacity: 0.43;
+  --sketch-active-mask: var(--sketch-bg-mask);
 }
 
 :root[data-theme="olive-faithful"] {
@@ -418,8 +436,10 @@ html {
   --slider-fill-end: #4A695A;
   --slider-thumb-bg: #FFFFFF;
   --slider-thumb-border: #4A695A;
-  --sketch-bg-image: url("/images/sketch/sai-sketch-olive-faithful.png");
-  --sketch-bg-opacity: 0.13;
+  --sketch-ink: #4C6B5C;
+  --sketch-bg-opacity: 0.4;
+  --sketch-projector-opacity: 0.43;
+  --sketch-active-mask: var(--sketch-bg-mask);
 }
 
 :root[data-theme="terracotta-hope"] {
@@ -452,8 +472,10 @@ html {
   --slider-fill-end: #984529;
   --slider-thumb-bg: #FFFDF9;
   --slider-thumb-border: #984529;
-  --sketch-bg-image: url("/images/sketch/sai-sketch-terracotta-hope.png");
-  --sketch-bg-opacity: 0.13;
+  --sketch-ink: #B85A3A;
+  --sketch-bg-opacity: 0.4;
+  --sketch-projector-opacity: 0.43;
+  --sketch-active-mask: var(--sketch-bg-mask);
 }
 
 :root[data-theme="harmony-sky"] {
@@ -486,8 +508,10 @@ html {
   --slider-fill-end: #2D5678;
   --slider-thumb-bg: #FFFFFF;
   --slider-thumb-border: #2D5678;
-  --sketch-bg-image: url("/images/sketch/sai-sketch-harmony-sky.png");
-  --sketch-bg-opacity: 0.13;
+  --sketch-ink: #3D6E96;
+  --sketch-bg-opacity: 0.4;
+  --sketch-projector-opacity: 0.43;
+  --sketch-active-mask: var(--sketch-bg-mask);
 }
 
 :root[data-theme="aethereal-lavender"] {
@@ -520,8 +544,10 @@ html {
   --slider-fill-end: #B5ACD3;
   --slider-thumb-bg: #F6F3FF;
   --slider-thumb-border: #B5ACD3;
-  --sketch-bg-image: url("/images/sketch/sai-sketch-aethereal-lavender.png");
-  --sketch-bg-opacity: 0.12;
+  --sketch-ink: #C2B6E0;
+  --sketch-bg-opacity: 0.4;
+  --sketch-projector-opacity: 0.45;
+  --sketch-active-mask: var(--sketch-bg-mask-dark);
 }
 
 :root[data-theme="prashanthi-dawn"] {
@@ -564,8 +590,10 @@ html {
   --slider-fill-end: #C4631D;
   --slider-thumb-bg: #FFFDF9;
   --slider-thumb-border: #AE4E0F;
-  --sketch-bg-image: url("/images/sketch/sai-sketch-prashanthi-dawn.png");
-  --sketch-bg-opacity: 0.13;
+  --sketch-ink: #B55413;
+  --sketch-bg-opacity: 0.4;
+  --sketch-projector-opacity: 0.43;
+  --sketch-active-mask: var(--sketch-bg-mask);
 }
 
 :root[data-theme="prashanthi-dusk"] {
@@ -608,8 +636,10 @@ html {
   --slider-fill-end: #E5B85C;
   --slider-thumb-bg: #F3EFE6;
   --slider-thumb-border: #E5B85C;
-  --sketch-bg-image: url("/images/sketch/sai-sketch-prashanthi-dusk.png");
-  --sketch-bg-opacity: 0.11;
+  --sketch-ink: #E8BE68;
+  --sketch-bg-opacity: 0.4;
+  --sketch-projector-opacity: 0.45;
+  --sketch-active-mask: var(--sketch-bg-mask-dark);
 }
 
 :root[data-theme="human-values-dawn"] {
@@ -653,8 +683,10 @@ html {
   --slider-fill-end: #DF6B1B;
   --slider-thumb-bg: #FFFFFF;
   --slider-thumb-border: #BC540D;
-  --sketch-bg-image: url("/images/sketch/sai-sketch-human-values-dawn.png");
-  --sketch-bg-opacity: 0.12;
+  --sketch-ink: #0D4C8B;
+  --sketch-bg-opacity: 0.39;
+  --sketch-projector-opacity: 0.43;
+  --sketch-active-mask: var(--sketch-bg-mask);
 }
 
 :root[data-theme="human-values-dusk"] {
@@ -698,8 +730,10 @@ html {
   --slider-fill-end: #F6B97A;
   --slider-thumb-bg: #F7F9FC;
   --slider-thumb-border: #F0822E;
-  --sketch-bg-image: url("/images/sketch/sai-sketch-human-values-dusk.png");
-  --sketch-bg-opacity: 0.11;
+  --sketch-ink: #F0822E;
+  --sketch-bg-opacity: 0.4;
+  --sketch-projector-opacity: 0.45;
+  --sketch-active-mask: var(--sketch-bg-mask-dark);
 }
 
 /* Human Values balance: Petal Blue carries structure & active chips; lyrics stay solidly matte on --surface */
@@ -710,8 +744,15 @@ html {
   box-shadow: inset 0 1px 1px var(--specular-rim);
 }
 
-:is(:root[data-theme="human-values-dawn"], :root[data-theme="human-values-dusk"]) :is(.mini-stream-lyrics-panel, .mini-stream-lyrics-scroll, .slideshow-box) {
+:is(:root[data-theme="human-values-dawn"], :root[data-theme="human-values-dusk"]) :is(.mini-stream-lyrics-panel, .mini-stream-lyrics-scroll) {
   background: var(--surface);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:is(:root[data-theme="human-values-dawn"], :root[data-theme="human-values-dusk"]) .slideshow-box {
+  background: var(--surface);
+  background: color-mix(in oklab, var(--surface) 44%, transparent);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -757,12 +798,17 @@ body::before {
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background-image: var(--sketch-bg-image);
-  background-repeat: no-repeat;
-  background-position: center 42%;
-  background-size: min(86vw, 76vh, 640px) auto;
+  background-color: var(--sketch-ink);
+  -webkit-mask-image: var(--sketch-active-mask);
+  mask-image: var(--sketch-active-mask);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center 42%;
+  mask-position: center 42%;
+  -webkit-mask-size: min(86vw, 76vh, 640px) auto;
+  mask-size: min(86vw, 76vh, 640px) auto;
   opacity: var(--sketch-bg-opacity);
-  transition: opacity 0.3s ease;
+  transition: background-color 0.3s ease, opacity 0.3s ease;
 }
 
 @media (forced-colors: active) {
@@ -1512,17 +1558,16 @@ a:focus-visible {
 
 .card {
   background: var(--surface);
-  background: color-mix(in oklab, var(--surface) 88%, transparent);
+  background: color-mix(in oklab, var(--surface) 72%, transparent);
   border: 1px solid var(--border);
   border-radius: 16px;
   padding: 1.1rem;
 }
 
-/* Keep lyric cards, dialogs, and popovers solidly matte for razor-sharp script contrast */
-.card:is(.lyrics-card, .stream-stage-card),
+/* Keep compact lyric scrollbars, dialogs, and popovers solidly matte for razor-sharp script contrast */
+.card:is(.lyrics-card),
 .mini-stream-lyrics-panel,
 .mini-stream-lyrics-scroll,
-.slideshow-box,
 dialog:modal,
 .theme-popover {
   background: var(--surface);
@@ -1586,6 +1631,7 @@ dialog:modal,
   border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--bg);
+  background: color-mix(in oklab, var(--bg) 68%, transparent);
   cursor: pointer;
   display: flex;
   flex-direction: column;
@@ -2012,7 +2058,12 @@ dialog:modal,
 }
 
 .home-hero-card {
-  background: linear-gradient(135deg, var(--surface-elevated), var(--surface));
+  background: var(--surface);
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklab, var(--surface-elevated) 72%, transparent),
+    color-mix(in oklab, var(--surface) 68%, transparent)
+  );
   border: 1px solid var(--border);
   border-radius: 18px;
   padding: 1.35rem;
@@ -2068,6 +2119,7 @@ dialog:modal,
 
 .rec-card {
   background: var(--surface);
+  background: color-mix(in oklab, var(--surface) 72%, transparent);
   border: 1px solid var(--border);
   border-radius: 14px;
   padding: 0.9rem;
@@ -2385,6 +2437,19 @@ html:has(.mini-stream-dock-with-video) {
 .mini-meta-chip-accent {
   color: var(--ink);
   border-color: var(--border-strong);
+}
+
+button.mini-meta-chip-btn {
+  cursor: pointer;
+  color: var(--accent);
+  border-color: color-mix(in oklab, var(--accent) 45%, var(--border));
+  background: var(--surface);
+  font-family: inherit;
+}
+
+button.mini-meta-chip-btn:hover {
+  background: var(--active-indicator-bg);
+  border-color: var(--accent);
 }
 
 .mini-stream-lyrics-panel .mini-stream-meta-chips {
@@ -3083,6 +3148,64 @@ html:has(.mini-stream-dock-with-video) {
   gap: 0.35rem;
 }
 
+.versions-trigger-btn {
+  border-color: color-mix(in oklab, var(--accent) 48%, var(--border));
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.versions-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(12, 14, 20, 0.56);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.versions-modal-sheet {
+  width: min(520px, 100%);
+  max-height: min(78dvh, 620px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-elevated);
+  color: var(--ink);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+
+.versions-modal-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.versions-modal-kicker {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+}
+
+.versions-modal-title {
+  margin: 0.15rem 0 0;
+  font-size: 1rem;
+  line-height: 1.25;
+}
+
+.versions-modal-list {
+  padding: 0.8rem 1rem;
+  overflow-y: auto;
+}
+
 /* Admin Keep-Distinct Difference Explanation Box */
 .distinct-reason-box {
   display: grid;
@@ -3718,6 +3841,7 @@ input[type="range"].devotional-slider::-moz-range-thumb {
   border-radius: 14px;
   border: 1px solid var(--border);
   background: var(--surface);
+  background: color-mix(in oklab, var(--surface) 70%, transparent);
   color: var(--ink);
   text-align: left;
   cursor: pointer;
@@ -3902,6 +4026,7 @@ input[type="range"].devotional-slider::-moz-range-thumb {
 
 .home-intent-bar {
   background: var(--surface);
+  background: color-mix(in oklab, var(--surface) 72%, transparent);
   border: 1px solid var(--border);
   border-radius: 16px;
   padding: 0.85rem 1rem;
@@ -3964,6 +4089,7 @@ input[type="range"].devotional-slider::-moz-range-thumb {
   border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--bg);
+  background: color-mix(in oklab, var(--bg) 68%, transparent);
   min-block-size: 54px;
   min-width: 0;
   max-width: 100%;
@@ -4384,10 +4510,54 @@ input.header-search-input::-webkit-search-cancel-button {
   position: fixed;
   inset: 0;
   z-index: 950;
+  isolation: isolate;
   display: grid;
   grid-template-rows: auto 1fr auto;
   background: var(--bg);
   color: var(--ink);
+}
+
+.slideshow-overlay::before,
+.projector-viewport::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-color: var(--sketch-ink);
+  -webkit-mask-image: var(--sketch-active-mask);
+  mask-image: var(--sketch-active-mask);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center 46%;
+  mask-position: center 46%;
+  -webkit-mask-size: min(84vw, 72vh, 600px) auto;
+  mask-size: min(84vw, 72vh, 600px) auto;
+  opacity: var(--sketch-projector-opacity);
+  transition: background-color 0.3s ease, opacity 0.3s ease;
+}
+
+.slideshow-overlay > *,
+.projector-viewport > * {
+  position: relative;
+  z-index: 1;
+}
+
+.slideshow-overlay-landscape::before {
+  display: none;
+}
+
+.slideshow-overlay:has(.slideshow-blackout)::before,
+.projector-viewport:has(.slideshow-blackout)::before {
+  display: none;
+}
+
+@media (forced-colors: active) {
+  .slideshow-overlay::before,
+  .projector-viewport::before,
+  .slideshow-landscape-main::before {
+    display: none;
+  }
 }
 
 .slideshow-topbar,
@@ -4436,6 +4606,7 @@ input.header-search-input::-webkit-search-cancel-button {
   padding: clamp(1.25rem, 3vw, 2.5rem);
   border-radius: 22px;
   background: var(--surface);
+  background: color-mix(in oklab, var(--surface) 40%, transparent);
   border: 1px solid var(--border);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.14);
 }
@@ -4453,6 +4624,7 @@ input.header-search-input::-webkit-search-cancel-button {
   flex-direction: column;
   height: 100%;
   background: var(--surface);
+  background: color-mix(in oklab, var(--surface) 92%, transparent);
   border-right: 1px solid var(--border);
 }
 
@@ -4492,11 +4664,37 @@ input.header-search-input::-webkit-search-cancel-button {
 }
 
 .slideshow-landscape-main {
+  position: relative;
+  isolation: isolate;
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   height: 100%;
+}
+
+.slideshow-landscape-main::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-color: var(--sketch-ink);
+  -webkit-mask-image: var(--sketch-active-mask);
+  mask-image: var(--sketch-active-mask);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center 50%;
+  mask-position: center 50%;
+  -webkit-mask-size: min(56vw, 72vh, 480px) auto;
+  mask-size: min(56vw, 72vh, 480px) auto;
+  opacity: calc(var(--sketch-projector-opacity) * 0.72);
+  transition: background-color 0.3s ease, opacity 0.3s ease;
+}
+
+.slideshow-landscape-main > * {
+  position: relative;
+  z-index: 1;
 }
 
 .slideshow-landscape-titlebar {
@@ -4507,6 +4705,7 @@ input.header-search-input::-webkit-search-cancel-button {
   padding: 0.45rem 0.9rem;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
+  background: color-mix(in oklab, var(--surface) 88%, transparent);
 }
 
 .slideshow-landscape-title {
@@ -4610,7 +4809,8 @@ input.header-search-input::-webkit-search-cancel-button {
   padding: 2rem 0;
 }
 
-.slideshow-blackout {
+.slideshow-blackout,
+.projector-ready {
   text-align: center;
   padding: 3rem 1.5rem;
 }
@@ -4633,6 +4833,8 @@ input.header-search-input::-webkit-search-cancel-button {
 }
 
 .projector-viewport {
+  position: relative;
+  isolation: isolate;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;

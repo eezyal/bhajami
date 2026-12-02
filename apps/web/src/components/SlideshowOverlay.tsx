@@ -5,6 +5,7 @@ import {
   buildSlideshowSlide,
   computeAutoProjectorFontSize,
   pickPreferredLyricsSetIndex,
+  pickStreamRecording,
   resolveSecondaryScriptIndex,
   resolveSlideshowLayout,
   SLIDESHOW_BROADCAST_CHANNEL,
@@ -12,9 +13,12 @@ import {
   type BhajanIndexEntry,
   type PreferredScriptPreference,
   type SetlistItem,
+  type SlideshowBroadcastMessage,
   type SlideshowBroadcastPayload,
+  type StreamMediaMode,
   type UserPitchVoicePreference,
 } from '@bhajami/shared';
+import { RecordingVersionsModal } from './RecordingVersionsModal';
 
 interface SlideshowOverlayProps {
   open: boolean;
@@ -38,6 +42,9 @@ interface SlideshowOverlayProps {
   streamPositionLabel?: string | null;
   onPrevTrack?: () => void;
   onNextTrack?: () => void;
+  activeStreamRecordingId?: string | null;
+  streamMediaMode?: StreamMediaMode;
+  onSelectRecording?: (bhajanId: string, recordingId: string) => void;
 }
 
 export function SlideshowOverlay({
@@ -62,9 +69,13 @@ export function SlideshowOverlay({
   streamPositionLabel = null,
   onPrevTrack,
   onNextTrack,
+  activeStreamRecordingId = null,
+  streamMediaMode = 'audio',
+  onSelectRecording,
 }: SlideshowOverlayProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
+  const lastBroadcastPayloadRef = useRef<SlideshowBroadcastPayload | null>(null);
 
   const [slideIndex, setSlideIndex] = useState(0);
   const [scriptIdx, setScriptIdx] = useState(0);
@@ -74,6 +85,7 @@ export function SlideshowOverlay({
   const [blackout, setBlackout] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [versionsModalOpen, setVersionsModalOpen] = useState(false);
   const [cachedCount, setCachedCount] = useState(0);
   const [viewport, setViewport] = useState({ width: 1280, height: 800 });
 
@@ -232,6 +244,28 @@ export function SlideshowOverlay({
     });
   }, [activeItem, liveBhajanId, liveDetail, liveEntry]);
 
+  const slideRecordings = liveDetail?.recordings ?? [];
+  const isLiveStreamSlide = Boolean(liveBhajanId && activeStreamEntry?.id === liveBhajanId);
+  const slideMediaPick = useMemo(
+    () =>
+      pickStreamRecording(
+        liveDetail,
+        streamMediaMode,
+        isLiveStreamSlide ? activeStreamRecordingId : null,
+      ),
+    [activeStreamRecordingId, isLiveStreamSlide, liveDetail, streamMediaMode],
+  );
+  const slideActiveRecId = slideMediaPick.recording?.id ?? null;
+  const slideDefaultRecId = slideMediaPick.defaultRecordingId;
+  const slideActiveRecIdx = Math.max(
+    0,
+    slideRecordings.findIndex((r) => r.id === slideActiveRecId),
+  );
+
+  useEffect(() => {
+    setVersionsModalOpen(false);
+  }, [liveBhajanId, open]);
+
   const nextTitle = useMemo(() => {
     if (followStream) {
       return upcomingStreamEntries[0]?.title ?? null;
@@ -301,6 +335,7 @@ export function SlideshowOverlay({
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
     if (!open) {
+      lastBroadcastPayloadRef.current = null;
       if (channelRef.current) {
         try {
           channelRef.current.postMessage({
@@ -329,28 +364,43 @@ export function SlideshowOverlay({
     }
 
     if (!channelRef.current) {
-      channelRef.current = new BroadcastChannel(SLIDESHOW_BROADCAST_CHANNEL);
+      const channel = new BroadcastChannel(SLIDESHOW_BROADCAST_CHANNEL);
+      channel.addEventListener('message', (event: MessageEvent<SlideshowBroadcastMessage>) => {
+        if (event.data?.type === 'REQUEST_STATE' && lastBroadcastPayloadRef.current) {
+          try {
+            channel.postMessage(lastBroadcastPayloadRef.current);
+          } catch {
+            // ignore
+          }
+        }
+      });
+      channelRef.current = channel;
     }
     const themeId =
       typeof document !== 'undefined' ? document.documentElement.dataset.theme || undefined : undefined;
+    const sketchId =
+      typeof document !== 'undefined' ? document.documentElement.dataset.sketch || undefined : undefined;
+    const payload = {
+      type: 'STATE',
+      deckTitle: resolvedDeckTitle,
+      slideIndex: safeIdx,
+      totalSlides: followStream ? 1 : items.length,
+      slide,
+      nextTitle,
+      activeScriptIdx: safeScriptIdx,
+      dualScript,
+      secondScriptIdx: secondaryScriptIdx,
+      showMeaning,
+      fontSizePx,
+      blackout,
+      isPlaying,
+      preferredPitchVoice,
+      themeId,
+      sketchId,
+    } satisfies SlideshowBroadcastPayload;
+    lastBroadcastPayloadRef.current = payload;
     try {
-      channelRef.current.postMessage({
-        type: 'STATE',
-        deckTitle: resolvedDeckTitle,
-        slideIndex: safeIdx,
-        totalSlides: followStream ? 1 : items.length,
-        slide,
-        nextTitle,
-        activeScriptIdx: safeScriptIdx,
-        dualScript,
-        secondScriptIdx: secondaryScriptIdx,
-        showMeaning,
-        fontSizePx,
-        blackout,
-        isPlaying,
-        preferredPitchVoice,
-        themeId,
-      } satisfies SlideshowBroadcastPayload);
+      channelRef.current.postMessage(payload);
     } catch {
       // ignore
     }
@@ -581,15 +631,29 @@ export function SlideshowOverlay({
       </div>
     );
 
+  const versionsModalEl =
+    liveBhajanId && onSelectRecording ? (
+      <RecordingVersionsModal
+        open={versionsModalOpen}
+        onClose={() => setVersionsModalOpen(false)}
+        bhajanTitle={slide.title}
+        recordings={slideRecordings}
+        activeRecordingId={slideActiveRecId}
+        defaultRecordingId={slideDefaultRecId}
+        onSelectRecording={(recId) => onSelectRecording(liveBhajanId, recId)}
+      />
+    ) : null;
+
   if (webLayout && !blackout) {
     return (
-      <div
-        ref={containerRef}
-        className="slideshow-overlay slideshow-overlay-landscape"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Lyrics projection: ${slide.title}`}
-      >
+      <>
+        <div
+          ref={containerRef}
+          className="slideshow-overlay slideshow-overlay-landscape"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Lyrics projection: ${slide.title}`}
+        >
         {!railCollapsed && (
           <aside
             className="slideshow-landscape-rail"
@@ -681,6 +745,16 @@ export function SlideshowOverlay({
                 <button type="button" className="btn btn-sm" onClick={openProjectorWindow}>
                   Projector
                 </button>
+                {slideRecordings.length > 1 && onSelectRecording && (
+                  <button
+                    type="button"
+                    className="btn btn-sm versions-trigger-btn"
+                    onClick={() => setVersionsModalOpen(true)}
+                    title="Switch audio or video version"
+                  >
+                    ♫ {slideActiveRecIdx + 1}/{slideRecordings.length}
+                  </button>
+                )}
               </div>
 
               {renderMetaPills()}
@@ -715,17 +789,20 @@ export function SlideshowOverlay({
           </div>
         </main>
       </div>
+      {versionsModalEl}
+    </>
     );
   }
 
   return (
-    <div
-      ref={containerRef}
-      className="slideshow-overlay"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Lyrics projection: ${slide.title}`}
-    >
+    <>
+      <div
+        ref={containerRef}
+        className="slideshow-overlay"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Lyrics projection: ${slide.title}`}
+      >
       <header className="slideshow-topbar">
         <div className="slideshow-topbar-left">
           <span className="slideshow-deck-badge">
@@ -836,6 +913,17 @@ export function SlideshowOverlay({
           <button type="button" className="btn btn-sm btn-danger" onClick={onClose}>
             ✕ Close
           </button>
+
+          {slideRecordings.length > 1 && onSelectRecording && (
+            <button
+              type="button"
+              className="btn btn-sm versions-trigger-btn"
+              onClick={() => setVersionsModalOpen(true)}
+              title="Switch audio or video version"
+            >
+              ♫ Versions ({slideActiveRecIdx + 1}/{slideRecordings.length})
+            </button>
+          )}
         </div>
       </header>
 
@@ -964,5 +1052,7 @@ export function SlideshowOverlay({
         </div>
       </footer>
     </div>
+    {versionsModalEl}
+  </>
   );
 }

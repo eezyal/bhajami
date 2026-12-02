@@ -102,7 +102,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeBg: '#B91C1C',
     youtubeText: '#FFFFFF',
     sketchInk: '#B85A18',
-    sketchOpacity: 0.13,
+    sketchOpacity: 0.4,
     swatches: ['#FBF8F1', '#F3ECE0', '#C4631D', '#C89B3C'],
   },
   {
@@ -143,7 +143,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeBg: '#B3261E',
     youtubeText: '#FFFFFF',
     sketchInk: '#7A5E44',
-    sketchOpacity: 0.13,
+    sketchOpacity: 0.4,
     swatches: ['#F8F9F7', '#EFECE6', '#8C6A4A', '#688071'],
   },
   {
@@ -184,7 +184,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeBg: '#DC2626',
     youtubeText: '#FFFFFF',
     sketchInk: '#E5B85C',
-    sketchOpacity: 0.11,
+    sketchOpacity: 0.4,
     swatches: ['#121624', '#1C2236', '#E5B85C', '#C97A40'],
   },
   {
@@ -225,7 +225,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeBg: '#9B1C1C',
     youtubeText: '#FFFFFF',
     sketchInk: '#7A1F2B',
-    sketchOpacity: 0.12,
+    sketchOpacity: 0.39,
     swatches: ['#FAF6F0', '#F2E8DF', '#7A1F2B', '#B88A44'],
   },
   {
@@ -266,7 +266,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeBg: '#B91C1C',
     youtubeText: '#FFFFFF',
     sketchInk: '#4C6B5C',
-    sketchOpacity: 0.13,
+    sketchOpacity: 0.4,
     swatches: ['#F5F7F2', '#E6EAE2', '#5D7D6D', '#6E857A'],
   },
   {
@@ -307,7 +307,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeBg: '#B91C1C',
     youtubeText: '#FFFFFF',
     sketchInk: '#B85A3A',
-    sketchOpacity: 0.13,
+    sketchOpacity: 0.4,
     swatches: ['#FAF3EB', '#EEE2D4', '#D17A5B', '#BC6A4A'],
   },
   {
@@ -348,7 +348,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeBg: '#B91C1C',
     youtubeText: '#FFFFFF',
     sketchInk: '#3D6E96',
-    sketchOpacity: 0.13,
+    sketchOpacity: 0.4,
     swatches: ['#EDF2F7', '#DDE6ED', '#6D9DC5', '#5D8CAF'],
   },
   {
@@ -389,7 +389,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeBg: '#DC2626',
     youtubeText: '#FFFFFF',
     sketchInk: '#C2B6E0',
-    sketchOpacity: 0.12,
+    sketchOpacity: 0.4,
     swatches: ['#2A2735', '#3C394D', '#A49BC2', '#8877A8'],
   },
   {
@@ -430,7 +430,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeBg: '#B91C1C',
     youtubeText: '#FFFFFF',
     sketchInk: '#B55413',
-    sketchOpacity: 0.13,
+    sketchOpacity: 0.4,
     swatches: ['#FAF7F2', '#F2ECE1', '#C4631D', '#C89B3C'],
   },
   {
@@ -471,7 +471,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeBg: '#DC2626',
     youtubeText: '#FFFFFF',
     sketchInk: '#E8BE68',
-    sketchOpacity: 0.11,
+    sketchOpacity: 0.4,
     swatches: ['#111521', '#1A2032', '#E5B85C', '#C97A40'],
   },
   {
@@ -512,7 +512,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeBg: '#B91C1C',
     youtubeText: '#FFFFFF',
     sketchInk: '#0D4C8B',
-    sketchOpacity: 0.12,
+    sketchOpacity: 0.39,
     swatches: ['#F9FAFC', '#EEF3F8', '#0D4C8B', '#DF6B1B'],
   },
   {
@@ -553,7 +553,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeBg: '#DC2626',
     youtubeText: '#FFFFFF',
     sketchInk: '#F0822E',
-    sketchOpacity: 0.11,
+    sketchOpacity: 0.4,
     swatches: ['#0A192F', '#112645', '#4A90E2', '#F0822E'],
   },
 ] as const;
@@ -625,4 +625,79 @@ export function resolvePlatformVisualStyle(
     return preference;
   }
   return detected;
+}
+
+export type DevotionalSketchId =
+  | '01-krishna-idol'
+  | '02-double-abhaya'
+  | '03-chin-rest-smile'
+  | '04-serene-closeup'
+  | '05-radiant-joy'
+  | '06-contemplative-hand'
+  | '07-lingam-darshan'
+  | '08-abhaya-letter'
+  | '09-walking-shadow'
+  | '10-young-sai-standing'
+  | '11-blessing-smile-closeup'
+  | '12-serene-listening'
+  | '13-ecstatic-bhajan'
+  | '14-silence-contemplation';
+
+export const DEVOTIONAL_SKETCH_IDS: readonly DevotionalSketchId[] = [
+  '01-krishna-idol',
+  '02-double-abhaya',
+  '03-chin-rest-smile',
+  '04-serene-closeup',
+  '05-radiant-joy',
+  '06-contemplative-hand',
+  '07-lingam-darshan',
+  '08-abhaya-letter',
+  '09-walking-shadow',
+  '10-young-sai-standing',
+  '11-blessing-smile-closeup',
+  '12-serene-listening',
+  '13-ecstatic-bhajan',
+  '14-silence-contemplation',
+] as const;
+
+export const DEFAULT_SKETCH_ID: DevotionalSketchId = '01-krishna-idol';
+
+export function isValidDevotionalSketchId(value: unknown): value is DevotionalSketchId {
+  return (
+    typeof value === 'string' &&
+    (DEVOTIONAL_SKETCH_IDS as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * Picks a random devotional sketch ID for a fresh page/app load while avoiding
+ * repeating the immediately preceding sketch when possible.
+ */
+export function pickRandomSketchId(
+  previousId?: string | null,
+  randomFn: () => number = Math.random,
+): DevotionalSketchId {
+  const pool =
+    previousId && DEVOTIONAL_SKETCH_IDS.length > 1
+      ? DEVOTIONAL_SKETCH_IDS.filter((id) => id !== previousId)
+      : DEVOTIONAL_SKETCH_IDS;
+  const raw = randomFn();
+  const clamped = Number.isFinite(raw) ? Math.min(0.9999999, Math.max(0, raw)) : 0;
+  return pool[Math.floor(clamped * pool.length)] ?? DEFAULT_SKETCH_ID;
+}
+
+/**
+ * Converts a `#RRGGBB` hex color and alpha `[0, 1]` into an `rgba(r, g, b, alpha)`
+ * string for mildly translucent native/web card surfaces.
+ */
+export function withHexAlpha(hex: string, alpha: number): string {
+  const clean = hex.trim().replace(/^#/, '');
+  if (!/^[0-9A-Fa-f]{6}$/.test(clean)) {
+    return hex;
+  }
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  const clamped = Math.min(1, Math.max(0, alpha));
+  return `rgba(${r}, ${g}, ${b}, ${Number(clamped.toFixed(3))})`;
 }

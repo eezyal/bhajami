@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import {
+  isValidDevotionalSketchId,
   SLIDESHOW_BROADCAST_CHANNEL,
+  type SlideshowBroadcastMessage,
   type SlideshowBroadcastPayload,
 } from '@bhajami/shared';
 
@@ -12,11 +14,22 @@ export default function ProjectorPage() {
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
     const channel = new BroadcastChannel(SLIDESHOW_BROADCAST_CHANNEL);
-    const onMessage = (event: MessageEvent<SlideshowBroadcastPayload>) => {
+    const onMessage = (event: MessageEvent<SlideshowBroadcastMessage>) => {
       const data = event.data;
-      if (!data || typeof data !== 'object') return;
+      if (!data || typeof data !== 'object' || data.type === 'REQUEST_STATE') return;
       if (data.themeId && typeof document !== 'undefined') {
         document.documentElement.dataset.theme = data.themeId;
+      }
+      if (isValidDevotionalSketchId(data.sketchId) && typeof document !== 'undefined') {
+        document.documentElement.dataset.sketch = data.sketchId;
+        document.documentElement.style.setProperty(
+          '--sketch-bg-mask',
+          `url("/images/sketch/mask-${data.sketchId}.png")`,
+        );
+        document.documentElement.style.setProperty(
+          '--sketch-bg-mask-dark',
+          `url("/images/sketch/mask-dark-${data.sketchId}.png")`,
+        );
       }
       if (data.type === 'CLOSED') {
         setState(null);
@@ -25,6 +38,11 @@ export default function ProjectorPage() {
       }
     };
     channel.addEventListener('message', onMessage);
+    try {
+      channel.postMessage({ type: 'REQUEST_STATE' } satisfies SlideshowBroadcastMessage);
+    } catch {
+      // ignore
+    }
     return () => {
       channel.removeEventListener('message', onMessage);
       channel.close();
@@ -56,7 +74,7 @@ export default function ProjectorPage() {
   if (!state || !state.slide) {
     return (
       <main className="projector-viewport">
-        <div className="slideshow-blackout">
+        <div className="projector-ready">
           <div className="slideshow-blackout-om">ॐ</div>
           <h1 style={{ margin: '0.6rem 0 0.25rem', fontSize: '1.5rem' }}>
             bhaJami Projector Ready

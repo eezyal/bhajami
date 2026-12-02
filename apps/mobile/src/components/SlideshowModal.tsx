@@ -13,22 +13,30 @@ import {
 import {
   buildSlideshowSlide,
   computeAutoProjectorFontSize,
+  DEFAULT_SKETCH_ID,
   pickPreferredLyricsSetIndex,
+  pickStreamRecording,
   resolveSecondaryScriptIndex,
   resolveSlideshowLayout,
+  withHexAlpha,
   type Bhajan,
   type BhajanIndexEntry,
+  type DevotionalSketchId,
   type DevotionalThemeDefinition,
   type PreferredScriptPreference,
   type SetlistItem,
+  type StreamMediaMode,
   type UserPitchVoicePreference,
 } from '@bhajami/shared';
 import { DevotionalButton } from './DevotionalButton';
+import { RecordingVersionsModal } from './RecordingVersionsModal';
+import { SketchBackdrop } from './SketchBackdrop';
 
 interface SlideshowModalProps {
   visible: boolean;
   onClose: () => void;
   theme: DevotionalThemeDefinition;
+  sketchId?: DevotionalSketchId;
   deckTitle: string;
   items: readonly SetlistItem[];
   initialIndex?: number;
@@ -47,12 +55,16 @@ interface SlideshowModalProps {
   streamPositionLabel?: string | null;
   onPrevTrack?: () => void;
   onNextTrack?: () => void;
+  activeStreamRecordingId?: string | null;
+  streamMediaMode?: StreamMediaMode;
+  onSelectRecording?: (bhajanId: string, recordingId: string) => void;
 }
 
 export function SlideshowModal({
   visible,
   onClose,
   theme,
+  sketchId = DEFAULT_SKETCH_ID,
   deckTitle,
   items,
   initialIndex = 0,
@@ -71,6 +83,9 @@ export function SlideshowModal({
   streamPositionLabel = null,
   onPrevTrack,
   onNextTrack,
+  activeStreamRecordingId = null,
+  streamMediaMode = 'audio',
+  onSelectRecording,
 }: SlideshowModalProps) {
   const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
   const [slideIndex, setSlideIndex] = useState(0);
@@ -80,6 +95,7 @@ export function SlideshowModal({
   const [fontOffset, setFontOffset] = useState(0);
   const [blackout, setBlackout] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(false);
+  const [versionsModalOpen, setVersionsModalOpen] = useState(false);
   const [cachedCount, setCachedCount] = useState(0);
 
   const entryMap = useMemo(() => {
@@ -210,6 +226,28 @@ export function SlideshowModal({
       item: activeItem,
     });
   }, [activeItem, liveBhajanId, liveDetail, liveEntry]);
+
+  const slideRecordings = liveDetail?.recordings ?? [];
+  const isLiveStreamSlide = Boolean(liveBhajanId && activeStreamEntry?.id === liveBhajanId);
+  const slideMediaPick = useMemo(
+    () =>
+      pickStreamRecording(
+        liveDetail,
+        streamMediaMode,
+        isLiveStreamSlide ? activeStreamRecordingId : null,
+      ),
+    [activeStreamRecordingId, isLiveStreamSlide, liveDetail, streamMediaMode],
+  );
+  const slideActiveRecId = slideMediaPick.recording?.id ?? null;
+  const slideDefaultRecId = slideMediaPick.defaultRecordingId;
+  const slideActiveRecIdx = Math.max(
+    0,
+    slideRecordings.findIndex((r) => r.id === slideActiveRecId),
+  );
+
+  useEffect(() => {
+    setVersionsModalOpen(false);
+  }, [liveBhajanId, visible]);
 
   const activeScriptPrefKey = activeItem?.preferredScript ?? preferredScript;
   const slideKey = slide
@@ -425,6 +463,25 @@ export function SlideshowModal({
           {blackout ? 'Show' : 'Blackout'}
         </Text>
       </Pressable>
+
+      {slideRecordings.length > 1 && onSelectRecording ? (
+        <Pressable
+          onPress={() => setVersionsModalOpen(true)}
+          style={[
+            styles.toolChip,
+            compactWrap ? styles.toolChipCompact : undefined,
+            {
+              backgroundColor: theme.surfaceRaised,
+              borderColor: theme.accent,
+            },
+          ]}
+          accessibilityLabel={`Switch audio or video version (${slideActiveRecIdx + 1} of ${slideRecordings.length})`}
+        >
+          <Text style={[styles.toolChipText, { color: theme.accent }]}>
+            ♫ {slideActiveRecIdx + 1}/{slideRecordings.length}
+          </Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 
@@ -574,7 +631,10 @@ export function SlideshowModal({
 
   return (
     <Modal visible={visible} animationType="fade" onRequestClose={onClose}>
-      <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]}>
+      <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg, position: 'relative' }]}>
+        {!isLandscapeSplit && !blackout ? (
+          <SketchBackdrop sketchId={sketchId} theme={theme} variant="projector" />
+        ) : null}
         {isLandscapeSplit ? (
           blackout ? (
             <View style={styles.landscapeBlackoutStage}>
@@ -607,7 +667,7 @@ export function SlideshowModal({
                     styles.landscapeLeftRail,
                     {
                       width: layout.railWidthPx,
-                      backgroundColor: theme.surface,
+                      backgroundColor: withHexAlpha(theme.surface, 0.9),
                       borderRightColor: theme.border,
                     },
                   ]}
@@ -691,7 +751,8 @@ export function SlideshowModal({
               ) : null}
 
               {/* RIGHT 2/3 STAGE: Dedicated Huge Lyrics Canvas */}
-              <View style={styles.landscapeRightStage}>
+              <View style={[styles.landscapeRightStage, { position: 'relative' }]}>
+                <SketchBackdrop sketchId={sketchId} theme={theme} variant="projector-direct" />
                 <View style={[styles.landscapeRightHead, { borderBottomColor: theme.border }]}>
                   {railCollapsed ? (
                     <Pressable
@@ -779,7 +840,10 @@ export function SlideshowModal({
                 <View
                   style={[
                     styles.stageCard,
-                    { backgroundColor: theme.surface, borderColor: theme.borderStrong },
+                    {
+                      backgroundColor: withHexAlpha(theme.surface, 0.4),
+                      borderColor: theme.borderStrong,
+                    },
                   ]}
                 >
                   <View style={[styles.stageHead, { borderBottomColor: theme.border }]}>
@@ -848,6 +912,19 @@ export function SlideshowModal({
             </View>
           </>
         )}
+        {liveBhajanId && onSelectRecording ? (
+          <RecordingVersionsModal
+            mode="inline"
+            visible={versionsModalOpen}
+            onClose={() => setVersionsModalOpen(false)}
+            theme={theme}
+            bhajanTitle={slide.title}
+            recordings={slideRecordings}
+            activeRecordingId={slideActiveRecId}
+            defaultRecordingId={slideDefaultRecId}
+            onSelectRecording={(recId) => onSelectRecording(liveBhajanId, recId)}
+          />
+        ) : null}
       </SafeAreaView>
     </Modal>
   );

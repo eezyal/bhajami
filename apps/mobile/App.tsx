@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Animated,
   AppState,
-  Image,
   InteractionManager,
   Modal,
   NativeModules,
@@ -31,10 +30,11 @@ import { CentersModal } from './src/components/CentersModal';
 import { DevotionalButton } from './src/components/DevotionalButton';
 import { DevotionalSlider } from './src/components/DevotionalSlider';
 import { GlassSurface } from './src/components/GlassSurface';
+import { RecordingVersionsModal } from './src/components/RecordingVersionsModal';
 import { SkeletonBox, SkeletonLyricsBlock } from './src/components/SkeletonShimmer';
 import { SlideshowModal } from './src/components/SlideshowModal';
+import { SketchBackdrop } from './src/components/SketchBackdrop';
 import { SuggestLyricsModal } from './src/components/SuggestLyricsModal';
-import { THEME_SKETCH_ASSETS } from './src/lib/theme-sketch-assets';
 import { ThemePickerModal } from './src/components/ThemePickerModal';
 import {
   advancePlaybackQueue,
@@ -61,6 +61,7 @@ import {
   MIN_LYRICS_FONT_SIZE,
   normalizeRagaKey,
   pickPreferredLyricsSetIndex,
+  pickRandomSketchId,
   pickStreamRecording,
   recordFavoriteDelta,
   recordRecentlyPlayed,
@@ -74,6 +75,7 @@ import {
   STREAM_BEAT_OPTIONS,
   STREAM_LANGUAGE_OPTIONS,
   STREAM_TEMPO_OPTIONS,
+  withHexAlpha,
   type Bhajan,
   type BhajanIndexEntry,
   type BhajanRecommendation,
@@ -220,6 +222,25 @@ export default function App() {
     () => ({ ...resolvedTheme, mode: resolvedTheme.scheme }),
     [resolvedTheme],
   );
+  const activeSketchId = useMemo(() => {
+    let previousId: string | null = null;
+    if (Platform.OS === 'web' && typeof sessionStorage !== 'undefined') {
+      try {
+        previousId = sessionStorage.getItem('bhajami-last-sketch');
+      } catch {
+        previousId = null;
+      }
+    }
+    const picked = pickRandomSketchId(previousId);
+    if (Platform.OS === 'web' && typeof sessionStorage !== 'undefined') {
+      try {
+        sessionStorage.setItem('bhajami-last-sketch', picked);
+      } catch {
+        // Ignore storage write restriction.
+      }
+    }
+    return picked;
+  }, []);
 
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const apiBaseUrl = DEFAULT_API_BASE;
@@ -290,8 +311,11 @@ export default function App() {
   const [streamLoadingDetail, setStreamLoadingDetail] = useState(false);
   const [streamDetailFailed, setStreamDetailFailed] = useState(false);
   const [showStreamLyrics, setShowStreamLyrics] = useState(false);
-  const [selectedStreamRecId, setSelectedStreamRecId] = useState<string | null>(null);
-  const [showStreamVersions, setShowStreamVersions] = useState(false);
+  const [selectedStreamRecording, setSelectedStreamRecording] = useState<{
+    bhajanId: string;
+    recordingId: string;
+  } | null>(null);
+  const [versionsModalOpen, setVersionsModalOpen] = useState(false);
   const [showMiniLyrics, setShowMiniLyrics] = useState(false);
   const [miniLyricsSetIdx, setMiniLyricsSetIdx] = useState(0);
   const miniLyricsScrollRef = useRef<ScrollView>(null);
@@ -1191,8 +1215,7 @@ export default function App() {
     setShowStreamLyrics(false);
     setStreamYtPlaying(false);
     setPendingYtPlay(false);
-    setSelectedStreamRecId(null);
-    setShowStreamVersions(false);
+    setVersionsModalOpen(false);
   }, [activeStreamEntry?.id]);
 
   const handleToggleLike = useCallback(
@@ -1256,7 +1279,7 @@ export default function App() {
   );
 
   const handleMediaModeChange = useCallback((next: StreamMediaMode) => {
-    setSelectedStreamRecId(null);
+    setSelectedStreamRecording(null);
     setStreamMediaMode(next);
     void saveStoredMediaMode(next);
   }, []);
@@ -1387,6 +1410,11 @@ export default function App() {
     [],
   );
 
+  const selectedStreamRecId =
+    selectedStreamRecording && selectedStreamRecording.bhajanId === activeStreamEntry?.id
+      ? selectedStreamRecording.recordingId
+      : null;
+
   const {
     recording: streamPreferredRec,
     hasAudioOption: streamHasAudioOption,
@@ -1395,6 +1423,12 @@ export default function App() {
   } = useMemo(
     () => pickStreamRecording(activeStreamBhajan, streamMediaMode, selectedStreamRecId),
     [activeStreamBhajan, selectedStreamRecId, streamMediaMode],
+  );
+  const streamRecordings = activeStreamBhajan?.recordings ?? [];
+  const hasMultipleStreamVersions = streamRecordings.length > 1;
+  const activeStreamRecIdx = Math.max(
+    0,
+    streamRecordings.findIndex((r) => r.id === streamPreferredRec?.id),
   );
   const streamPlayback = useMemo(
     () => resolvePlaybackAction(streamPreferredRec, apiBaseUrl),
@@ -1481,7 +1515,7 @@ export default function App() {
     const wasMinimized = prevMinimizedRef.current;
     prevMinimizedRef.current = streamIsMinimized;
     if (!wasMinimized && streamIsMinimized) {
-      setShowStreamVersions(false);
+      setVersionsModalOpen(false);
       setYtMiniExpanded(streamYtPlaying);
     }
   }, [streamIsMinimized, streamYtPlaying]);
@@ -1893,7 +1927,9 @@ export default function App() {
         style={[
           styles.trackRow,
           {
-            backgroundColor: isCurrent ? theme.surfaceRaised : theme.bg,
+            backgroundColor: isCurrent
+              ? withHexAlpha(theme.surfaceRaised, 0.78)
+              : withHexAlpha(theme.bg, 0.66),
             borderColor: isCurrent ? theme.accent : theme.border,
           },
         ]}
@@ -1973,7 +2009,9 @@ export default function App() {
         style={[
           styles.recCard,
           {
-            backgroundColor: isCurrent ? theme.surfaceRaised : theme.surface,
+            backgroundColor: isCurrent
+              ? withHexAlpha(theme.surfaceRaised, 0.78)
+              : withHexAlpha(theme.surface, 0.72),
             borderColor: isCurrent ? theme.accent : theme.border,
           },
         ]}
@@ -2117,19 +2155,7 @@ export default function App() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]}>
       <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
-      <View
-        style={[
-          StyleSheet.absoluteFillObject,
-          styles.bgSketchLayer,
-          { pointerEvents: 'none' },
-        ]}
-      >
-        <Image
-          source={THEME_SKETCH_ASSETS[theme.id]}
-          resizeMode="contain"
-          style={[styles.bgSketchImage, { opacity: theme.sketchOpacity }]}
-        />
-      </View>
+      <SketchBackdrop sketchId={activeSketchId} theme={theme} variant="page" />
 
       {/* Header */}
       <View
@@ -2246,7 +2272,7 @@ export default function App() {
               <View
                 style={[
                   styles.greetingBanner,
-                  { backgroundColor: theme.surface, borderColor: theme.border },
+                  { backgroundColor: withHexAlpha(theme.surface, 0.72), borderColor: theme.border },
                 ]}
               >
                 <Text style={[styles.greetingTitle, { color: theme.text }]}>
@@ -2263,7 +2289,10 @@ export default function App() {
                 </Text>
               </View>
               <View
-                style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}
+                style={[
+                  styles.card,
+                  { backgroundColor: withHexAlpha(theme.surface, 0.72), borderColor: theme.border },
+                ]}
               >
                 <TextInput
                   value={homeQuery}
@@ -2783,7 +2812,10 @@ export default function App() {
                         onPress={() => playEntryInStream(entry)}
                         style={[
                           styles.recentTile,
-                          { backgroundColor: theme.surface, borderColor: theme.border },
+                          {
+                            backgroundColor: withHexAlpha(theme.surface, 0.72),
+                            borderColor: theme.border,
+                          },
                         ]}
                       >
                         <Text numberOfLines={1} style={[styles.recentTileTitle, { color: theme.text }]}>
@@ -2849,7 +2881,10 @@ export default function App() {
           {activeTab === 'stream' && (
             <View style={styles.sectionStack}>
               <View
-                style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}
+                style={[
+                  styles.card,
+                  { backgroundColor: withHexAlpha(theme.surface, 0.72), borderColor: theme.border },
+                ]}
               >
                 <View
                   style={[
@@ -3230,7 +3265,10 @@ export default function App() {
 
               {activeStreamEntry && (
                 <View
-                  style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}
+                  style={[
+                  styles.card,
+                  { backgroundColor: withHexAlpha(theme.surface, 0.72), borderColor: theme.border },
+                ]}
                 >
                   <View
                     style={[
@@ -3521,7 +3559,10 @@ export default function App() {
           {activeTab === 'liked' && (
             <View style={styles.sectionStack}>
               <View
-                style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}
+                style={[
+                  styles.card,
+                  { backgroundColor: withHexAlpha(theme.surface, 0.72), borderColor: theme.border },
+                ]}
               >
                 <Text style={[styles.heroTitle, { color: theme.text }]}>
                   Your Liked Bhajans ({likedEntries.length})
@@ -3655,7 +3696,10 @@ export default function App() {
               </View>
 
               <View
-                style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}
+                style={[
+                  styles.card,
+                  { backgroundColor: withHexAlpha(theme.surface, 0.72), borderColor: theme.border },
+                ]}
               >
                 <View style={styles.sectionHeaderRow}>
                   <View style={{ flex: 1 }}>
@@ -3939,6 +3983,20 @@ export default function App() {
                         {activeStreamEntry.title}
                       </Text>
                     </Pressable>
+                    {hasMultipleStreamVersions && (
+                      <Pressable
+                        onPress={() => setVersionsModalOpen(true)}
+                        style={[
+                          styles.miniLyricsActionBtn,
+                          { borderColor: theme.accent, backgroundColor: theme.surfaceRaised },
+                        ]}
+                        accessibilityLabel={`Switch audio or video version (${activeStreamRecIdx + 1} of ${streamRecordings.length})`}
+                      >
+                        <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>
+                          ♫ {activeStreamRecIdx + 1}/{streamRecordings.length}
+                        </Text>
+                      </Pressable>
+                    )}
                     {streamLyricsSets.length > 1 && (
                       <Pressable
                         onPress={() =>
@@ -4206,6 +4264,20 @@ export default function App() {
                     >
                       <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>Aa</Text>
                     </Pressable>
+                    {hasMultipleStreamVersions && (
+                      <Pressable
+                        onPress={() => setVersionsModalOpen(true)}
+                        style={[
+                          styles.miniGridBtn,
+                          { borderColor: theme.accent, backgroundColor: theme.surfaceRaised },
+                        ]}
+                        accessibilityLabel={`Switch version (${activeStreamRecIdx + 1} of ${streamRecordings.length})`}
+                      >
+                        <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>
+                          ♫ {activeStreamRecIdx + 1}/{streamRecordings.length}
+                        </Text>
+                      </Pressable>
+                    )}
                     <Pressable
                       onPress={handleCollapseMiniYt}
                       style={[
@@ -4308,6 +4380,20 @@ export default function App() {
                         Show Lyrics
                       </Text>
                     </Pressable>
+                    {hasMultipleStreamVersions && (
+                      <Pressable
+                        onPress={() => setVersionsModalOpen(true)}
+                        style={[
+                          styles.miniShowLyricsBtn,
+                          { borderColor: theme.accent, backgroundColor: theme.surfaceRaised },
+                        ]}
+                        accessibilityLabel={`Switch version (${activeStreamRecIdx + 1} of ${streamRecordings.length})`}
+                      >
+                        <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>
+                          ♫ {activeStreamRecIdx + 1}/{streamRecordings.length}
+                        </Text>
+                      </Pressable>
+                    )}
                     <Pressable
                       onPress={handleCollapseMiniYt}
                       style={[
@@ -4446,6 +4532,25 @@ export default function App() {
                     >
                       <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>Aa</Text>
                     </Pressable>
+                    {hasMultipleStreamVersions && (
+                      <Pressable
+                        onPress={() => setVersionsModalOpen(true)}
+                        style={[
+                          styles.miniShowLyricsBtn,
+                          {
+                            borderColor: theme.accent,
+                            backgroundColor: theme.surfaceRaised,
+                            paddingHorizontal: 7,
+                            minHeight: 30,
+                          },
+                        ]}
+                        accessibilityLabel={`Switch version (${activeStreamRecIdx + 1} of ${streamRecordings.length})`}
+                      >
+                        <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>
+                          ♫ {activeStreamRecIdx + 1}/{streamRecordings.length}
+                        </Text>
+                      </Pressable>
+                    )}
                     <Pressable
                       onPress={handleDismissStream}
                       style={[
@@ -4540,6 +4645,20 @@ export default function App() {
                       >
                         <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>
                           Lyrics
+                        </Text>
+                      </Pressable>
+                    )}
+                    {hasMultipleStreamVersions && (
+                      <Pressable
+                        onPress={() => setVersionsModalOpen(true)}
+                        style={[
+                          styles.miniShowLyricsBtn,
+                          { borderColor: theme.accent, backgroundColor: theme.surfaceRaised },
+                        ]}
+                        accessibilityLabel={`Switch version (${activeStreamRecIdx + 1} of ${streamRecordings.length})`}
+                      >
+                        <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>
+                          ♫ {activeStreamRecIdx + 1}/{streamRecordings.length}
                         </Text>
                       </Pressable>
                     )}
@@ -4694,6 +4813,25 @@ export default function App() {
                     </DevotionalButton>
                   </View>
 
+                  {hasMultipleStreamVersions && (
+                    <Pressable
+                      onPress={() => setVersionsModalOpen(true)}
+                      style={[
+                        styles.smallBtn,
+                        {
+                          borderWidth: 1,
+                          borderColor: theme.accent,
+                          backgroundColor: theme.surfaceRaised,
+                        },
+                      ]}
+                      accessibilityLabel={`Switch audio or video version (${activeStreamRecIdx + 1} of ${streamRecordings.length})`}
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.accent }]}>
+                        ♫ Versions ({activeStreamRecIdx + 1}/{streamRecordings.length})
+                      </Text>
+                    </Pressable>
+                  )}
+
                   <View style={styles.recActionsRow}>
                     <Pressable
                       onPress={() => advanceStream(-1)}
@@ -4846,74 +4984,24 @@ export default function App() {
               </Text>
             )}
 
-            {!streamIsMinimized && (activeStreamBhajan?.recordings?.length ?? 0) > 1 && (
-              <View style={styles.sectionStack}>
-                <Pressable
-                  onPress={() => setShowStreamVersions((v) => !v)}
-                  style={[
-                    styles.smallBtn,
-                    {
-                      borderWidth: 1,
-                      borderColor: theme.border,
-                      backgroundColor: theme.surfaceRaised,
-                      alignSelf: 'flex-start',
-                    },
-                  ]}
-                >
-                  <Text style={[styles.smallBtnText, { color: theme.accent }]}>
-                    {showStreamVersions
-                      ? `▼ Hide Versions (${activeStreamBhajan!.recordings.length})`
-                      : `▶ More Versions (${activeStreamBhajan!.recordings.length})`}
-                  </Text>
-                </Pressable>
-                {showStreamVersions && (
-                  <View style={styles.sectionStack}>
-                    {activeStreamBhajan!.recordings.map((rec) => {
-                      const isActive = rec.id === streamPreferredRec?.id;
-                      const isDefault = Boolean(rec.isDefault || rec.id === streamDefaultRecordingId);
-                      const isYt = Boolean(rec.youtubeVideoId);
-                      return (
-                        <Pressable
-                          key={rec.id}
-                          onPress={() => setSelectedStreamRecId(rec.id)}
-                          style={[
-                            styles.recCard,
-                            {
-                              backgroundColor: isActive ? theme.surfaceRaised : theme.bg,
-                              borderColor: isActive ? theme.accent : theme.border,
-                            },
-                          ]}
-                        >
-                          <Text style={[styles.listTitle, { color: theme.text }]}>
-                            {rec.label || rec.id}
-                          </Text>
-                          <View style={styles.chipWrap}>
-                            <View style={[styles.badge, { backgroundColor: theme.chipBg }]}>
-                              <Text style={[styles.badgeText, { color: theme.text }]}>
-                                {isYt ? 'Video' : 'Audio'}
-                              </Text>
-                            </View>
-                            {isDefault && (
-                              <View style={[styles.badge, { backgroundColor: theme.chipBg }]}>
-                                <Text style={[styles.badgeText, { color: theme.accent }]}>
-                                  Default
-                                </Text>
-                              </View>
-                            )}
-                            {isActive && (
-                              <View style={[styles.badge, { backgroundColor: theme.badgeSuccessBg }]}>
-                                <Text style={[styles.badgeText, { color: theme.badgeSuccessText }]}>
-                                  Playing
-                                </Text>
-                              </View>
-                            )}
-                          </View>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                )}
-              </View>
+            {!streamIsMinimized && hasMultipleStreamVersions && (
+              <Pressable
+                onPress={() => setVersionsModalOpen(true)}
+                style={[
+                  styles.smallBtn,
+                  {
+                    borderWidth: 1,
+                    borderColor: theme.border,
+                    backgroundColor: theme.surfaceRaised,
+                    alignSelf: 'flex-start',
+                  },
+                ]}
+              >
+                <Text style={[styles.smallBtnText, { color: theme.accent }]}>
+                  ♫ Playing {activeStreamRecIdx + 1}/{streamRecordings.length}:{' '}
+                  {streamPreferredRec?.label || streamPreferredRec?.id || 'Version'} · Switch
+                </Text>
+              </Pressable>
             )}
             {streamIsMinimized &&
               streamPlayback.kind === 'audio' &&
@@ -5156,6 +5244,7 @@ export default function App() {
         visible={Boolean(slideshowState?.open)}
         onClose={() => setSlideshowState(null)}
         theme={theme}
+        sketchId={activeSketchId}
         deckTitle={slideshowState?.deckTitle ?? 'Slideshow'}
         items={slideshowState?.items ?? []}
         initialIndex={slideshowState?.initialIndex ?? 0}
@@ -5184,6 +5273,29 @@ export default function App() {
         }
         onPrevTrack={() => advanceStream(-1)}
         onNextTrack={() => advanceStream(1)}
+        activeStreamRecordingId={streamPreferredRec?.id ?? null}
+        streamMediaMode={streamMediaMode}
+        onSelectRecording={(bhajanId, recordingId) => {
+          setSelectedStreamRecording({ bhajanId, recordingId });
+          if (bhajanId !== activeStreamEntry?.id) {
+            const target = catalogIndex.entries.find((e) => e.id === bhajanId);
+            if (target) playEntryInStream(target, { openPlayer: false });
+          }
+        }}
+      />
+
+      <RecordingVersionsModal
+        visible={versionsModalOpen}
+        onClose={() => setVersionsModalOpen(false)}
+        theme={theme}
+        bhajanTitle={activeStreamEntry?.title || 'Bhajan'}
+        recordings={streamRecordings}
+        activeRecordingId={streamPreferredRec?.id ?? null}
+        defaultRecordingId={streamDefaultRecordingId}
+        onSelectRecording={(recId) => {
+          if (!activeStreamEntry) return;
+          setSelectedStreamRecording({ bhajanId: activeStreamEntry.id, recordingId: recId });
+        }}
       />
 
       <SuggestLyricsModal
@@ -5208,17 +5320,6 @@ export default function App() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, position: 'relative' },
-  bgSketchLayer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  bgSketchImage: {
-    width: '88%',
-    height: '72%',
-    maxWidth: 560,
-    maxHeight: 560,
-  },
   header: {
     flexDirection: 'row',
     flexWrap: 'wrap',

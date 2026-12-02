@@ -21,6 +21,7 @@ import {
   type StreamModeKind,
   type UserPitchVoicePreference,
 } from '@bhajami/shared';
+import { RecordingVersionsModal } from './RecordingVersionsModal';
 import { YouTubeSegmentPlayer, type YouTubeSegmentPlayerHandle } from './YouTubeSegmentPlayer';
 
 export interface StreamRadioViewHandle {
@@ -87,6 +88,8 @@ interface StreamRadioViewProps {
   miniDockFlashToken?: number;
   onOpenProjector?: () => void;
   onSuggestLyrics?: (bhajanId: string, preferredMode?: 'lyric_correction' | 'alternate_lyrics') => void;
+  selectedRecordingId?: string | null;
+  onSelectRecording?: (recordingId: string | null) => void;
 }
 
 const LYRICS_FONT_SIZE_KEY = 'bhajami-lyrics-font-size';
@@ -208,6 +211,8 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
       miniDockFlashToken = 0,
       onOpenProjector,
       onSuggestLyrics,
+      selectedRecordingId: controlledRecordingId,
+      onSelectRecording,
     },
     ref,
   ) {
@@ -225,7 +230,20 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     const [pendingYtPlay, setPendingYtPlay] = useState(false);
     const [nowPlayingTab, setNowPlayingTab] = useState<NowPlayingTab>('lyrics');
     const [miniLyricsSetIdx, setMiniLyricsSetIdx] = useState(0);
-    const [selectedRecordingId, setSelectedRecordingId] = useState<string | null>(null);
+    const [internalSelectedRecId, setInternalSelectedRecId] = useState<string | null>(null);
+    const [versionsModalOpen, setVersionsModalOpen] = useState(false);
+    const selectedRecordingId =
+      controlledRecordingId !== undefined ? controlledRecordingId : internalSelectedRecId;
+    const setSelectedRecordingId = useCallback(
+      (nextId: string | null) => {
+        if (onSelectRecording) {
+          onSelectRecording(nextId);
+        } else {
+          setInternalSelectedRecId(nextId);
+        }
+      },
+      [onSelectRecording],
+    );
     const [audioCurrentSec, setAudioCurrentSec] = useState(0);
     const [audioDurationSec, setAudioDurationSec] = useState(0);
     const [lyricsFontSize, setLyricsFontSize] = useState(DEFAULT_WEB_LYRICS_FONT_SIZE);
@@ -277,7 +295,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
       setSelectedRecordingId(null);
       onMediaModeChange(nextMode);
     },
-    [onMediaModeChange],
+    [onMediaModeChange, setSelectedRecordingId],
   );
 
   const {
@@ -286,6 +304,12 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     hasVideoOption,
     defaultRecordingId,
   } = pickStreamRecording(currentBhajan, mediaMode, selectedRecordingId);
+  const availableRecordings = currentBhajan?.recordings ?? [];
+  const hasMultipleVersions = availableRecordings.length > 1;
+  const activeRecIdx = Math.max(
+    0,
+    availableRecordings.findIndex((r) => r.id === activeRec?.id),
+  );
   const isDirectAudio = Boolean(activeRec && !activeRec.youtubeVideoId);
   const audioUrl = isDirectAudio && activeRec
     ? activeRec.localPath
@@ -329,7 +353,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
 
   const miniRaga = currentEntry?.ragaName || currentBhajan?.raga?.name || '';
   const miniBeat = currentEntry?.beat || currentBhajan?.beat || currentBhajan?.tala || '';
-  const miniMetaItems: Array<{ label: string; accent?: boolean }> = [];
+  const miniMetaItems: Array<{ label: string; accent?: boolean; isVersions?: boolean }> = [];
   if (currentEntry?.deity) miniMetaItems.push({ label: currentEntry.deity });
   if (miniRaga) miniMetaItems.push({ label: `Raga: ${miniRaga}`, accent: true });
   if (miniBeat) miniMetaItems.push({ label: `Beat: ${miniBeat}` });
@@ -348,8 +372,11 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
   }
   const miniLanguage = currentEntry?.language || currentBhajan?.language;
   if (miniLanguage) miniMetaItems.push({ label: miniLanguage });
-  if ((currentBhajan?.recordings?.length ?? 0) > 1) {
-    miniMetaItems.push({ label: `${currentBhajan!.recordings.length} versions` });
+  if (hasMultipleVersions) {
+    miniMetaItems.push({
+      label: `♫ ${activeRecIdx + 1}/${availableRecordings.length} versions`,
+      isVersions: true,
+    });
   }
 
   const handleOpenRelated = useCallback(
@@ -365,7 +392,8 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
   );
 
   useEffect(() => {
-    setSelectedRecordingId(null);
+    setInternalSelectedRecId(null);
+    setVersionsModalOpen(false);
   }, [currentEntry?.id]);
 
   useEffect(() => {
@@ -904,18 +932,41 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
 
               {!showMiniLyricsPanel && miniMetaItems.length > 0 && (
                 <div className="mini-stream-meta-chips" aria-label="Bhajan metadata">
-                  {miniMetaItems.map((item) => (
-                    <span
-                      key={item.label}
-                      className={item.accent ? 'mini-meta-chip mini-meta-chip-accent' : 'mini-meta-chip'}
-                    >
-                      {item.label}
-                    </span>
-                  ))}
+                  {miniMetaItems.map((item) =>
+                    item.isVersions ? (
+                      <button
+                        key="mini-versions-chip"
+                        type="button"
+                        className="mini-meta-chip mini-meta-chip-btn"
+                        onClick={() => setVersionsModalOpen(true)}
+                        title="Switch audio or video version"
+                      >
+                        {item.label}
+                      </button>
+                    ) : (
+                      <span
+                        key={item.label}
+                        className={item.accent ? 'mini-meta-chip mini-meta-chip-accent' : 'mini-meta-chip'}
+                      >
+                        {item.label}
+                      </span>
+                    ),
+                  )}
                 </div>
               )}
 
               <div className="mini-stream-controls">
+                {hasMultipleVersions && (
+                  <button
+                    type="button"
+                    className="btn btn-sm mini-icon-btn mini-btn-versions"
+                    aria-label={`Switch version (${activeRecIdx + 1} of ${availableRecordings.length})`}
+                    title="Switch audio or video version"
+                    onClick={() => setVersionsModalOpen(true)}
+                  >
+                    ♫ {activeRecIdx + 1}/{availableRecordings.length}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn btn-sm mini-icon-btn mini-btn-prev"
@@ -1082,6 +1133,17 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                     Video{hasVideoOption ? '' : ' ·'}
                   </button>
                 </div>
+
+                {hasMultipleVersions && (
+                  <button
+                    type="button"
+                    className="btn btn-sm versions-trigger-btn"
+                    onClick={() => setVersionsModalOpen(true)}
+                    title={`Switch version (currently playing ${activeRec?.label || 'Version'})`}
+                  >
+                    ♫ Versions ({activeRecIdx + 1}/{availableRecordings.length})
+                  </button>
+                )}
 
                 <div className="stream-controls-row">
                   <button
@@ -1916,6 +1978,16 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
           </div>
         </div>
       ) : null}
+
+      <RecordingVersionsModal
+        open={versionsModalOpen}
+        onClose={() => setVersionsModalOpen(false)}
+        bhajanTitle={currentEntry?.title || 'Bhajan'}
+        recordings={availableRecordings}
+        activeRecordingId={activeRec?.id ?? null}
+        defaultRecordingId={defaultRecordingId}
+        onSelectRecording={(recId) => setSelectedRecordingId(recId)}
+      />
     </div>
   );
 });
