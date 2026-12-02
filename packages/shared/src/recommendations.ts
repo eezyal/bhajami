@@ -2,6 +2,133 @@ import type { Bhajan, BhajanIndexEntry, RecordingSource, TrackType } from './typ
 
 export type StreamModeKind = 'discovery' | 'for_you' | 'liked_only';
 export type StreamMediaMode = 'audio' | 'video';
+export type StreamLanguageFilter =
+  | 'sanskrit_hindi'
+  | 'english'
+  | 'japanese'
+  | 'tamil'
+  | 'telugu'
+  | 'spanish'
+  | 'all';
+
+export const STREAM_LANGUAGE_OPTIONS: ReadonlyArray<{
+  value: StreamLanguageFilter;
+  label: string;
+  shortLabel: string;
+}> = [
+  { value: 'sanskrit_hindi', label: 'Sanskrit / Hindi', shortLabel: 'Sanskrit / Hindi' },
+  { value: 'english', label: 'English', shortLabel: 'English' },
+  { value: 'japanese', label: 'Japanese', shortLabel: 'Japanese' },
+  { value: 'tamil', label: 'Tamil', shortLabel: 'Tamil' },
+  { value: 'telugu', label: 'Telugu', shortLabel: 'Telugu' },
+  { value: 'spanish', label: 'Spanish', shortLabel: 'Spanish' },
+  { value: 'all', label: 'All Languages', shortLabel: 'All Languages' },
+];
+
+export const STREAM_BEAT_OPTIONS: ReadonlyArray<{
+  value: string;
+  label: string;
+}> = [
+  { value: '', label: 'All Beats' },
+  { value: '8_beat', label: '8 Beat (Keherwa / Adi)' },
+  { value: '6_beat', label: '6 Beat (Dadra)' },
+  { value: '7_beat', label: '7 Beat (Rupak)' },
+  { value: '10_beat', label: '10 Beat (Jhaptaal)' },
+];
+
+export const STREAM_TEMPO_OPTIONS: ReadonlyArray<{
+  value: string;
+  label: string;
+}> = [
+  { value: '', label: 'All Speeds' },
+  { value: 'Slow', label: 'Slow' },
+  { value: 'Medium Slow', label: 'Medium Slow' },
+  { value: 'Medium', label: 'Medium' },
+  { value: 'Medium Fast', label: 'Medium Fast' },
+  { value: 'Fast', label: 'Fast' },
+  { value: 'Very Fast', label: 'Very Fast' },
+];
+
+export function matchesStreamLanguageFilter(
+  language: string | null | undefined,
+  filter: StreamLanguageFilter,
+): boolean {
+  const raw = (language || '').trim().toLowerCase();
+  switch (filter) {
+    case 'all':
+      return true;
+    case 'sanskrit_hindi':
+      return !raw || raw.includes('sanskrit') || raw.includes('hindi');
+    case 'english':
+      return raw.includes('english');
+    case 'japanese':
+      return raw.includes('japanese');
+    case 'tamil':
+      return raw.includes('tamil');
+    case 'telugu':
+      return raw.includes('telugu');
+    case 'spanish':
+      return raw.includes('spanish');
+    default:
+      return true;
+  }
+}
+
+export function normalizeBeatFamilyKey(beat?: string | null): string {
+  const low = (beat || '').trim().toLowerCase();
+  if (!low) return '';
+  if (
+    low === '8_beat' ||
+    /\b(?:8[\s-]*beats?|8beat|keherw|keherv|keharw|kaharw|kaherw|kehrw|adi)\b/i.test(low)
+  ) {
+    return '8_beat';
+  }
+  if (low === '6_beat' || /\b(?:6[\s-]*beats?|6beat|dadra|dadar)\b/i.test(low)) {
+    return '6_beat';
+  }
+  if (
+    low === '7_beat' ||
+    /\b(?:7[\s-]*beats?|7beat|rupak|misra[\s-]*chapu|mishra[\s-]*chapu|misrachapu|mishrachapu)\b/i.test(low)
+  ) {
+    return '7_beat';
+  }
+  if (low === '10_beat' || /\b(?:10[\s-]*beats?|10beat|jhap)\b/i.test(low)) {
+    return '10_beat';
+  }
+  return low;
+}
+
+export function normalizeTempoFilterKey(tempo?: string | null): string {
+  const low = (tempo || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!low) return '';
+  switch (low) {
+    case 's':
+    case 'slow':
+      return 'slow';
+    case 'ms':
+    case 'medium slow':
+    case 'med slow':
+      return 'medium_slow';
+    case 'm':
+    case 'medium':
+    case 'med':
+    case 'moderate':
+      return 'medium';
+    case 'mf':
+    case 'medium fast':
+    case 'med fast':
+      return 'medium_fast';
+    case 'f':
+    case 'fast':
+      return 'fast';
+    case 'vf':
+    case 'very fast':
+    case 'veryfast':
+      return 'very_fast';
+    default:
+      return low.replace(/[^a-z0-9]+/g, '_');
+  }
+}
 
 const DEITY_ALIASES: Record<string, string> = {
   anjaneya: 'hanuman',
@@ -309,6 +436,9 @@ export function buildStreamQueue(
     likedIds: readonly string[];
     deityFilter?: string;
     ragaFilter?: string;
+    languageFilter?: StreamLanguageFilter;
+    beatFilter?: string;
+    tempoFilter?: string;
     mediaMode?: StreamMediaMode;
     includeTrackTypes?: readonly TrackType[];
     seed?: number;
@@ -317,10 +447,15 @@ export function buildStreamQueue(
   const rng = makeRng(options.seed);
   const deityWanted = normalizeDeityToken(options.deityFilter);
   const ragaWanted = normalizeRagaKey(options.ragaFilter);
+  const beatWanted = normalizeBeatFamilyKey(options.beatFilter);
+  const tempoWanted = normalizeTempoFilterKey(options.tempoFilter);
   const allowedTrackTypes =
     options.includeTrackTypes && options.includeTrackTypes.length > 0
       ? new Set<TrackType>(options.includeTrackTypes)
       : null;
+  const effectiveLangFilter: StreamLanguageFilter =
+    options.languageFilter ??
+    (options.mode === 'discovery' && !allowedTrackTypes ? 'sanskrit_hindi' : 'all');
 
   const matching = entries.filter((e) => {
     if (allowedTrackTypes) {
@@ -330,11 +465,20 @@ export function buildStreamQueue(
     } else if (options.mode !== 'liked_only' && isSpecialOrInstrumentalTrack(e)) {
       return false;
     }
+    if (!matchesStreamLanguageFilter(e.language, effectiveLangFilter)) {
+      return false;
+    }
     if (deityWanted && deityWanted !== 'all') {
       if (!normalizeDeityToken(e.deity).includes(deityWanted)) return false;
     }
     if (ragaWanted) {
       if (normalizeRagaKey(e.ragaName) !== ragaWanted) return false;
+    }
+    if (beatWanted) {
+      if (normalizeBeatFamilyKey(e.beat) !== beatWanted) return false;
+    }
+    if (tempoWanted) {
+      if (normalizeTempoFilterKey(e.tempo) !== tempoWanted) return false;
     }
     return true;
   });
@@ -391,6 +535,35 @@ export function buildStreamQueue(
     }
   }
   return interleaved;
+}
+
+/**
+ * Returns playable-first, non-special bhajans sharing the active entry's Raga, excluding itself.
+ */
+export function computeSameRagaEntries(
+  currentEntry: BhajanIndexEntry | null | undefined,
+  entries: readonly BhajanIndexEntry[],
+  limit = 12,
+): BhajanIndexEntry[] {
+  const targetRagaKey = normalizeRagaKey(currentEntry?.ragaName);
+  if (!currentEntry || !targetRagaKey) return [];
+  const matches = entries.filter(
+    (entry) =>
+      entry.id !== currentEntry.id &&
+      !isSpecialOrInstrumentalTrack(entry) &&
+      normalizeRagaKey(entry.ragaName) === targetRagaKey,
+  );
+  matches.sort((a, b) => {
+    const aPlay = a.recordingCount > 0 ? 1 : 0;
+    const bPlay = b.recordingCount > 0 ? 1 : 0;
+    if (bPlay !== aPlay) return bPlay - aPlay;
+    const aVer = a.metadataSource === 'sairhythms_verified' ? 1 : 0;
+    const bVer = b.metadataSource === 'sairhythms_verified' ? 1 : 0;
+    if (bVer !== aVer) return bVer - aVer;
+    if (b.recordingCount !== a.recordingCount) return b.recordingCount - a.recordingCount;
+    return a.title.localeCompare(b.title);
+  });
+  return matches.slice(0, Math.max(1, limit));
 }
 
 /**

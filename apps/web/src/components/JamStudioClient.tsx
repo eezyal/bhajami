@@ -5,22 +5,46 @@ import Link from 'next/link';
 import { onAuthStateChanged } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import {
+  advancePlaybackQueue,
+  appendToUserQueue,
   buildStreamQueue,
   buildTemporaryPlaylistQueue,
+  clampLyricsFontSize,
+  computeSameRagaEntries,
   computeSimilarBhajans,
   createBhajanSearchIndex,
+  DEFAULT_WEB_LYRICS_FONT_SIZE,
+  extractFirstName,
+  formatDevotionalGreeting,
   formatSearchMatchBadge,
+  generateSetlistId,
+  getUpcomingPrefetchEntries,
+  getUserInitials,
   groupRecommendationsByRaga,
+  insertPlayNext,
+  mergeRecentlyPlayedIds,
+  mergeUserPreferencesOnSignIn,
   normalizeRagaKey,
+  recordRecentlyPlayed,
+  removeFromUserQueue,
+  reorderSetlistItems,
   resolveLikedSet,
+  resolveRecentlyPlayedEntries,
+  sanitizeSyncedUserPreferences,
   searchBhajanIndexEntries,
   type Bhajan,
   type BhajanIndexEntry,
   type CatalogIndexPayload,
   type CatalogStats,
   type LyricCorrection,
+  type SetlistItem,
+  type StreamLanguageFilter,
   type StreamMediaMode,
   type StreamModeKind,
+  type SubmissionType,
+  type SyncedUserPreferences,
+  type ThemePreference,
+  type UserSetlist,
 } from '@bhajami/shared';
 import {
   consumeGoogleRedirectResult,
@@ -35,11 +59,26 @@ import {
   setCachedCatalogIndex,
 } from '@/lib/index-cache';
 import {
+  buildUserExportJson,
+  deleteUserCloudData,
   loadLocalLikedIds,
+  loadLocalPracticePrefs,
+  loadLocalRecentlyPlayedIds,
+  loadPendingFavoriteOps,
+  recordFavoriteDelta,
   saveLocalLikedIds,
-  syncLoadUserFavorites,
-  syncSaveUserFavorites,
+  saveLocalPracticePrefs,
+  saveLocalRecentlyPlayedIds,
+  savePendingFavoriteOps,
+  syncLoadUserProfile,
+  syncSaveUserProfile,
 } from '@/lib/user-library';
+import {
+  loadLocalSetlists,
+  syncDeleteUserSetlist,
+  syncLoadUserSetlists,
+  syncSaveUserSetlist,
+} from '@/lib/user-setlists';
 import { ThemeToggle } from './ThemeToggle';
 import {
   AuthDialog,
@@ -48,9 +87,13 @@ import {
   type SessionUser,
 } from './AuthDialog';
 import { SuggestCorrectionDialog } from './SuggestCorrectionDialog';
-import { StreamRadioView } from './StreamRadioView';
+import { StreamRadioView, type StreamRadioViewHandle } from './StreamRadioView';
+import { SlideshowOverlay } from './SlideshowOverlay';
+import { CentersView } from './CentersView';
 
-type AppViewMode = 'home' | 'stream' | 'liked';
+const RECENT_PLAYED_STORAGE_KEY = 'bhajami_recent_played_v1';
+
+type AppViewMode = 'home' | 'stream' | 'liked' | 'centers';
 
 interface JamStudioClientProps {
   initialIndex: CatalogIndexPayload;
@@ -72,6 +115,17 @@ const DEITY_FILTERS = [
   'Sarva Dharma',
 ] as const;
 
+const HOME_INTENT_LANGUAGES: ReadonlyArray<{
+  value: StreamLanguageFilter;
+  label: string;
+}> = [
+  { value: 'english', label: 'English Bhajans' },
+  { value: 'tamil', label: 'Tamil' },
+  { value: 'telugu', label: 'Telugu' },
+  { value: 'japanese', label: 'Japanese' },
+  { value: 'spanish', label: 'Spanish' },
+];
+
 export function JamStudioClient({
   initialIndex,
   initialBhajan,
@@ -87,6 +141,9 @@ export function JamStudioClient({
   // Modals & User Session
   const [authOpen, setAuthOpen] = useState(false);
   const [correctionOpen, setCorrectionOpen] = useState(false);
+  const [correctionTargetId, setCorrectionTargetId] = useState<string | null>(null);
+  const [correctionInitialMode, setCorrectionInitialMode] =
+    useState<SubmissionType>('lyric_correction');
   const [respondToCorrection, setRespondToCorrection] = useState<LyricCorrection | null>(null);
   const [user, setUser] = useState<SessionUser | null>(null);
 
@@ -94,14 +151,43 @@ export function JamStudioClient({
   const [activeView, setActiveView] = useState<AppViewMode>('home');
   const [likedIds, setLikedIds] = useState<string[]>([]);
   const [likedSyncStatus, setLikedSyncStatus] = useState<'device' | 'syncing' | 'synced'>('device');
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [practicePrefs, setPracticePrefs] = useState<SyncedUserPreferences>({});
+  const [streamEffectivePlaying, setStreamEffectivePlaying] = useState(false);
+  const [savedSetlists, setSavedSetlists] = useState<UserSetlist[]>([]);
+  const [loadingSetlists, setLoadingSetlists] = useState(false);
+  const [editingSetlistId, setEditingSetlistId] = useState<string | null>(null);
+  const [saveSetlistDraft, setSaveSetlistDraft] = useState<{
+    title: string;
+    occasion: string;
+    items: SetlistItem[];
+  } | null>(null);
+  const [slideshowState, setSlideshowState] = useState<{
+    open: boolean;
+    deckTitle: string;
+    items: SetlistItem[];
+    initialIndex: number;
+    followStream?: boolean;
+  } | null>(null);
+  const loadedSetlistUidRef = useRef<string | null>(null);
+  const userDocExistsRef = useRef(false);
+  const syncDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const userRef = useRef<SessionUser | null>(null);
+  userRef.current = user;
+  const practicePrefsRef = useRef<SyncedUserPreferences>(practicePrefs);
+  practicePrefsRef.current = practicePrefs;
   const [streamMode, setStreamMode] = useState<StreamModeKind>('discovery');
+  const [streamLanguage, setStreamLanguage] = useState<StreamLanguageFilter>('sanskrit_hindi');
   const [streamDeity, setStreamDeity] = useState<string>('All');
   const [streamRaga, setStreamRaga] = useState<string>('');
+  const [streamBeat, setStreamBeat] = useState<string>('');
+  const [streamTempo, setStreamTempo] = useState<string>('');
   const [streamSeed, setStreamSeed] = useState<number>(1);
   const [streamQueue, setStreamQueue] = useState<BhajanIndexEntry[]>(() =>
     buildStreamQueue(initialIndex.entries, {
       mode: 'discovery',
       likedIds: [],
+      languageFilter: 'sanskrit_hindi',
       mediaMode: 'audio',
       seed: 1,
     }),
@@ -120,6 +206,31 @@ export function JamStudioClient({
   const [homeQuery, setHomeQuery] = useState('');
   const deferredHomeQuery = useDeferredValue(homeQuery);
   const [homeSearchLimit, setHomeSearchLimit] = useState(9);
+  const [userQueue, setUserQueue] = useState<BhajanIndexEntry[]>([]);
+  const [activeUserEntry, setActiveUserEntry] = useState<BhajanIndexEntry | null>(null);
+  const [recentlyPlayedIds, setRecentlyPlayedIds] = useState<string[]>([]);
+  const recentlyPlayedIdsRef = useRef<string[]>([]);
+  recentlyPlayedIdsRef.current = recentlyPlayedIds;
+  const recentDirtyRef = useRef(false);
+  const lastProfilePullAtRef = useRef(0);
+  const [miniDockFlashToken, setMiniDockFlashToken] = useState(0);
+  const [queueToast, setQueueToast] = useState<string | null>(null);
+  const streamViewRef = useRef<StreamRadioViewHandle>(null);
+  const homeSearchInputRef = useRef<HTMLInputElement>(null);
+  const prefetchingIdsRef = useRef<Set<string>>(new Set());
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setRecentlyPlayedIds(loadLocalRecentlyPlayedIds(null));
+  }, []);
+
+  const showQueueToast = useCallback((message: string) => {
+    setQueueToast(message);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setQueueToast(null);
+    }, 2400);
+  }, []);
 
   useEffect(() => {
     setHomeSearchLimit(9);
@@ -193,6 +304,7 @@ export function JamStudioClient({
             name: fbUser.displayName || fbUser.email?.split('@')[0] || 'Sai Devotee',
             email: signedEmail,
             uid: fbUser.uid,
+            photoURL: fbUser.photoURL ?? null,
             provider: fbUser.providerData.some((p) => p.providerId === 'google.com')
               ? 'google'
               : 'email',
@@ -210,42 +322,278 @@ export function JamStudioClient({
     };
   }, [cloudMode]);
 
-  // Hydrate liked playlist from localStorage and sync with Firestore `users/{uid}` when signed in
+  const applySyncedThemeLocally = useCallback((nextTheme?: ThemePreference) => {
+    if (!nextTheme || typeof window === 'undefined') return;
+    try {
+      if (nextTheme === 'system') {
+        window.localStorage.removeItem('bhajami-theme');
+        window.localStorage.removeItem('color-scheme');
+      } else {
+        window.localStorage.setItem('bhajami-theme', nextTheme);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    window.dispatchEvent(new CustomEvent<ThemePreference>('bhajami-theme-sync', { detail: nextTheme }));
+  }, []);
+
+  const readCurrentLocalPreferences = useCallback((): SyncedUserPreferences => {
+    const stored = loadLocalPracticePrefs();
+    let localTheme: ThemePreference | undefined = stored.theme;
+    let localFontSize: number | undefined = stored.fontSize;
+    if (typeof window !== 'undefined') {
+      try {
+        const rawTheme = window.localStorage.getItem('bhajami-theme');
+        if (rawTheme) localTheme = rawTheme as ThemePreference;
+        const rawSize = Number(window.localStorage.getItem('bhajami-lyrics-font-size'));
+        if (Number.isFinite(rawSize) && rawSize > 0) {
+          localFontSize = clampLyricsFontSize(rawSize, DEFAULT_WEB_LYRICS_FONT_SIZE);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    return sanitizeSyncedUserPreferences({
+      ...stored,
+      ...(localTheme ? { theme: localTheme } : {}),
+      ...(localFontSize ? { fontSize: localFontSize } : {}),
+    });
+  }, []);
+
+  const flushCloudSync = useCallback(
+    async (overrides?: {
+      favorites?: readonly string[];
+      recentlyPlayed?: readonly string[];
+      preferences?: SyncedUserPreferences;
+      markLogin?: boolean;
+    }) => {
+      if (syncDebounceTimerRef.current) {
+        clearTimeout(syncDebounceTimerRef.current);
+        syncDebounceTimerRef.current = null;
+      }
+      const activeUser = userRef.current;
+      if (!activeUser?.uid || activeUser.provider === 'guest') return;
+      setLikedSyncStatus('syncing');
+      const result = await syncSaveUserProfile({
+        uid: activeUser.uid,
+        docExists: userDocExistsRef.current,
+        favorites: overrides?.favorites ?? likedIdsRef.current,
+        recentlyPlayed: overrides?.recentlyPlayed ?? recentlyPlayedIdsRef.current,
+        preferences: overrides?.preferences ?? practicePrefsRef.current,
+        email: activeUser.email,
+        displayName: activeUser.name,
+        photoURL: activeUser.photoURL ?? null,
+        markLogin: overrides?.markLogin,
+      });
+      userDocExistsRef.current = result.docExists;
+      if (result.ok) {
+        recentDirtyRef.current = false;
+        setLikedSyncStatus('synced');
+        setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+      } else {
+        setLikedSyncStatus('device');
+      }
+    },
+    [],
+  );
+
+  const scheduleCloudSync = useCallback(() => {
+    const activeUser = userRef.current;
+    if (!activeUser?.uid || activeUser.provider === 'guest') return;
+    if (syncDebounceTimerRef.current) {
+      clearTimeout(syncDebounceTimerRef.current);
+    }
+    setLikedSyncStatus('syncing');
+    syncDebounceTimerRef.current = setTimeout(() => {
+      void flushCloudSync();
+    }, 1000);
+  }, [flushCloudSync]);
+
+  const pullLatestCloudProfile = useCallback(async (force = false) => {
+    const activeUser = userRef.current;
+    if (!activeUser?.uid || activeUser.provider === 'guest') return;
+    if (recentDirtyRef.current || syncDebounceTimerRef.current) {
+      await flushCloudSync();
+    }
+    const nowMs = Date.now();
+    if (!force && nowMs - lastProfilePullAtRef.current < 20000) return;
+    lastProfilePullAtRef.current = nowMs;
+
+    const profile = await syncLoadUserProfile(activeUser.uid);
+    if (userRef.current?.uid !== activeUser.uid) return;
+    userDocExistsRef.current = profile.docExists;
+    setLikedIds(profile.favorites);
+
+    const mergedRecent = mergeRecentlyPlayedIds({
+      remote: profile.remoteRecentlyPlayed,
+      local: loadLocalRecentlyPlayedIds(activeUser.uid),
+      hasRemoteField: profile.hasRemoteRecentlyPlayed,
+      localDirty: recentDirtyRef.current,
+    });
+    setRecentlyPlayedIds(mergedRecent);
+    recentlyPlayedIdsRef.current = mergedRecent;
+    saveLocalRecentlyPlayedIds(mergedRecent, activeUser.uid);
+
+    const localPrefs = readCurrentLocalPreferences();
+    const mergedPrefs = mergeUserPreferencesOnSignIn({
+      remoteDocExists: profile.docExists,
+      remotePrefs: profile.remotePrefs,
+      guestPrefs: localPrefs,
+    });
+    setPracticePrefs(mergedPrefs.resolved);
+    practicePrefsRef.current = mergedPrefs.resolved;
+    saveLocalPracticePrefs(mergedPrefs.resolved);
+    if (mergedPrefs.resolved.theme && mergedPrefs.resolved.theme !== localPrefs.theme) {
+      applySyncedThemeLocally(mergedPrefs.resolved.theme);
+    }
+    setLikedSyncStatus('synced');
+    setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+  }, [applySyncedThemeLocally, flushCloudSync, readCurrentLocalPreferences]);
+
+  // Flush pending writes when hidden; pull fresh cross-device history/favorites when focused
+  useEffect(() => {
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') {
+        if (syncDebounceTimerRef.current || recentDirtyRef.current) {
+          void flushCloudSync();
+        }
+      } else if (document.visibilityState === 'visible') {
+        void pullLatestCloudProfile(false);
+      }
+    };
+    const onWindowFocus = () => {
+      void pullLatestCloudProfile(false);
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    window.addEventListener('focus', onWindowFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisChange);
+      window.removeEventListener('focus', onWindowFocus);
+      if (syncDebounceTimerRef.current) {
+        clearTimeout(syncDebounceTimerRef.current);
+      }
+    };
+  }, [flushCloudSync, pullLatestCloudProfile]);
+
+  // Keep practicePrefs.theme in sync whenever ThemeToggle changes theme
+  useEffect(() => {
+    const onThemeChanged = (event: Event) => {
+      const nextTheme = (event as CustomEvent<ThemePreference>).detail;
+      if (!nextTheme) return;
+      setPracticePrefs((prev) => {
+        const next = sanitizeSyncedUserPreferences({ ...prev, theme: nextTheme });
+        saveLocalPracticePrefs(next);
+        practicePrefsRef.current = next;
+        return next;
+      });
+      if (userRef.current?.uid && userRef.current.provider !== 'guest') {
+        scheduleCloudSync();
+      }
+    };
+    window.addEventListener('bhajami-theme-change', onThemeChanged);
+    return () => window.removeEventListener('bhajami-theme-change', onThemeChanged);
+  }, [scheduleCloudSync]);
+
+  // Hydrate liked playlist & practice preferences from localStorage / Firestore `users/{uid}`
   useEffect(() => {
     let cancelled = false;
     const isSignedInAccount = Boolean(user?.uid && user.provider !== 'guest');
     if (!isSignedInAccount || !user?.uid) {
+      userDocExistsRef.current = false;
+      recentDirtyRef.current = false;
       setLikedIds(loadLocalLikedIds(null));
+      const guestRecent = loadLocalRecentlyPlayedIds(null);
+      setRecentlyPlayedIds(guestRecent);
+      recentlyPlayedIdsRef.current = guestRecent;
+      setPracticePrefs(readCurrentLocalPreferences());
       setLikedSyncStatus('device');
+      setLastSyncedAt(null);
       return;
     }
 
     const signedUid = user.uid;
     const signedEmail = user.email;
     const signedName = user.name;
+    const signedPhoto = user.photoURL ?? null;
     setLikedSyncStatus('syncing');
-    void syncLoadUserFavorites(signedUid).then(async (merged) => {
+
+    void syncLoadUserProfile(signedUid).then(async (profile) => {
       if (cancelled) return;
-      setLikedIds(merged);
-      const guestIds = loadLocalLikedIds(null);
-      if (guestIds.length > 0) {
-        await syncSaveUserFavorites({
+      userDocExistsRef.current = profile.docExists;
+      lastProfilePullAtRef.current = Date.now();
+      setLikedIds(profile.favorites);
+
+      const localRecent = loadLocalRecentlyPlayedIds(signedUid);
+      const mergedRecent = mergeRecentlyPlayedIds({
+        remote: profile.remoteRecentlyPlayed,
+        local: localRecent,
+        hasRemoteField: profile.hasRemoteRecentlyPlayed,
+        localDirty: recentDirtyRef.current,
+      });
+      setRecentlyPlayedIds(mergedRecent);
+      recentlyPlayedIdsRef.current = mergedRecent;
+      saveLocalRecentlyPlayedIds(mergedRecent, signedUid);
+      const shouldPushInitialRecent =
+        !profile.hasRemoteRecentlyPlayed && mergedRecent.length > 0;
+
+      const localPrefs = readCurrentLocalPreferences();
+      const mergedPrefs = mergeUserPreferencesOnSignIn({
+        remoteDocExists: profile.docExists,
+        remotePrefs: profile.remotePrefs,
+        guestPrefs: localPrefs,
+      });
+      setPracticePrefs(mergedPrefs.resolved);
+      practicePrefsRef.current = mergedPrefs.resolved;
+      saveLocalPracticePrefs(mergedPrefs.resolved);
+
+      if (mergedPrefs.resolved.theme && mergedPrefs.resolved.theme !== localPrefs.theme) {
+        applySyncedThemeLocally(mergedPrefs.resolved.theme);
+      }
+      if (typeof mergedPrefs.resolved.fontSize === 'number') {
+        try {
+          window.localStorage.setItem('bhajami-lyrics-font-size', String(mergedPrefs.resolved.fontSize));
+        } catch {
+          // Ignore storage errors
+        }
+      }
+
+      const shouldSaveCloud =
+        !profile.docExists ||
+        profile.hadGuestMerge ||
+        profile.hadPendingOps ||
+        mergedPrefs.shouldPushInitial ||
+        shouldPushInitialRecent;
+
+      if (shouldSaveCloud) {
+        const saved = await syncSaveUserProfile({
           uid: signedUid,
-          favorites: merged,
+          docExists: profile.docExists,
+          favorites: profile.favorites,
+          recentlyPlayed: mergedRecent,
+          preferences: mergedPrefs.resolved,
           email: signedEmail,
           displayName: signedName,
+          photoURL: signedPhoto,
+          markLogin: true,
         });
-        saveLocalLikedIds([], null);
+        if (!cancelled) {
+          userDocExistsRef.current = saved.docExists;
+          recentDirtyRef.current = false;
+          if (profile.hadGuestMerge) {
+            saveLocalLikedIds([], null);
+          }
+        }
       }
       if (!cancelled) {
         setLikedSyncStatus('synced');
+        setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
       }
     });
 
     return () => {
       cancelled = true;
     };
-  }, [user?.email, user?.name, user?.provider, user?.uid]);
+  }, [applySyncedThemeLocally, readCurrentLocalPreferences, user?.email, user?.name, user?.photoURL, user?.provider, user?.uid]);
 
   // Open ?respondTo=<correctionId> flow with verified Bearer token
   useEffect(() => {
@@ -437,13 +785,25 @@ export function JamStudioClient({
     const nextQueue = buildStreamQueue(catalogIndex.entries, {
       mode: streamMode,
       likedIds: likedIdsRef.current,
+      languageFilter: streamMode === 'discovery' ? streamLanguage : 'all',
       deityFilter: streamDeity,
       ragaFilter: streamRaga,
+      beatFilter: streamBeat,
+      tempoFilter: streamTempo,
       seed: streamSeed,
     });
     setStreamQueue(nextQueue);
     setStreamIdx(0);
-  }, [catalogIndex.entries, streamDeity, streamMode, streamRaga, streamSeed]);
+  }, [
+    catalogIndex.entries,
+    streamBeat,
+    streamDeity,
+    streamLanguage,
+    streamMode,
+    streamRaga,
+    streamSeed,
+    streamTempo,
+  ]);
 
   const activeStreamQueue = useMemo(() => {
     if (tempPlaylist) {
@@ -456,8 +816,174 @@ export function JamStudioClient({
 
   const safeStreamIdx =
     activeStreamQueue.length > 0 ? Math.min(streamIdx, activeStreamQueue.length - 1) : 0;
-  const activeStreamEntry = activeStreamQueue[safeStreamIdx] || null;
+  const activeStreamEntry = activeUserEntry ?? (activeStreamQueue[safeStreamIdx] || null);
   const activeStreamBhajan = activeStreamEntry ? bhajanCache[activeStreamEntry.id] || null : null;
+
+  const currentSameRagaEntries = useMemo(
+    () => computeSameRagaEntries(activeStreamEntry, catalogIndex.entries, 12),
+    [activeStreamEntry, catalogIndex.entries],
+  );
+
+  const resetStreamFilters = useCallback(() => {
+    setTempPlaylist(null);
+    setActiveUserEntry(null);
+    setStreamLanguage('sanskrit_hindi');
+    setStreamDeity('All');
+    setStreamRaga('');
+    setStreamBeat('');
+    setStreamTempo('');
+    setStreamSeed((s) => s + 1);
+  }, []);
+
+  const streamQueueRef = useRef(streamQueue);
+  streamQueueRef.current = streamQueue;
+  const activeStreamQueueRef = useRef(activeStreamQueue);
+  activeStreamQueueRef.current = activeStreamQueue;
+  const tempPlaylistRef = useRef(tempPlaylist);
+  tempPlaylistRef.current = tempPlaylist;
+  const safeStreamIdxRef = useRef(safeStreamIdx);
+  safeStreamIdxRef.current = safeStreamIdx;
+  const activeViewRef = useRef(activeView);
+  activeViewRef.current = activeView;
+  const streamSessionActiveRef = useRef(streamSessionActive);
+  streamSessionActiveRef.current = streamSessionActive;
+  const activeStreamEntryRef = useRef(activeStreamEntry);
+  activeStreamEntryRef.current = activeStreamEntry;
+  const streamEffectivePlayingRef = useRef(streamEffectivePlaying);
+  streamEffectivePlayingRef.current = streamEffectivePlaying;
+  const userQueueRef = useRef(userQueue);
+  userQueueRef.current = userQueue;
+  const activeUserEntryRef = useRef(activeUserEntry);
+  activeUserEntryRef.current = activeUserEntry;
+
+  const handleAdvanceStream = useCallback((direction: 1 | -1) => {
+    const nextState = advancePlaybackQueue({
+      baseQueue: activeStreamQueueRef.current,
+      baseIndex: safeStreamIdxRef.current,
+      userQueue: userQueueRef.current,
+      activeUserEntry: activeUserEntryRef.current,
+      direction,
+    });
+    setStreamIdx(nextState.baseIndex);
+    setUserQueue(nextState.userQueue);
+    setActiveUserEntry(nextState.activeUserEntry);
+  }, []);
+
+  const handlePlayNext = useCallback(
+    (entry: BhajanIndexEntry) => {
+      setUserQueue((prev) => insertPlayNext(prev, entry));
+      setStreamSessionActive(true);
+      showQueueToast(`Queued next: ${entry.title}`);
+    },
+    [showQueueToast],
+  );
+
+  const handleAddToQueue = useCallback(
+    (entry: BhajanIndexEntry) => {
+      setUserQueue((prev) => appendToUserQueue(prev, entry));
+      setStreamSessionActive(true);
+      showQueueToast(`Added to queue: ${entry.title}`);
+    },
+    [showQueueToast],
+  );
+
+  const handleSelectUserQueueIndex = useCallback((idx: number) => {
+    setUserQueue((prev) => {
+      const picked = prev[idx];
+      if (!picked) return prev;
+      setActiveUserEntry(picked);
+      setStreamSessionActive(true);
+      return prev.filter((_, i) => i !== idx);
+    });
+  }, []);
+
+  const handleRemoveUserQueueItem = useCallback((bhajanId: string) => {
+    setUserQueue((prev) => removeFromUserQueue(prev, bhajanId));
+  }, []);
+
+  const handleClearUserQueue = useCallback(() => {
+    setUserQueue([]);
+  }, []);
+
+  const prefetchBhajanDetail = useCallback(
+    async (id: string) => {
+      if (!id || bhajanCache[id] || prefetchingIdsRef.current.has(id)) {
+        return;
+      }
+      prefetchingIdsRef.current.add(id);
+      try {
+        const cached = await getCachedBhajan(id);
+        if (cached) {
+          setBhajanCache((prev) => (prev[id] ? prev : { ...prev, [id]: cached }));
+          return;
+        }
+        await fetchAndCacheBhajanDetail(id);
+      } finally {
+        prefetchingIdsRef.current.delete(id);
+      }
+    },
+    [bhajanCache, fetchAndCacheBhajanDetail],
+  );
+
+  // Next-track detail prefetch: warm up IndexedDB & memory cache for the next 2 upcoming tracks
+  useEffect(() => {
+    if (activeView !== 'stream' && !streamSessionActive) return;
+    if (!activeStreamEntry?.id) return;
+    const upcoming = getUpcomingPrefetchEntries({
+      baseQueue: activeStreamQueue,
+      baseIndex: safeStreamIdx,
+      userQueue,
+      activeEntryId: activeStreamEntry.id,
+      count: 2,
+    });
+    for (const candidate of upcoming) {
+      void prefetchBhajanDetail(candidate.id);
+    }
+  }, [
+    activeStreamEntry?.id,
+    activeStreamQueue,
+    activeView,
+    prefetchBhajanDetail,
+    safeStreamIdx,
+    streamSessionActive,
+    userQueue,
+  ]);
+
+  // Record Recently Played history locally & sync across devices
+  useEffect(() => {
+    if ((activeView !== 'stream' && !streamSessionActive) || !activeStreamEntry?.id) return;
+    const entryId = activeStreamEntry.id;
+    setRecentlyPlayedIds((prev) => {
+      if (prev[0] === entryId) return prev;
+      const next = recordRecentlyPlayed(prev, entryId);
+      recentlyPlayedIdsRef.current = next;
+      const activeUid =
+        userRef.current?.uid && userRef.current.provider !== 'guest' ? userRef.current.uid : null;
+      saveLocalRecentlyPlayedIds(next, activeUid);
+      if (activeUid) {
+        recentDirtyRef.current = true;
+        scheduleCloudSync();
+      }
+      return next;
+    });
+  }, [activeStreamEntry?.id, activeView, scheduleCloudSync, streamSessionActive]);
+
+  const recentlyPlayedEntries = useMemo(
+    () => resolveRecentlyPlayedEntries(recentlyPlayedIds, catalogIndex.entries, 6),
+    [catalogIndex.entries, recentlyPlayedIds],
+  );
+
+  const handleClearRecentlyPlayed = useCallback(() => {
+    setRecentlyPlayedIds([]);
+    recentlyPlayedIdsRef.current = [];
+    const activeUid =
+      userRef.current?.uid && userRef.current.provider !== 'guest' ? userRef.current.uid : null;
+    saveLocalRecentlyPlayedIds([], activeUid);
+    if (activeUid) {
+      recentDirtyRef.current = true;
+      scheduleCloudSync();
+    }
+  }, [scheduleCloudSync]);
 
   useEffect(() => {
     if (
@@ -508,44 +1034,303 @@ export function JamStudioClient({
         const isSignedInAccount = Boolean(user?.uid && user.provider !== 'guest');
         saveLocalLikedIds(next, isSignedInAccount ? user?.uid : null);
         if (isSignedInAccount && user?.uid) {
-          setLikedSyncStatus('syncing');
-          void syncSaveUserFavorites({
-            uid: user.uid,
-            favorites: next,
-            email: user.email,
-            displayName: user.name,
-          }).then((ok) => {
-            setLikedSyncStatus(ok ? 'synced' : 'device');
-          });
+          const prevOps = loadPendingFavoriteOps(user.uid);
+          savePendingFavoriteOps(user.uid, recordFavoriteDelta(prevOps, bhajanId, !exists));
+          scheduleCloudSync();
         }
         return next;
       });
     },
-    [user?.email, user?.name, user?.provider, user?.uid],
+    [scheduleCloudSync, user?.provider, user?.uid],
   );
 
+  const handleUpdatePracticePrefs = useCallback(
+    (patch: Partial<SyncedUserPreferences>) => {
+      setPracticePrefs((prev) => {
+        const next = sanitizeSyncedUserPreferences({ ...prev, ...patch });
+        saveLocalPracticePrefs(next);
+        practicePrefsRef.current = next;
+        if (typeof next.fontSize === 'number') {
+          try {
+            window.localStorage.setItem('bhajami-lyrics-font-size', String(next.fontSize));
+          } catch {
+            // Ignore storage errors
+          }
+        }
+        if (patch.theme) {
+          applySyncedThemeLocally(patch.theme);
+        }
+        return next;
+      });
+      if (userRef.current?.uid && userRef.current.provider !== 'guest') {
+        scheduleCloudSync();
+      }
+    },
+    [applySyncedThemeLocally, scheduleCloudSync],
+  );
+
+  const handleExportUserData = useCallback(() => {
+    const activeUser = userRef.current;
+    if (!activeUser) return;
+    const json = buildUserExportJson({
+      uid: activeUser.uid ?? null,
+      name: activeUser.name,
+      email: activeUser.email,
+      provider: activeUser.provider,
+      favorites: likedIdsRef.current,
+      preferences: practicePrefsRef.current,
+      recentlyPlayedIds,
+    });
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bhajami-account-export-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, [recentlyPlayedIds]);
+
   const playEntryInStream = useCallback(
-    (entry: BhajanIndexEntry) => {
-      setTempPlaylist(null);
-      setStreamQueue((prev) => {
-        const existingIdx = prev.findIndex((item) => item.id === entry.id);
+    (entry: BhajanIndexEntry, options?: { openPlayer?: boolean }) => {
+      if (
+        streamSessionActiveRef.current &&
+        activeViewRef.current !== 'stream' &&
+        !options?.openPlayer &&
+        activeStreamEntryRef.current?.id === entry.id
+      ) {
+        setMiniDockFlashToken((t) => t + 1);
+        if (!streamEffectivePlayingRef.current) {
+          streamViewRef.current?.togglePlayPause();
+          showQueueToast(`Resumed "${entry.title}" in mini player`);
+        } else {
+          showQueueToast(`Already playing "${entry.title}" in mini player`);
+        }
+        return;
+      }
+
+      void prefetchBhajanDetail(entry.id);
+      setActiveUserEntry(null);
+      const playlistQueue = activeStreamQueueRef.current;
+      const inActivePlaylistIdx =
+        tempPlaylistRef.current !== null
+          ? playlistQueue.findIndex((item) => item.id === entry.id)
+          : -1;
+      if (inActivePlaylistIdx >= 0) {
+        setStreamIdx(inActivePlaylistIdx);
+      } else {
+        setTempPlaylist(null);
+        const currentQueue = streamQueueRef.current;
+        const existingIdx = currentQueue.findIndex((item) => item.id === entry.id);
         if (existingIdx >= 0) {
           setStreamIdx(existingIdx);
-          return prev;
+        } else {
+          setStreamQueue([entry, ...currentQueue]);
+          setStreamIdx(0);
         }
-        setStreamIdx(0);
-        return [entry, ...prev];
-      });
+      }
       setStreamSessionActive(true);
-      setActiveView('stream');
+      if (options?.openPlayer) {
+        setActiveView('stream');
+      }
+    },
+    [prefetchBhajanDetail, showQueueToast],
+  );
+
+  const ensureBhajanDetailForSlideshow = useCallback(
+    async (id: string): Promise<Bhajan | null> => {
+      if (bhajanCache[id]) return bhajanCache[id];
+      const cached = await getCachedBhajan(id);
+      if (cached) {
+        setBhajanCache((prev) => ({ ...prev, [id]: cached, [cached.id]: cached }));
+        return cached;
+      }
+      return fetchAndCacheBhajanDetail(id);
+    },
+    [bhajanCache, fetchAndCacheBhajanDetail],
+  );
+
+  // Lazy-load user's saved setlists ONLY when entering Liked/Setlists view (0 startup reads)
+  const ensureSetlistsLoaded = useCallback(async () => {
+    const activeUid =
+      userRef.current?.uid && userRef.current.provider !== 'guest' ? userRef.current.uid : null;
+    const scopeKey = activeUid || 'guest';
+    if (loadedSetlistUidRef.current === scopeKey) return;
+    loadedSetlistUidRef.current = scopeKey;
+    if (!activeUid) {
+      setSavedSetlists(loadLocalSetlists(null));
+      return;
+    }
+    setLoadingSetlists(true);
+    try {
+      const list = await syncLoadUserSetlists(activeUid);
+      setSavedSetlists(list);
+    } finally {
+      setLoadingSetlists(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadedSetlistUidRef.current = null;
+    if (activeView === 'liked') {
+      void ensureSetlistsLoaded();
+    }
+  }, [activeView, ensureSetlistsLoaded, user?.uid]);
+
+  const openSlideshowForEntries = useCallback(
+    (deckTitle: string, entries: readonly BhajanIndexEntry[], initialIdx = 0) => {
+      if (entries.length === 0) return;
+      const items: SetlistItem[] = entries.slice(0, 200).map((entry) => ({
+        bhajanId: entry.id,
+        titleFallback: entry.title,
+      }));
+      const target = entries[Math.max(0, Math.min(entries.length - 1, initialIdx))];
+      if (target) {
+        playEntryInStream(target, { openPlayer: false });
+      }
+      setSlideshowState({
+        open: true,
+        deckTitle,
+        items,
+        initialIndex: initialIdx,
+      });
+    },
+    [playEntryInStream],
+  );
+
+  const openSlideshowForSetlist = useCallback(
+    (setlist: UserSetlist, initialIdx = 0) => {
+      if (setlist.items.length === 0) return;
+      const targetItem = setlist.items[Math.max(0, Math.min(setlist.items.length - 1, initialIdx))];
+      const matched = catalogIndex.entries.find(
+        (e) => e.id === targetItem?.bhajanId || e.slug === targetItem?.bhajanId,
+      );
+      if (matched) {
+        playEntryInStream(matched, { openPlayer: false });
+      }
+      setSlideshowState({
+        open: true,
+        deckTitle: setlist.title,
+        items: setlist.items,
+        initialIndex: initialIdx,
+      });
+    },
+    [catalogIndex.entries, playEntryInStream],
+  );
+
+  const openLiveStreamSlideshow = useCallback(() => {
+    const active = activeStreamEntryRef.current;
+    if (!active) return;
+    setSlideshowState({
+      open: true,
+      deckTitle: tempPlaylistRef.current?.label || active.title,
+      items: [],
+      initialIndex: 0,
+      followStream: true,
+    });
+  }, []);
+
+  const handleQuickProject = useCallback(
+    (entry: BhajanIndexEntry) => {
+      playEntryInStream(entry, { openPlayer: false });
+      setSlideshowState({
+        open: true,
+        deckTitle: tempPlaylistRef.current?.label || entry.title,
+        items: [],
+        initialIndex: 0,
+        followStream: true,
+      });
+    },
+    [playEntryInStream],
+  );
+
+  const handleSaveSetlistSubmit = useCallback(async () => {
+    if (!saveSetlistDraft || !saveSetlistDraft.title.trim() || saveSetlistDraft.items.length === 0) {
+      return;
+    }
+    const cleanTitle = saveSetlistDraft.title.trim().slice(0, 150);
+    const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const newSetlist: UserSetlist = {
+      id: generateSetlistId(cleanTitle),
+      title: cleanTitle,
+      occasion: saveSetlistDraft.occasion.trim().slice(0, 120) || null,
+      bhajanIds: saveSetlistDraft.items.map((item) => item.bhajanId).slice(0, 200),
+      items: saveSetlistDraft.items.slice(0, 200),
+      script: practicePrefsRef.current.preferredScript ?? 'auto',
+      isArchived: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const activeUid =
+      userRef.current?.uid && userRef.current.provider !== 'guest' ? userRef.current.uid : null;
+    const res = await syncSaveUserSetlist(activeUid, newSetlist);
+    setSavedSetlists(res.setlists);
+    setSaveSetlistDraft(null);
+    showQueueToast(
+      res.ok && activeUid
+        ? `Saved setlist "${cleanTitle}" to your account`
+        : `Saved setlist "${cleanTitle}" on this device`,
+    );
+  }, [saveSetlistDraft, showQueueToast]);
+
+  const handleMoveSetlistItem = useCallback(
+    async (setlist: UserSetlist, fromIdx: number, toIdx: number) => {
+      const nextItems = reorderSetlistItems(setlist.items, fromIdx, toIdx);
+      const updated: UserSetlist = {
+        ...setlist,
+        items: nextItems,
+        bhajanIds: nextItems.map((i) => i.bhajanId),
+        updatedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+      };
+      const activeUid =
+        userRef.current?.uid && userRef.current.provider !== 'guest' ? userRef.current.uid : null;
+      const res = await syncSaveUserSetlist(activeUid, updated);
+      setSavedSetlists(res.setlists);
     },
     [],
+  );
+
+  const handleRemoveSetlistItem = useCallback(
+    async (setlist: UserSetlist, bhajanId: string) => {
+      const nextItems = setlist.items.filter((i) => i.bhajanId !== bhajanId);
+      const activeUid =
+        userRef.current?.uid && userRef.current.provider !== 'guest' ? userRef.current.uid : null;
+      if (nextItems.length === 0) {
+        const res = await syncDeleteUserSetlist(activeUid, setlist.id);
+        setSavedSetlists(res.setlists);
+        setEditingSetlistId(null);
+        return;
+      }
+      const updated: UserSetlist = {
+        ...setlist,
+        items: nextItems,
+        bhajanIds: nextItems.map((i) => i.bhajanId),
+        updatedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+      };
+      const res = await syncSaveUserSetlist(activeUid, updated);
+      setSavedSetlists(res.setlists);
+    },
+    [],
+  );
+
+  const handleDeleteSetlist = useCallback(
+    async (setlistId: string) => {
+      const activeUid =
+        userRef.current?.uid && userRef.current.provider !== 'guest' ? userRef.current.uid : null;
+      const res = await syncDeleteUserSetlist(activeUid, setlistId);
+      setSavedSetlists(res.setlists);
+      if (editingSetlistId === setlistId) setEditingSetlistId(null);
+      showQueueToast('Deleted setlist');
+    },
+    [editingSetlistId, showQueueToast],
   );
 
   const startTemporaryPlaylist = useCallback(
     (label: string, entries: readonly BhajanIndexEntry[]) => {
       const playlistQueue = buildTemporaryPlaylistQueue(entries);
       if (playlistQueue.length === 0) return;
+      setActiveUserEntry(null);
       setTempPlaylist({
         label,
         entries: playlistQueue,
@@ -558,6 +1343,19 @@ export function JamStudioClient({
     [],
   );
 
+  const handlePlaySetlist = useCallback(
+    (setlist: UserSetlist) => {
+      const entriesById = new Map(catalogIndex.entries.map((e) => [e.id, e]));
+      const resolvedEntries = setlist.items
+        .map((item) => entriesById.get(item.bhajanId))
+        .filter((e): e is BhajanIndexEntry => Boolean(e));
+      if (resolvedEntries.length > 0) {
+        startTemporaryPlaylist(setlist.title, resolvedEntries);
+      }
+    },
+    [catalogIndex.entries, startTemporaryPlaylist],
+  );
+
   const openBhajanById = useCallback(
     async (bhajanId: string, _fallbackTitle?: string) => {
       const targetId = bhajanId.trim();
@@ -566,33 +1364,92 @@ export function JamStudioClient({
         (entry) => entry.id === targetId || entry.slug === targetId,
       );
       if (match) {
-        playEntryInStream(match);
+        playEntryInStream(match, { openPlayer: true });
         return;
       }
       const cached = await getCachedBhajan(targetId);
       const doc = cached || (await fetchAndCacheBhajanDetail(targetId));
       if (!doc) return;
-      playEntryInStream({
-        id: doc.id,
-        slug: doc.slug,
-        title: doc.title,
-        deity: doc.deity ?? undefined,
-        language: doc.language ?? undefined,
-        ragaName: doc.raga?.name ?? undefined,
-        beat: doc.beat ?? undefined,
-        searchText: doc.title.toLowerCase(),
-        phoneticTokens: [],
-        lyricsMissing: doc.lyricsMissing === true,
-        matchStatus: doc.matchStatus ?? 'verified',
-        missingFields: doc.missingFields ?? [],
-        recordingCount: doc.recordings.length,
-        metadataSource: doc.metadataSource ?? 'community_contributed',
-        trackType: doc.trackType,
-        slugAliases: doc.slugAliases,
-      });
+      playEntryInStream(
+        {
+          id: doc.id,
+          slug: doc.slug,
+          title: doc.title,
+          deity: doc.deity ?? undefined,
+          language: doc.language ?? undefined,
+          ragaName: doc.raga?.name ?? undefined,
+          beat: doc.beat ?? undefined,
+          searchText: doc.title.toLowerCase(),
+          phoneticTokens: [],
+          lyricsMissing: doc.lyricsMissing === true,
+          matchStatus: doc.matchStatus ?? 'verified',
+          missingFields: doc.missingFields ?? [],
+          recordingCount: doc.recordings.length,
+          metadataSource: doc.metadataSource ?? 'community_contributed',
+          trackType: doc.trackType,
+          slugAliases: doc.slugAliases,
+        },
+        { openPlayer: true },
+      );
     },
     [catalogIndex.entries, fetchAndCacheBhajanDetail, playEntryInStream],
   );
+
+  // Global Spotify/YTM-style keyboard shortcuts (ignored when typing or modals open)
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (authOpen || correctionOpen || slideshowState?.open) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+
+      const lower = event.key.toLowerCase();
+      if (event.key === '/' || ((event.metaKey || event.ctrlKey) && lower === 'k')) {
+        event.preventDefault();
+        homeSearchInputRef.current?.focus();
+        homeSearchInputRef.current?.select();
+        return;
+      }
+
+      if ((activeView !== 'stream' && !streamSessionActive) || !activeStreamEntry) {
+        return;
+      }
+
+      if (event.code === 'Space' && tag !== 'BUTTON' && tag !== 'A') {
+        event.preventDefault();
+        streamViewRef.current?.togglePlayPause();
+      } else if (lower === 'n' || (event.shiftKey && event.key === 'ArrowRight')) {
+        event.preventDefault();
+        handleAdvanceStream(1);
+      } else if (lower === 'p' || (event.shiftKey && event.key === 'ArrowLeft')) {
+        event.preventDefault();
+        handleAdvanceStream(-1);
+      } else if (lower === 'l') {
+        event.preventDefault();
+        handleToggleLike(activeStreamEntry.id);
+      } else if (lower === 'm') {
+        event.preventDefault();
+        streamViewRef.current?.toggleMute();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeStreamEntry,
+    activeView,
+    authOpen,
+    correctionOpen,
+    handleAdvanceStream,
+    handleToggleLike,
+    streamSessionActive,
+  ]);
 
   const homeSearch = useMemo(() => {
     if (!deferredHomeQuery.trim()) {
@@ -638,10 +1495,50 @@ export function JamStudioClient({
 
   const targetId =
     respondToCorrection?.bhajanId ||
+    correctionTargetId ||
     initialBhajan?.id ||
     initialIndex.entries[0]?.id ||
     '';
-  const activeBhajan: Bhajan | undefined = targetId ? bhajanCache[targetId] : undefined;
+  const targetIndexEntry = useMemo(
+    () => (targetId ? catalogIndex.entries.find((e) => e.id === targetId) ?? null : null),
+    [catalogIndex.entries, targetId],
+  );
+  const activeBhajan: Bhajan | undefined = useMemo(() => {
+    if (!targetId) return undefined;
+    if (bhajanCache[targetId]) return bhajanCache[targetId];
+    if (!targetIndexEntry) return undefined;
+    return {
+      id: targetIndexEntry.id,
+      slug: targetIndexEntry.slug,
+      title: targetIndexEntry.title,
+      deity: targetIndexEntry.deity ?? null,
+      language: targetIndexEntry.language ?? null,
+      raga: targetIndexEntry.ragaName ? { name: targetIndexEntry.ragaName } : null,
+      beat: targetIndexEntry.beat ?? null,
+      tempo: targetIndexEntry.tempo ?? null,
+      lyricsSets: [],
+      glossary: [],
+      recordings: [],
+      lyricsMissing: targetIndexEntry.lyricsMissing,
+      matchStatus: targetIndexEntry.matchStatus,
+      missingFields: targetIndexEntry.missingFields,
+      metadataSource: targetIndexEntry.metadataSource,
+      trackType: targetIndexEntry.trackType,
+    };
+  }, [bhajanCache, targetId, targetIndexEntry]);
+
+  const handleOpenSuggestLyrics = useCallback(
+    (bhajanId: string, preferredMode: 'lyric_correction' | 'alternate_lyrics' = 'lyric_correction') => {
+      setRespondToCorrection(null);
+      setCorrectionTargetId(bhajanId);
+      setCorrectionInitialMode(preferredMode);
+      setCorrectionOpen(true);
+      if (!bhajanCache[bhajanId]) {
+        void fetchAndCacheBhajanDetail(bhajanId);
+      }
+    },
+    [bhajanCache, fetchAndCacheBhajanDetail],
+  );
 
   useEffect(() => {
     if (!respondToCorrection?.bhajanId || bhajanCache[respondToCorrection.bhajanId]) return;
@@ -651,6 +1548,102 @@ export function JamStudioClient({
   }, [bhajanCache, fetchAndCacheBhajanDetail, respondToCorrection?.bhajanId]);
 
   const isAdminUser = isSessionUserAdmin(user, cloudMode);
+
+  const renderQueueButtons = (entry: BhajanIndexEntry) => (
+    <>
+      <button
+        type="button"
+        className="btn btn-sm project-icon-btn"
+        title={`Play & project ${entry.title} lyrics on big screen`}
+        aria-label={`Play and project ${entry.title} lyrics`}
+        onClick={() => handleQuickProject(entry)}
+      >
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.65"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="1.5" y="2.5" width="13" height="8.5" rx="1.5" />
+          <path d="M5.5 13.5h5" />
+          <path d="M8 11v2.5" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="btn btn-sm"
+        title={`Play ${entry.title} next`}
+        aria-label={`Play ${entry.title} next`}
+        onClick={() => handlePlayNext(entry)}
+      >
+        + Next
+      </button>
+      <button
+        type="button"
+        className="btn btn-sm"
+        title={`Add ${entry.title} to queue`}
+        aria-label={`Add ${entry.title} to queue`}
+        onClick={() => handleAddToQueue(entry)}
+      >
+        + Queue
+      </button>
+    </>
+  );
+
+  const renderTrackRow = (
+    entry: BhajanIndexEntry,
+    options?: { badge?: string | null; keyPrefix?: string },
+  ) => {
+    const liked = likedSet.has(entry.id);
+    const isCurrent = Boolean(streamSessionActive && activeStreamEntry?.id === entry.id);
+    const metaText =
+      [entry.deity, entry.language, entry.ragaName, entry.beat, entry.tempo, `${entry.recordingCount} audio`]
+        .filter(Boolean)
+        .join(' · ') || 'Bhajan';
+    return (
+      <div
+        key={`${options?.keyPrefix || 'row'}-${entry.id}`}
+        className={`track-row${isCurrent ? ' track-row-active' : ''}`}
+      >
+        <button
+          type="button"
+          className="track-row-main"
+          aria-current={isCurrent ? 'true' : undefined}
+          onPointerEnter={() => void prefetchBhajanDetail(entry.id)}
+          onFocus={() => void prefetchBhajanDetail(entry.id)}
+          onClick={() => playEntryInStream(entry)}
+        >
+          <span className="track-row-badge" aria-hidden="true">
+            {isCurrent ? '♫' : '▶'}
+          </span>
+          <span className="track-row-copy">
+            <span className="track-row-title-row">
+              <strong className="track-row-title">{entry.title}</strong>
+              {options?.badge ? <span className="badge">{options.badge}</span> : null}
+            </span>
+            <span className="track-row-meta">{metaText}</span>
+          </span>
+        </button>
+        <div className="track-row-actions">
+          {renderQueueButtons(entry)}
+          <button
+            type="button"
+            className="like-btn mini-icon-btn"
+            aria-pressed={liked}
+            aria-label={liked ? `Unlike ${entry.title}` : `Like ${entry.title}`}
+            onClick={() => handleToggleLike(entry.id)}
+          >
+            {liked ? '♥' : '♡'}
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <>
@@ -694,7 +1687,67 @@ export function JamStudioClient({
             >
               ♥ Liked ({likedEntries.length})
             </button>
+            <button
+              type="button"
+              className="app-nav-tab"
+              aria-current={activeView === 'centers' ? 'page' : undefined}
+              onClick={() => setActiveView('centers')}
+            >
+              Centers
+            </button>
           </nav>
+
+          <form
+            role="search"
+            className="header-search-form"
+            onSubmit={(e) => e.preventDefault()}
+          >
+            <label htmlFor="global-bhajan-search" className="visually-hidden">
+              Search bhajans across scripts, ragas, beats, and speed
+            </label>
+            <input
+              ref={homeSearchInputRef}
+              id="global-bhajan-search"
+              type="search"
+              className="header-search-input"
+              placeholder="Search bhajans, ragas, deities, beats… (/)"
+              value={homeQuery}
+              onChange={(e) => {
+                const next = e.target.value;
+                setHomeQuery(next);
+                if (next.trim().length > 0 && activeView !== 'home') {
+                  setActiveView('home');
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setHomeQuery('');
+                  e.currentTarget.blur();
+                  return;
+                }
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (homeSearchResults[0]?.entry) {
+                    playEntryInStream(homeSearchResults[0].entry);
+                  }
+                }
+              }}
+            />
+            {homeQuery.length > 0 && (
+              <button
+                type="button"
+                className="header-search-clear"
+                aria-label="Clear search"
+                onClick={() => {
+                  setHomeQuery('');
+                  homeSearchInputRef.current?.focus();
+                }}
+              >
+                ✕
+              </button>
+            )}
+          </form>
 
           <div className="header-actions">
             {isAdminUser && (
@@ -708,10 +1761,29 @@ export function JamStudioClient({
             <ThemeToggle />
             <button
               type="button"
-              className="btn btn-primary"
+              className={user ? 'btn btn-primary header-avatar-btn' : 'btn btn-primary'}
               onClick={() => setAuthOpen(true)}
+              aria-label={user ? `Open account settings for ${user.name}` : 'Sign in or join'}
             >
-              {user ? user.name : 'Sign In / Join'}
+              {user ? (
+                <>
+                  {user.photoURL ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={user.photoURL} alt="" className="header-avatar-img" />
+                  ) : (
+                    <span className="header-avatar-circle" aria-hidden="true">
+                      {getUserInitials(user.name, user.email)}
+                    </span>
+                  )}
+                  <span>{extractFirstName(user.name, user.email) || user.name}</span>
+                  <span
+                    className={`sync-status-dot${likedSyncStatus === 'syncing' ? ' sync-status-dot-syncing' : ''}`}
+                    aria-hidden="true"
+                  />
+                </>
+              ) : (
+                'Sign In / Join'
+              )}
             </button>
           </div>
         </div>
@@ -726,88 +1798,34 @@ export function JamStudioClient({
       >
         {activeView === 'home' && (
           <div>
-            <section className="home-hero-card" aria-label="bhaJami Home">
-              <div>
-                <h1 style={{ margin: '0 0 0.35rem', fontSize: 'clamp(1.45rem, 3vw, 2rem)' }}>
-                  Your Sathya Sai Bhajans Companion
-                </h1>
-                <p style={{ margin: 0, color: 'var(--muted)', maxWidth: '62ch' }}>
-                  Listen continuously with Random Bhajan Stream, tap ♥ to curate your{' '}
-                  {user && user.provider !== 'guest' ? 'cloud-synced' : 'personal'} Liked playlist,
-                  or explore bhajans sharing the same Raga.
-                </p>
-              </div>
-              <div className="home-hero-actions">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => {
-                    setTempPlaylist(null);
-                    setStreamMode('discovery');
-                    setStreamSeed((s) => s + 1);
-                    setActiveView('stream');
+            {deferredHomeQuery.trim().length > 0 ? (
+              <section className="home-hero-card" aria-label="Search Results">
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '0.5rem',
                   }}
                 >
-                  ▶ Start Random Stream
-                </button>
-                {canShowForYou && (
-                  <button
-                    type="button"
-                    className="btn btn-success"
-                    onClick={() => {
-                      setTempPlaylist(null);
-                      setStreamMode('for_you');
-                      setStreamSeed((s) => s + 1);
-                      setActiveView('stream');
-                    }}
-                  >
-                    ✨ For You
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => setActiveView('liked')}
-                >
-                  ♥ Liked Playlist ({likedEntries.length})
-                </button>
-              </div>
-
-              <div className="form-field" style={{ marginBottom: 0 }}>
-                <label htmlFor="home-quick-search">Quick Search Across All Scripts, Ragas, Beats &amp; Speed</label>
-                <input
-                  id="home-quick-search"
-                  type="search"
-                  className="input-control"
-                  placeholder="Try Vittala, devi or krishna, slow and devi, keherwa beat in bhoop, साई राम..."
-                  value={homeQuery}
-                  onChange={(e) => setHomeQuery(e.target.value)}
-                />
-              </div>
-
-              {deferredHomeQuery.trim().length > 0 && (
-                <div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: '0.5rem',
-                      marginBottom: homeSearchResults.length > 0 ? '0.6rem' : 0,
-                    }}
-                  >
+                  <div>
+                    <h1 style={{ margin: '0 0 0.15rem', fontSize: '1.22rem' }}>
+                      Search · “{deferredHomeQuery.trim()}”
+                    </h1>
                     <span className="field-hint" style={{ margin: 0 }}>
                       {homeSearchTotal > 0
                         ? `Showing ${homeSearchResults.length} of ${homeSearchTotal} ${
                             homeSearchTotal === 1 ? 'match' : 'matches'
-                          }`
+                          } · Tap any bhajan to play in place`
                         : homeCloseResults.length > 0
                           ? `No exact matches found for "${deferredHomeQuery.trim()}".`
                           : `No exact matches found for "${deferredHomeQuery.trim()}". Try another spelling, deity, raga, beat, or language.`}
                     </span>
-                    <div className="search-results-actions">
-                      {mainPlaylistEntries.length > 0 && (
+                  </div>
+                  <div className="search-results-actions">
+                    {mainPlaylistEntries.length > 0 && (
+                      <>
                         <button
                           type="button"
                           className="btn btn-sm btn-primary"
@@ -818,62 +1836,134 @@ export function JamStudioClient({
                         >
                           <span aria-hidden="true">▶</span> Play as Playlist ({mainPlaylistEntries.length})
                         </button>
-                      )}
-                      {homeSearchTotal > 9 && (
-                        <>
-                          {homeSearchResults.length < Math.min(homeSearchTotal, 60) && (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() =>
-                                setHomeSearchLimit((prev) => Math.min(prev + 15, 60))
-                              }
-                            >
-                              Show more
-                            </button>
-                          )}
-                          {homeSearchLimit > 9 && (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() => setHomeSearchLimit(9)}
-                            >
-                              Show fewer
-                            </button>
-                          )}
-                        </>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          title="Open search matches in multi-song Slideshow"
+                          onClick={() =>
+                            openSlideshowForEntries(mainPlaylistLabel, mainPlaylistEntries, 0)
+                          }
+                        >
+                          Slideshow
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() =>
+                            setSaveSetlistDraft({
+                              title: mainPlaylistLabel.slice(0, 120),
+                              occasion: '',
+                              items: mainPlaylistEntries.slice(0, 200).map((e) => ({
+                                bhajanId: e.id,
+                                titleFallback: e.title,
+                              })),
+                            })
+                          }
+                        >
+                          Save Setlist
+                        </button>
+                      </>
+                    )}
+                    {homeSearchTotal > 9 && (
+                      <>
+                        {homeSearchResults.length < Math.min(homeSearchTotal, 60) && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() =>
+                              setHomeSearchLimit((prev) => Math.min(prev + 15, 60))
+                            }
+                          >
+                            Show more
+                          </button>
+                        )}
+                        {homeSearchLimit > 9 && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => setHomeSearchLimit(9)}
+                          >
+                            Show fewer
+                          </button>
+                        )}
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setHomeQuery('')}
+                    >
+                      Clear Search
+                    </button>
+                  </div>
+                </div>
+
+                {homeSearchResults.length > 0 && (
+                  <div className="track-list" role="list" aria-label="Matching bhajans">
+                    {homeSearchResults.map((match) =>
+                      renderTrackRow(match.entry, {
+                        badge: formatSearchMatchBadge(match.matchedField),
+                        keyPrefix: 'search',
+                      }),
+                    )}
+                  </div>
+                )}
+
+                {homeSearchTotal > 0 && homeRagaResults.length > 0 && (
+                  <div
+                    className="search-secondary-panel"
+                    aria-label="You may also like these Bhajans in the same Raga"
+                  >
+                    <div className="search-secondary-header">
+                      <div className="search-secondary-header-copy">
+                        <h3 className="search-secondary-heading">
+                          You may also like these Bhajans in the same Raga
+                        </h3>
+                        {(homeRagaContext || homeTotalRagaMatches > homeRagaResults.length) && (
+                          <span className="field-hint" style={{ margin: 0 }}>
+                            {[
+                              homeRagaContext,
+                              homeTotalRagaMatches > homeRagaResults.length
+                                ? `Showing ${homeRagaResults.length} of ${homeTotalRagaMatches}`
+                                : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </span>
+                        )}
+                      </div>
+                      {sameRagaPlaylistEntries.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          aria-label={`Play as Playlist (${sameRagaPlaylistEntries.length}) for same Raga bhajans`}
+                          onClick={() =>
+                            startTemporaryPlaylist(sameRagaPlaylistLabel, sameRagaPlaylistEntries)
+                          }
+                        >
+                          <span aria-hidden="true">▶</span> Play as Playlist ({sameRagaPlaylistEntries.length})
+                        </button>
                       )}
                     </div>
-                  </div>
-
-                  {homeSearchResults.length > 0 && (
-                    <div className="rec-shelf-grid">
-                      {homeSearchResults.map((match) => {
-                        const { entry } = match;
+                    <div className="search-secondary-grid">
+                      {homeRagaResults.map((item) => {
+                        const { entry } = item;
                         const liked = likedSet.has(entry.id);
-                        const matchBadge = formatSearchMatchBadge(match.matchedField);
                         return (
-                          <article key={entry.id} className="rec-card">
-                            <div>
-                              {matchBadge && (
-                                <div style={{ marginBottom: '0.28rem' }}>
-                                  <span className="badge">{matchBadge}</span>
-                                </div>
-                              )}
-                              <h3 className="rec-card-title">{entry.title}</h3>
-                              <p className="field-hint" style={{ margin: '0.2rem 0 0' }}>
-                                {[entry.deity, entry.language, entry.ragaName, entry.beat, entry.tempo, `${entry.recordingCount} audio`]
-                                  .filter(Boolean)
-                                  .join(' · ')}
-                              </p>
+                          <div key={entry.id} className="search-secondary-row">
+                            <div className="search-secondary-title-wrap">
+                              <span className="search-secondary-title">{entry.title}</span>
+                              <span className="search-secondary-raga">
+                                Raga: {item.ragaLabel}
+                              </span>
                             </div>
-                            <div className="rec-card-actions">
+                            <div className="search-secondary-actions">
                               <button
                                 type="button"
                                 className="btn btn-sm btn-primary"
                                 onClick={() => playEntryInStream(entry)}
                               >
-                                Stream
+                                ▶
                               </button>
                               <button
                                 type="button"
@@ -885,141 +1975,253 @@ export function JamStudioClient({
                                 {liked ? '♥' : '♡'}
                               </button>
                             </div>
-                          </article>
+                          </div>
                         );
                       })}
                     </div>
-                  )}
+                  </div>
+                )}
 
-                  {homeSearchTotal > 0 && homeRagaResults.length > 0 && (
-                    <div
-                      className="search-secondary-panel"
-                      aria-label="You may also like these Bhajans in the same Raga"
-                    >
-                      <div className="search-secondary-header">
-                        <div className="search-secondary-header-copy">
-                          <h3 className="search-secondary-heading">
-                            You may also like these Bhajans in the same Raga
-                          </h3>
-                          {(homeRagaContext || homeTotalRagaMatches > homeRagaResults.length) && (
-                            <span className="field-hint" style={{ margin: 0 }}>
-                              {[
-                                homeRagaContext,
-                                homeTotalRagaMatches > homeRagaResults.length
-                                  ? `Showing ${homeRagaResults.length} of ${homeTotalRagaMatches}`
-                                  : '',
-                              ]
-                                .filter(Boolean)
-                                .join(' · ')}
-                            </span>
-                          )}
-                        </div>
-                        {sameRagaPlaylistEntries.length > 0 && (
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-primary"
-                            aria-label={`Play as Playlist (${sameRagaPlaylistEntries.length}) for same Raga bhajans`}
-                            onClick={() =>
-                              startTemporaryPlaylist(sameRagaPlaylistLabel, sameRagaPlaylistEntries)
-                            }
-                          >
-                            <span aria-hidden="true">▶</span> Play as Playlist ({sameRagaPlaylistEntries.length})
-                          </button>
-                        )}
-                      </div>
-                      <div className="search-secondary-grid">
-                        {homeRagaResults.map((item) => {
-                          const { entry } = item;
-                          const liked = likedSet.has(entry.id);
-                          return (
-                            <div key={entry.id} className="search-secondary-row">
-                              <div className="search-secondary-title-wrap">
-                                <span className="search-secondary-title">{entry.title}</span>
-                                <span className="search-secondary-raga">
-                                  Raga: {item.ragaLabel}
-                                </span>
-                              </div>
-                              <div className="search-secondary-actions">
-                                <button
-                                  type="button"
-                                  className="btn btn-sm btn-primary"
-                                  onClick={() => playEntryInStream(entry)}
-                                >
-                                  Stream
-                                </button>
-                                <button
-                                  type="button"
-                                  className="like-btn"
-                                  aria-pressed={liked}
-                                  aria-label={liked ? `Unlike ${entry.title}` : `Like ${entry.title}`}
-                                  onClick={() => handleToggleLike(entry.id)}
-                                >
-                                  {liked ? '♥' : '♡'}
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
+                {homeSearchTotal === 0 && homeCloseResults.length > 0 && (
+                  <div
+                    className="search-secondary-panel"
+                    aria-label="Close enough results"
+                  >
+                    <div className="search-secondary-header">
+                      <h3 className="search-secondary-heading">Close enough results</h3>
+                      <span className="field-hint" style={{ margin: 0 }}>
+                        Bhajans matching two or more words or a similar spelling
+                      </span>
                     </div>
-                  )}
-
-                  {homeSearchTotal === 0 && homeCloseResults.length > 0 && (
-                    <div
-                      className="search-secondary-panel"
-                      aria-label="Close enough results"
-                    >
-                      <div className="search-secondary-header">
-                        <h3 className="search-secondary-heading">Close enough results</h3>
-                        <span className="field-hint" style={{ margin: 0 }}>
-                          Bhajans matching two or more words or a similar spelling
-                        </span>
-                      </div>
-                      <div className="search-secondary-grid">
-                        {homeCloseResults.map((item) => {
-                          const { entry } = item;
-                          const liked = likedSet.has(entry.id);
-                          const subParts = [
-                            item.closeReason,
-                            entry.ragaName ? `Raga: ${entry.ragaName.replace(/^[~\s]+/, '')}` : '',
-                          ]
-                            .filter(Boolean)
-                            .join(' · ');
-                          return (
-                            <div key={entry.id} className="search-secondary-row">
-                              <div className="search-secondary-title-wrap">
-                                <span className="search-secondary-title">{entry.title}</span>
-                                {subParts && (
-                                  <span className="search-secondary-raga">{subParts}</span>
-                                )}
-                              </div>
-                              <div className="search-secondary-actions">
-                                <button
-                                  type="button"
-                                  className="btn btn-sm btn-primary"
-                                  onClick={() => playEntryInStream(entry)}
-                                >
-                                  Stream
-                                </button>
-                                <button
-                                  type="button"
-                                  className="like-btn"
-                                  aria-pressed={liked}
-                                  aria-label={liked ? `Unlike ${entry.title}` : `Like ${entry.title}`}
-                                  onClick={() => handleToggleLike(entry.id)}
-                                >
-                                  {liked ? '♥' : '♡'}
-                                </button>
-                              </div>
+                    <div className="search-secondary-grid">
+                      {homeCloseResults.map((item) => {
+                        const { entry } = item;
+                        const liked = likedSet.has(entry.id);
+                        const subParts = [
+                          item.closeReason,
+                          entry.ragaName ? `Raga: ${entry.ragaName.replace(/^[~\s]+/, '')}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ');
+                        return (
+                          <div key={entry.id} className="search-secondary-row">
+                            <div className="search-secondary-title-wrap">
+                              <span className="search-secondary-title">{entry.title}</span>
+                              {subParts && (
+                                <span className="search-secondary-raga">{subParts}</span>
+                              )}
                             </div>
-                          );
-                        })}
-                      </div>
+                            <div className="search-secondary-actions">
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary"
+                                onClick={() => playEntryInStream(entry)}
+                              >
+                                ▶
+                              </button>
+                              <button
+                                type="button"
+                                className="like-btn"
+                                aria-pressed={liked}
+                                aria-label={liked ? `Unlike ${entry.title}` : `Like ${entry.title}`}
+                                onClick={() => handleToggleLike(entry.id)}
+                              >
+                                {liked ? '♥' : '♡'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                  )}
+                  </div>
+                )}
+              </section>
+            ) : (
+              <section className="home-intent-bar" aria-label="Quick Streams & Intent Filters">
+                <div className="home-devotional-greeting">
+                  <p className="home-devotional-greeting-title">
+                    {user && user.provider !== 'guest'
+                      ? formatDevotionalGreeting(user.name, user.email)
+                      : formatDevotionalGreeting(null, null)}
+                  </p>
+                  <span className="field-hint" style={{ margin: 0 }}>
+                    {user && user.provider !== 'guest'
+                      ? likedSyncStatus === 'synced'
+                        ? 'Synced across devices'
+                        : likedSyncStatus === 'syncing'
+                          ? 'Syncing preferences…'
+                          : 'Saved on this device'
+                      : 'Sign in anytime to sync likes & history'}
+                  </span>
                 </div>
-              )}
-            </section>
+                <div className="home-intent-top">
+                  <div className="home-hero-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => {
+                        setTempPlaylist(null);
+                        setActiveUserEntry(null);
+                        setStreamMode('discovery');
+                        setStreamLanguage('sanskrit_hindi');
+                        setStreamDeity('All');
+                        setStreamRaga('');
+                        setStreamBeat('');
+                        setStreamTempo('');
+                        setStreamSeed((s) => s + 1);
+                        setActiveView('stream');
+                      }}
+                    >
+                      ▶ Random Stream (Sanskrit / Hindi)
+                    </button>
+                    {canShowForYou && (
+                      <button
+                        type="button"
+                        className="btn btn-success"
+                        onClick={() => {
+                          setTempPlaylist(null);
+                          setActiveUserEntry(null);
+                          setStreamMode('for_you');
+                          setStreamSeed((s) => s + 1);
+                          setActiveView('stream');
+                        }}
+                      >
+                        ✨ For You
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => setActiveView('liked')}
+                    >
+                      ♥ Liked Radio ({likedEntries.length})
+                    </button>
+                  </div>
+                  <span className="field-hint" style={{ margin: 0 }}>
+                    {user && user.provider !== 'guest' ? 'Cloud-synced library' : 'Tap ♡ on any bhajan to sync'}
+                  </span>
+                </div>
+
+                <div className="intent-pill-rail" role="group" aria-label="Start stream by language, tempo, or deity">
+                  {HOME_INTENT_LANGUAGES.map((lang) => (
+                    <button
+                      key={`lang-${lang.value}`}
+                      type="button"
+                      className="chip"
+                      onClick={() => {
+                        setTempPlaylist(null);
+                        setActiveUserEntry(null);
+                        setStreamMode('discovery');
+                        setStreamLanguage(lang.value);
+                        setStreamDeity('All');
+                        setStreamRaga('');
+                        setStreamBeat('');
+                        setStreamTempo('');
+                        setStreamSeed((s) => s + 1);
+                        setActiveView('stream');
+                      }}
+                    >
+                      ▶ {lang.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="chip"
+                    onClick={() => {
+                      setTempPlaylist(null);
+                      setActiveUserEntry(null);
+                      setStreamMode('discovery');
+                      setStreamLanguage('sanskrit_hindi');
+                      setStreamDeity('All');
+                      setStreamRaga('');
+                      setStreamBeat('');
+                      setStreamTempo('Slow');
+                      setStreamSeed((s) => s + 1);
+                      setActiveView('stream');
+                    }}
+                  >
+                    ▶ Slow &amp; Meditative
+                  </button>
+                  <button
+                    type="button"
+                    className="chip"
+                    onClick={() => {
+                      setTempPlaylist(null);
+                      setActiveUserEntry(null);
+                      setStreamMode('discovery');
+                      setStreamLanguage('sanskrit_hindi');
+                      setStreamDeity('All');
+                      setStreamRaga('');
+                      setStreamBeat('');
+                      setStreamTempo('Fast');
+                      setStreamSeed((s) => s + 1);
+                      setActiveView('stream');
+                    }}
+                  >
+                    ▶ Fast &amp; Upbeat
+                  </button>
+                  {DEITY_FILTERS.filter((d) => d !== 'All').map((d) => (
+                    <button
+                      key={`intent-deity-${d}`}
+                      type="button"
+                      className="chip"
+                      onClick={() => {
+                        setTempPlaylist(null);
+                        setActiveUserEntry(null);
+                        setStreamMode('discovery');
+                        setStreamLanguage('sanskrit_hindi');
+                        setStreamDeity(d);
+                        setStreamRaga('');
+                        setStreamBeat('');
+                        setStreamTempo('');
+                        setStreamSeed((s) => s + 1);
+                        setActiveView('stream');
+                      }}
+                    >
+                      ▶ {d}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {!deferredHomeQuery.trim() && recentlyPlayedEntries.length > 0 && (
+              <section className="rec-shelf-section" aria-label="Jump Back In">
+                <div className="rec-shelf-header">
+                  <h2>Jump Back In · Recently Played</h2>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={handleClearRecentlyPlayed}
+                  >
+                    Clear History
+                  </button>
+                </div>
+                <div className="recent-jump-grid">
+                  {recentlyPlayedEntries.map((entry) => {
+                    const isCurrent = Boolean(streamSessionActive && activeStreamEntry?.id === entry.id);
+                    return (
+                      <button
+                        key={`recent-${entry.id}`}
+                        type="button"
+                        className={`recent-jump-tile${isCurrent ? ' track-row-active' : ''}`}
+                        onClick={() => playEntryInStream(entry)}
+                      >
+                        <span className="recent-jump-play" aria-hidden="true">
+                          {isCurrent ? '♫' : '▶'}
+                        </span>
+                        <span className="recent-jump-copy">
+                          <strong className="recent-jump-title">{entry.title}</strong>
+                          <span className="field-hint">
+                            {[entry.deity, entry.ragaName].filter(Boolean).join(' · ') || 'Bhajan'}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
             {ragaShelves.map((shelf) => (
               <section
@@ -1034,8 +2236,12 @@ export function JamStudioClient({
                     className="btn btn-sm"
                     onClick={() => {
                       setTempPlaylist(null);
+                      setActiveUserEntry(null);
+                      setStreamLanguage('all');
                       setStreamRaga(shelf.ragaName);
                       setStreamDeity('All');
+                      setStreamBeat('');
+                      setStreamTempo('');
                       setStreamMode('discovery');
                       setStreamSeed((s) => s + 1);
                       setActiveView('stream');
@@ -1047,8 +2253,14 @@ export function JamStudioClient({
                 <div className="rec-shelf-grid">
                   {shelf.items.slice(0, 6).map((rec) => {
                     const liked = likedSet.has(rec.entry.id);
+                    const isCurrent = Boolean(
+                      streamSessionActive && activeStreamEntry?.id === rec.entry.id,
+                    );
                     return (
-                      <article key={rec.entry.id} className="rec-card">
+                      <article
+                        key={rec.entry.id}
+                        className={`rec-card${isCurrent ? ' track-row-active' : ''}`}
+                      >
                         <div>
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginBottom: '0.3rem' }}>
                             {rec.reasons.slice(0, 2).map((reason) => (
@@ -1068,8 +2280,9 @@ export function JamStudioClient({
                             className="btn btn-sm btn-primary"
                             onClick={() => playEntryInStream(rec.entry)}
                           >
-                            Stream
+                            {isCurrent ? '♫ Playing' : '▶ Play'}
                           </button>
+                          {renderQueueButtons(rec.entry)}
                           <button
                             type="button"
                             className="like-btn"
@@ -1097,14 +2310,20 @@ export function JamStudioClient({
                 <span className="field-hint">
                   {likedEntries.length > 0
                     ? 'Ranked by Raga, Deity, and Beat similarity'
-                    : 'Tap ♡ Like on any bhajan to personalize recommendations'}
+                    : 'Tap ▶ on any bhajan to start listening in place'}
                 </span>
               </div>
               <div className="rec-shelf-grid">
                 {similarRecs.slice(0, 9).map((rec) => {
                   const liked = likedSet.has(rec.entry.id);
+                  const isCurrent = Boolean(
+                    streamSessionActive && activeStreamEntry?.id === rec.entry.id,
+                  );
                   return (
-                    <article key={rec.entry.id} className="rec-card">
+                    <article
+                      key={rec.entry.id}
+                      className={`rec-card${isCurrent ? ' track-row-active' : ''}`}
+                    >
                       <div>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginBottom: '0.3rem' }}>
                           {rec.reasons.slice(0, 2).map((reason) => (
@@ -1126,8 +2345,9 @@ export function JamStudioClient({
                           className="btn btn-sm btn-primary"
                           onClick={() => playEntryInStream(rec.entry)}
                         >
-                          Stream
+                          {isCurrent ? '♫ Playing' : '▶ Play'}
                         </button>
+                        {renderQueueButtons(rec.entry)}
                         <button
                           type="button"
                           className="like-btn"
@@ -1143,54 +2363,52 @@ export function JamStudioClient({
                 })}
               </div>
             </section>
-
-            <section className="rec-shelf-section" aria-label="Quick Deity Stream Shortcuts">
-              <div className="rec-shelf-header">
-                <h2>Deity Radio Channels</h2>
-              </div>
-              <div className="chip-row">
-                {DEITY_FILTERS.filter((d) => d !== 'All').map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    className="chip"
-                    onClick={() => {
-                      setTempPlaylist(null);
-                      setStreamDeity(d);
-                      setStreamRaga('');
-                      setStreamMode('discovery');
-                      setStreamSeed((s) => s + 1);
-                      setActiveView('stream');
-                    }}
-                  >
-                    ▶ {d} Radio
-                  </button>
-                ))}
-              </div>
-            </section>
           </div>
         )}
 
         {(activeView === 'stream' || (streamSessionActive && Boolean(activeStreamEntry))) && (
           <StreamRadioView
+            ref={streamViewRef}
             minimized={activeView !== 'stream'}
             mediaMode={streamMediaMode}
             onMediaModeChange={handleStreamMediaModeChange}
             mode={streamMode}
             onModeChange={(next) => {
               setTempPlaylist(null);
+              setActiveUserEntry(null);
               setStreamMode(next);
+            }}
+            languageFilter={streamLanguage}
+            onLanguageFilterChange={(next) => {
+              setTempPlaylist(null);
+              setActiveUserEntry(null);
+              setStreamLanguage(next);
             }}
             deityFilter={streamDeity}
             onDeityFilterChange={(next) => {
               setTempPlaylist(null);
+              setActiveUserEntry(null);
               setStreamDeity(next);
             }}
             ragaFilter={streamRaga}
             onRagaFilterChange={(next) => {
               setTempPlaylist(null);
+              setActiveUserEntry(null);
               setStreamRaga(next);
             }}
+            beatFilter={streamBeat}
+            onBeatFilterChange={(next) => {
+              setTempPlaylist(null);
+              setActiveUserEntry(null);
+              setStreamBeat(next);
+            }}
+            tempoFilter={streamTempo}
+            onTempoFilterChange={(next) => {
+              setTempPlaylist(null);
+              setActiveUserEntry(null);
+              setStreamTempo(next);
+            }}
+            onResetFilters={resetStreamFilters}
             deityChoices={DEITY_FILTERS}
             availableRagas={availableRagas}
             currentEntry={activeStreamEntry}
@@ -1198,23 +2416,16 @@ export function JamStudioClient({
             loadingDetail={streamLoadingDetail}
             queue={activeStreamQueue}
             queueIndex={safeStreamIdx}
+            userQueue={userQueue}
+            playingFromUserQueue={Boolean(activeUserEntry)}
             likedSet={likedSet}
             autoPlay={streamAutoPlay}
             onToggleAutoPlay={() => setStreamAutoPlay((v) => !v)}
             onToggleLike={handleToggleLike}
-            onPrev={() =>
-              setStreamIdx((idx) =>
-                activeStreamQueue.length > 0
-                  ? (idx - 1 + activeStreamQueue.length) % activeStreamQueue.length
-                  : 0,
-              )
-            }
-            onNext={() =>
-              setStreamIdx((idx) =>
-                activeStreamQueue.length > 0 ? (idx + 1) % activeStreamQueue.length : 0,
-              )
-            }
+            onPrev={() => handleAdvanceStream(-1)}
+            onNext={() => handleAdvanceStream(1)}
             onReshuffle={() => {
+              setActiveUserEntry(null);
               if (tempPlaylist) {
                 setTempPlaylist((prev) =>
                   prev ? { ...prev, shuffleSeed: prev.shuffleSeed + 1 } : null,
@@ -1224,18 +2435,37 @@ export function JamStudioClient({
                 setStreamSeed((s) => s + 1);
               }
             }}
-            onSelectQueueIndex={(idx) => setStreamIdx(idx)}
+            onSelectQueueIndex={(idx) => {
+              setActiveUserEntry(null);
+              setStreamIdx(idx);
+            }}
+            onSelectUserQueueIndex={handleSelectUserQueueIndex}
+            onRemoveUserQueueItem={handleRemoveUserQueueItem}
+            onClearUserQueue={handleClearUserQueue}
             onPlayEntry={playEntryInStream}
+            onPlayNext={handlePlayNext}
+            onAddToQueue={handleAddToQueue}
             onRetryDetail={handleRetryStreamDetail}
             onExpand={() => setActiveView('stream')}
             onDismiss={() => setStreamSessionActive(false)}
             onOpenRelatedBhajan={openBhajanById}
             tempPlaylistLabel={tempPlaylist?.label ?? null}
             onExitTempPlaylist={() => {
+              setActiveUserEntry(null);
               setTempPlaylist(null);
               setStreamIdx(0);
             }}
+            sameRagaEntries={currentSameRagaEntries}
             similarRecs={similarRecs}
+            preferredScript={practicePrefs.preferredScript ?? 'auto'}
+            showMeaning={practicePrefs.showMeaning ?? true}
+            preferredPitchVoice={practicePrefs.preferredPitchVoice ?? 'both'}
+            lyricsFontSizeOverride={practicePrefs.fontSize}
+            onLyricsFontSizeChange={(nextSize) => handleUpdatePracticePrefs({ fontSize: nextSize })}
+            onPlayingStateChange={setStreamEffectivePlaying}
+            miniDockFlashToken={miniDockFlashToken}
+            onOpenProjector={openLiveStreamSlideshow}
+            onSuggestLyrics={handleOpenSuggestLyrics}
           />
         )}
 
@@ -1272,14 +2502,50 @@ export function JamStudioClient({
                     disabled={likedEntries.length === 0}
                     onClick={() => {
                       setTempPlaylist(null);
+                      setActiveUserEntry(null);
                       setStreamMode('liked_only');
                       setStreamDeity('All');
                       setStreamRaga(likedRagaFilter);
+                      setStreamBeat('');
+                      setStreamTempo('');
                       setStreamSeed((s) => s + 1);
                       setActiveView('stream');
                     }}
                   >
                     ▶ Play Liked Radio
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={filteredLikedEntries.length === 0}
+                    onClick={() =>
+                      openSlideshowForEntries(
+                        likedRagaFilter ? `Liked · ${likedRagaFilter}` : 'Liked Bhajans',
+                        filteredLikedEntries,
+                        0,
+                      )
+                    }
+                  >
+                    Slideshow
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={filteredLikedEntries.length === 0}
+                    onClick={() =>
+                      setSaveSetlistDraft({
+                        title: likedRagaFilter
+                          ? `Liked (${likedRagaFilter})`
+                          : 'My Devotional Setlist',
+                        occasion: '',
+                        items: filteredLikedEntries.slice(0, 200).map((e) => ({
+                          bhajanId: e.id,
+                          titleFallback: e.title,
+                        })),
+                      })
+                    }
+                  >
+                    Save as Setlist
                   </button>
                   {(!user || user.provider === 'guest') && (
                     <button type="button" className="btn" onClick={() => setAuthOpen(true)}>
@@ -1318,37 +2584,151 @@ export function JamStudioClient({
                   No liked bhajans yet. Start Random Stream or browse Home and tap ♡ Like to add favorites!
                 </p>
               ) : (
-                <div className="rec-shelf-grid">
-                  {filteredLikedEntries.map((entry) => (
-                    <article key={entry.id} className="rec-card">
-                      <div>
-                        <h3 className="rec-card-title">{entry.title}</h3>
-                        <p className="field-hint" style={{ margin: '0.2rem 0 0' }}>
-                          {[entry.deity, entry.language, entry.ragaName, entry.beat]
-                            .filter(Boolean)
-                            .join(' · ') || 'Bhajan'}
-                        </p>
-                      </div>
-                      <div className="rec-card-actions">
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-primary"
-                          onClick={() => playEntryInStream(entry)}
-                        >
-                          Stream
-                        </button>
-                        <button
-                          type="button"
-                          className="like-btn"
-                          aria-pressed={true}
-                          aria-label={`Remove ${entry.title} from Liked Playlist`}
-                          onClick={() => handleToggleLike(entry.id)}
-                        >
-                          ♥ Remove
-                        </button>
-                      </div>
-                    </article>
-                  ))}
+                <div className="track-list" role="list" aria-label="Liked bhajans">
+                  {filteredLikedEntries.map((entry) =>
+                    renderTrackRow(entry, { keyPrefix: 'liked' }),
+                  )}
+                </div>
+              )}
+            </section>
+
+            <section
+              className="home-hero-card"
+              style={{ marginTop: '1rem' }}
+              aria-label="My Saved Setlists & Slideshows"
+            >
+              <div className="rec-shelf-header" style={{ marginBottom: '0.65rem' }}>
+                <div>
+                  <h2 style={{ margin: '0 0 0.15rem', fontSize: '1.15rem' }}>
+                    My Saved Setlists & Slideshows ({savedSetlists.length})
+                  </h2>
+                  <span className="field-hint" style={{ margin: 0 }}>
+                    {user && user.provider !== 'guest'
+                      ? loadingSetlists
+                        ? 'Loading cloud setlists…'
+                        : 'Synced to your account — launch Offline Slideshow anytime'
+                      : 'Saved on this device — Sign In to sync setlists across devices'}
+                  </span>
+                </div>
+                {userQueue.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() =>
+                      setSaveSetlistDraft({
+                        title: 'Practice Setlist',
+                        occasion: '',
+                        items: userQueue.slice(0, 200).map((e) => ({
+                          bhajanId: e.id,
+                          titleFallback: e.title,
+                        })),
+                      })
+                    }
+                  >
+                    Save Queue ({userQueue.length}) as Setlist
+                  </button>
+                )}
+              </div>
+
+              {savedSetlists.length === 0 ? (
+                <p className="field-hint" style={{ margin: 0 }}>
+                  No saved setlists yet. Tap “Save as Setlist” on Liked Bhajans, Search Results, or your Queue to create one.
+                </p>
+              ) : (
+                <div className="setlist-grid">
+                  {savedSetlists.map((setlist) => {
+                    const isEditing = editingSetlistId === setlist.id;
+                    return (
+                      <article key={setlist.id} className="setlist-card">
+                        <div className="setlist-card-head">
+                          <div>
+                            <h3 className="setlist-card-title">{setlist.title}</h3>
+                            <span className="field-hint" style={{ margin: 0 }}>
+                              {setlist.items.length}{' '}
+                              {setlist.items.length === 1 ? 'bhajan' : 'bhajans'}
+                              {setlist.occasion ? ` · ${setlist.occasion}` : ''}
+                            </span>
+                          </div>
+                          <div className="setlist-card-actions">
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary"
+                              disabled={setlist.items.length === 0}
+                              onClick={() => openSlideshowForSetlist(setlist, 0)}
+                            >
+                              Slideshow
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={setlist.items.length === 0}
+                              onClick={() => handlePlaySetlist(setlist)}
+                            >
+                              ▶ Play
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() =>
+                                setEditingSetlistId(isEditing ? null : setlist.id)
+                              }
+                            >
+                              {isEditing ? 'Done' : 'Edit'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-danger"
+                              onClick={() => void handleDeleteSetlist(setlist.id)}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+
+                        {isEditing && (
+                          <div className="setlist-edit-list">
+                            {setlist.items.map((item, idx) => (
+                              <div key={`${setlist.id}-${item.bhajanId}`} className="setlist-edit-row">
+                                <span className="setlist-edit-label">
+                                  {idx + 1}. {item.titleFallback || item.bhajanId}
+                                </span>
+                                <div className="setlist-card-actions">
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    disabled={idx === 0}
+                                    aria-label="Move up"
+                                    onClick={() => void handleMoveSetlistItem(setlist, idx, idx - 1)}
+                                  >
+                                    ↑
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    disabled={idx === setlist.items.length - 1}
+                                    aria-label="Move down"
+                                    onClick={() => void handleMoveSetlistItem(setlist, idx, idx + 1)}
+                                  >
+                                    ↓
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-danger"
+                                    aria-label="Remove from setlist"
+                                    onClick={() =>
+                                      void handleRemoveSetlistItem(setlist, item.bhajanId)
+                                    }
+                                  >
+                                    ✕
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -1362,8 +2742,14 @@ export function JamStudioClient({
                 <div className="rec-shelf-grid">
                   {similarRecs.slice(0, 9).map((rec) => {
                     const liked = likedSet.has(rec.entry.id);
+                    const isCurrent = Boolean(
+                      streamSessionActive && activeStreamEntry?.id === rec.entry.id,
+                    );
                     return (
-                      <article key={rec.entry.id} className="rec-card">
+                      <article
+                        key={rec.entry.id}
+                        className={`rec-card${isCurrent ? ' track-row-active' : ''}`}
+                      >
                         <div>
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginBottom: '0.3rem' }}>
                             {rec.reasons.slice(0, 2).map((reason) => (
@@ -1380,8 +2766,9 @@ export function JamStudioClient({
                             className="btn btn-sm btn-primary"
                             onClick={() => playEntryInStream(rec.entry)}
                           >
-                            Stream
+                            {isCurrent ? '♫ Playing' : '▶ Play'}
                           </button>
+                          {renderQueueButtons(rec.entry)}
                           <button
                             type="button"
                             className="like-btn"
@@ -1399,6 +2786,24 @@ export function JamStudioClient({
               </section>
             )}
           </div>
+        )}
+
+        {activeView === 'centers' && (
+          <CentersView
+            user={user}
+            cloudMode={cloudMode}
+            catalogEntries={catalogIndex.entries}
+            preferredVoice={practicePrefs.preferredPitchVoice ?? 'both'}
+            onRequestAuth={() => setAuthOpen(true)}
+            onOpenSlideshow={(deckTitle, items, initialIndex = 0) =>
+              setSlideshowState({
+                open: true,
+                deckTitle,
+                items,
+                initialIndex,
+              })
+            }
+          />
         )}
 
       </main>
@@ -1431,13 +2836,38 @@ export function JamStudioClient({
           <span aria-hidden="true">♥</span>
           <span>Liked ({likedEntries.length})</span>
         </button>
+        <button
+          type="button"
+          className="app-bottom-nav-btn"
+          aria-current={activeView === 'centers' ? 'page' : undefined}
+          onClick={() => setActiveView('centers')}
+        >
+          <span aria-hidden="true">🏛</span>
+          <span>Centers</span>
+        </button>
       </nav>
+
+      {queueToast ? (
+        <div className="queue-toast" role="status" aria-live="polite">
+          {queueToast}
+        </div>
+      ) : null}
 
       <AuthDialog
         open={authOpen}
         onClose={() => setAuthOpen(false)}
         user={user}
         cloudMode={cloudMode}
+        syncStatus={likedSyncStatus}
+        lastSyncedAt={lastSyncedAt}
+        pendingCount={pendingCount}
+        preferences={practicePrefs}
+        onUpdatePreferences={handleUpdatePracticePrefs}
+        onSyncNow={() => pullLatestCloudProfile(true)}
+        onExportData={handleExportUserData}
+        onDeleteAccountData={deleteUserCloudData}
+        onBeforeSignOut={() => flushCloudSync()}
+        onOpenCenters={() => setActiveView('centers')}
         onSignedIn={(signedUser) => setUser(signedUser)}
         onSignOut={() => setUser(null)}
       />
@@ -1447,17 +2877,113 @@ export function JamStudioClient({
           open={correctionOpen}
           onClose={() => {
             setCorrectionOpen(false);
+            setCorrectionTargetId(null);
             setRespondToCorrection(null);
           }}
           bhajan={activeBhajan}
           activeScriptIndex={0}
-          initialMode="lyric_correction"
+          initialMode={respondToCorrection ? 'lyric_correction' : correctionInitialMode}
           focusFields={[]}
           respondToCorrection={respondToCorrection}
           user={user}
           onSubmitted={refreshCatalog}
         />
       )}
+
+      {saveSetlistDraft && (
+        <div className="save-setlist-backdrop" role="dialog" aria-modal="true" aria-label="Save Setlist">
+          <div className="save-setlist-dialog">
+            <h2 style={{ margin: '0 0 0.25rem', fontSize: '1.15rem' }}>
+              Save Setlist ({saveSetlistDraft.items.length} bhajans)
+            </h2>
+            <p className="field-hint" style={{ margin: '0 0 0.75rem' }}>
+              Saved to your account when signed in so you can launch Slideshow on any device.
+            </p>
+            <div className="form-field" style={{ marginBottom: '0.65rem' }}>
+              <label htmlFor="save-setlist-title">Setlist Title</label>
+              <input
+                id="save-setlist-title"
+                type="text"
+                className="input-control"
+                maxLength={150}
+                value={saveSetlistDraft.title}
+                onChange={(e) =>
+                  setSaveSetlistDraft((prev) =>
+                    prev ? { ...prev, title: e.target.value } : null,
+                  )
+                }
+              />
+            </div>
+            <div className="form-field" style={{ marginBottom: '0.85rem' }}>
+              <label htmlFor="save-setlist-occasion">Occasion (optional)</label>
+              <input
+                id="save-setlist-occasion"
+                type="text"
+                className="input-control"
+                maxLength={120}
+                placeholder="e.g., Thursday Evening Bhajans"
+                value={saveSetlistDraft.occasion}
+                onChange={(e) =>
+                  setSaveSetlistDraft((prev) =>
+                    prev ? { ...prev, occasion: e.target.value } : null,
+                  )
+                }
+              />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setSaveSetlistDraft(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={!saveSetlistDraft.title.trim()}
+                onClick={() => void handleSaveSetlistSubmit()}
+              >
+                Save Setlist
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <SlideshowOverlay
+        open={Boolean(slideshowState?.open)}
+        onClose={() => setSlideshowState(null)}
+        deckTitle={slideshowState?.deckTitle ?? 'Slideshow'}
+        items={slideshowState?.items ?? []}
+        initialIndex={slideshowState?.initialIndex ?? 0}
+        catalogEntries={catalogIndex.entries}
+        bhajanCache={bhajanCache}
+        ensureDetail={ensureBhajanDetailForSlideshow}
+        preferredScript={practicePrefs.preferredScript ?? 'auto'}
+        showMeaningDefault={practicePrefs.showMeaning ?? true}
+        preferredPitchVoice={practicePrefs.preferredPitchVoice ?? 'both'}
+        isPlaying={streamEffectivePlaying}
+        onTogglePlayPause={() => streamViewRef.current?.togglePlayPause()}
+        onToggleMute={() => streamViewRef.current?.toggleMute()}
+        onPlaySlideEntry={(entry) => playEntryInStream(entry, { openPlayer: false })}
+        followStream={Boolean(slideshowState?.followStream)}
+        activeStreamEntry={activeStreamEntry}
+        upcomingStreamEntries={getUpcomingPrefetchEntries({
+          baseQueue: activeStreamQueue,
+          baseIndex: safeStreamIdx,
+          userQueue,
+          activeEntryId: activeStreamEntry?.id ?? null,
+          count: 3,
+        })}
+        streamPositionLabel={
+          activeStreamQueue.length > 0
+            ? `${tempPlaylist?.label ?? 'Stream Radio'} · ${safeStreamIdx + 1}/${activeStreamQueue.length}`
+            : null
+        }
+        onPrevTrack={() => handleAdvanceStream(-1)}
+        onNextTrack={() => handleAdvanceStream(1)}
+      />
     </>
   );
 }

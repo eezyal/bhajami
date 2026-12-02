@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   canonicalizePhrase,
   getMissingBhajanFields,
+  hasAuthenticBhajanLyrics,
   isSpecialOrInstrumentalTrack,
   makeDoNotMergeKey,
   normalizeCanonicalTempo,
@@ -16,6 +17,7 @@ import {
   type EntityAliasDoc,
   type IngestionRunDoc,
   type LyricsSet,
+  type MissingFieldKey,
   type ProposedMetadataPatch,
   type RagaInfo,
   type RecordingSource,
@@ -90,6 +92,10 @@ export type CurationActionPayload =
     }
   | {
       action: 'default_unmarked_tempo_medium';
+      maxBatch?: number;
+    }
+  | {
+      action: 'rescan_missing_lyrics';
       maxBatch?: number;
     };
 
@@ -570,6 +576,120 @@ async function listMissingTempoCloudPage(params: {
 
   return {
     view: 'missing_tempo',
+    items,
+    nextCursor,
+    totalMatching: allMissing.length,
+  };
+}
+
+function isIndexEntryMissingLyrics(entry: BhajanIndexEntry): boolean {
+  if (isSpecialOrInstrumentalTrack(entry)) return false;
+  return entry.lyricsMissing === true || (entry.missingFields ?? []).includes('lyrics');
+}
+
+async function collectMissingLyricsEntriesCloud(params: {
+  db: FirebaseFirestore.Firestore | null;
+  idToken?: string | null;
+  searchQuery?: string | null;
+}): Promise<BhajanIndexEntry[]> {
+  const { meta, shards } = await readCurrentMetaAndShards();
+  const byId = new Map<string, BhajanIndexEntry>();
+  for (const shard of shards) {
+    for (const entry of shard.entries ?? []) {
+      if (isIndexEntryMissingLyrics(entry)) {
+        byId.set(entry.id, entry);
+      }
+    }
+  }
+
+  const pending = meta?.pendingBhajanIds ?? [];
+  if (pending.length > 0) {
+    for (let i = 0; i < pending.length; i += 20) {
+      const slice = pending.slice(i, i + 20);
+      await Promise.all(
+        slice.map(async (token) => {
+          if (token.startsWith('del:')) {
+            byId.delete(token.slice(4));
+            return;
+          }
+          try {
+            const doc = await fetchCloudBhajanDoc(token, params.db, params.idToken);
+            if (!doc || isSpecialOrInstrumentalTrack(doc) || hasAuthenticBhajanLyrics(doc)) {
+              byId.delete(token);
+            } else {
+              byId.set(token, projectBhajanForShard(doc));
+            }
+          } catch {
+            // Keep shard entry on transient fetch issue
+          }
+        }),
+      );
+    }
+  }
+
+  const q = params.searchQuery?.trim().toLowerCase() || '';
+  const list = Array.from(byId.values()).filter((e) => {
+    if (!q) return true;
+    return (
+      e.title.toLowerCase().includes(q) ||
+      e.id.toLowerCase().includes(q) ||
+      (e.ragaName && e.ragaName.toLowerCase().includes(q)) ||
+      (e.deity && e.deity.toLowerCase().includes(q)) ||
+      (e.language && e.language.toLowerCase().includes(q))
+    );
+  });
+
+  return list.sort((a, b) => {
+    const cmp = a.title.localeCompare(b.title);
+    if (cmp !== 0) return cmp;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+}
+
+async function listMissingLyricsCloudPage(params: {
+  db: FirebaseFirestore.Firestore | null;
+  idToken?: string | null;
+  cursor?: string | null;
+  limit: number;
+  searchQuery?: string | null;
+}): Promise<{
+  view: CurationViewKind;
+  items: Bhajan[];
+  nextCursor: string | null;
+  totalMatching: number;
+}> {
+  const allMissing = await collectMissingLyricsEntriesCloud({
+    db: params.db,
+    idToken: params.idToken,
+    searchQuery: params.searchQuery,
+  });
+  const startIdx = params.cursor
+    ? Math.max(0, allMissing.findIndex((e) => e.id === params.cursor) + 1)
+    : 0;
+  const pageEntries = allMissing.slice(startIdx, startIdx + params.limit);
+  const nextCursor =
+    startIdx + params.limit < allMissing.length
+      ? pageEntries[pageEntries.length - 1]?.id ?? null
+      : null;
+
+  const items: Bhajan[] = [];
+  for (let i = 0; i < pageEntries.length; i += 15) {
+    const slice = pageEntries.slice(i, i + 15);
+    const docs = await Promise.all(
+      slice.map(async (entry) => {
+        try {
+          const fullDoc = await fetchCloudBhajanDoc(entry.id, params.db, params.idToken);
+          return fullDoc ?? indexEntryToStubBhajan(entry);
+        } catch {
+          return indexEntryToStubBhajan(entry);
+        }
+      }),
+    );
+    items.push(...docs);
+  }
+
+  return {
+    view: 'missing_lyrics',
     items,
     nextCursor,
     totalMatching: allMissing.length,
@@ -1088,6 +1208,19 @@ export async function listCurationView(params: {
       });
     }
 
+    if (params.view === 'missing_lyrics') {
+      if (!db && !params.idToken) {
+        throw new Error('Admin Bearer ID token is required for cloud curation queries.');
+      }
+      return await listMissingLyricsCloudPage({
+        db,
+        idToken: params.idToken,
+        cursor: params.cursor,
+        limit: safeLimit,
+        searchQuery: params.searchQuery,
+      });
+    }
+
     if (db) {
       if (params.view === 'runs') {
         const snap = await db
@@ -1132,9 +1265,7 @@ export async function listCurationView(params: {
       }
 
       let query: FirebaseFirestore.Query = db.collection('bhajans');
-      if (params.view === 'missing_lyrics') {
-        query = query.where('lyricsMissing', '==', true).orderBy('updatedAt', 'desc');
-      } else if (params.view === 'needs_verification') {
+      if (params.view === 'needs_verification') {
         query = query.where('matchStatus', '==', 'needs_verification').orderBy('updatedAt', 'desc');
       } else {
         const ySnap = await db
@@ -1172,18 +1303,9 @@ export async function listCurationView(params: {
         }
       }
 
-      const fetchLimit =
-        params.view === 'missing_lyrics' ? Math.min(100, safeLimit * 3) : safeLimit + 1;
-      const snap = await query.limit(fetchLimit).get();
-      let rawDocs = snap.docs;
-      let items = rawDocs.map((doc) => parseBhajanRecord(doc.id, doc.data()));
-      if (params.view === 'missing_lyrics') {
-        const filteredPairs = rawDocs
-          .map((doc, idx) => ({ doc, item: items[idx] }))
-          .filter(({ item }) => !isSpecialOrInstrumentalTrack(item));
-        rawDocs = filteredPairs.map((p) => p.doc);
-        items = filteredPairs.map((p) => p.item);
-      }
+      const snap = await query.limit(safeLimit + 1).get();
+      const rawDocs = snap.docs;
+      const items = rawDocs.map((doc) => parseBhajanRecord(doc.id, doc.data()));
       const hasMore = items.length > safeLimit;
       const pagedDocs = rawDocs.slice(0, safeLimit);
       const pagedItems = items.slice(0, safeLimit);
@@ -1286,14 +1408,6 @@ export async function listCurationView(params: {
       };
     }
 
-    const fieldPath = params.view === 'missing_lyrics' ? 'lyricsMissing' : 'matchStatus';
-    const filterValue =
-      params.view === 'missing_lyrics'
-        ? { booleanValue: true }
-        : { stringValue: 'needs_verification' };
-
-    const fetchLimit =
-      params.view === 'missing_lyrics' ? Math.min(100, safeLimit * 3) : safeLimit;
     let rows: Array<{ id: string; fields: Record<string, unknown> }>;
     try {
       rows = await restRunQuery(
@@ -1301,13 +1415,13 @@ export async function listCurationView(params: {
           from: [{ collectionId: 'bhajans' }],
           where: {
             fieldFilter: {
-              field: { fieldPath },
+              field: { fieldPath: 'matchStatus' },
               op: 'EQUAL',
-              value: filterValue,
+              value: { stringValue: 'needs_verification' },
             },
           },
           orderBy: [{ field: { fieldPath: 'updatedAt' }, direction: 'DESCENDING' }],
-          limit: fetchLimit,
+          limit: safeLimit,
         },
         idToken,
       );
@@ -1317,22 +1431,19 @@ export async function listCurationView(params: {
           from: [{ collectionId: 'bhajans' }],
           where: {
             fieldFilter: {
-              field: { fieldPath },
+              field: { fieldPath: 'matchStatus' },
               op: 'EQUAL',
-              value: filterValue,
+              value: { stringValue: 'needs_verification' },
             },
           },
-          limit: fetchLimit,
+          limit: safeLimit,
         },
         idToken,
       );
     }
 
-    let items = rows.map((r) => parseBhajanRecord(r.id, r.fields));
-    if (params.view === 'missing_lyrics') {
-      items = items.filter((b) => !isSpecialOrInstrumentalTrack(b));
-    }
-    items = items
+    const items = rows
+      .map((r) => parseBhajanRecord(r.id, r.fields))
       .sort((a, b) => ((a.updatedAt || '') < (b.updatedAt || '') ? 1 : -1))
       .slice(0, safeLimit);
 
@@ -1395,17 +1506,17 @@ export async function listCurationView(params: {
 
   const q = params.searchQuery?.trim().toLowerCase() || '';
   let matching = filterBhajansByView(catalog.bhajans, params.view, ambiguousIds);
-  if (q && params.view === 'missing_tempo') {
-    matching = matching
-      .filter(
-        (b) =>
-          b.title.toLowerCase().includes(q) ||
-          b.id.toLowerCase().includes(q) ||
-          (b.raga?.name && b.raga.name.toLowerCase().includes(q)) ||
-          (b.deity && b.deity.toLowerCase().includes(q)),
-      )
-      .sort((a, b) => (a.title.localeCompare(b.title) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
-  } else if (params.view === 'missing_tempo') {
+  if (q && (params.view === 'missing_tempo' || params.view === 'missing_lyrics')) {
+    matching = matching.filter(
+      (b) =>
+        b.title.toLowerCase().includes(q) ||
+        b.id.toLowerCase().includes(q) ||
+        (b.raga?.name && b.raga.name.toLowerCase().includes(q)) ||
+        (b.deity && b.deity.toLowerCase().includes(q)) ||
+        (b.language && b.language.toLowerCase().includes(q)),
+    );
+  }
+  if (params.view === 'missing_tempo' || (q && params.view === 'missing_lyrics')) {
     matching = [...matching].sort(
       (a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     );
@@ -1437,6 +1548,7 @@ export async function executeCurationAction(
   doNotMergeKey?: string;
   revisionId?: string;
   updatedCount?: number;
+  scannedCount?: number;
   remainingCount?: number;
   indexSync?: IndexSyncOutcome;
 }> {
@@ -1540,6 +1652,119 @@ export async function executeCurationAction(
         action: 'default_unmarked_tempo_medium',
         updatedCount: updatedIds.length,
         remainingCount,
+        indexSync,
+      };
+    }
+
+    if (payload.action === 'rescan_missing_lyrics') {
+      const idToken = payload.idToken;
+      if (!db && !idToken) {
+        throw new Error('Admin Bearer ID token is required for cloud curation actions.');
+      }
+      const patchedIds: string[] = [];
+      let scannedCount = 0;
+
+      if (db) {
+        const allSnap = await db.collection('bhajans').get();
+        scannedCount = allSnap.size;
+        let batch = db.batch();
+        let batchCount = 0;
+        for (const snap of allSnap.docs) {
+          const raw = snap.data() ?? {};
+          const parsed = parseBhajanRecord(snap.id, raw);
+          if (isSpecialOrInstrumentalTrack(parsed)) continue;
+          const missingLyricsNow = !hasAuthenticBhajanLyrics(parsed);
+          const nextMissing = getMissingBhajanFields({
+            ...parsed,
+            lyricsMissing: missingLyricsNow,
+          });
+          const rawHasFlag = raw.lyricsMissing === true;
+          const rawMissingArr = Array.isArray(raw.missingFields)
+            ? (raw.missingFields as string[])
+            : [];
+          const needsFlagSync =
+            missingLyricsNow && (!rawHasFlag || !rawMissingArr.includes('lyrics'));
+          if (needsFlagSync) {
+            const patch: Record<string, unknown> = {
+              lyricsMissing: true,
+              missingFields: nextMissing,
+              updatedAt: now,
+            };
+            batch.set(db.collection('bhajans').doc(snap.id), patch, { merge: true });
+            patchedIds.push(snap.id);
+            batchCount += 1;
+            if (batchCount >= 400) {
+              await batch.commit();
+              batch = db.batch();
+              batchCount = 0;
+            }
+          }
+        }
+        if (batchCount > 0) {
+          await batch.commit();
+        }
+      } else {
+        const allMissing = await collectMissingLyricsEntriesCloud({ db: null, idToken });
+        const safeBatch = Math.max(1, Math.min(300, Number(payload.maxBatch || 200) || 200));
+        const slice = allMissing.slice(0, safeBatch);
+        scannedCount = slice.length;
+        for (let i = 0; i < slice.length; i += 20) {
+          const chunk = slice.slice(i, i + 20);
+          await Promise.all(
+            chunk.map(async (entry) => {
+              try {
+                const rawFields = await restGetDoc('bhajans', entry.id, idToken!);
+                if (!rawFields) return;
+                const parsed = parseBhajanRecord(entry.id, rawFields);
+                if (isSpecialOrInstrumentalTrack(parsed) || hasAuthenticBhajanLyrics(parsed)) {
+                  return;
+                }
+                const nextMissing: MissingFieldKey[] = getMissingBhajanFields({
+                  ...parsed,
+                  lyricsMissing: true,
+                });
+                const rawMissingArr = Array.isArray(rawFields.missingFields)
+                  ? (rawFields.missingFields as string[])
+                  : [];
+                if (rawFields.lyricsMissing !== true || !rawMissingArr.includes('lyrics')) {
+                  const patch = {
+                    lyricsMissing: true,
+                    missingFields: nextMissing,
+                    updatedAt: now,
+                  };
+                  await restPatchDoc(
+                    'bhajans',
+                    entry.id,
+                    patch,
+                    idToken!,
+                    Object.keys(patch),
+                  );
+                  patchedIds.push(entry.id);
+                }
+              } catch {
+                // Keep scanning remaining docs if one doc transiently errors
+              }
+            }),
+          );
+        }
+      }
+
+      invalidateCloudCatalogCaches();
+      const indexSync =
+        patchedIds.length > 0
+          ? await recordAdminCatalogMutation({
+              upsertedIds: patchedIds,
+              idToken,
+              forceFlush: true,
+            })
+          : undefined;
+      const afterMissing = await collectMissingLyricsEntriesCloud({ db, idToken });
+      return {
+        ok: true,
+        action: 'rescan_missing_lyrics',
+        updatedCount: patchedIds.length,
+        scannedCount,
+        remainingCount: afterMissing.length,
         indexSync,
       };
     }
@@ -2107,6 +2332,18 @@ export async function executeCurationAction(
       action: 'default_unmarked_tempo_medium',
       updatedCount: slice.length,
       remainingCount: Math.max(0, missing.length - slice.length),
+    };
+  }
+
+  if (payload.action === 'rescan_missing_lyrics') {
+    const { catalog } = getMergedCatalog();
+    const missing = filterBhajansByView(catalog.bhajans, 'missing_lyrics');
+    return {
+      ok: true,
+      action: 'rescan_missing_lyrics',
+      scannedCount: catalog.bhajans.length,
+      updatedCount: 0,
+      remainingCount: missing.length,
     };
   }
 

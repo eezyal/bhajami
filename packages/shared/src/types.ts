@@ -197,7 +197,7 @@ export interface BhajanIndexEntry {
   tempo?: string;
   gentsPitchRaw?: string;
   ladiesPitchRaw?: string;
-  /** Up to 240 chars of normalized title + deity + raga + first 2 lines */
+  /** Up to 800 chars of normalized title + deity + raga + deduplicated lyric lines */
   searchText: string;
   phoneticTokens: string[];
   lyricsMissing: boolean;

@@ -92,19 +92,41 @@ export function shouldAutoFlushPending(
   return nowMs - lastChangeMs >= cooldownMs;
 }
 
-/** Projects a full `Bhajan` record to a compact `BhajanIndexEntry` matching `index_builder.py`. */
-export function projectBhajanForShard(bhajan: Bhajan): BhajanIndexEntry {
-  const firstTwoLines = bhajan.lyricsSets?.[0]?.lines?.slice(0, 2).join(' ') ?? '';
+export const SEARCH_TEXT_MAX_CHARS = 800;
+
+/**
+ * Builds up to 800 chars of normalized title, deity, raga, and deduplicated lyric lines across scripts.
+ */
+export function buildBhajanSearchText(bhajan: Bhajan): string {
+  const uniqueLines: string[] = [];
+  const seenNorm = new Set<string>();
+  for (const lset of bhajan.lyricsSets ?? []) {
+    for (const rawLine of lset.lines ?? []) {
+      const cleaned = String(rawLine || '').replace(/\s+/g, ' ').trim();
+      if (!cleaned) continue;
+      const norm = cleaned.toLowerCase();
+      if (seenNorm.has(norm)) continue;
+      seenNorm.add(norm);
+      uniqueLines.push(cleaned);
+    }
+  }
   const deityStr = bhajan.deity ?? '';
   const deitySearch =
     deityStr.toLowerCase().includes('hanuman') && !bhajan.title.toLowerCase().includes('anjaneya')
       ? `${deityStr} Anjaneya`
       : deityStr;
-  const searchRaw = [bhajan.title, deitySearch, bhajan.raga?.name ?? '', firstTwoLines]
+  const searchRaw = [bhajan.title, deitySearch, bhajan.raga?.name ?? '', uniqueLines.join(' ')]
     .filter(Boolean)
     .join(' ')
     .replace(/\s+/g, ' ')
     .trim();
+  return searchRaw.slice(0, SEARCH_TEXT_MAX_CHARS).trim();
+}
+
+/** Projects a full `Bhajan` record to a compact `BhajanIndexEntry` matching `index_builder.py`. */
+export function projectBhajanForShard(bhajan: Bhajan): BhajanIndexEntry {
+  const deityStr = bhajan.deity ?? '';
+  const searchText = buildBhajanSearchText(bhajan);
 
   const tokenSet: string[] = [];
   const seen = new Set<string>();
@@ -140,7 +162,7 @@ export function projectBhajanForShard(bhajan: Bhajan): BhajanIndexEntry {
     id: bhajan.id,
     slug: bhajan.slug || bhajan.id,
     title: bhajan.title,
-    searchText: searchRaw.slice(0, 240),
+    searchText,
     phoneticTokens: tokenSet.slice(0, 18),
     lyricsMissing,
     matchStatus: bhajan.matchStatus ?? 'verified',

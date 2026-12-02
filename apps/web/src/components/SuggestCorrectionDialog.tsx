@@ -3,7 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
+  UNIVERSAL_SAIRAM_EMAIL,
+  UNIVERSAL_SAIRAM_NAME,
   computeLyricsDiff,
+  isPlaceholderLyricsSet,
   type AudioSubmissionInfo,
   type Bhajan,
   type LyricCorrection,
@@ -90,7 +93,7 @@ const SCRIPT_CHOICES = [
 function hasAuthenticLyrics(bhajan: Bhajan, lines?: string[]): boolean {
   if (bhajan.lyricsMissing === true) return false;
   if (!lines || lines.length === 0) return false;
-  return !lines.some((line) => line.includes('awaiting Sai Rhythms'));
+  return !isPlaceholderLyricsSet({ language: undefined, lines });
 }
 
 export function SuggestCorrectionDialog({
@@ -106,6 +109,22 @@ export function SuggestCorrectionDialog({
 }: SuggestCorrectionDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const activeSet = bhajan.lyricsSets[activeScriptIndex] || bhajan.lyricsSets[0];
+  const isAnonymousGuest = !user || user.provider === 'guest';
+  const isAdminUser = Boolean(
+    user &&
+      user.provider !== 'guest' &&
+      user.email &&
+      user.email.trim().toLowerCase() === ADMIN_EMAIL.trim().toLowerCase(),
+  );
+  const availableOptions = useMemo(
+    () =>
+      isAnonymousGuest
+        ? SUBMISSION_OPTIONS.filter(
+            (opt) => opt.value === 'lyric_correction' || opt.value === 'alternate_lyrics',
+          )
+        : SUBMISSION_OPTIONS,
+    [isAnonymousGuest],
+  );
 
   const [mode, setMode] = useState<SubmissionType>(initialMode);
   const [lyricsText, setLyricsText] = useState('');
@@ -171,15 +190,23 @@ export function SuggestCorrectionDialog({
       return;
     }
 
-    setMode(initialMode);
-    if (initialMode === 'lyric_correction') {
+    const resolvedMode: SubmissionType =
+      isAnonymousGuest && initialMode !== 'alternate_lyrics'
+        ? 'lyric_correction'
+        : initialMode;
+    setMode(resolvedMode);
+    if (resolvedMode === 'lyric_correction') {
       setLyricsText(
         hasAuthenticLyrics(bhajan, activeSet?.lines) ? (activeSet?.lines || []).join('\n') : '',
       );
     } else {
       setLyricsText('');
     }
-    setAltScript('Devanagari (Hindi / Sanskrit)');
+    setAltScript(
+      !hasAuthenticLyrics(bhajan, activeSet?.lines)
+        ? 'Sanskrit / Hindi (Roman)'
+        : 'Devanagari (Hindi / Sanskrit)',
+    );
     setAltScriptKind('');
     setNewTitle('');
     setDeity('');
@@ -201,7 +228,7 @@ export function SuggestCorrectionDialog({
     setAudioMimeType(undefined);
     setAudioSourceKind('external_url');
     setReasonOrSource('');
-  }, [open, bhajan, activeSet, activeScriptIndex, initialMode, respondToCorrection]);
+  }, [open, bhajan, activeSet, activeScriptIndex, initialMode, isAnonymousGuest, respondToCorrection]);
 
   // Adjust lyrics pre-fill when user switches between the 4 radio modes interactively
   const handleModeChange = (nextMode: SubmissionType) => {
@@ -421,7 +448,18 @@ export function SuggestCorrectionDialog({
     setErrorMsg(null);
 
     try {
-      const idToken = await getCurrentFirebaseIdToken();
+      const idToken = isAnonymousGuest ? null : await getCurrentFirebaseIdToken();
+      const useUniversalSairam = isAnonymousGuest || !idToken;
+      const effectiveScript =
+        mode === 'alternate_lyrics' ||
+        (mode === 'lyric_correction' && !hasAuthenticLyrics(bhajan, activeSet?.lines))
+          ? altScript
+          : mode === 'new_bhajan'
+            ? language.trim() || 'Sanskrit / Hindi'
+            : activeSet?.language || 'Roman';
+      const effectiveReason = useUniversalSairam
+        ? reasonOrSource.trim() || 'Suggested via Universal Sairam community lyrics'
+        : reasonOrSource.trim();
       const res = await fetch('/api/corrections', {
         method: 'POST',
         headers: {
@@ -432,21 +470,17 @@ export function SuggestCorrectionDialog({
           bhajanId: mode === 'new_bhajan' ? undefined : bhajan.id,
           bhajanTitle: mode === 'new_bhajan' ? newTitle.trim() : bhajan.title,
           submissionType: mode,
-          script:
-            mode === 'alternate_lyrics'
-              ? altScript
-              : mode === 'new_bhajan'
-                ? language.trim() || 'Sanskrit / Hindi'
-                : activeSet?.language || 'Roman',
+          script: effectiveScript,
           alternateScriptKind:
             mode === 'alternate_lyrics' && altScriptKind.trim() ? altScriptKind.trim() : undefined,
           proposedLyrics: proposedLines,
           proposedMetadata,
-          audioSubmission,
-          reasonOrSource,
-          submitterName,
-          submitterEmail,
-          submitterUid: idToken ? user?.uid || null : null,
+          audioSubmission: useUniversalSairam ? undefined : audioSubmission,
+          reasonOrSource: effectiveReason,
+          submitterName: useUniversalSairam ? UNIVERSAL_SAIRAM_NAME : submitterName,
+          submitterEmail: useUniversalSairam ? UNIVERSAL_SAIRAM_EMAIL : submitterEmail,
+          submitterUid: !useUniversalSairam && idToken ? user?.uid || null : null,
+          universalSairam: useUniversalSairam,
         }),
       });
       const json = await res.json();
@@ -582,15 +616,17 @@ export function SuggestCorrectionDialog({
                 `Your submission was saved in the moderation queue and an email notification was prepared for admin review at ${submittedInfo.to} (${submittedInfo.transport}).`}
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem' }}>
-              <Link href={`/admin/corrections?selected=${submittedInfo.id}`} className="btn btn-primary">
-                View in Admin Moderation Queue
-              </Link>
+              {isAdminUser && (
+                <Link href={`/admin/corrections?selected=${submittedInfo.id}`} className="btn btn-primary">
+                  View in Admin Moderation Queue
+                </Link>
+              )}
               <button
                 type="button"
-                className="btn"
+                className={isAdminUser ? 'btn' : 'btn btn-primary'}
                 onClick={() => dialogRef.current?.close()}
               >
-                Back to Jam Studio
+                Back to bhaJami
               </button>
             </div>
           </div>
@@ -701,12 +737,26 @@ export function SuggestCorrectionDialog({
               </div>
             )}
 
+            {isAnonymousGuest && (
+              <div
+                className="control-box"
+                style={{
+                  marginBottom: '0.9rem',
+                  borderColor: 'var(--accent)',
+                  background: 'var(--active-indicator-bg)',
+                  fontSize: '0.86rem',
+                }}
+              >
+                <strong>Universal Sairam (Anonymous)</strong> — No sign-in needed. Your lyrics suggestion enters the Admin Queue for review before publishing live.
+              </div>
+            )}
+
             <fieldset style={{ border: 0, padding: 0, margin: '0 0 1rem 0' }}>
               <legend className="control-label" style={{ marginBottom: '0.45rem' }}>
                 Choose Contribution Type
               </legend>
               <div className="mode-selector-grid">
-                {SUBMISSION_OPTIONS.map((opt) => (
+                {availableOptions.map((opt) => (
                   <label key={opt.value} className="mode-option-card">
                     <input
                       type="radio"
@@ -770,10 +820,13 @@ export function SuggestCorrectionDialog({
               </div>
             )}
 
-            {mode === 'alternate_lyrics' && (
+            {(mode === 'alternate_lyrics' ||
+              (mode === 'lyric_correction' && !hasAuthenticLyrics(bhajan, activeSet?.lines))) && (
               <div className="pitch-grid" style={{ marginBottom: '0.6rem' }}>
                 <div className="form-field">
-                  <label htmlFor="corr-alt-script">Alternate Script / Language</label>
+                  <label htmlFor="corr-alt-script">
+                    {mode === 'alternate_lyrics' ? 'Alternate Script / Language' : 'Lyrics Script / Language'}
+                  </label>
                   <select
                     id="corr-alt-script"
                     className="select-control"
@@ -787,17 +840,19 @@ export function SuggestCorrectionDialog({
                     ))}
                   </select>
                 </div>
-                <div className="form-field">
-                  <label htmlFor="corr-alt-kind">Optional Edition / Choir Variant Label</label>
-                  <input
-                    id="corr-alt-kind"
-                    type="text"
-                    placeholder="e.g., Prasanthi Bhajanawali or Devanagari"
-                    className="input-control"
-                    value={altScriptKind}
-                    onChange={(e) => setAltScriptKind(e.target.value)}
-                  />
-                </div>
+                {mode === 'alternate_lyrics' && (
+                  <div className="form-field">
+                    <label htmlFor="corr-alt-kind">Optional Edition / Choir Variant Label</label>
+                    <input
+                      id="corr-alt-kind"
+                      type="text"
+                      placeholder="e.g., Prasanthi Bhajanawali or Devanagari"
+                      className="input-control"
+                      value={altScriptKind}
+                      onChange={(e) => setAltScriptKind(e.target.value)}
+                    />
+                  </div>
+                )}
               </div>
             )}
 
@@ -859,7 +914,8 @@ export function SuggestCorrectionDialog({
               </div>
             )}
 
-            {(mode === 'new_bhajan' || mode === 'metadata_addition') &&
+            {!isAnonymousGuest &&
+              (mode === 'new_bhajan' || mode === 'metadata_addition') &&
               renderAudioSection(
                 mode === 'new_bhajan'
                   ? 'Optional Audio Recording (upload file or link URL)'
@@ -1064,14 +1120,21 @@ export function SuggestCorrectionDialog({
             )}
 
             <div className="form-field">
-              <label htmlFor="corr-reason">Reason or Reference Source</label>
+              <label htmlFor="corr-reason">
+                {isAnonymousGuest ? 'Reference Source / Note (optional)' : 'Reason or Reference Source'}
+              </label>
               <span id="corr-reason-hint" className="field-hint">
                 Example: Sai Rhythms entry, Prasanthi Bhajanawali page, or A Bhajan A Day recording
               </span>
               <input
                 id="corr-reason"
                 type="text"
-                required
+                required={!isAnonymousGuest}
+                placeholder={
+                  isAnonymousGuest
+                    ? 'Optional (defaults to "Suggested via Universal Sairam community lyrics")'
+                    : undefined
+                }
                 className="input-control"
                 aria-describedby="corr-reason-hint"
                 data-error="corr-reason-error"
@@ -1086,47 +1149,49 @@ export function SuggestCorrectionDialog({
               </div>
             </div>
 
-            <div className="pitch-grid">
-              <div className="form-field">
-                <label htmlFor="corr-name">Your Name</label>
-                <input
-                  id="corr-name"
-                  type="text"
-                  required
-                  autoComplete="name"
-                  className="input-control"
-                  data-error="corr-name-error"
-                  value={submitterName}
-                  onChange={(e) => setSubmitterName(e.target.value)}
-                />
-                <div id="corr-name-error" className="error-msg">
-                  <span role="img" aria-label="Error">
-                    ❌
-                  </span>{' '}
-                  Please enter your name.
+            {!isAnonymousGuest && (
+              <div className="pitch-grid">
+                <div className="form-field">
+                  <label htmlFor="corr-name">Your Name</label>
+                  <input
+                    id="corr-name"
+                    type="text"
+                    required
+                    autoComplete="name"
+                    className="input-control"
+                    data-error="corr-name-error"
+                    value={submitterName}
+                    onChange={(e) => setSubmitterName(e.target.value)}
+                  />
+                  <div id="corr-name-error" className="error-msg">
+                    <span role="img" aria-label="Error">
+                      ❌
+                    </span>{' '}
+                    Please enter your name.
+                  </div>
+                </div>
+                <div className="form-field">
+                  <label htmlFor="corr-email">Your Email (for approval / follow-up updates)</label>
+                  <input
+                    id="corr-email"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    spellCheck={false}
+                    className="input-control"
+                    data-error="corr-email-error"
+                    value={submitterEmail}
+                    onChange={(e) => setSubmitterEmail(e.target.value)}
+                  />
+                  <div id="corr-email-error" className="error-msg">
+                    <span role="img" aria-label="Error">
+                      ❌
+                    </span>{' '}
+                    Enter an email address in the format you@example.com.
+                  </div>
                 </div>
               </div>
-              <div className="form-field">
-                <label htmlFor="corr-email">Your Email (for approval / follow-up updates)</label>
-                <input
-                  id="corr-email"
-                  type="email"
-                  required
-                  autoComplete="email"
-                  spellCheck={false}
-                  className="input-control"
-                  data-error="corr-email-error"
-                  value={submitterEmail}
-                  onChange={(e) => setSubmitterEmail(e.target.value)}
-                />
-                <div id="corr-email-error" className="error-msg">
-                  <span role="img" aria-label="Error">
-                    ❌
-                  </span>{' '}
-                  Enter an email address in the format you@example.com.
-                </div>
-              </div>
-            </div>
+            )}
 
             {errorMsg && (
               <p style={{ color: 'var(--danger)', fontSize: '0.88rem', marginBottom: '0.8rem' }}>

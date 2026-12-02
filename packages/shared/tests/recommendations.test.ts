@@ -4,6 +4,7 @@ import type { Bhajan, BhajanIndexEntry } from '../src/types';
 import {
   buildStreamQueue,
   buildTemporaryPlaylistQueue,
+  computeSameRagaEntries,
   computeSimilarBhajans,
   groupRecommendationsByRaga,
   isKaraokeOrInstrumentalRecording,
@@ -500,5 +501,133 @@ describe('Similar-Raga Recommendations & Stream Queue Engine', () => {
       zeroPlayable.map((e) => e.id),
       ['only-text-1', 'only-text-2'],
     );
+  });
+
+  it('defaults Random Stream to Sanskrit/Hindi (including unset YouTube), filters languages/beats/tempo, and keeps Liked Radio unfiltered', () => {
+    const multilingualEntries: BhajanIndexEntry[] = [
+      {
+        ...SAMPLE_ENTRIES[0],
+        id: 'hi-1',
+        title: 'Sai Ram Hindi',
+        language: 'Hindi',
+        beat: '8 Beat / Keherwa',
+        tempo: 'Slow',
+        ragaName: 'Bowli',
+      },
+      {
+        ...SAMPLE_ENTRIES[0],
+        id: 'skt-hi-1',
+        title: 'Ganesha Sanskrit Hindi',
+        language: 'Sanskrit / Hindi',
+        beat: '6 Beat / Dadra',
+        tempo: 'Medium Fast',
+        ragaName: 'Bowli',
+      },
+      {
+        ...SAMPLE_ENTRIES[0],
+        id: 'yt-unset-1',
+        title: 'Mandir Live Bhajan',
+        language: undefined,
+        beat: undefined,
+        tempo: undefined,
+        ragaName: 'Mohanam',
+      },
+      {
+        ...SAMPLE_ENTRIES[0],
+        id: 'en-1',
+        title: 'Love Is My Form',
+        language: 'English',
+        beat: '8 Beat / Keherwa',
+        tempo: 'Slow',
+        ragaName: 'Bowli',
+      },
+      {
+        ...SAMPLE_ENTRIES[0],
+        id: 'jp-1',
+        title: 'Japanese Devotional Song',
+        language: 'Japanese',
+        ragaName: undefined,
+        beat: '8 Beat / Keherwa',
+        tempo: 'Medium',
+      },
+      {
+        ...SAMPLE_ENTRIES[0],
+        id: 'ta-1',
+        title: 'Murugan Tamil Bhajan',
+        language: 'Tamil',
+        ragaName: undefined,
+        beat: '7 Beat / Rupak',
+        tempo: 'Fast',
+      },
+    ];
+
+    // Default discovery = sanskrit_hindi (includes unset YouTube, excludes explicit English/Japanese/Tamil)
+    const defaultDisc = buildStreamQueue(multilingualEntries, {
+      mode: 'discovery',
+      likedIds: [],
+      seed: 11,
+    });
+    assert.deepEqual(defaultDisc.map((e) => e.id).sort(), ['hi-1', 'skt-hi-1', 'yt-unset-1']);
+
+    // Explicit English, Japanese, Tamil, and All
+    assert.deepEqual(
+      buildStreamQueue(multilingualEntries, {
+        mode: 'discovery',
+        likedIds: [],
+        languageFilter: 'english',
+        seed: 1,
+      }).map((e) => e.id),
+      ['en-1'],
+    );
+    assert.deepEqual(
+      buildStreamQueue(multilingualEntries, {
+        mode: 'discovery',
+        likedIds: [],
+        languageFilter: 'japanese',
+        seed: 1,
+      }).map((e) => e.id),
+      ['jp-1'],
+    );
+    assert.deepEqual(
+      buildStreamQueue(multilingualEntries, {
+        mode: 'discovery',
+        likedIds: [],
+        languageFilter: 'tamil',
+        seed: 1,
+      }).map((e) => e.id),
+      ['ta-1'],
+    );
+    assert.equal(
+      buildStreamQueue(multilingualEntries, {
+        mode: 'discovery',
+        likedIds: [],
+        languageFilter: 'all',
+        seed: 1,
+      }).length,
+      6,
+    );
+
+    // Liked Radio keeps English & Japanese favorites by default
+    const likedRadio = buildStreamQueue(multilingualEntries, {
+      mode: 'liked_only',
+      likedIds: ['hi-1', 'en-1', 'jp-1'],
+      seed: 2,
+    });
+    assert.deepEqual(likedRadio.map((e) => e.id).sort(), ['en-1', 'hi-1', 'jp-1']);
+
+    // Beat & Tempo filtering
+    const beatTempoFiltered = buildStreamQueue(multilingualEntries, {
+      mode: 'discovery',
+      likedIds: [],
+      languageFilter: 'all',
+      beatFilter: '8_beat',
+      tempoFilter: 'Slow',
+      seed: 3,
+    });
+    assert.deepEqual(beatTempoFiltered.map((e) => e.id).sort(), ['en-1', 'hi-1']);
+
+    // computeSameRagaEntries returns matching playable raga siblings excluding self
+    const sameRaga = computeSameRagaEntries(multilingualEntries[0], multilingualEntries, 10);
+    assert.deepEqual(sameRaga.map((e) => e.id).sort(), ['en-1', 'skt-hi-1']);
   });
 });

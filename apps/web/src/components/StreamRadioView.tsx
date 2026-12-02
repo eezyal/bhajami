@@ -1,15 +1,34 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
+  clampLyricsFontSize,
+  DEFAULT_WEB_LYRICS_FONT_SIZE,
+  filterAuthenticLyricsSets,
+  MAX_LYRICS_FONT_SIZE,
+  MIN_LYRICS_FONT_SIZE,
+  pickPreferredLyricsSetIndex,
   pickStreamRecording,
+  STREAM_BEAT_OPTIONS,
+  STREAM_LANGUAGE_OPTIONS,
+  STREAM_TEMPO_OPTIONS,
   type Bhajan,
   type BhajanIndexEntry,
   type BhajanRecommendation,
+  type PreferredScriptPreference,
+  type StreamLanguageFilter,
   type StreamMediaMode,
   type StreamModeKind,
+  type UserPitchVoicePreference,
 } from '@bhajami/shared';
 import { YouTubeSegmentPlayer, type YouTubeSegmentPlayerHandle } from './YouTubeSegmentPlayer';
+
+export interface StreamRadioViewHandle {
+  togglePlayPause: () => void;
+  toggleMute: () => void;
+}
+
+type NowPlayingTab = 'lyrics' | 'up_next' | 'same_raga';
 
 interface StreamRadioViewProps {
   minimized?: boolean;
@@ -17,10 +36,17 @@ interface StreamRadioViewProps {
   onMediaModeChange: (nextMode: StreamMediaMode) => void;
   mode: StreamModeKind;
   onModeChange: (nextMode: StreamModeKind) => void;
+  languageFilter: StreamLanguageFilter;
+  onLanguageFilterChange: (next: StreamLanguageFilter) => void;
   deityFilter: string;
   onDeityFilterChange: (next: string) => void;
   ragaFilter: string;
   onRagaFilterChange: (next: string) => void;
+  beatFilter: string;
+  onBeatFilterChange: (next: string) => void;
+  tempoFilter: string;
+  onTempoFilterChange: (next: string) => void;
+  onResetFilters?: () => void;
   deityChoices: readonly string[];
   availableRagas: string[];
   currentEntry: BhajanIndexEntry | null;
@@ -28,6 +54,8 @@ interface StreamRadioViewProps {
   loadingDetail: boolean;
   queue: BhajanIndexEntry[];
   queueIndex: number;
+  userQueue?: BhajanIndexEntry[];
+  playingFromUserQueue?: boolean;
   likedSet: Set<string>;
   autoPlay: boolean;
   onToggleAutoPlay: () => void;
@@ -36,14 +64,39 @@ interface StreamRadioViewProps {
   onNext: () => void;
   onReshuffle: () => void;
   onSelectQueueIndex: (idx: number) => void;
+  onSelectUserQueueIndex?: (idx: number) => void;
+  onRemoveUserQueueItem?: (bhajanId: string) => void;
+  onClearUserQueue?: () => void;
   onPlayEntry: (entry: BhajanIndexEntry) => void;
+  onPlayNext?: (entry: BhajanIndexEntry) => void;
+  onAddToQueue?: (entry: BhajanIndexEntry) => void;
   onRetryDetail?: () => void;
   onExpand?: () => void;
   onDismiss?: () => void;
   onOpenRelatedBhajan?: (bhajanId: string, fallbackTitle?: string) => void;
   tempPlaylistLabel?: string | null;
   onExitTempPlaylist?: () => void;
+  sameRagaEntries?: BhajanIndexEntry[];
   similarRecs: BhajanRecommendation[];
+  preferredScript?: PreferredScriptPreference;
+  showMeaning?: boolean;
+  preferredPitchVoice?: UserPitchVoicePreference;
+  lyricsFontSizeOverride?: number;
+  onLyricsFontSizeChange?: (nextSize: number) => void;
+  onPlayingStateChange?: (playing: boolean) => void;
+  miniDockFlashToken?: number;
+  onOpenProjector?: () => void;
+  onSuggestLyrics?: (bhajanId: string, preferredMode?: 'lyric_correction' | 'alternate_lyrics') => void;
+}
+
+const LYRICS_FONT_SIZE_KEY = 'bhajami-lyrics-font-size';
+
+function formatClockSec(rawSec: number): string {
+  if (!Number.isFinite(rawSec) || rawSec <= 0) return '0:00';
+  const total = Math.floor(rawSec);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
 function renderRelatedLanguageNotes(
@@ -96,51 +149,122 @@ function renderRelatedLanguageNotes(
   );
 }
 
-export function StreamRadioView({
-  minimized = false,
-  mediaMode,
-  onMediaModeChange,
-  mode,
-  onModeChange,
-  deityFilter,
-  onDeityFilterChange,
-  ragaFilter,
-  onRagaFilterChange,
-  deityChoices,
-  availableRagas,
-  currentEntry,
-  currentBhajan,
-  loadingDetail,
-  queue,
-  queueIndex,
-  likedSet,
-  autoPlay,
-  onToggleAutoPlay,
-  onToggleLike,
-  onPrev,
-  onNext,
-  onReshuffle,
-  onSelectQueueIndex,
-  onPlayEntry,
-  onRetryDetail,
-  onExpand,
-  onDismiss,
-  onOpenRelatedBhajan,
-  tempPlaylistLabel = null,
-  onExitTempPlaylist,
-  similarRecs,
-}: StreamRadioViewProps) {
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const ytRef = useRef<YouTubeSegmentPlayerHandle>(null);
-  const miniLyricsScrollRef = useRef<HTMLDivElement>(null);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [ytPlaying, setYtPlaying] = useState(false);
-  const [showMiniLyrics, setShowMiniLyrics] = useState(true);
-  const [ytMiniExpanded, setYtMiniExpanded] = useState(false);
-  const [pendingYtPlay, setPendingYtPlay] = useState(false);
-  const [expandFullLyrics, setExpandFullLyrics] = useState(false);
-  const [miniLyricsSetIdx, setMiniLyricsSetIdx] = useState(0);
-  const [selectedRecordingId, setSelectedRecordingId] = useState<string | null>(null);
+export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioViewProps>(
+  function StreamRadioView(
+    {
+      minimized = false,
+      mediaMode,
+      onMediaModeChange,
+      mode,
+      onModeChange,
+      languageFilter,
+      onLanguageFilterChange,
+      deityFilter,
+      onDeityFilterChange,
+      ragaFilter,
+      onRagaFilterChange,
+      beatFilter,
+      onBeatFilterChange,
+      tempoFilter,
+      onTempoFilterChange,
+      onResetFilters,
+      deityChoices,
+      availableRagas,
+      currentEntry,
+      currentBhajan,
+      loadingDetail,
+      queue,
+      queueIndex,
+      userQueue = [],
+      playingFromUserQueue = false,
+      likedSet,
+      autoPlay,
+      onToggleAutoPlay,
+      onToggleLike,
+      onPrev,
+      onNext,
+      onReshuffle,
+      onSelectQueueIndex,
+      onSelectUserQueueIndex,
+      onRemoveUserQueueItem,
+      onClearUserQueue,
+      onPlayEntry,
+      onPlayNext,
+      onAddToQueue,
+      onRetryDetail,
+      onExpand,
+      onDismiss,
+      onOpenRelatedBhajan,
+      tempPlaylistLabel = null,
+      onExitTempPlaylist,
+      sameRagaEntries = [],
+      similarRecs,
+      preferredScript = 'auto',
+      showMeaning = true,
+      preferredPitchVoice = 'both',
+      lyricsFontSizeOverride,
+      onLyricsFontSizeChange,
+      onPlayingStateChange,
+      miniDockFlashToken = 0,
+      onOpenProjector,
+      onSuggestLyrics,
+    },
+    ref,
+  ) {
+    const audioRef = useRef<HTMLAudioElement>(null);
+    const ytRef = useRef<YouTubeSegmentPlayerHandle>(null);
+    const miniLyricsScrollRef = useRef<HTMLDivElement>(null);
+    const [isPlaying, setIsPlaying] = useState(false);
+    const [isDockFlashing, setIsDockFlashing] = useState(false);
+    const [audioBuffering, setAudioBuffering] = useState(false);
+    const [audioError, setAudioError] = useState<string | null>(null);
+    const [isMuted, setIsMuted] = useState(false);
+    const [ytPlaying, setYtPlaying] = useState(false);
+    const [showMiniLyrics, setShowMiniLyrics] = useState(true);
+    const [ytMiniExpanded, setYtMiniExpanded] = useState(false);
+    const [pendingYtPlay, setPendingYtPlay] = useState(false);
+    const [nowPlayingTab, setNowPlayingTab] = useState<NowPlayingTab>('lyrics');
+    const [miniLyricsSetIdx, setMiniLyricsSetIdx] = useState(0);
+    const [selectedRecordingId, setSelectedRecordingId] = useState<string | null>(null);
+    const [audioCurrentSec, setAudioCurrentSec] = useState(0);
+    const [audioDurationSec, setAudioDurationSec] = useState(0);
+    const [lyricsFontSize, setLyricsFontSize] = useState(DEFAULT_WEB_LYRICS_FONT_SIZE);
+    const npTabRefs = useRef<Record<NowPlayingTab, HTMLButtonElement | null>>({
+      lyrics: null,
+      up_next: null,
+      same_raga: null,
+    });
+
+  useEffect(() => {
+    try {
+      const savedSize = Number(localStorage.getItem(LYRICS_FONT_SIZE_KEY));
+      if (Number.isFinite(savedSize) && savedSize >= MIN_LYRICS_FONT_SIZE && savedSize <= MAX_LYRICS_FONT_SIZE) {
+        setLyricsFontSize(Math.round(savedSize));
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof lyricsFontSizeOverride === 'number' && Number.isFinite(lyricsFontSizeOverride)) {
+      setLyricsFontSize(clampLyricsFontSize(lyricsFontSizeOverride, DEFAULT_WEB_LYRICS_FONT_SIZE));
+    }
+  }, [lyricsFontSizeOverride]);
+
+  const handleLyricsFontSizeChange = useCallback(
+    (nextSize: number) => {
+      const clamped = clampLyricsFontSize(nextSize, DEFAULT_WEB_LYRICS_FONT_SIZE);
+      setLyricsFontSize(clamped);
+      try {
+        localStorage.setItem(LYRICS_FONT_SIZE_KEY, String(clamped));
+      } catch {
+        // Ignore storage write errors
+      }
+      onLyricsFontSizeChange?.(clamped);
+    },
+    [onLyricsFontSizeChange],
+  );
 
   useEffect(() => {
     if (typeof window !== 'undefined' && (window.innerWidth < 680 || window.innerHeight < 500)) {
@@ -174,7 +298,25 @@ export function StreamRadioView({
   const effectivePlaying = isDirectAudio && audioUrl ? isPlaying : ytPlaying;
   const isLiked = currentEntry ? likedSet.has(currentEntry.id) : false;
 
-  const lyricsSets = currentBhajan?.lyricsSets ?? [];
+  useEffect(() => {
+    onPlayingStateChange?.(effectivePlaying);
+  }, [effectivePlaying, onPlayingStateChange]);
+
+  useEffect(() => {
+    if (!minimized || miniDockFlashToken <= 0) return;
+    setIsDockFlashing(false);
+    let stopTimer: ReturnType<typeof setTimeout> | null = null;
+    const startTimer = setTimeout(() => {
+      setIsDockFlashing(true);
+      stopTimer = setTimeout(() => setIsDockFlashing(false), 1250);
+    }, 16);
+    return () => {
+      clearTimeout(startTimer);
+      if (stopTimer) clearTimeout(stopTimer);
+    };
+  }, [miniDockFlashToken, minimized]);
+
+  const lyricsSets = filterAuthenticLyricsSets(currentBhajan?.lyricsSets);
   const safeLyricsSetIdx =
     lyricsSets.length > 0 ? Math.min(miniLyricsSetIdx, lyricsSets.length - 1) : 0;
   const activeLyricsSet = lyricsSets[safeLyricsSetIdx] ?? null;
@@ -192,8 +334,18 @@ export function StreamRadioView({
   if (miniRaga) miniMetaItems.push({ label: `Raga: ${miniRaga}`, accent: true });
   if (miniBeat) miniMetaItems.push({ label: `Beat: ${miniBeat}` });
   if (currentBhajan?.tempo) miniMetaItems.push({ label: currentBhajan.tempo });
-  if (currentBhajan?.gentsPitch?.raw) miniMetaItems.push({ label: `Gents: ${currentBhajan.gentsPitch.raw}` });
-  if (currentBhajan?.ladiesPitch?.raw) miniMetaItems.push({ label: `Ladies: ${currentBhajan.ladiesPitch.raw}` });
+  if (currentBhajan?.gentsPitch?.raw) {
+    miniMetaItems.push({
+      label: `Gents: ${currentBhajan.gentsPitch.raw}`,
+      accent: preferredPitchVoice === 'gents',
+    });
+  }
+  if (currentBhajan?.ladiesPitch?.raw) {
+    miniMetaItems.push({
+      label: `Ladies: ${currentBhajan.ladiesPitch.raw}`,
+      accent: preferredPitchVoice === 'ladies',
+    });
+  }
   const miniLanguage = currentEntry?.language || currentBhajan?.language;
   if (miniLanguage) miniMetaItems.push({ label: miniLanguage });
   if ((currentBhajan?.recordings?.length ?? 0) > 1) {
@@ -213,10 +365,12 @@ export function StreamRadioView({
   );
 
   useEffect(() => {
-    setMiniLyricsSetIdx(0);
     setSelectedRecordingId(null);
-    setExpandFullLyrics(false);
   }, [currentEntry?.id]);
+
+  useEffect(() => {
+    setMiniLyricsSetIdx(pickPreferredLyricsSetIndex(lyricsSets, preferredScript));
+  }, [currentBhajan?.id, currentEntry?.id, lyricsSets, preferredScript]);
 
   useEffect(() => {
     if (miniLyricsScrollRef.current) {
@@ -224,25 +378,62 @@ export function StreamRadioView({
     }
   }, [currentEntry?.id, safeLyricsSetIdx]);
 
+  // Coordinate direct <audio> loading, autoplay, React 18 Strict Mode src restoration, and clean teardown
   useEffect(() => {
-    setIsPlaying(Boolean(isDirectAudio && audioUrl && autoPlay));
-  }, [activeRec?.id, audioUrl, autoPlay, currentEntry?.id, isDirectAudio]);
-
-  // Explicitly pause and detach superseded <audio> elements so Safari/WebKit cannot keep a previous track audible
-  useEffect(() => {
+    setAudioCurrentSec(0);
+    setAudioDurationSec(0);
+    setAudioError(null);
     const el = audioRef.current;
+    if (!el || !isDirectAudio || !audioUrl) {
+      setIsPlaying(false);
+      setAudioBuffering(false);
+      return;
+    }
+
+    let cancelled = false;
+    if (el.getAttribute('src') !== audioUrl) {
+      el.src = audioUrl;
+      el.load();
+    }
+    if (autoPlay) {
+      setAudioBuffering(true);
+      const playPromise = el.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          if (!cancelled) {
+            setIsPlaying(false);
+            setAudioBuffering(false);
+          }
+        });
+      }
+    } else {
+      setIsPlaying(false);
+      setAudioBuffering(false);
+    }
+
     return () => {
-      if (el) {
-        try {
-          el.pause();
-          el.removeAttribute('src');
-          el.load();
-        } catch {
-          // ignore media element cleanup errors
-        }
+      cancelled = true;
+      try {
+        el.pause();
+        el.removeAttribute('src');
+        el.load();
+      } catch {
+        // ignore media element cleanup errors
       }
     };
-  }, [audioUrl, currentEntry?.id]);
+  }, [activeRec?.id, audioUrl, autoPlay, currentEntry?.id, isDirectAudio]);
+
+  const handleSeekAudio = useCallback((nextSec: number) => {
+    const el = audioRef.current;
+    setAudioCurrentSec(nextSec);
+    if (el && Number.isFinite(nextSec)) {
+      try {
+        el.currentTime = Math.max(0, nextSec);
+      } catch {
+        // Ignore seek errors before metadata loads
+      }
+    }
+  }, []);
 
   useEffect(() => {
     setYtPlaying(Boolean(!audioUrl && activeRec?.youtubeVideoId && autoPlay));
@@ -291,7 +482,19 @@ export function StreamRadioView({
       const audioEl = audioRef.current;
       if (!audioEl) return;
       if (audioEl.paused) {
-        void audioEl.play().catch(() => {});
+        setAudioError(null);
+        if (audioEl.getAttribute('src') !== audioUrl) {
+          audioEl.src = audioUrl;
+          audioEl.load();
+        }
+        setAudioBuffering(true);
+        const playPromise = audioEl.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch(() => {
+            setIsPlaying(false);
+            setAudioBuffering(false);
+          });
+        }
       } else {
         audioEl.pause();
       }
@@ -309,6 +512,113 @@ export function StreamRadioView({
     onExpand?.();
   }, [activeRec?.youtubeVideoId, audioUrl, isDirectAudio, minimized, onExpand, ytMiniExpanded]);
 
+  const handleToggleMute = useCallback(() => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      if (audioRef.current) {
+        audioRef.current.muted = next;
+      }
+      return next;
+    });
+  }, []);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      togglePlayPause: handleTogglePlayPause,
+      toggleMute: handleToggleMute,
+    }),
+    [handleToggleMute, handleTogglePlayPause],
+  );
+
+  // Sync OS lock screen / media keys / AirPods controls via navigator.mediaSession
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !currentEntry) {
+      return;
+    }
+    const ms = navigator.mediaSession;
+    const artist =
+      [currentEntry.deity, currentEntry.ragaName || currentBhajan?.raga?.name]
+        .filter(Boolean)
+        .join(' · ') || 'bhaJami';
+    try {
+      if (typeof MediaMetadata !== 'undefined') {
+        ms.metadata = new MediaMetadata({
+          title: currentEntry.title,
+          artist,
+          album: 'bhaJami · Sathya Sai Bhajans',
+        });
+      }
+      ms.playbackState = effectivePlaying ? 'playing' : 'paused';
+    } catch {
+      // Ignore MediaMetadata errors on partial browser implementations
+    }
+
+    const setHandler = (
+      action: MediaSessionAction,
+      handler: MediaSessionActionHandler | null,
+    ) => {
+      try {
+        ms.setActionHandler(action, handler);
+      } catch {
+        // Action unsupported in this browser
+      }
+    };
+
+    setHandler('play', () => {
+      if (isDirectAudio && audioUrl) {
+        void audioRef.current?.play().catch(() => {});
+      } else {
+        ytRef.current?.play();
+      }
+    });
+    setHandler('pause', () => {
+      if (isDirectAudio && audioUrl) {
+        audioRef.current?.pause();
+      } else {
+        ytRef.current?.pause();
+      }
+    });
+    setHandler('previoustrack', onPrev);
+    setHandler('nexttrack', onNext);
+    setHandler('seekto', (details) => {
+      if (isDirectAudio && audioUrl && typeof details.seekTime === 'number') {
+        handleSeekAudio(details.seekTime);
+      }
+    });
+
+    if (isDirectAudio && audioDurationSec > 0 && typeof ms.setPositionState === 'function') {
+      try {
+        ms.setPositionState({
+          duration: audioDurationSec,
+          playbackRate: 1,
+          position: Math.min(Math.max(0, audioCurrentSec), audioDurationSec),
+        });
+      } catch {
+        // Ignore transient position state errors
+      }
+    }
+
+    return () => {
+      setHandler('play', null);
+      setHandler('pause', null);
+      setHandler('previoustrack', null);
+      setHandler('nexttrack', null);
+      setHandler('seekto', null);
+    };
+  }, [
+    audioCurrentSec,
+    audioDurationSec,
+    audioUrl,
+    currentBhajan?.raga?.name,
+    currentEntry,
+    effectivePlaying,
+    handleSeekAudio,
+    isDirectAudio,
+    onNext,
+    onPrev,
+  ]);
+
   const handleCollapseMiniYt = useCallback(() => {
     ytRef.current?.pause();
     setPendingYtPlay(false);
@@ -321,12 +631,38 @@ export function StreamRadioView({
       typeof window !== 'undefined' && (window.innerWidth < 680 || window.innerHeight < 500);
     if (hasExpandedMinimizedYt && isPhoneFormFactor) {
       setShowMiniLyrics(false);
-      setExpandFullLyrics(true);
+      setNowPlayingTab('lyrics');
       onExpand?.();
       return;
     }
     setShowMiniLyrics(true);
   }, [hasExpandedMinimizedYt, onExpand]);
+
+  const hasCustomFilters = Boolean(
+    deityFilter !== 'All' ||
+      ragaFilter !== '' ||
+      beatFilter !== '' ||
+      tempoFilter !== '' ||
+      (mode === 'discovery' && languageFilter !== 'sanskrit_hindi'),
+  );
+  const upNextUpcoming = queue.slice(queueIndex + 1, queueIndex + 13);
+  const upNextBadgeCount = userQueue.length + Math.max(0, queue.length - queueIndex - 1);
+  const sameRagaItems: BhajanIndexEntry[] =
+    sameRagaEntries.length > 0 ? sameRagaEntries : similarRecs.slice(0, 10).map((r) => r.entry);
+
+  const handleNpTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, current: NowPlayingTab) => {
+    const order: NowPlayingTab[] = ['lyrics', 'up_next', 'same_raga'];
+    const idx = order.indexOf(current);
+    let nextTab: NowPlayingTab | null = null;
+    if (event.key === 'ArrowRight') nextTab = order[(idx + 1) % order.length];
+    else if (event.key === 'ArrowLeft') nextTab = order[(idx - 1 + order.length) % order.length];
+    else if (event.key === 'Home') nextTab = order[0];
+    else if (event.key === 'End') nextTab = order[order.length - 1];
+    if (!nextTab) return;
+    event.preventDefault();
+    setNowPlayingTab(nextTab);
+    npTabRefs.current[nextTab]?.focus();
+  };
 
   return (
     <div className={minimized ? 'mini-stream-host' : 'app-stage'}>
@@ -347,10 +683,10 @@ export function StreamRadioView({
                 Plays all bhajans audio-first whenever a direct MP3 exists; YouTube-only tracks play inline and switch cleanly between Audio and Video.
               </p>
             </div>
-            <div className="stream-controls-row">
+            <div className="segmented-pills" role="group" aria-label="Stream radio mode">
               <button
                 type="button"
-                className={`btn btn-sm ${!tempPlaylistLabel && mode === 'discovery' ? 'btn-primary' : ''}`}
+                className="segmented-pill-btn"
                 aria-pressed={!tempPlaylistLabel && mode === 'discovery'}
                 onClick={() => onModeChange('discovery')}
               >
@@ -359,7 +695,7 @@ export function StreamRadioView({
               {likedSet.size >= 3 && (
                 <button
                   type="button"
-                  className={`btn btn-sm ${!tempPlaylistLabel && mode === 'for_you' ? 'btn-primary' : ''}`}
+                  className="segmented-pill-btn"
                   aria-pressed={!tempPlaylistLabel && mode === 'for_you'}
                   onClick={() => onModeChange('for_you')}
                 >
@@ -368,7 +704,7 @@ export function StreamRadioView({
               )}
               <button
                 type="button"
-                className={`btn btn-sm ${!tempPlaylistLabel && mode === 'liked_only' ? 'btn-primary' : ''}`}
+                className="segmented-pill-btn"
                 aria-pressed={!tempPlaylistLabel && mode === 'liked_only'}
                 onClick={() => onModeChange('liked_only')}
               >
@@ -403,13 +739,34 @@ export function StreamRadioView({
           <div className="stream-controls-row">
             {!tempPlaylistLabel && (
               <>
+                {mode === 'discovery' && (
+                  <>
+                    <label htmlFor="stream-language-filter" className="field-hint" style={{ margin: 0 }}>
+                      Language:
+                    </label>
+                    <select
+                      id="stream-language-filter"
+                      className="select-control"
+                      style={{ width: 'auto', maxWidth: '170px' }}
+                      value={languageFilter}
+                      onChange={(e) => onLanguageFilterChange(e.target.value as StreamLanguageFilter)}
+                    >
+                      {STREAM_LANGUAGE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
+
                 <label htmlFor="stream-deity-filter" className="field-hint" style={{ margin: 0 }}>
                   Deity:
                 </label>
                 <select
                   id="stream-deity-filter"
                   className="select-control"
-                  style={{ width: 'auto', maxWidth: '180px' }}
+                  style={{ width: 'auto', maxWidth: '160px' }}
                   value={deityFilter}
                   onChange={(e) => onDeityFilterChange(e.target.value)}
                 >
@@ -426,7 +783,7 @@ export function StreamRadioView({
                 <select
                   id="stream-raga-filter"
                   className="select-control"
-                  style={{ width: 'auto', maxWidth: '200px' }}
+                  style={{ width: 'auto', maxWidth: '185px' }}
                   value={ragaFilter}
                   onChange={(e) => onRagaFilterChange(e.target.value)}
                 >
@@ -437,18 +794,48 @@ export function StreamRadioView({
                     </option>
                   ))}
                 </select>
+
+                <label htmlFor="stream-beat-filter" className="field-hint" style={{ margin: 0 }}>
+                  Beat:
+                </label>
+                <select
+                  id="stream-beat-filter"
+                  className="select-control"
+                  style={{ width: 'auto', maxWidth: '175px' }}
+                  value={beatFilter}
+                  onChange={(e) => onBeatFilterChange(e.target.value)}
+                >
+                  {STREAM_BEAT_OPTIONS.map((opt) => (
+                    <option key={opt.value || 'all-beats'} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+
+                <label htmlFor="stream-tempo-filter" className="field-hint" style={{ margin: 0 }}>
+                  Speed:
+                </label>
+                <select
+                  id="stream-tempo-filter"
+                  className="select-control"
+                  style={{ width: 'auto', maxWidth: '150px' }}
+                  value={tempoFilter}
+                  onChange={(e) => onTempoFilterChange(e.target.value)}
+                >
+                  {STREAM_TEMPO_OPTIONS.map((opt) => (
+                    <option key={opt.value || 'all-speeds'} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+
+                {hasCustomFilters && onResetFilters && (
+                  <button type="button" className="btn btn-sm" onClick={onResetFilters}>
+                    Reset Filters
+                  </button>
+                )}
               </>
             )}
-
-            <button
-              type="button"
-              className={`btn btn-sm ${mediaMode === 'audio' ? 'btn-success' : 'btn-primary'}`}
-              aria-pressed={mediaMode === 'audio'}
-              onClick={() => handleSwitchMediaMode(mediaMode === 'audio' ? 'video' : 'audio')}
-              title="Toggle sticky Audio vs Video mode across all tracks"
-            >
-              Mode: {mediaMode === 'audio' ? 'Audio' : 'Video'}
-            </button>
 
             <label
               style={{
@@ -478,10 +865,11 @@ export function StreamRadioView({
                   'mini-stream-dock',
                   hasExpandedMinimizedYt ? 'mini-stream-dock-with-video' : 'mini-stream-dock-audio',
                   showMiniLyricsPanel ? 'mini-stream-dock-with-lyrics' : '',
+                  isDockFlashing ? 'mini-stream-dock-flash' : '',
                 ]
                   .filter(Boolean)
                   .join(' ')
-              : 'stream-stage-card'
+              : 'stream-stage-card stream-now-playing-card'
           }
           role={minimized ? 'region' : undefined}
           aria-label={minimized ? `Minimized Bhajan Player: ${currentEntry.title}` : undefined}
@@ -495,11 +883,21 @@ export function StreamRadioView({
                 title="Open full Stream player"
               >
                 <span className="mini-stream-kicker">
-                  {isDirectAudio && audioUrl
-                    ? `${isPlaying ? 'Playing Audio' : 'Audio Paused'} · ${queueIndex + 1}/${queue.length}`
-                    : activeRec?.youtubeVideoId
-                      ? `${ytPlaying ? 'Playing Video' : 'Video Paused'} · ${queueIndex + 1}/${queue.length}`
-                      : `Stream Ready · ${queueIndex + 1}/${queue.length}`}
+                  {loadingDetail && !currentBhajan
+                    ? `Loading audio… · ${queueIndex + 1}/${queue.length}`
+                    : isDirectAudio && audioUrl
+                      ? `${
+                          audioError
+                            ? 'Audio Error'
+                            : audioBuffering
+                              ? 'Buffering Audio…'
+                              : isPlaying
+                                ? 'Playing Audio'
+                                : 'Audio Paused'
+                        } · ${queueIndex + 1}/${queue.length}`
+                      : activeRec?.youtubeVideoId
+                        ? `${ytPlaying ? 'Playing Video' : 'Video Paused'} · ${queueIndex + 1}/${queue.length}`
+                        : `Stream Ready · ${queueIndex + 1}/${queue.length}`}
                 </span>
                 <span className="mini-stream-title">{currentEntry.title}</span>
               </button>
@@ -600,73 +998,123 @@ export function StreamRadioView({
               </div>
             </div>
           ) : (
-            <div
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                justifyContent: 'space-between',
-                alignItems: 'flex-start',
-                gap: '0.75rem',
-              }}
-            >
+            <div className="np-header">
               <div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.35rem' }}>
-                  <span className="badge badge-pending">
-                    Track {queueIndex + 1} of {queue.length}
-                  </span>
+                  {playingFromUserQueue ? (
+                    <span className="badge badge-pending">Queued</span>
+                  ) : (
+                    <span className="badge badge-pending">
+                      Track {queueIndex + 1} of {queue.length}
+                    </span>
+                  )}
                   {currentEntry.deity && <span className="badge">{currentEntry.deity}</span>}
                   {(currentEntry.language || currentBhajan?.language) && (
                     <span className="badge">
-                      Language: {currentEntry.language || currentBhajan?.language}
+                      {currentEntry.language || currentBhajan?.language}
                     </span>
                   )}
                   {currentEntry.ragaName && (
                     <span className="badge">Raga: {currentEntry.ragaName}</span>
                   )}
                   {currentEntry.beat && <span className="badge">Beat: {currentEntry.beat}</span>}
+                  {(currentBhajan?.tempo || currentEntry.tempo) && (
+                    <span className="badge">{currentBhajan?.tempo || currentEntry.tempo}</span>
+                  )}
                   {hasAudioOption && !hasVideoOption && (
                     <span className="badge badge-verified">Audio-only</span>
                   )}
                   {isYouTubeOnly && mediaMode === 'audio' && (
-                    <span className="badge">YouTube-only (no MP3 yet)</span>
+                    <span className="badge">YouTube-only</span>
                   )}
                 </div>
-                <h2 style={{ margin: '0 0 0.2rem', fontSize: '1.35rem' }}>{currentEntry.title}</h2>
+                <h2 style={{ margin: '0 0 0.25rem', fontSize: '1.4rem' }}>{currentEntry.title}</h2>
                 {currentBhajan?.gentsPitch?.raw || currentBhajan?.ladiesPitch?.raw ? (
                   <p className="field-hint" style={{ margin: 0 }}>
-                    {currentBhajan.gentsPitch?.raw ? `Gents: ${currentBhajan.gentsPitch.raw}` : ''}
-                    {currentBhajan.gentsPitch?.raw && currentBhajan.ladiesPitch?.raw ? ' · ' : ''}
-                    {currentBhajan.ladiesPitch?.raw ? `Ladies: ${currentBhajan.ladiesPitch.raw}` : ''}
+                    {currentBhajan.gentsPitch?.raw ? (
+                      <span
+                        style={
+                          preferredPitchVoice === 'gents'
+                            ? { color: 'var(--accent)', fontWeight: 700 }
+                            : undefined
+                        }
+                      >
+                        Gents: {currentBhajan.gentsPitch.raw}
+                      </span>
+                    ) : null}
+                    {currentBhajan.gentsPitch?.raw && currentBhajan.ladiesPitch?.raw ? ' · ' : null}
+                    {currentBhajan.ladiesPitch?.raw ? (
+                      <span
+                        style={
+                          preferredPitchVoice === 'ladies'
+                            ? { color: 'var(--accent)', fontWeight: 700 }
+                            : undefined
+                        }
+                      >
+                        Ladies: {currentBhajan.ladiesPitch.raw}
+                      </span>
+                    ) : null}
                   </p>
                 ) : null}
               </div>
 
-              <div className="stream-controls-row">
-                <button type="button" className="btn btn-sm" onClick={onPrev} disabled={queue.length <= 1}>
-                  ◀ Prev
-                </button>
-                <button
-                  type="button"
-                  className="like-btn"
-                  aria-pressed={isLiked}
-                  aria-label={isLiked ? `Unlike ${currentEntry.title}` : `Like ${currentEntry.title}`}
-                  onClick={() => onToggleLike(currentEntry.id)}
-                >
-                  {isLiked ? '♥ Liked' : '♡ Like'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  onClick={onNext}
-                  disabled={queue.length <= 1}
-                >
-                  Next ▶
-                </button>
+              <div className="np-header-controls">
+                <div className="segmented-pills" role="group" aria-label="Playback media mode">
+                  <button
+                    type="button"
+                    className="segmented-pill-btn"
+                    aria-pressed={mediaMode === 'audio'}
+                    onClick={() => handleSwitchMediaMode('audio')}
+                  >
+                    Audio
+                  </button>
+                  <button
+                    type="button"
+                    className="segmented-pill-btn"
+                    aria-pressed={mediaMode === 'video'}
+                    onClick={() => handleSwitchMediaMode('video')}
+                    title={
+                      hasVideoOption
+                        ? 'Switch to YouTube video recording'
+                        : 'Prefer video when available'
+                    }
+                  >
+                    Video{hasVideoOption ? '' : ' ·'}
+                  </button>
+                </div>
+
+                <div className="stream-controls-row">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={onPrev}
+                    disabled={queue.length <= 1 && !playingFromUserQueue}
+                  >
+                    ◀ Prev
+                  </button>
+                  <button
+                    type="button"
+                    className="like-btn"
+                    aria-pressed={isLiked}
+                    aria-label={isLiked ? `Unlike ${currentEntry.title}` : `Like ${currentEntry.title}`}
+                    onClick={() => onToggleLike(currentEntry.id)}
+                  >
+                    {isLiked ? '♥ Liked' : '♡ Like'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={onNext}
+                    disabled={queue.length <= 1 && userQueue.length === 0}
+                  >
+                    Next ▶
+                  </button>
+                </div>
               </div>
             </div>
           )}
 
-          {/* Both <audio> and <YouTubeSegmentPlayer> stay mounted at child index 2 across full <-> minimized and lyrics toggles for zero-interruption playback (YT dock stays >= 200x200px TOS floor when playing; collapses 0x0 when paused) */}
+          {/* Both <audio> and <YouTubeSegmentPlayer> stay mounted at child index 1 across full <-> minimized and tab toggles for zero-interruption playback */}
           <div
             key="stream-media-slot"
             className={
@@ -676,7 +1124,7 @@ export function StreamRadioView({
                     ? 'mini-stream-yt-slot'
                     : 'mini-stream-yt-slot mini-stream-yt-slot-collapsed'
                   : 'mini-stream-audio-slot'
-                : undefined
+                : 'np-media-slot'
             }
           >
             {audioUrl ? (
@@ -684,37 +1132,115 @@ export function StreamRadioView({
                 <audio
                   ref={audioRef}
                   key={`${currentEntry.id}-${audioUrl}`}
-                  controls={!minimized}
-                  autoPlay={autoPlay}
-                  onPlay={() => setIsPlaying(true)}
-                  onPause={() => setIsPlaying(false)}
+                  controls={false}
+                  preload="auto"
+                  muted={isMuted}
+                  onLoadStart={() => {
+                    setAudioBuffering(true);
+                    setAudioError(null);
+                  }}
+                  onWaiting={() => setAudioBuffering(true)}
+                  onCanPlay={() => setAudioBuffering(false)}
+                  onPlaying={() => {
+                    setIsPlaying(true);
+                    setAudioBuffering(false);
+                    setAudioError(null);
+                  }}
+                  onPlay={() => {
+                    setIsPlaying(true);
+                    setAudioError(null);
+                  }}
+                  onPause={() => {
+                    setIsPlaying(false);
+                    setAudioBuffering(false);
+                  }}
+                  onLoadedMetadata={(e) => {
+                    const dur = e.currentTarget.duration;
+                    if (Number.isFinite(dur) && dur > 0) {
+                      setAudioDurationSec(dur);
+                    }
+                  }}
+                  onDurationChange={(e) => {
+                    const dur = e.currentTarget.duration;
+                    if (Number.isFinite(dur) && dur > 0) {
+                      setAudioDurationSec(dur);
+                    }
+                  }}
+                  onTimeUpdate={(e) => {
+                    setAudioCurrentSec(e.currentTarget.currentTime);
+                  }}
+                  onError={() => {
+                    setIsPlaying(false);
+                    setAudioBuffering(false);
+                    setAudioError('Audio failed to load — tap ▶ to retry or click Next.');
+                  }}
                   onEnded={() => {
                     setIsPlaying(false);
+                    setAudioBuffering(false);
+                    setAudioCurrentSec(0);
                     if (autoPlay) onNext();
                   }}
                   src={audioUrl}
-                  style={minimized ? { display: 'none' } : { width: '100%' }}
+                  style={{ display: 'none' }}
                 />
-                {!minimized && hasVideoOption && mediaMode === 'audio' && (
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '0.5rem',
-                    }}
-                  >
-                    <span className="field-hint" style={{ margin: 0 }}>
-                      Direct MP3 audio · Video available
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => handleSwitchMediaMode('video')}
-                    >
-                      Show Video
-                    </button>
+                {!minimized && (
+                  <div className="devotional-scrubber-box">
+                    <div className="devotional-scrubber-row">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary mini-icon-btn"
+                        onClick={handleTogglePlayPause}
+                        aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
+                        title={isPlaying ? 'Pause' : 'Play'}
+                      >
+                        {isPlaying ? '⏸' : '▶'}
+                      </button>
+                      <span className="devotional-time-label">
+                        {formatClockSec(audioCurrentSec)}
+                      </span>
+                      <input
+                        type="range"
+                        className="devotional-slider"
+                        min={0}
+                        max={audioDurationSec > 0 ? audioDurationSec : 100}
+                        step={0.5}
+                        value={audioDurationSec > 0 ? Math.min(audioCurrentSec, audioDurationSec) : 0}
+                        disabled={audioDurationSec <= 0}
+                        aria-label="Audio playback position"
+                        aria-valuetext={`${formatClockSec(audioCurrentSec)} of ${formatClockSec(audioDurationSec)}`}
+                        style={
+                          {
+                            '--attr-min': 0,
+                            '--attr-max': audioDurationSec > 0 ? audioDurationSec : 100,
+                            '--control-value':
+                              audioDurationSec > 0 ? Math.min(audioCurrentSec, audioDurationSec) : 0,
+                          } as React.CSSProperties
+                        }
+                        onChange={(e) => handleSeekAudio(Number(e.currentTarget.value))}
+                      />
+                      <span className="devotional-time-label" style={{ textAlign: 'right' }}>
+                        {formatClockSec(audioDurationSec)}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-sm mini-icon-btn"
+                        onClick={handleToggleMute}
+                        aria-pressed={isMuted}
+                        aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
+                        title={isMuted ? 'Unmute (M)' : 'Mute (M)'}
+                      >
+                        {isMuted ? '🔇' : '🔊'}
+                      </button>
+                    </div>
+                    {audioError ? (
+                      <p className="field-hint" style={{ margin: '0.35rem 0 0', color: 'var(--danger)' }}>
+                        {audioError}
+                      </p>
+                    ) : audioBuffering ? (
+                      <p className="field-hint" style={{ margin: '0.35rem 0 0' }}>
+                        Buffering audio stream…
+                      </p>
+                    ) : null}
                   </div>
                 )}
               </div>
@@ -729,13 +1255,15 @@ export function StreamRadioView({
                 autoPlay={autoPlay}
                 minimized={minimized}
                 onPlayStateChange={setYtPlaying}
-                onMediaModeChange={!minimized && mediaMode === 'video' ? handleSwitchMediaMode : undefined}
                 onEnded={autoPlay ? onNext : undefined}
               />
             ) : minimized ? null : loadingDetail && !currentBhajan ? (
-              <p className="field-hint" style={{ margin: 0 }}>
-                Loading stream audio and lyrics…
-              </p>
+              <div className="skeleton-stack" aria-label="Loading stream audio and lyrics">
+                <div className="skeleton-bar skeleton-shimmer" />
+                <p className="field-hint" style={{ margin: 0 }}>
+                  Loading stream audio and lyrics…
+                </p>
+              </div>
             ) : currentBhajan === null && onRetryDetail ? (
               <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.6rem' }}>
                 <p className="field-hint" style={{ margin: 0 }}>
@@ -808,6 +1336,15 @@ export function StreamRadioView({
                       )}
                       <div className="mini-stream-lyrics-empty">
                         <span>Lyrics not added yet.</span>
+                        {onSuggestLyrics && currentEntry && (
+                          <button
+                            type="button"
+                            className="mini-lyrics-script-btn"
+                            onClick={() => onSuggestLyrics(currentEntry.id, 'lyric_correction')}
+                          >
+                            + Suggest Lyrics
+                          </button>
+                        )}
                       </div>
                     </div>
                   )}
@@ -823,6 +1360,32 @@ export function StreamRadioView({
                       }
                     >
                       {safeLyricsSetIdx + 1}/{lyricsSets.length}
+                    </button>
+                  )}
+                  {onOpenProjector && (
+                    <button
+                      type="button"
+                      className="mini-lyrics-collapse-btn"
+                      aria-label="Open full-screen lyrics projector"
+                      title="Open full-screen lyrics projector"
+                      onClick={onOpenProjector}
+                    >
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <polyline points="10 2 14 2 14 6" />
+                        <polyline points="6 14 2 14 2 10" />
+                        <line x1="14" y1="2" x2="9.5" y2="6.5" />
+                        <line x1="2" y1="14" x2="6.5" y2="9.5" />
+                      </svg>
                     </button>
                   )}
                   <button
@@ -850,7 +1413,443 @@ export function StreamRadioView({
               </section>
             ) : null
           ) : (
-            <>
+            <section className="np-tabs-panel" aria-label="Lyrics, Up Next, and Same Raga">
+              <div className="np-tablist" role="tablist" aria-label="Now Playing sections">
+                <button
+                  ref={(el) => {
+                    npTabRefs.current.lyrics = el;
+                  }}
+                  type="button"
+                  id="np-tab-lyrics"
+                  role="tab"
+                  className="np-tab"
+                  aria-selected={nowPlayingTab === 'lyrics'}
+                  tabIndex={nowPlayingTab === 'lyrics' ? 0 : -1}
+                  onClick={() => setNowPlayingTab('lyrics')}
+                  onKeyDown={(e) => handleNpTabKeyDown(e, 'lyrics')}
+                >
+                  Lyrics
+                </button>
+                <button
+                  ref={(el) => {
+                    npTabRefs.current.up_next = el;
+                  }}
+                  type="button"
+                  id="np-tab-up-next"
+                  role="tab"
+                  className="np-tab"
+                  aria-selected={nowPlayingTab === 'up_next'}
+                  tabIndex={nowPlayingTab === 'up_next' ? 0 : -1}
+                  onClick={() => setNowPlayingTab('up_next')}
+                  onKeyDown={(e) => handleNpTabKeyDown(e, 'up_next')}
+                >
+                  Up Next ({upNextBadgeCount})
+                </button>
+                <button
+                  ref={(el) => {
+                    npTabRefs.current.same_raga = el;
+                  }}
+                  type="button"
+                  id="np-tab-same-raga"
+                  role="tab"
+                  className="np-tab"
+                  aria-selected={nowPlayingTab === 'same_raga'}
+                  tabIndex={nowPlayingTab === 'same_raga' ? 0 : -1}
+                  onClick={() => setNowPlayingTab('same_raga')}
+                  onKeyDown={(e) => handleNpTabKeyDown(e, 'same_raga')}
+                >
+                  Same Raga ({sameRagaItems.length})
+                </button>
+              </div>
+
+              <div
+                role="tabpanel"
+                aria-labelledby="np-tab-lyrics"
+                hidden={nowPlayingTab !== 'lyrics'}
+                tabIndex={nowPlayingTab === 'lyrics' ? 0 : undefined}
+              >
+                <div className="np-tabpanel-inner">
+                  {loadingDetail && !currentBhajan ? (
+                    <div className="skeleton-stack" aria-label="Loading lyrics">
+                      <div className="skeleton-line skeleton-shimmer" style={{ width: '78%' }} />
+                      <div className="skeleton-line skeleton-shimmer" style={{ width: '92%' }} />
+                      <div className="skeleton-line skeleton-shimmer" style={{ width: '70%' }} />
+                      <div className="skeleton-line skeleton-shimmer" style={{ width: '86%' }} />
+                      <div className="skeleton-line skeleton-shimmer" style={{ width: '64%' }} />
+                      <div className="skeleton-line skeleton-shimmer" style={{ width: '80%' }} />
+                    </div>
+                  ) : activeLyricsSet?.lines?.length ? (
+                    <>
+                      <div className="devotional-lyrics-size-row" style={{ marginTop: 0 }}>
+                        {lyricsSets.length > 1 && (
+                          <div className="segmented-pills" role="group" aria-label="Lyrics script">
+                            {lyricsSets.map((setItem, idx) => (
+                              <button
+                                key={`${setItem.script}-${idx}`}
+                                type="button"
+                                className="segmented-pill-btn"
+                                aria-pressed={idx === safeLyricsSetIdx}
+                                onClick={() => setMiniLyricsSetIdx(idx)}
+                              >
+                                {setItem.script}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <label
+                          htmlFor={`lyrics-size-${currentBhajan?.id || 'stream'}`}
+                          className="devotional-lyrics-size-label"
+                        >
+                          Verse Size: {lyricsFontSize}px
+                        </label>
+                        <input
+                          id={`lyrics-size-${currentBhajan?.id || 'stream'}`}
+                          type="range"
+                          className="devotional-slider"
+                          min={MIN_LYRICS_FONT_SIZE}
+                          max={MAX_LYRICS_FONT_SIZE}
+                          step={1}
+                          value={lyricsFontSize}
+                          aria-label="Lyrics verse text size"
+                          aria-valuetext={`${lyricsFontSize} pixels`}
+                          style={
+                            {
+                              maxWidth: '170px',
+                              '--attr-min': MIN_LYRICS_FONT_SIZE,
+                              '--attr-max': MAX_LYRICS_FONT_SIZE,
+                              '--control-value': lyricsFontSize,
+                            } as React.CSSProperties
+                          }
+                          onChange={(e) => handleLyricsFontSizeChange(Number(e.currentTarget.value))}
+                        />
+                        {onOpenProjector && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={onOpenProjector}
+                            title="Open full-screen lyrics projector (stays active across Prev/Next and auto-advance)"
+                            aria-label="Projector view"
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                          >
+                            <svg
+                              width="14"
+                              height="14"
+                              viewBox="0 0 16 16"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.75"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
+                              <rect x="1.5" y="2.5" width="13" height="9" rx="1.6" />
+                              <path d="M5.5 14h5M8 11.5V14" />
+                            </svg>
+                            <span>Projector</span>
+                          </button>
+                        )}
+                        {onSuggestLyrics && currentEntry && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => onSuggestLyrics(currentEntry.id, 'lyric_correction')}
+                            title="Suggest a lyric correction or alternate script for admin approval"
+                          >
+                            ✎ Suggest Lyrics
+                          </button>
+                        )}
+                      </div>
+                      <div
+                        className="np-lyrics-body"
+                        style={{
+                          marginTop: '0.65rem',
+                          display: 'grid',
+                          gap: '0.3rem',
+                          lineHeight: 1.58,
+                        }}
+                      >
+                        {activeLyricsSet.lines.map((line, i) => (
+                          <div key={`${i}-${line}`} style={{ fontSize: `${lyricsFontSize}px` }}>
+                            {line}
+                          </div>
+                        ))}
+                        {showMeaning && currentBhajan?.meaning ? (
+                          <p
+                            className="field-hint"
+                            style={{
+                              marginTop: '0.65rem',
+                              paddingTop: '0.55rem',
+                              borderTop: '1px dashed var(--border)',
+                              fontSize: '0.86rem',
+                            }}
+                          >
+                            <strong>Meaning:</strong> {currentBhajan.meaning}
+                          </p>
+                        ) : null}
+                        {renderRelatedLanguageNotes(
+                          currentBhajan?.relatedLanguageVersions,
+                          handleOpenRelated,
+                          false,
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <div style={{ display: 'grid', gap: '0.55rem' }}>
+                      <p className="field-hint" style={{ margin: 0 }}>
+                        Lyrics are not added yet for this bhajan.
+                      </p>
+                      {onSuggestLyrics && currentEntry && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.55rem' }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            onClick={() => onSuggestLyrics(currentEntry.id, 'lyric_correction')}
+                          >
+                            + Suggest Lyrics
+                          </button>
+                          <span className="field-hint" style={{ margin: 0 }}>
+                            Enters Admin Queue for approval · No login required (submitted as Universal Sairam when signed out)
+                          </span>
+                        </div>
+                      )}
+                      {(currentBhajan?.raga?.arohanam || currentBhajan?.raga?.avarohanam) && (
+                        <p className="field-hint" style={{ margin: 0 }}>
+                          {currentBhajan.raga.arohanam ? `Arohanam: ${currentBhajan.raga.arohanam} ` : ''}
+                          {currentBhajan.raga.avarohanam ? `· Avarohanam: ${currentBhajan.raga.avarohanam}` : ''}
+                        </p>
+                      )}
+                      {renderRelatedLanguageNotes(
+                        currentBhajan?.relatedLanguageVersions,
+                        handleOpenRelated,
+                        false,
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div
+                role="tabpanel"
+                aria-labelledby="np-tab-up-next"
+                hidden={nowPlayingTab !== 'up_next'}
+                tabIndex={nowPlayingTab === 'up_next' ? 0 : undefined}
+              >
+                <div className="np-tabpanel-inner">
+                  {userQueue.length > 0 && (
+                    <div style={{ marginBottom: '0.9rem' }}>
+                      <div className="rec-shelf-header" style={{ marginBottom: '0.4rem' }}>
+                        <h3 style={{ margin: 0, fontSize: '0.96rem' }}>
+                          Next in Queue ({userQueue.length})
+                        </h3>
+                        {onClearUserQueue && (
+                          <button type="button" className="btn btn-sm" onClick={onClearUserQueue}>
+                            Clear Queue
+                          </button>
+                        )}
+                      </div>
+                      <div className="track-list">
+                        {userQueue.map((entry, idx) => (
+                          <div key={`np-uq-${entry.id}`} className="track-row">
+                            <button
+                              type="button"
+                              className="track-row-main"
+                              onClick={() => onSelectUserQueueIndex?.(idx)}
+                            >
+                              <span className="track-row-badge" aria-hidden="true">
+                                {idx + 1}
+                              </span>
+                              <span className="track-row-copy">
+                                <span className="track-row-title-row">
+                                  <strong className="track-row-title">{entry.title}</strong>
+                                </span>
+                                <span className="track-row-meta">
+                                  {[entry.deity, entry.ragaName, entry.tempo].filter(Boolean).join(' · ') || 'Queued'}
+                                </span>
+                              </span>
+                            </button>
+                            {onRemoveUserQueueItem && (
+                              <div className="track-row-actions">
+                                <button
+                                  type="button"
+                                  className="btn btn-sm mini-icon-btn"
+                                  aria-label={`Remove ${entry.title} from queue`}
+                                  onClick={() => onRemoveUserQueueItem(entry.id)}
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="rec-shelf-header" style={{ marginBottom: '0.4rem' }}>
+                    <h3 style={{ margin: 0, fontSize: '0.96rem' }}>
+                      {tempPlaylistLabel ? 'Up Next in Playlist' : 'Up Next in Stream'}
+                    </h3>
+                    <span className="field-hint">
+                      {Math.max(0, queue.length - (queueIndex + 1))} remaining
+                    </span>
+                  </div>
+                  {upNextUpcoming.length > 0 ? (
+                    <div className="track-list">
+                      {upNextUpcoming.map((entry, offset) => {
+                        const liked = likedSet.has(entry.id);
+                        return (
+                          <div key={`upnext-${entry.id}-${offset}`} className="track-row">
+                            <button
+                              type="button"
+                              className="track-row-main"
+                              onClick={() => onSelectQueueIndex(queueIndex + 1 + offset)}
+                            >
+                              <span className="track-row-badge" aria-hidden="true">
+                                ▶
+                              </span>
+                              <span className="track-row-copy">
+                                <span className="track-row-title-row">
+                                  <strong className="track-row-title">{entry.title}</strong>
+                                </span>
+                                <span className="track-row-meta">
+                                  {[entry.deity, entry.ragaName, entry.tempo].filter(Boolean).join(' · ') || 'Bhajan'}
+                                </span>
+                              </span>
+                            </button>
+                            <div className="track-row-actions">
+                              <button
+                                type="button"
+                                className="like-btn mini-icon-btn"
+                                aria-pressed={liked}
+                                aria-label={liked ? `Unlike ${entry.title}` : `Like ${entry.title}`}
+                                onClick={() => onToggleLike(entry.id)}
+                              >
+                                {liked ? '♥' : '♡'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="field-hint" style={{ margin: 0 }}>
+                      End of current queue. Reshuffle or change filters above to load more bhajans.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div
+                role="tabpanel"
+                aria-labelledby="np-tab-same-raga"
+                hidden={nowPlayingTab !== 'same_raga'}
+                tabIndex={nowPlayingTab === 'same_raga' ? 0 : undefined}
+              >
+                <div className="np-tabpanel-inner">
+                  <div className="rec-shelf-header" style={{ marginBottom: '0.45rem' }}>
+                    <h3 style={{ margin: 0, fontSize: '0.96rem' }}>
+                      {sameRagaEntries.length > 0 && currentEntry.ragaName
+                        ? `Same Raga · ${currentEntry.ragaName}`
+                        : 'Recommended From Your Liked Ragas'}
+                    </h3>
+                  </div>
+                  {sameRagaItems.length > 0 ? (
+                    <div className="track-list">
+                      {sameRagaItems.map((entry) => {
+                        const liked = likedSet.has(entry.id);
+                        return (
+                          <div key={`sr-${entry.id}`} className="track-row">
+                            <button
+                              type="button"
+                              className="track-row-main"
+                              onClick={() => onPlayEntry(entry)}
+                            >
+                              <span className="track-row-badge" aria-hidden="true">
+                                ▶
+                              </span>
+                              <span className="track-row-copy">
+                                <span className="track-row-title-row">
+                                  <strong className="track-row-title">{entry.title}</strong>
+                                </span>
+                                <span className="track-row-meta">
+                                  {[entry.deity, entry.ragaName, entry.beat, entry.tempo]
+                                    .filter(Boolean)
+                                    .join(' · ') || 'Bhajan'}
+                                </span>
+                              </span>
+                            </button>
+                            <div className="track-row-actions">
+                              {onPlayNext && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  onClick={() => onPlayNext(entry)}
+                                >
+                                  + Next
+                                </button>
+                              )}
+                              {onAddToQueue && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  onClick={() => onAddToQueue(entry)}
+                                >
+                                  + Queue
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="like-btn mini-icon-btn"
+                                aria-pressed={liked}
+                                aria-label={liked ? `Unlike ${entry.title}` : `Like ${entry.title}`}
+                                onClick={() => onToggleLike(entry.id)}
+                              >
+                                {liked ? '♥' : '♡'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="field-hint" style={{ margin: 0 }}>
+                      Raga metadata is not yet listed for this track. Tap ♡ Like on bhajans you enjoy to unlock personalized Raga suggestions.
+                    </p>
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {minimized ? (
+            isDirectAudio && audioUrl && audioDurationSec > 0 ? (
+              <div className="mini-stream-scrubber-row">
+                <span className="devotional-time-label">{formatClockSec(audioCurrentSec)}</span>
+                <input
+                  type="range"
+                  className="devotional-slider"
+                  min={0}
+                  max={audioDurationSec}
+                  step={0.5}
+                  value={Math.min(audioCurrentSec, audioDurationSec)}
+                  aria-label="Minimized audio playback position"
+                  aria-valuetext={`${formatClockSec(audioCurrentSec)} of ${formatClockSec(audioDurationSec)}`}
+                  style={
+                    {
+                      '--attr-min': 0,
+                      '--attr-max': audioDurationSec,
+                      '--control-value': Math.min(audioCurrentSec, audioDurationSec),
+                    } as React.CSSProperties
+                  }
+                  onChange={(e) => handleSeekAudio(Number(e.currentTarget.value))}
+                />
+                <span className="devotional-time-label" style={{ textAlign: 'right' }}>
+                  {formatClockSec(audioDurationSec)}
+                </span>
+              </div>
+            ) : null
+          ) : (
+            <div className="np-versions-slot">
               {(currentBhajan?.recordings?.length ?? 0) > 1 && (
                 <details className="versions-disclosure">
                   <summary className="versions-summary">
@@ -890,30 +1889,10 @@ export function StreamRadioView({
                   </ul>
                 </details>
               )}
-              {currentBhajan?.lyricsSets?.[0]?.lines?.length ? (
-                <details
-                  key={currentBhajan.id}
-                  open={expandFullLyrics}
-                  onToggle={(e) => setExpandFullLyrics(e.currentTarget.open)}
-                >
-                  <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: '0.88rem' }}>
-                    Show Lyrics ({currentBhajan.lyricsSets[0].language})
-                  </summary>
-                  <div style={{ marginTop: '0.5rem', display: 'grid', gap: '0.2rem' }}>
-                    {currentBhajan.lyricsSets[0].lines.map((line, i) => (
-                      <div key={`${i}-${line}`} style={{ fontSize: '0.92rem' }}>
-                        {line}
-                      </div>
-                    ))}
-                    {renderRelatedLanguageNotes(
-                      currentBhajan.relatedLanguageVersions,
-                      handleOpenRelated,
-                      false,
-                    )}
-                  </div>
-                </details>
-              ) : null}
-            </>
+              <p className="kbd-shortcuts-hint">
+                Shortcuts: <kbd>Space</kbd> Play/Pause · <kbd>N</kbd>/<kbd>P</kbd> Next/Prev · <kbd>L</kbd> Like · <kbd>M</kbd> Mute · <kbd>/</kbd> Search
+              </p>
+            </div>
           )}
         </div>
       ) : !minimized ? (
@@ -922,108 +1901,21 @@ export function StreamRadioView({
             <p style={{ margin: 0 }}>
               {mode === 'liked_only'
                 ? 'Your Liked Radio playlist is empty — tap ♡ Like on any bhajan while streaming to build your playlist.'
-                : 'No bhajans matched the selected Deity/Raga filter.'}
+                : 'No bhajans matched the selected Language, Deity, Raga, Beat, or Speed filters.'}
             </p>
+            {hasCustomFilters && onResetFilters && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ marginTop: '0.6rem' }}
+                onClick={onResetFilters}
+              >
+                Reset Filters
+              </button>
+            )}
           </div>
         </div>
       ) : null}
-
-      {!minimized && queue.length > 0 && (
-        <section
-          className="rec-shelf-section"
-          aria-label={tempPlaylistLabel ? 'Up Next in Playlist' : 'Up Next in Stream'}
-        >
-          <div className="rec-shelf-header">
-            <h2>{tempPlaylistLabel ? 'Up Next in Playlist' : 'Up Next in Stream'}</h2>
-            <span className="field-hint">
-              {tempPlaylistLabel
-                ? `${Math.max(0, queue.length - (queueIndex + 1))} remaining · tap any item to jump directly`
-                : 'Tap any item to jump directly'}
-            </span>
-          </div>
-          <div className="rec-shelf-grid">
-            {queue
-              .slice(queueIndex + 1, queueIndex + 7)
-              .map((entry, offset) => {
-                const liked = likedSet.has(entry.id);
-                return (
-                  <article key={`${entry.id}-${offset}`} className="rec-card">
-                    <div>
-                      <h3 className="rec-card-title">{entry.title}</h3>
-                      <p className="field-hint" style={{ margin: '0.2rem 0 0' }}>
-                        {[entry.deity, entry.ragaName].filter(Boolean).join(' · ') || 'Bhajan'}
-                      </p>
-                    </div>
-                    <div className="rec-card-actions">
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        onClick={() => onSelectQueueIndex(queueIndex + 1 + offset)}
-                      >
-                        Play Now
-                      </button>
-                      <button
-                        type="button"
-                        className="like-btn"
-                        aria-pressed={liked}
-                        aria-label={liked ? `Unlike ${entry.title}` : `Like ${entry.title}`}
-                        onClick={() => onToggleLike(entry.id)}
-                      >
-                        {liked ? '♥' : '♡'}
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-          </div>
-        </section>
-      )}
-
-      {!minimized && likedSet.size > 0 && similarRecs.length > 0 && (
-        <section className="rec-shelf-section" aria-label="Similar Raga Recommendations">
-          <div className="rec-shelf-header">
-            <h2>Recommended From Your Liked Ragas</h2>
-            <span className="field-hint">Updates automatically when you tap ♡ Like</span>
-          </div>
-          <div className="rec-shelf-grid">
-            {similarRecs.slice(0, 6).map((rec) => {
-              const liked = likedSet.has(rec.entry.id);
-              return (
-                <article key={rec.entry.id} className="rec-card">
-                  <div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginBottom: '0.35rem' }}>
-                      {rec.reasons.slice(0, 2).map((reason) => (
-                        <span key={reason} className="badge badge-verified">
-                          {reason}
-                        </span>
-                      ))}
-                    </div>
-                    <h3 className="rec-card-title">{rec.entry.title}</h3>
-                  </div>
-                  <div className="rec-card-actions">
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      onClick={() => onPlayEntry(rec.entry)}
-                    >
-                      Stream
-                    </button>
-                    <button
-                      type="button"
-                      className="like-btn"
-                      aria-pressed={liked}
-                      aria-label={liked ? `Unlike ${rec.entry.title}` : `Like ${rec.entry.title}`}
-                      onClick={() => onToggleLike(rec.entry.id)}
-                    >
-                      {liked ? '♥ Like' : '♡ Like'}
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        </section>
-      )}
     </div>
   );
-}
+});

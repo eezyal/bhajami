@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Text,
   View,
+  type TextStyle,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, {
@@ -35,6 +36,7 @@ interface BhajamiSplashOverlayProps {
 }
 
 const LOTUS_ANGLES = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330] as const;
+const USE_NATIVE_DRIVER = Platform.OS !== 'web';
 const SERIF_FONT = Platform.select({
   ios: 'Georgia',
   android: 'serif',
@@ -95,7 +97,7 @@ export function BhajamiSplashOverlay({
         toValue: 1,
         duration: 60000,
         easing: Easing.linear,
-        useNativeDriver: true,
+        useNativeDriver: USE_NATIVE_DRIVER,
       }),
     );
     const diyaAnim = Animated.loop(
@@ -104,13 +106,13 @@ export function BhajamiSplashOverlay({
           toValue: 1,
           duration: 1100,
           easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
+          useNativeDriver: USE_NATIVE_DRIVER,
         }),
         Animated.timing(flamePulse, {
           toValue: 0,
           duration: 1100,
           easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
+          useNativeDriver: USE_NATIVE_DRIVER,
         }),
       ]),
     );
@@ -136,12 +138,12 @@ export function BhajamiSplashOverlay({
           toValue: 0,
           duration: 260,
           easing: Easing.out(Easing.quad),
-          useNativeDriver: true,
+          useNativeDriver: USE_NATIVE_DRIVER,
         }),
         Animated.timing(wordScale, {
           toValue: 1.03,
           duration: 260,
-          useNativeDriver: true,
+          useNativeDriver: USE_NATIVE_DRIVER,
         }),
       ]).start(() => {
         setSeqIndex((prev) => (prev + 1) % SPLASH_WORDMARK_SEQUENCE.length);
@@ -151,13 +153,13 @@ export function BhajamiSplashOverlay({
             toValue: 1,
             duration: 320,
             easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
+            useNativeDriver: USE_NATIVE_DRIVER,
           }),
           Animated.timing(wordScale, {
             toValue: 1,
             duration: 320,
             easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
+            useNativeDriver: USE_NATIVE_DRIVER,
           }),
         ]).start();
       });
@@ -173,7 +175,7 @@ export function BhajamiSplashOverlay({
       toValue: 0,
       duration: 340,
       easing: Easing.out(Easing.quad),
-      useNativeDriver: true,
+      useNativeDriver: USE_NATIVE_DRIVER,
     }).start(() => {
       onFinish();
     });
@@ -227,9 +229,9 @@ export function BhajamiSplashOverlay({
       />
 
       <Animated.View
-        pointerEvents="none"
         style={[
           styles.lotusLayer,
+          { pointerEvents: 'none' },
           !reduceMotion ? { transform: [{ rotate: lotusRotate }] } : undefined,
         ]}
       >
@@ -407,9 +409,14 @@ const styles = StyleSheet.create({
   wordText: {
     fontWeight: '700',
     textAlign: 'center',
-    textShadowColor: 'rgba(246, 198, 103, 0.35)',
-    textShadowOffset: { width: 0, height: 3 },
-    textShadowRadius: 18,
+    ...(Platform.select({
+      web: { textShadow: '0px 3px 18px rgba(246, 198, 103, 0.35)' } as unknown as TextStyle,
+      default: {
+        textShadowColor: 'rgba(246, 198, 103, 0.35)',
+        textShadowOffset: { width: 0, height: 3 },
+        textShadowRadius: 18,
+      },
+    }) ?? {}),
   },
   wordCream: {
     color: '#fff9eb',

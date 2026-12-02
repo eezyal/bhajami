@@ -148,7 +148,10 @@ export async function POST(request: NextRequest) {
           { status: 400 },
         );
       }
-    } else if (body.action === 'default_unmarked_tempo_medium') {
+    } else if (
+      body.action === 'default_unmarked_tempo_medium' ||
+      body.action === 'rescan_missing_lyrics'
+    ) {
       if (
         body.maxBatch !== undefined &&
         (typeof body.maxBatch !== 'number' || !Number.isFinite(body.maxBatch) || body.maxBatch < 1)

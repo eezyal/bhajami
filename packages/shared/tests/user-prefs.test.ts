@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  clampLyricsFontSize,
+  extractFirstName,
+  formatDevotionalGreeting,
+  getUserInitials,
+  mergeFavoriteIds,
+  mergeUserPreferencesOnSignIn,
+  pickPreferredLyricsSetIndex,
+  recordFavoriteDelta,
+  sanitizeSyncedUserPreferences,
+} from '../src/user-prefs';
+
+test('recordFavoriteDelta & mergeFavoriteIds preserve unlikes across devices and merge guest likes once', () => {
+  // Start with pending offline ops: liked 'c', unliked 'b'
+  let ops = { add: [], remove: [] } as { add: string[]; remove: string[] };
+  ops = recordFavoriteDelta(ops, 'c', true);
+  ops = recordFavoriteDelta(ops, 'b', false);
+
+  // Device A already removed 'd' remotely, while this device also unliked 'b' and liked 'c'
+  // Plus signed-out guest had liked 'e' and 'a' (duplicate of remote 'a').
+  const result = mergeFavoriteIds({
+    remote: ['a', 'b'],
+    pendingOps: ops,
+    guestLocal: ['a', 'e'],
+  });
+
+  assert.deepEqual(result.merged, ['a', 'c', 'e']);
+  assert.equal(result.hadGuestMerge, true);
+  assert.equal(result.hadPendingOps, true);
+
+  // Toggle back 'b' to liked cancels previous offline removal
+  const reAdded = recordFavoriteDelta(ops, 'b', true);
+  assert.equal(reAdded.remove.includes('b'), false);
+  assert.equal(reAdded.add.includes('b'), true);
+});
+
+test('mergeUserPreferencesOnSignIn promotes guest prefs on new account and prefers cloud on returning account', () => {
+  const firstSignIn = mergeUserPreferencesOnSignIn({
+    remoteDocExists: false,
+    remotePrefs: {},
+    guestPrefs: {
+      theme: 'evening-sanctuary',
+      fontSize: 22,
+      preferredScript: 'devanagari',
+    },
+  });
+  assert.equal(firstSignIn.shouldPushInitial, true);
+  assert.deepEqual(firstSignIn.resolved, {
+    theme: 'evening-sanctuary',
+    fontSize: 22,
+    preferredScript: 'devanagari',
+  });
+
+  const returningSignIn = mergeUserPreferencesOnSignIn({
+    remoteDocExists: true,
+    remotePrefs: {
+      theme: 'heritage-reverence',
+      preferredScript: 'telugu',
+      preferredPitchVoice: 'ladies',
+      showMeaning: false,
+    },
+    guestPrefs: {
+      theme: 'dawn-warmth',
+      fontSize: 19,
+      preferredScript: 'roman',
+    },
+  });
+  assert.equal(returningSignIn.shouldPushInitial, false);
+  assert.deepEqual(returningSignIn.resolved, {
+    theme: 'heritage-reverence',
+    preferredScript: 'telugu',
+    preferredPitchVoice: 'ladies',
+    showMeaning: false,
+    fontSize: 19,
+  });
+});
+
+test('greeting, initials, font clamping, and sanitizeSyncedUserPreferences behave predictably', () => {
+  assert.equal(extractFirstName('Srinivas Pasumarthi', 's@example.com'), 'Srinivas');
+  assert.equal(formatDevotionalGreeting('Srinivas Pasumarthi', null), 'Sairam, Srinivas!');
+  assert.equal(formatDevotionalGreeting(null, 'rama.devotee@example.com'), 'Sairam, Rama!');
+  assert.equal(formatDevotionalGreeting(null, null), 'Sairam !!');
+  assert.equal(getUserInitials('Srinivas Pasumarthi', null), 'SP');
+  assert.equal(getUserInitials(null, 'ananya@example.com'), 'A');
+
+  assert.equal(clampLyricsFontSize(8), 14);
+  assert.equal(clampLyricsFontSize(48), 30);
+  assert.equal(clampLyricsFontSize(21.4), 21);
+
+  assert.deepEqual(
+    sanitizeSyncedUserPreferences({
+      theme: 'not-a-theme',
+      fontSize: 99,
+      preferredScript: 'telugu',
+      showMeaning: true,
+      preferredPitchVoice: 'gents',
+    }),
+    {
+      fontSize: 30,
+      preferredScript: 'telugu',
+      showMeaning: true,
+      preferredPitchVoice: 'gents',
+    },
+  );
+});
+
+test('pickPreferredLyricsSetIndex selects matching scriptKind, label, or language and falls back to 0', () => {
+  const sets = [
+    { script: 'roman', language: 'Sanskrit / Hindi' },
+    { script: 'devanagari', language: 'Hindi' },
+    { script: 'telugu', language: 'Telugu' },
+    { script: 'tamil', label: 'Tamil Script' },
+  ];
+
+  assert.equal(pickPreferredLyricsSetIndex(sets, 'auto'), 0);
+  assert.equal(pickPreferredLyricsSetIndex(sets, 'devanagari'), 1);
+  assert.equal(pickPreferredLyricsSetIndex(sets, 'telugu'), 2);
+  assert.equal(pickPreferredLyricsSetIndex(sets, 'tamil'), 3);
+  assert.equal(pickPreferredLyricsSetIndex(sets, 'kannada'), 0);
+  assert.equal(pickPreferredLyricsSetIndex([], 'telugu'), 0);
+});

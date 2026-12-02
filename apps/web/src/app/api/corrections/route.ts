@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  UNIVERSAL_SAIRAM_EMAIL,
+  UNIVERSAL_SAIRAM_NAME,
   computeLyricsDiff,
   type AudioSubmissionInfo,
   type LyricCorrection,
@@ -29,6 +31,40 @@ const VALID_SUBMISSION_TYPES = new Set<SubmissionType>([
   'new_bhajan',
   'metadata_addition',
 ]);
+
+const UNIVERSAL_SAIRAM_WINDOW_MS = 15 * 60 * 1000;
+const UNIVERSAL_SAIRAM_MAX_PER_WINDOW = 12;
+const universalSairamRateMap = new Map<string, number[]>();
+
+function getClientIpKey(request: NextRequest): string {
+  const fwd = request.headers.get('x-forwarded-for');
+  if (fwd) {
+    const first = fwd.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  const realIp = request.headers.get('x-real-ip')?.trim();
+  return realIp || 'local';
+}
+
+function checkAndRecordUniversalSairamRate(ipKey: string): boolean {
+  const now = Date.now();
+  const cutoff = now - UNIVERSAL_SAIRAM_WINDOW_MS;
+  const recent = (universalSairamRateMap.get(ipKey) ?? []).filter((ts) => ts > cutoff);
+  if (recent.length >= UNIVERSAL_SAIRAM_MAX_PER_WINDOW) {
+    universalSairamRateMap.set(ipKey, recent);
+    return false;
+  }
+  recent.push(now);
+  universalSairamRateMap.set(ipKey, recent);
+  if (universalSairamRateMap.size > 500) {
+    for (const [k, timestamps] of universalSairamRateMap.entries()) {
+      if (timestamps.every((ts) => ts <= cutoff)) {
+        universalSairamRateMap.delete(k);
+      }
+    }
+  }
+  return true;
+}
 
 function slugifyTitle(title: string): string {
   const base = title
@@ -99,16 +135,7 @@ export async function POST(request: NextRequest) {
     let idToken: string | null = extractBearerToken(authHeader);
     let verifiedUid: string | null = null;
 
-    if (hasCloudConfig()) {
-      const auth = await verifyUserBearerToken(authHeader);
-      if (!auth.ok) {
-        return NextResponse.json({ error: auth.error, code: auth.code }, { status: auth.status });
-      }
-      verifiedUid = auth.user.uid;
-      idToken = auth.token;
-    }
-
-    const body = (await request.json()) as {
+    let body: {
       bhajanId?: string;
       bhajanTitle?: string;
       submissionType?: SubmissionType;
@@ -121,19 +148,73 @@ export async function POST(request: NextRequest) {
       submitterName?: string;
       submitterEmail?: string;
       submitterUid?: string | null;
+      universalSairam?: boolean;
     };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+    }
+
+    const isAnonymousUniversal = !idToken && body.universalSairam === true;
+
+    if (hasCloudConfig() && !isAnonymousUniversal) {
+      const auth = await verifyUserBearerToken(authHeader);
+      if (!auth.ok) {
+        return NextResponse.json({ error: auth.error, code: auth.code }, { status: auth.status });
+      }
+      verifiedUid = auth.user.uid;
+      idToken = auth.token;
+    } else if (idToken) {
+      const auth = await verifyUserBearerToken(authHeader);
+      if (!auth.ok) {
+        return NextResponse.json({ error: auth.error, code: auth.code }, { status: auth.status });
+      }
+      verifiedUid = auth.user.uid;
+      idToken = auth.token;
+    }
 
     const submissionType: SubmissionType =
       body.submissionType && VALID_SUBMISSION_TYPES.has(body.submissionType)
         ? body.submissionType
         : 'lyric_correction';
 
-    const submitterName = (body.submitterName || '').trim();
-    const submitterEmail = (body.submitterEmail || '').trim();
-    const reasonOrSource = (body.reasonOrSource || '').trim();
+    const audioSubmission = sanitizeAudioSubmission(body.audioSubmission);
+    if (isAnonymousUniversal) {
+      if (submissionType !== 'lyric_correction' && submissionType !== 'alternate_lyrics') {
+        return NextResponse.json(
+          {
+            error:
+              'Anonymous Universal Sairam contributions support lyric suggestions and alternate scripts. Please sign in to submit new bhajans or audio uploads.',
+          },
+          { status: 403 },
+        );
+      }
+      if (audioSubmission) {
+        return NextResponse.json(
+          { error: 'Please sign in before attaching audio recordings to a submission.' },
+          { status: 403 },
+        );
+      }
+      if (!checkAndRecordUniversalSairamRate(getClientIpKey(request))) {
+        return NextResponse.json(
+          { error: 'Too many anonymous lyric suggestions from this device. Please try again later or sign in.' },
+          { status: 429 },
+        );
+      }
+    }
+
+    const submitterName = isAnonymousUniversal
+      ? UNIVERSAL_SAIRAM_NAME
+      : (body.submitterName || '').trim();
+    const submitterEmail = isAnonymousUniversal
+      ? UNIVERSAL_SAIRAM_EMAIL
+      : (body.submitterEmail || '').trim();
+    const reasonOrSource = isAnonymousUniversal
+      ? (body.reasonOrSource || '').trim() || 'Suggested via Universal Sairam community lyrics'
+      : (body.reasonOrSource || '').trim();
     const alternateScriptKind =
       (body.alternateScriptKind || '').trim().slice(0, 40) || undefined;
-    const audioSubmission = sanitizeAudioSubmission(body.audioSubmission);
 
     if (!submitterName || !submitterEmail || !reasonOrSource) {
       return NextResponse.json(
@@ -249,7 +330,11 @@ export async function POST(request: NextRequest) {
       reasonOrSource,
       submitterName,
       submitterEmail,
-      submitterUid: hasCloudConfig() ? verifiedUid : body.submitterUid ?? null,
+      submitterUid: isAnonymousUniversal
+        ? null
+        : hasCloudConfig()
+          ? verifiedUid
+          : body.submitterUid ?? null,
       status: 'pending',
       createdAt: new Date().toISOString(),
       reviewedAt: null,

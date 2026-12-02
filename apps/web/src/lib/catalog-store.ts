@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  filterAuthenticLyricsSets,
   getMissingBhajanFields,
   normalizeCanonicalTempo,
   parsePitchString,
@@ -15,13 +16,14 @@ import {
   type CatalogPayload,
   type LyricCorrection,
   type LyricsScriptKind,
+  type MissingFieldKey,
   type OutboxEmailRecord,
   type ProposedMetadataPatch,
   type RagaInfo,
   type RecordingSource,
 } from '@bhajami/shared';
 import { getAdminFirestore } from './firebase-admin';
-import { recordAdminCatalogMutation } from './catalog-index-sync';
+import { buildBhajanSearchText, recordAdminCatalogMutation } from './catalog-index-sync';
 import {
   buildCanonicalBhajanFields,
   buildRuleCompliantCorrectionFields,
@@ -32,6 +34,7 @@ import {
   fetchCloudApprovedOverrides,
   fetchCloudCorrectionById,
   fetchCloudCorrections,
+  getCloudCacheEpoch,
   hasCloudConfig,
   invalidateCloudCatalogCaches,
   parseBhajanRecord,
@@ -98,10 +101,30 @@ function sanitizeRecordingsForEnv(recordings: RecordingSource[]): RecordingSourc
 
 function sanitizeBhajanForEnv(bhajan: Bhajan): Bhajan {
   const recordings = sanitizeRecordingsForEnv(bhajan.recordings ?? []);
-  const computedMissing = bhajan.missingFields ?? getMissingBhajanFields(bhajan);
-  return {
+  const authenticLyricsSets = filterAuthenticLyricsSets(bhajan.lyricsSets ?? []);
+  const isSpecial =
+    bhajan.trackType === 'instrumental' ||
+    bhajan.trackType === 'karaoke' ||
+    bhajan.trackType === 'special';
+  const lyricsMissing =
+    bhajan.lyricsMissing === true || (!isSpecial && authenticLyricsSets.length === 0)
+      ? true
+      : bhajan.lyricsMissing;
+
+  const baseForMissing: Bhajan = {
     ...bhajan,
+    lyricsSets: authenticLyricsSets,
+    lyricsMissing,
     recordings,
+  };
+  const baseMissing = bhajan.missingFields ?? getMissingBhajanFields(baseForMissing);
+  const computedMissing: MissingFieldKey[] =
+    !isSpecial && authenticLyricsSets.length === 0 && !baseMissing.includes('lyrics')
+      ? ['lyrics', ...baseMissing]
+      : baseMissing;
+
+  return {
+    ...baseForMissing,
     missingFields: computedMissing,
   };
 }
@@ -679,17 +702,7 @@ export async function getMergedCatalogWithCloud(): Promise<{
 }
 
 function projectBhajanToIndexEntry(bhajan: Bhajan): BhajanIndexEntry {
-  const firstTwoLines = bhajan.lyricsSets?.[0]?.lines?.slice(0, 2).join(' ') ?? '';
-  const deityStr = bhajan.deity ?? '';
-  const deitySearch =
-    deityStr.toLowerCase().includes('hanuman') && !bhajan.title.toLowerCase().includes('anjaneya')
-      ? `${deityStr} Anjaneya`
-      : deityStr;
-  const searchRaw = [bhajan.title, deitySearch, bhajan.raga?.name ?? '', firstTwoLines]
-    .filter(Boolean)
-    .join(' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const searchText = buildBhajanSearchText(bhajan);
   const phoneticTokens = Array.from(
     new Set(
       bhajan.title
@@ -710,7 +723,7 @@ function projectBhajanToIndexEntry(bhajan: Bhajan): BhajanIndexEntry {
     tempo: normalizeCanonicalTempo(bhajan.tempo) ?? undefined,
     gentsPitchRaw: bhajan.gentsPitchRaw ?? bhajan.gentsPitch?.raw ?? undefined,
     ladiesPitchRaw: bhajan.ladiesPitchRaw ?? bhajan.ladiesPitch?.raw ?? undefined,
-    searchText: searchRaw.slice(0, 240),
+    searchText,
     phoneticTokens,
     lyricsMissing: bhajan.lyricsMissing === true,
     matchStatus:
@@ -725,8 +738,62 @@ function projectBhajanToIndexEntry(bhajan: Bhajan): BhajanIndexEntry {
   };
 }
 
+const CLOUD_INDEX_META_TTL_MS = 60_000;
+const CLOUD_DETAIL_TTL_MS = 300_000;
+const CLOUD_DETAIL_CACHE_MAX = 250;
+
+let cachedCloudIndex: {
+  payload: CatalogIndexPayload & { pendingCount: number };
+  checkedAt: number;
+  epoch: number;
+} | null = null;
+
+const cachedCloudDetails = new Map<
+  string,
+  { bhajan: Bhajan; cachedAt: number; epoch: number }
+>();
+
+export function invalidateServerCatalogCaches(): void {
+  cachedCloudIndex = null;
+  cachedCloudDetails.clear();
+}
+
+function getCachedServerBhajan(id: string, epoch: number): Bhajan | null {
+  const hit = cachedCloudDetails.get(id);
+  if (!hit) return null;
+  if (hit.epoch !== epoch || Date.now() - hit.cachedAt >= CLOUD_DETAIL_TTL_MS) {
+    cachedCloudDetails.delete(id);
+    return null;
+  }
+  return hit.bhajan;
+}
+
+function setCachedServerBhajan(keys: string[], bhajan: Bhajan, epoch: number): void {
+  const now = Date.now();
+  for (const key of keys) {
+    if (!key) continue;
+    cachedCloudDetails.delete(key);
+    cachedCloudDetails.set(key, { bhajan, cachedAt: now, epoch });
+  }
+  while (cachedCloudDetails.size > CLOUD_DETAIL_CACHE_MAX) {
+    const oldest = cachedCloudDetails.keys().next().value;
+    if (!oldest) break;
+    cachedCloudDetails.delete(oldest);
+  }
+}
+
 export async function getCatalogIndex(): Promise<CatalogIndexPayload & { pendingCount: number }> {
   if (hasCloudConfig()) {
+    const epoch = getCloudCacheEpoch();
+    const now = Date.now();
+    if (
+      cachedCloudIndex &&
+      cachedCloudIndex.epoch === epoch &&
+      now - cachedCloudIndex.checkedAt < CLOUD_INDEX_META_TTL_MS
+    ) {
+      return cachedCloudIndex.payload;
+    }
+
     const db = getAdminFirestore();
     let meta: CatalogMetaDoc | null = null;
     let shards: CatalogIndexShardDoc[] = [];
@@ -736,6 +803,16 @@ export async function getCatalogIndex(): Promise<CatalogIndexPayload & { pending
         const metaSnap = await db.collection('catalogMeta').doc('latest').get();
         if (metaSnap.exists) {
           meta = metaSnap.data() as CatalogMetaDoc;
+          if (
+            cachedCloudIndex &&
+            cachedCloudIndex.epoch === epoch &&
+            Number(meta.version || 0) > 0 &&
+            Number(meta.version) === Number(cachedCloudIndex.payload.version) &&
+            cachedCloudIndex.payload.entries.length > 0
+          ) {
+            cachedCloudIndex.checkedAt = now;
+            return cachedCloudIndex.payload;
+          }
           if (Array.isArray(meta.shardIds) && meta.shardIds.length > 0) {
             const shardDocs = await Promise.all(
               meta.shardIds.map((sid) => db.collection('catalogIndexShards').doc(sid).get()),
@@ -755,6 +832,17 @@ export async function getCatalogIndex(): Promise<CatalogIndexPayload & { pending
       }
     } else {
       meta = await fetchCatalogMeta();
+      if (
+        meta &&
+        cachedCloudIndex &&
+        cachedCloudIndex.epoch === epoch &&
+        Number(meta.version || 0) > 0 &&
+        Number(meta.version) === Number(cachedCloudIndex.payload.version) &&
+        cachedCloudIndex.payload.entries.length > 0
+      ) {
+        cachedCloudIndex.checkedAt = now;
+        return cachedCloudIndex.payload;
+      }
       if (meta && meta.shardIds.length > 0) {
         shards = await fetchCatalogIndexShards(meta.shardIds);
       }
@@ -762,13 +850,16 @@ export async function getCatalogIndex(): Promise<CatalogIndexPayload & { pending
 
     if (meta && shards.length > 0 && shards.length === meta.shardIds.length) {
       const entries = shards.flatMap((s) => s.entries ?? []);
-      return {
+      const payload = {
         generatedAt: meta.updatedAt,
         version: meta.version,
         stats: meta.stats,
         entries,
         pendingCount: 0,
       };
+      cachedCloudIndex = { payload, checkedAt: Date.now(), epoch };
+      cachedCloudDetails.clear();
+      return payload;
     }
   }
 
@@ -793,6 +884,12 @@ export async function getBhajanDetail(id: string): Promise<Bhajan | null> {
     null;
 
   if (hasCloudConfig()) {
+    const epoch = getCloudCacheEpoch();
+    const cachedHit = getCachedServerBhajan(cleanId, epoch);
+    if (cachedHit) {
+      return cachedHit;
+    }
+
     let cloudBhajan: Bhajan | null = null;
     const db = getAdminFirestore();
     if (db) {
@@ -857,11 +954,19 @@ export async function getBhajanDetail(id: string): Promise<Bhajan | null> {
         metadataSource: cloudBhajan.metadataSource,
         updatedAt: cloudBhajan.updatedAt || new Date().toISOString(),
       };
-      return applyOverrideOntoBase(baseMatch, overrideObj);
+      const cleanedBase: Bhajan = {
+        ...baseMatch,
+        lyricsSets: filterAuthenticLyricsSets(baseMatch.lyricsSets ?? []),
+      };
+      const resolved = applyOverrideOntoBase(cleanedBase, overrideObj);
+      setCachedServerBhajan([cleanId, resolved.id, resolved.slug], resolved, epoch);
+      return resolved;
     }
 
     if (cloudBhajan) {
-      return sanitizeBhajanForEnv(cloudBhajan);
+      const sanitized = sanitizeBhajanForEnv(cloudBhajan);
+      setCachedServerBhajan([cleanId, sanitized.id, sanitized.slug], sanitized, epoch);
+      return sanitized;
     }
     return baseMatch ? sanitizeBhajanForEnv(baseMatch) : null;
   }
@@ -1137,6 +1242,7 @@ async function syncCorrectionDecisionToCloud(params: {
       await batch.commit();
       if (updated.status === 'approved') {
         invalidateCloudCatalogCaches();
+        invalidateServerCatalogCaches();
       }
       return true;
     } catch (err) {

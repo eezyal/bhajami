@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer';
 import {
+  UNIVERSAL_SAIRAM_EMAIL,
   computeLyricsDiff,
   type LyricCorrection,
   type OutboxEmailRecord,
@@ -179,6 +180,19 @@ async function deliverEmail(options: {
   correctionId: string;
   replyTo?: string;
 }): Promise<OutboxEmailRecord> {
+  if (options.to.trim().toLowerCase() === UNIVERSAL_SAIRAM_EMAIL) {
+    return {
+      id: `mail_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      correctionId: options.correctionId,
+      to: options.to,
+      subject: options.subject,
+      textBody: options.textBody,
+      htmlBody: options.htmlBody,
+      transport: 'anonymous_no_email',
+      createdAt: new Date().toISOString(),
+    };
+  }
+
   const transportsUsed: string[] = [];
 
   // 1. Optional direct Resend email delivery if API key is configured
@@ -304,7 +318,10 @@ export async function dispatchAdminCorrectionEmail(
     textBody,
     htmlBody,
     correctionId: correction.id,
-    replyTo: correction.submitterEmail,
+    replyTo:
+      correction.submitterEmail.trim().toLowerCase() === UNIVERSAL_SAIRAM_EMAIL
+        ? undefined
+        : correction.submitterEmail,
   });
 }
 

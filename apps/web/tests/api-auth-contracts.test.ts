@@ -213,6 +213,71 @@ describe('Phase 1 cloud config & server auth verification', () => {
     );
     assert.equal(uploadPost.status, 401);
   });
+
+  it('permits anonymous Universal Sairam lyric suggestions in both local & cloud API modes while blocking disallowed types/audio', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bhajami-univ-sairam-'));
+    try {
+      setLocalTestEnv(tmpDir);
+      const okRes = await postCorrectionsRoute(
+        new NextRequest('http://localhost:3000/api/corrections', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            bhajanId: 'aao-aao-nandalala',
+            submissionType: 'alternate_lyrics',
+            script: 'Devanagari (Hindi / Sanskrit)',
+            proposedLyrics: ['आओ आओ नन्दलाला'],
+            universalSairam: true,
+          }),
+        }),
+      );
+      assert.equal(okRes.status, 201);
+      const okJson = (await okRes.json()) as {
+        correction: {
+          submitterName: string;
+          submitterEmail: string;
+          submitterUid: string | null;
+          status: string;
+        };
+      };
+      assert.equal(okJson.correction.submitterName, 'Universal Sairam');
+      assert.equal(okJson.correction.submitterEmail, 'universal-sairam@bhajami.app');
+      assert.equal(okJson.correction.submitterUid, null);
+      assert.equal(okJson.correction.status, 'pending');
+
+      setCloudTestEnv();
+      const blockedTypeRes = await postCorrectionsRoute(
+        new NextRequest('http://localhost:3000/api/corrections', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            submissionType: 'new_bhajan',
+            bhajanTitle: 'Disallowed Guest New Bhajan',
+            proposedLyrics: ['Line 1'],
+            universalSairam: true,
+          }),
+        }),
+      );
+      assert.equal(blockedTypeRes.status, 403);
+
+      const blockedAudioRes = await postCorrectionsRoute(
+        new NextRequest('http://localhost:3000/api/corrections', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            bhajanId: 'aao-aao-nandalala',
+            submissionType: 'lyric_correction',
+            proposedLyrics: ['Line 1'],
+            audioSubmission: { url: 'https://example.org/a.mp3', label: 'Audio' },
+            universalSairam: true,
+          }),
+        }),
+      );
+      assert.equal(blockedAudioRes.status, 403);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('Phase 1 Firestore schema unification & sanitizers', () => {

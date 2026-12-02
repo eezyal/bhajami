@@ -6,3 +6,8 @@ export * from './phonetics';
 export * from './indic-translit';
 export * from './search';
 export * from './recommendations';
+export * from './themes';
+export * from './queue';
+export * from './user-prefs';
+export * from './setlists';
+export * from './centers';

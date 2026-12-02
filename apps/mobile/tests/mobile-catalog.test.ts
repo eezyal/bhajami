@@ -672,3 +672,137 @@ test('SingleActiveAudioController prevents simultaneous playback across rapid ou
 
   await controller.dispose();
 });
+
+test('SingleActiveAudioController emits onProgressChange and supports safe seekTo', async () => {
+  const progressEvents: Array<[number, number]> = [];
+  let seekedTo: number | null = null;
+  const holders: {
+    onStatus?: (status: { isLoaded: boolean; positionMillis?: number; durationMillis?: number }) => void;
+  } = {};
+
+  const controller = createSingleActiveAudioController(
+    async (_uri, onStatus) => {
+      holders.onStatus = onStatus;
+      return {
+        playAsync: async () => {},
+        pauseAsync: async () => {},
+        stopAsync: async () => {},
+        setPositionAsync: async (ms: number) => {
+          seekedTo = ms;
+        },
+        unloadAsync: async () => {},
+      };
+    },
+    {
+      onProgressChange: (pos, dur) => {
+        progressEvents.push([pos, dur]);
+      },
+    },
+  );
+
+  await controller.loadAndPlay('https://example.com/track.mp3');
+  holders.onStatus?.({ isLoaded: true, positionMillis: 12500, durationMillis: 90000 });
+  assert.deepEqual(progressEvents.at(-1), [12500, 90000]);
+
+  await controller.seekTo(45123.7);
+  assert.equal(seekedTo, 45124);
+
+  await controller.seekTo(-500);
+  assert.equal(seekedTo, 0);
+
+  await controller.stopAndUnload();
+  assert.deepEqual(progressEvents.at(-1), [0, 0]);
+  await controller.dispose();
+});
+
+test('Mobile components avoid deprecated RN Web style props and guard YouTube player lifecycle before onReady', () => {
+  const mobileRoot = path.resolve(__dirname, '..');
+  const componentDir = path.join(mobileRoot, 'src', 'components');
+  const componentFiles = fs
+    .readdirSync(componentDir)
+    .filter((f) => f.endsWith('.tsx'))
+    .map((f) => path.join(componentDir, f));
+  const filesToCheck = [path.join(mobileRoot, 'App.tsx'), ...componentFiles];
+
+  for (const filePath of filesToCheck) {
+    const src = fs.readFileSync(filePath, 'utf8');
+    assert.equal(
+      /\bpointerEvents=/.test(src),
+      false,
+      `${path.basename(filePath)} should pass pointerEvents via style instead of deprecated JSX prop`,
+    );
+    assert.equal(
+      /useNativeDriver:\s*true\b/.test(src),
+      false,
+      `${path.basename(filePath)} should gate useNativeDriver via Platform.OS !== 'web'`,
+    );
+  }
+
+  const ytSource = fs.readFileSync(path.join(componentDir, 'MobileYouTubePlayer.tsx'), 'utf8');
+  assert.match(ytSource, /enablejsapi:\s*1/);
+  assert.match(ytSource, /playerVars\.origin\s*=\s*locOrigin/);
+  assert.match(ytSource, /if\s*\(isReady\)\s*\{[\s\S]*?instance\.stopVideo\?\.\(\)/);
+});
+
+test('fetchCloudCatalogIndex skips shard downloads when cachedIndex version and count match catalogMeta', async () => {
+  const cachedPayload = {
+    version: 50,
+    generatedAt: '2026-12-01T22:00:00Z',
+    stats: {
+      totalBhajans: 1,
+      verifiedCount: 1,
+      verifiedSaiRhythmsCount: 1,
+      inferredCount: 0,
+      missingLyricsCount: 0,
+      totalRecordings: 1,
+      totalLocalRecordings: 1,
+      withAudioCount: 1,
+      bhajanDownloaderCount: 0,
+      raviMp3Count: 0,
+    },
+    entries: [
+      {
+        id: 'sai-bhajan-1',
+        slug: 'sai-bhajan-1',
+        title: 'Sai Bhajan One',
+        searchText: 'Sai Bhajan One',
+        phoneticTokens: ['sai', 'bhajan', 'one'],
+        lyricsMissing: false,
+        matchStatus: 'verified' as const,
+        missingFields: [],
+        recordingCount: 1,
+        metadataSource: 'sairhythms_verified' as const,
+      },
+    ],
+  };
+
+  let fetchCalls = 0;
+  const result = await fetchCloudCatalogIndex({
+    cachedIndex: cachedPayload,
+    fetchImpl: (async (url: string) => {
+      fetchCalls += 1;
+      assert.match(String(url), /\/catalogMeta\/latest$/);
+      return new Response(
+        JSON.stringify({
+          fields: {
+            version: { integerValue: '50' },
+            shardIds: { arrayValue: { values: [{ stringValue: 'v50_shard_001' }] } },
+            stats: {
+              mapValue: {
+                fields: {
+                  totalBhajans: { integerValue: '1' },
+                },
+              },
+            },
+          },
+        }),
+        { status: 200 },
+      );
+    }) as typeof fetch,
+  });
+
+  assert.equal(fetchCalls, 1);
+  assert.equal(result.source, 'cached');
+  assert.equal(result.payload.version, 50);
+  assert.equal(result.payload.entries[0]?.id, 'sai-bhajan-1');
+});

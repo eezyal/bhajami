@@ -1,11 +1,25 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
+  sendEmailVerification,
   signInWithEmailAndPassword,
   signOut,
 } from 'firebase/auth';
+import {
+  clampLyricsFontSize,
+  DEFAULT_WEB_LYRICS_FONT_SIZE,
+  formatDevotionalGreeting,
+  getUserInitials,
+  MAX_LYRICS_FONT_SIZE,
+  MIN_LYRICS_FONT_SIZE,
+  type PreferredScriptPreference,
+  type SyncedUserPreferences,
+  type UserPitchVoicePreference,
+} from '@bhajami/shared';
 import {
   formatFirebaseAuthError,
   getFirebaseClientAuth,
@@ -25,10 +39,21 @@ export interface SessionUser {
   name: string;
   email: string;
   uid?: string | null;
+  photoURL?: string | null;
   provider: 'guest' | 'google' | 'email';
   emailVerified?: boolean;
   isAdmin?: boolean;
 }
+
+const SCRIPT_PREF_OPTIONS: ReadonlyArray<{ value: PreferredScriptPreference; label: string }> = [
+  { value: 'auto', label: 'Auto (Roman / Default First)' },
+  { value: 'roman', label: 'Roman (English transliteration)' },
+  { value: 'devanagari', label: 'Devanagari (संस्कृत / हिन्दी)' },
+  { value: 'telugu', label: 'Telugu (తెలుగు)' },
+  { value: 'tamil', label: 'Tamil (தமிழ்)' },
+  { value: 'kannada', label: 'Kannada (ಕನ್ನಡ)' },
+  { value: 'malayalam', label: 'Malayalam (മലയാളം)' },
+];
 
 /**
  * Returns true when the signed-in session user is the verified primary admin (`pschax@gmail.com`)
@@ -47,6 +72,16 @@ interface AuthDialogProps {
   onClose: () => void;
   user: SessionUser | null;
   cloudMode?: boolean;
+  syncStatus?: 'device' | 'syncing' | 'synced';
+  lastSyncedAt?: string | null;
+  pendingCount?: number;
+  preferences?: SyncedUserPreferences;
+  onUpdatePreferences?: (patch: Partial<SyncedUserPreferences>) => void;
+  onSyncNow?: () => Promise<void> | void;
+  onExportData?: () => void;
+  onDeleteAccountData?: (uid: string) => Promise<boolean>;
+  onBeforeSignOut?: () => Promise<void> | void;
+  onOpenCenters?: () => void;
   onSignedIn: (user: SessionUser) => void;
   onSignOut: () => void;
 }
@@ -56,6 +91,16 @@ export function AuthDialog({
   onClose,
   user,
   cloudMode,
+  syncStatus = 'device',
+  lastSyncedAt = null,
+  pendingCount = 0,
+  preferences,
+  onUpdatePreferences,
+  onSyncNow,
+  onExportData,
+  onDeleteAccountData,
+  onBeforeSignOut,
+  onOpenCenters,
   onSignedIn,
   onSignOut,
 }: AuthDialogProps) {
@@ -68,6 +113,8 @@ export function AuthDialog({
   const [showPassword, setShowPassword] = useState(false);
   const [authAlert, setAuthAlert] = useState<FormattedAuthError | null>(null);
   const [emailStatusMessage, setEmailStatusMessage] = useState<string | null>(null);
+  const [accountStatusMessage, setAccountStatusMessage] = useState('');
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -281,6 +328,12 @@ export function AuthDialog({
   };
 
   const handleSignOut = async () => {
+    setBusy(true);
+    try {
+      await onBeforeSignOut?.();
+    } catch {
+      // Proceed with sign-out even if flush failed offline
+    }
     const fb = getFirebaseClientAuth();
     if (fb) {
       try {
@@ -289,9 +342,65 @@ export function AuthDialog({
         // Still clear client session state
       }
     }
+    setBusy(false);
+    setConfirmDeleteOpen(false);
+    setAccountStatusMessage('');
     onSignOut();
     dialogRef.current?.close();
   };
+
+  const handleSendVerification = async () => {
+    const fb = getFirebaseClientAuth();
+    if (!fb?.auth.currentUser) return;
+    setBusy(true);
+    try {
+      await sendEmailVerification(fb.auth.currentUser);
+      setAccountStatusMessage('Verification email sent. Please check your inbox and refresh.');
+    } catch (err) {
+      setAccountStatusMessage(
+        formatFirebaseAuthError(err, { fallback: 'Could not send verification email.', isCloud })
+          .message,
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    const uid = user?.uid;
+    if (!uid) return;
+    setBusy(true);
+    setAccountStatusMessage('');
+    try {
+      const fb = getFirebaseClientAuth();
+      const currentUser = fb?.auth.currentUser;
+      if (onDeleteAccountData) {
+        await onDeleteAccountData(uid);
+      }
+      if (currentUser && currentUser.uid === uid) {
+        await deleteUser(currentUser);
+      }
+      setConfirmDeleteOpen(false);
+      onSignOut();
+      dialogRef.current?.close();
+    } catch (err) {
+      const msg = formatFirebaseAuthError(err, {
+        fallback: 'Could not delete account. Please sign out and sign back in, then retry.',
+        isCloud,
+      }).message;
+      setAccountStatusMessage(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const activeScriptPref = preferences?.preferredScript ?? 'auto';
+  const activePitchVoice = preferences?.preferredPitchVoice ?? 'both';
+  const activeFontSize = clampLyricsFontSize(
+    preferences?.fontSize ?? DEFAULT_WEB_LYRICS_FONT_SIZE,
+    DEFAULT_WEB_LYRICS_FONT_SIZE,
+  );
+  const activeShowMeaning = preferences?.showMeaning ?? true;
 
   return (
     <dialog
@@ -303,11 +412,15 @@ export function AuthDialog({
       <div className="dialog-inner">
         <div className="dialog-header">
           <div>
-            <h2 id="auth-dialog-title">Sign in to bhaJami (saibhajanverse)</h2>
+            <h2 id="auth-dialog-title">
+              {user ? formatDevotionalGreeting(user.name, user.email) : 'Sign in to bhaJami'}
+            </h2>
             <span className="field-hint">
-              {isCloud
-                ? 'Connected to live Firebase Auth (saibhajanverse) — non-anonymous account required for contributions'
-                : 'Local Dev Auth Preview — add Firebase Web keys in .env.local for live OAuth'}
+              {user
+                ? `${user.email} · via ${user.provider === 'google' ? 'Google' : user.provider}`
+                : isCloud
+                  ? 'Connected to live Firebase Auth (saibhajanverse) — sync likes & practice preferences'
+                  : 'Local Dev Auth Preview — add Firebase Web keys in .env.local for live OAuth'}
             </span>
           </div>
           <button
@@ -321,21 +434,247 @@ export function AuthDialog({
         </div>
 
         {user ? (
-          <div className="control-box" style={{ marginBottom: '1rem' }}>
-            <div className="control-label">Currently Signed In</div>
-            <p style={{ margin: '0 0 0.75rem 0' }}>
-              <strong>{user.name}</strong> ({user.email}) · via {user.provider}
-              {isSessionUserAdmin(user, isCloud) && (
-                <span className="badge badge-verified" style={{ marginLeft: '0.45rem' }}>
-                  Admin
+          <div className="account-sheet-stack">
+            <div className="account-profile-card">
+              <div className="account-profile-identity">
+                {user.photoURL ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={user.photoURL}
+                    alt={user.name}
+                    className="account-sheet-avatar-img"
+                  />
+                ) : (
+                  <span className="account-sheet-avatar-circle" aria-hidden="true">
+                    {getUserInitials(user.name, user.email)}
+                  </span>
+                )}
+                <div>
+                  <div className="account-profile-name-row">
+                    <strong>{user.name}</strong>
+                    {isSessionUserAdmin(user, isCloud) && (
+                      <span className="badge badge-verified">Admin</span>
+                    )}
+                  </div>
+                  <div className="field-hint" style={{ margin: 0 }}>
+                    {syncStatus === 'synced'
+                      ? `Synced across devices${lastSyncedAt ? ` · ${lastSyncedAt}` : ''}`
+                      : syncStatus === 'syncing'
+                        ? 'Syncing profile & preferences…'
+                        : 'Saved locally on this device'}
+                  </div>
+                </div>
+              </div>
+              <div className="account-profile-actions">
+                {onSyncNow && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={busy || syncStatus === 'syncing'}
+                    onClick={() => void onSyncNow()}
+                  >
+                    {syncStatus === 'syncing' ? 'Syncing…' : 'Sync Now'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  disabled={busy}
+                  onClick={handleSignOut}
+                >
+                  Sign Out
+                </button>
+              </div>
+            </div>
+
+            {user.provider === 'email' && user.emailVerified === false && isCloud && (
+              <div className="control-box" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                <span className="field-hint" style={{ margin: 0 }}>
+                  Email address is not yet verified. Verify to unlock moderation / admin roles.
                 </span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={busy}
+                  onClick={() => void handleSendVerification()}
+                >
+                  Send Verification
+                </button>
+              </div>
+            )}
+
+            <div className="account-prefs-card">
+              <div className="control-label">Synced Practice Preferences</div>
+              <div className="form-field" style={{ marginBottom: '0.65rem' }}>
+                <label htmlFor="account-preferred-script">Preferred Lyrics Script</label>
+                <select
+                  id="account-preferred-script"
+                  className="input-control"
+                  value={activeScriptPref}
+                  onChange={(e) =>
+                    onUpdatePreferences?.({
+                      preferredScript: e.currentTarget.value as PreferredScriptPreference,
+                    })
+                  }
+                >
+                  {SCRIPT_PREF_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="form-field" style={{ marginBottom: '0.65rem' }}>
+                <label>Vocal Pitch Focus</label>
+                <div className="segmented-pills" role="group" aria-label="Vocal pitch focus">
+                  {(['both', 'gents', 'ladies'] as const satisfies readonly UserPitchVoicePreference[]).map(
+                    (voice) => (
+                      <button
+                        key={voice}
+                        type="button"
+                        className="segmented-pill-btn"
+                        aria-pressed={activePitchVoice === voice}
+                        onClick={() => onUpdatePreferences?.({ preferredPitchVoice: voice })}
+                      >
+                        {voice === 'both' ? 'Both' : voice === 'gents' ? 'Gents' : 'Ladies'}
+                      </button>
+                    ),
+                  )}
+                </div>
+              </div>
+
+              <div className="form-field" style={{ marginBottom: '0.65rem' }}>
+                <label htmlFor="account-font-size">Lyrics Font Size: {activeFontSize}px</label>
+                <input
+                  id="account-font-size"
+                  type="range"
+                  className="devotional-slider"
+                  min={MIN_LYRICS_FONT_SIZE}
+                  max={MAX_LYRICS_FONT_SIZE}
+                  step={1}
+                  value={activeFontSize}
+                  style={
+                    {
+                      maxWidth: '240px',
+                      '--attr-min': MIN_LYRICS_FONT_SIZE,
+                      '--attr-max': MAX_LYRICS_FONT_SIZE,
+                      '--control-value': activeFontSize,
+                    } as React.CSSProperties
+                  }
+                  onChange={(e) =>
+                    onUpdatePreferences?.({
+                      fontSize: Number(e.currentTarget.value),
+                    })
+                  }
+                />
+              </div>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.88rem' }}>
+                <input
+                  type="checkbox"
+                  checked={activeShowMeaning}
+                  onChange={(e) =>
+                    onUpdatePreferences?.({ showMeaning: e.currentTarget.checked })
+                  }
+                />
+                <span>Show Bhajan Meaning in Stream & Lyrics View</span>
+              </label>
+            </div>
+
+            {onOpenCenters && (
+              <div
+                className="control-box"
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '0.6rem',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span>Sai Centers &amp; Bhajan Sign-Ups</span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => {
+                    dialogRef.current?.close();
+                    onOpenCenters();
+                  }}
+                >
+                  Open Sai Centers
+                </button>
+              </div>
+            )}
+
+            {isSessionUserAdmin(user, isCloud) && (
+              <div className="control-box" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                <span>
+                  Studio Admin Moderation Queue
+                  {pendingCount > 0 ? ` (${pendingCount} waiting)` : ''}
+                </span>
+                <Link
+                  href="/admin/corrections"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => dialogRef.current?.close()}
+                >
+                  Open Admin Queue
+                </Link>
+              </div>
+            )}
+
+            {accountStatusMessage && (
+              <p style={{ color: 'var(--accent)', fontSize: '0.86rem', margin: 0 }}>
+                {accountStatusMessage}
+              </p>
+            )}
+
+            <div className="account-footer-actions">
+              {onExportData && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={onExportData}
+                >
+                  Export My Data (JSON)
+                </button>
               )}
-            </p>
-            <button type="button" className="btn btn-danger btn-sm" onClick={handleSignOut}>
-              Sign Out
-            </button>
+              {!confirmDeleteOpen ? (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  disabled={busy}
+                  onClick={() => setConfirmDeleteOpen(true)}
+                >
+                  Delete Account & Cloud Data
+                </button>
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  <span className="field-hint" style={{ margin: 0 }}>
+                    Permanently erase cloud profile & likes?
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    disabled={busy}
+                    onClick={() => void handleDeleteAccount()}
+                  >
+                    Confirm Delete
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={busy}
+                    onClick={() => setConfirmDeleteOpen(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
-        ) : null}
+        ) : (
+          <>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}>
           <button
@@ -553,6 +892,8 @@ export function AuthDialog({
             </button>
           </div>
         </form>
+          </>
+        )}
       </div>
     </dialog>
   );

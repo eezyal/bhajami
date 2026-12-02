@@ -1,4 +1,5 @@
 import {
+  filterAuthenticLyricsSets,
   getMissingBhajanFields,
   parsePitchStringOptional,
   type AudioSubmissionInfo,
@@ -581,6 +582,15 @@ export function parseBhajanRecord(bhajanId: string, fields: Record<string, unkno
         ]
       : rawLyricsSets;
 
+  const authenticLyrics = filterAuthenticLyricsSets(legacyLyrics);
+  const trackType = parseTrackType(fields.trackType);
+  const isSpecial =
+    trackType === 'instrumental' || trackType === 'karaoke' || trackType === 'special';
+  const lyricsMissing =
+    fields.lyricsMissing === true || (!isSpecial && authenticLyrics.length === 0)
+      ? true
+      : undefined;
+
   return {
     id: bhajanId,
     slug: typeof fields.slug === 'string' ? fields.slug : bhajanId,
@@ -602,7 +612,7 @@ export function parseBhajanRecord(bhajanId: string, fields: Record<string, unkno
     firstLineNotes: rawNotes,
     notesRange: typeof fields.notesRange === 'string' ? fields.notesRange : null,
     meaning: typeof fields.meaning === 'string' ? fields.meaning : null,
-    lyricsSets: legacyLyrics,
+    lyricsSets: authenticLyrics,
     glossary: Array.isArray(fields.glossary) ? (fields.glossary as Bhajan['glossary']) : [],
     recordings: mergeRecordingArrays(mergedBaseRecordings, addedRecs),
     addedRecordings: addedRecs.length ? addedRecs : undefined,
@@ -616,9 +626,9 @@ export function parseBhajanRecord(bhajanId: string, fields: Record<string, unkno
       typeof fields.metadataSource === 'string'
         ? (fields.metadataSource as Bhajan['metadataSource'])
         : 'community_contributed',
-    trackType: parseTrackType(fields.trackType),
+    trackType,
     isEstimated: fields.isEstimated === true ? true : undefined,
-    lyricsMissing: fields.lyricsMissing === true ? true : undefined,
+    lyricsMissing,
     matchStatus:
       fields.matchStatus === 'verified' ||
       fields.matchStatus === 'needs_verification' ||
@@ -750,10 +760,16 @@ function withKey(url: string): string {
 
 let cachedCloudOverrides: Record<string, CloudApprovedOverride> | null = null;
 let cachedAt = 0;
+let cloudCacheEpoch = 0;
+
+export function getCloudCacheEpoch(): number {
+  return cloudCacheEpoch;
+}
 
 export function invalidateCloudCatalogCaches(): void {
   cachedCloudOverrides = null;
   cachedAt = 0;
+  cloudCacheEpoch += 1;
 }
 
 export function invalidateCloudOverridesCache(): void {

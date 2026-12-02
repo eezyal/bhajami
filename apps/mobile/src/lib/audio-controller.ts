@@ -2,12 +2,15 @@ export interface ManagedAudioPlaybackStatus {
   isLoaded: boolean;
   isPlaying?: boolean;
   didJustFinish?: boolean;
+  positionMillis?: number;
+  durationMillis?: number;
 }
 
 export interface ManagedAudioSound {
   playAsync: () => Promise<unknown>;
   pauseAsync: () => Promise<unknown>;
   stopAsync?: () => Promise<unknown>;
+  setPositionAsync?: (millis: number) => Promise<unknown>;
   unloadAsync: () => Promise<unknown>;
 }
 
@@ -19,6 +22,7 @@ export type CreateManagedAudioSound = (
 export interface AudioControllerCallbacks {
   onPlayingChange?: (playing: boolean) => void;
   onLoadingChange?: (loading: boolean) => void;
+  onProgressChange?: (positionMillis: number, durationMillis: number) => void;
 }
 
 async function safeStopAndUnload(sound: ManagedAudioSound | null | undefined): Promise<void> {
@@ -100,7 +104,14 @@ export class SingleActiveAudioController {
     this.isLoading = false;
     this.callbacks.onPlayingChange?.(false);
     this.callbacks.onLoadingChange?.(false);
+    this.callbacks.onProgressChange?.(0, 0);
     await this.unloadAllTracked();
+  }
+
+  async seekTo(positionMillis: number): Promise<void> {
+    if (this.disposed || !this.activeSound?.setPositionAsync) return;
+    const clamped = Math.max(0, Math.round(positionMillis));
+    await this.activeSound.setPositionAsync(clamped).catch(() => {});
   }
 
   async loadAndPlay(
@@ -115,6 +126,7 @@ export class SingleActiveAudioController {
     this.isLoading = true;
     this.callbacks.onPlayingChange?.(false);
     this.callbacks.onLoadingChange?.(true);
+    this.callbacks.onProgressChange?.(0, 0);
 
     let createdSound: ManagedAudioSound | null = null;
     try {
@@ -125,6 +137,15 @@ export class SingleActiveAudioController {
       const sound = await this.createSound(uri, (status) => {
         if (myToken !== this.opToken || this.disposed || !status.isLoaded) {
           return;
+        }
+        if (
+          typeof status.positionMillis === 'number' ||
+          typeof status.durationMillis === 'number'
+        ) {
+          this.callbacks.onProgressChange?.(
+            Math.max(0, status.positionMillis ?? 0),
+            Math.max(0, status.durationMillis ?? 0),
+          );
         }
         if (status.didJustFinish && !finishedFired) {
           finishedFired = true;

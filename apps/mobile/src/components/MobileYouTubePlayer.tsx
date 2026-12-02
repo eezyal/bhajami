@@ -208,6 +208,8 @@ export const MobileYouTubePlayer = forwardRef<
   );
   const webViewRef = useRef<WebView>(null);
   const webPlayerRef = useRef<YTPlayerWebInstance | null>(null);
+  const webPlayerReadyRef = useRef(false);
+  const pendingWebActionRef = useRef<'play' | 'pause' | null>(null);
   const onEndedRef = useRef(onEnded);
   onEndedRef.current = onEnded;
   const onPlayStateRef = useRef(onPlayStateChange);
@@ -235,20 +237,32 @@ export const MobileYouTubePlayer = forwardRef<
     () => ({
       play: () => {
         if (Platform.OS === 'web') {
-          webPlayerRef.current?.playVideo?.();
+          if (webPlayerReadyRef.current) {
+            webPlayerRef.current?.playVideo?.();
+          } else {
+            pendingWebActionRef.current = 'play';
+          }
         } else {
           webViewRef.current?.injectJavaScript(`window.__bhajamiControl && window.__bhajamiControl('play'); true;`);
         }
       },
       pause: () => {
         if (Platform.OS === 'web') {
-          webPlayerRef.current?.pauseVideo?.();
+          if (webPlayerReadyRef.current) {
+            webPlayerRef.current?.pauseVideo?.();
+          } else {
+            pendingWebActionRef.current = 'pause';
+          }
         } else {
           webViewRef.current?.injectJavaScript(`window.__bhajamiControl && window.__bhajamiControl('pause'); true;`);
         }
       },
       togglePlay: () => {
         if (Platform.OS === 'web') {
+          if (!webPlayerReadyRef.current) {
+            pendingWebActionRef.current = pendingWebActionRef.current === 'pause' ? 'play' : 'pause';
+            return;
+          }
           const st = webPlayerRef.current?.getPlayerState?.();
           if (st === 1 || st === 3) webPlayerRef.current?.pauseVideo?.();
           else webPlayerRef.current?.playVideo?.();
@@ -263,8 +277,11 @@ export const MobileYouTubePlayer = forwardRef<
   useEffect(() => {
     if (Platform.OS !== 'web' || embedBlocked || !videoId) return;
     let cancelled = false;
+    let isReady = false;
     let instance: YTPlayerWebInstance | null = null;
     let hostEl: { innerHTML: string; appendChild: (el: unknown) => void } | null = null;
+    webPlayerReadyRef.current = false;
+    pendingWebActionRef.current = null;
 
     const doc = (
       globalThis as unknown as {
@@ -291,8 +308,15 @@ export const MobileYouTubePlayer = forwardRef<
         rel: 0,
         modestbranding: 1,
         playsinline: 1,
+        enablejsapi: 1,
         autoplay: autoPlayRef.current ? 1 : 0,
       };
+      const locOrigin = (
+        globalThis as unknown as { location?: { origin?: string } }
+      ).location?.origin;
+      if (typeof locOrigin === 'string' && /^https?:\/\//i.test(locOrigin)) {
+        playerVars.origin = locOrigin;
+      }
       if (typeof startSec === 'number' && startSec > 0) {
         playerVars.start = Math.floor(startSec);
       }
@@ -307,6 +331,7 @@ export const MobileYouTubePlayer = forwardRef<
         playerVars,
         events: {
           onReady: (ev) => {
+            isReady = true;
             if (cancelled) {
               try {
                 ev.target.stopVideo?.();
@@ -317,8 +342,13 @@ export const MobileYouTubePlayer = forwardRef<
               }
               return;
             }
+            webPlayerReadyRef.current = true;
+            const pending = pendingWebActionRef.current;
+            pendingWebActionRef.current = null;
             try {
-              if (autoPlayRef.current) {
+              if (pending === 'pause') {
+                ev.target.pauseVideo?.();
+              } else if (pending === 'play' || autoPlayRef.current) {
                 ev.target.playVideo?.();
               }
             } catch {
@@ -346,12 +376,16 @@ export const MobileYouTubePlayer = forwardRef<
 
     return () => {
       cancelled = true;
+      webPlayerReadyRef.current = false;
       webPlayerRef.current = null;
+      pendingWebActionRef.current = null;
       if (instance) {
         try {
-          instance.stopVideo?.();
-          instance.pauseVideo?.();
-          instance.destroy();
+          if (isReady) {
+            instance.stopVideo?.();
+            instance.pauseVideo?.();
+          }
+          instance.destroy?.();
         } catch {
           // ignore
         }
@@ -432,10 +466,10 @@ export const MobileYouTubePlayer = forwardRef<
 
   return (
     <View
-      pointerEvents={isCollapsedMini ? 'none' : 'auto'}
       style={[
         styles.shell,
         minimized ? (isCollapsedMini ? styles.shellMiniCollapsed : styles.shellMini) : undefined,
+        { pointerEvents: isCollapsedMini ? 'none' : 'auto' },
       ]}
     >
       <View

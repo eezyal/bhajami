@@ -30,12 +30,13 @@ flowchart LR
     FS_META["catalogMeta/latest\n+ catalogIndexShards/{shardId}"]
     FS_CUR["lyricCorrections\ndoNotMergePairs / entityAliases\ningestionRuns / syncState"]
     FS_USER["users/{uid}\n+ setlists/{id}"]
+    FS_CTR["centers/{centerId}\n+ members / sessions / private / outreachLogs"]
   end
 
   subgraph Clients["Client Apps & API"]
-    SHARED["@bhajami/shared\nsearch, phonetics, indic-translit\nrecommendations, pitch, types"]
-    WEB["apps/web\nNext.js 15 App Router\nPWA + /admin/corrections"]
-    MOB["apps/mobile\nExpo 52 / React Native"]
+    SHARED["@bhajami/shared\nsearch, phonetics, indic-translit\nrecommendations, pitch, themes\nqueue, user-prefs, setlists, centers"]
+    WEB["apps/web\nNext.js 15 App Router\nPWA, /slideshow/projector,\n/api/centers/*, /admin/corrections"]
+    MOB["apps/mobile\nExpo 52 / React Native\nFirebase Auth, Centers, Slideshow"]
   end
 
   Sources --> CRAWL
@@ -43,6 +44,9 @@ flowchart LR
   CRAWL --> FS_BH
   DEDUP --> FS_CUR
   COMM --> WEB --> FS_CUR
+  WEB --> FS_USER
+  WEB --> FS_CTR
+  MOB --> FS_USER
   FS_META --> WEB
   FS_META --> MOB
   FS_BH --> WEB
@@ -52,13 +56,15 @@ flowchart LR
 ```
 
 ### Key Architectural Principles
-1. **Sharded Public Read Path**: Full `bhajans/{id}` documents (with multi-script lyrics, glossary, and recording arrays) are never bulk-downloaded on startup. Both Web and Mobile download `catalogMeta/latest` and `catalogIndexShards/{shardId}` (each strictly `<= 345 KB` so Firestore transfers stay under 350 KB/doc), yielding full 3,610+ bhajan instant client-side search, filtering, and playlist construction with sub-60ms indexing.
-2. **Audio-First, YouTube-TOS-Compliant Playback**: Streaming defaults to direct MP3 audio first when available, with a sticky `Audio` / `Video` preference toggle and embedded YouTube playback honoring a minimum visible player surface (`320x180 px` on desktop/mobile inline, `200x200 px` in minimized dock with no transparent overlays masking controls).
+1. **Sharded Public Read Path & Zero-Waste Caching**: Full `bhajans/{id}` documents (with multi-script lyrics, glossary, and recording arrays) are never bulk-downloaded on startup. Both Web and Mobile download `catalogMeta/latest` and `catalogIndexShards/{shardId}` (each strictly `<= 345 KB`), yielding instant client-side search across all 3,610+ bhajans (including deduplicated full-lyric stanza tokens in `v50`). To keep Cloud Firestore reads low:
+   - Web SSR (`apps/web/src/lib/catalog-store.ts`) uses an in-memory TTL/epoch cache keyed by `getCloudCacheEpoch()` (`firestore-rest.ts`).
+   - Mobile (`apps/mobile/src/lib/cloud-catalog.ts`) skips shard downloads on boot when AsyncStorage `version` & `totalBhajans` match `catalogMeta/latest`, backed by a persistent 100-item `Bhajan` LRU (`BHAJAN_DETAIL_CACHE_MAX = 100` in `mobile-storage.ts`).
+2. **Audio-First, YouTube-TOS-Compliant Playback**: Streaming defaults to direct MP3 audio first when available, with a strictly per-device `Audio` / `Video` toggle (`mediaMode` is never synced to the cloud) and embedded YouTube playback honoring a minimum visible player surface (`320x180 px` inline, `200x200 px` minimized with no transparent overlays masking controls).
 3. **Single-Source Cross-Language Phonetics**: Title/lyrics proximity (`phonetics.ts` & `phonetics.py`) and 9-script Unicode transliteration (`indic-translit.ts`) read from one JSON spec (`packages/shared/data/indic-phonetics.json`), guarded by TS/Python golden parity CI tests.
 4. **Triple Persistence Mode for Server Routes**:
-   - **Cloud Admin SDK**: Uses `FIREBASE_SERVICE_ACCOUNT_JSON` / `GOOGLE_APPLICATION_CREDENTIALS` when present (production App Hosting & CI).
-   - **Cloud REST + Admin Bearer ID Token**: Uses `NEXT_PUBLIC_FIREBASE_*` + Firestore REST API with Firebase ID token forwarding when no service-account key exists on disk (local dev against live Firestore).
-   - **Local JSON Fallback**: Uses `BHAJAMI_DATA_DIR` / `packages/shared/data/catalog.json` when `DISABLE_CLOUD_FIRESTORE_SYNC=1` or cloud env keys are absent (hermetic integration tests).
+   - **Cloud Admin SDK**: Uses `FIREBASE_SERVICE_ACCOUNT_JSON` / `GOOGLE_APPLICATION_CREDENTIALS` when present (production App Hosting, CI, and Firestore transactions under `centers/{centerId}`).
+   - **Cloud REST + Admin Bearer ID Token**: Uses `NEXT_PUBLIC_FIREBASE_*` + Firestore REST API with Firebase ID token forwarding when no service-account key exists on disk.
+   - **Local JSON Fallback**: Uses `BHAJAMI_DATA_DIR` (`centers-store.json`, `corrections-store.json`, `packages/shared/data/catalog.json`) when `DISABLE_CLOUD_FIRESTORE_SYNC=1` or Admin credentials are absent locally.
 
 ---
 
@@ -66,9 +72,9 @@ flowchart LR
 
 | Path | Role |
 | :--- | :--- |
-| `packages/shared/` | Shared TypeScript types, Indic phonetics & transliteration, inverted search engine, raga/tempo/beat facet parser, recommendations, chromatic pitch mapping, line diffing, missing-field evaluator |
-| `apps/web/` | Next.js 15 App Router web app, REST API routes, IndexedDB cache, email transport, Admin Curation & Moderation UI |
-| `apps/mobile/` | Expo 52 / React Native app (iOS, Android, Expo Web), direct Firestore REST shard loader, AsyncStorage cache, serialized audio controller, responsive mini-dock |
+| `packages/shared/` | Shared TypeScript types, Indic phonetics & transliteration, inverted search engine, raga/tempo/beat facet parser, recommendations, chromatic pitch mapping, line diffing, missing-field evaluator, `themes.ts`, `queue.ts`, `user-prefs.ts`, `setlists.ts`, `centers.ts` |
+| `apps/web/` | Next.js 15 App Router web app, REST & Sai Center API routes (`/api/centers/*`), `/slideshow/projector`, IndexedDB & SSR caches, `user-library.ts` / `user-setlists.ts` / `centers-client.ts`, email transport, Admin Workbench |
+| `apps/mobile/` | Expo 52 / React Native app (iOS, Android, Expo Web), direct Firestore REST shard loader, Firebase Auth (`mobile-firebase.ts`), `AccountModal`, `CentersModal`, `SlideshowModal`, `ThemePickerModal`, AsyncStorage LRU, `SingleActiveAudioController`, responsive mini-dock |
 | `tools/catalog-pipeline/` | Python ingestion crawlers, track classifier, phonetic duplicate checker & heuristic auto-resolver, sharded Firestore index publisher, unit test suite |
 | `firestore.rules` | Compacted (<1,000 expression limit) Firestore security & schema validation rules |
 | `firestore.indexes.json` | Composite Firestore query indexes |
@@ -94,9 +100,15 @@ flowchart LR
 | `syncState/{source}` | Admin | Admin | Incremental crawler checkpoints (`sairhythms`, `youtube_sss_bhajans`, `youtube_prasanthi_mandir_live`, `sssmediacentre_bhajan_a_day`, etc.). |
 | `ingestionRuns/{runId}` | Admin | Admin create-only | Telemetry log per crawler/resolver run (`runId`, `source`, `startedAt`, `finishedAt`, `itemsProcessed`, `newBhajans`, `flaggedForReview`, etc.). |
 | `lyricCorrections/{id}` | Admin or submitter | Auth non-anon create; Admin review / Submitter reply | Community submissions (`lyric_correction`, `alternate_lyrics`, `new_bhajan`, `metadata_addition`), status lifecycle (`pending`, `info_requested`, `approved`, `rejected`), proposed lyrics/metadata/audio. |
-| `users/{uid}` | Owner | Owner | User profile & synced favorites (`uid`, `favorites[] <= 500`, `email`, `displayName`, `createdAt`, `updatedAt`). `createdAt` is immutable on update. |
-| `users/{uid}/setlists/{id}` | Owner | Owner | Personal custom bhajan playlists (`title`, `bhajanIds[] <= 200`). |
-| `mail/{mailId}` | Denied | Denied | Reserved mail collection locked in Firestore rules. |
+| `users/{uid}` | Owner | Owner (Admin SDK updates `centerIds`) | User profile, synced favorites (`<= 500`), synced recently played (`<= 30`), practice preferences (`theme`, `fontSize`, `preferredScript`, `preferredPitchVoice`, `showMeaning`), `choirDisplayName`, `homeCenterId`, client-immutable `centerIds[] <= 10`, `createdAt`, `updatedAt`, `lastLoginAt`. |
+| `users/{uid}/setlists/{id}` | Owner | Owner | Personal saved setlists (`id`, `ownerUid`, `title`, `description`, `occasion`, `bhajanIds[] <= 200`, structured `items[]` with optional `voice`/`customPitch`/`singerLabel`/`notes`, `script`, `isArchived`). Lazy-loaded on Liked view. |
+| `centers/{centerId}` | Non-anon Auth | Admin SDK only (`allow write: if false`) | Registered Sai Center metadata (`id`, `name`, `city`, `region`, `country`, `joinMode`, `isActive`, `coordinatorUids[]`, `memberCount`). Created only by Studio Admin. |
+| `centers/{centerId}/private/{docId}` | `'coordinator'`: Coordinator or Admin; `'auth'`/`'webhook'`: Denied | Admin SDK only | `'auth'` holds salted `sha256` invite-code hashes (zero plaintext storage); `'coordinator'` reserves Coordinator-only Phase 4 Sheet links. |
+| `centers/{centerId}/members/{uid}` | Owner, active center member, Coordinator, or Admin | Admin SDK only | Zero-PII member doc (`uid`, `centerId`, `role`, `status`, `displayLabel`, `isLeadSinger` default `true`, `emailOutreachOptIn` default `true`, `preferredVoice`). |
+| `centers/{centerId}/sessions/{sessionId}` | Active center member, Coordinator, or Admin | Admin SDK only | Candidate-pool session (`title`, `sessionDate`, `status`, `maxSlots`, `maxSlotsPerSinger` default `2`, `preventDuplicateBhajan` default `false`, `publicGoogleFormUrl`, `slots[]`, `finalizedOrder[]`, `version`). |
+| `centers/{centerId}/sessions/{sessionId}/private/{docId}` | `'coordinator'`: Coordinator or Admin | Admin SDK only | Reserved per-session Coordinator-only links (`googleSheetUrl`). |
+| `centers/{centerId}/outreachLogs/{logId}` | Coordinator or Admin | Admin SDK only | Reserved Phase 4 outreach audit log. |
+| `mail/{mailId}` | Denied | Denied | Reserved outbound mail queue locked in Firestore rules. |
 
 ### 3.2 Composite Indexes (`firestore.indexes.json`)
 - `lyricCorrections`: `(status ASC, createdAt DESC)`
@@ -121,9 +133,10 @@ flowchart LR
 
 ## 4. Security Architecture (`firestore.rules` & Server Auth)
 
-- **Admin Gate**: `ADMIN_EMAIL` defaults to `pschax@gmail.com`. `isAdmin()` in Firestore rules checks verified admin email or custom `admin == true` claim. Server routes verify Firebase Bearer ID tokens via `verifyAdminBearerToken()` (`apps/web/src/lib/firebase-admin.ts`), supporting both Firebase Admin SDK verification and Google Identity Toolkit JWT validation fallback when no service account key is present on disk.
-- **Rules Size Constraint**: `firestore.rules` uses compact helpers under the Cloud Firestore 1,000-expression AST budget. All edits to `firestore.rules` are authored via the `firestore-rules-author` specialist subagent.
-- **Client User Writes**: Signed-in non-anonymous users can submit `lyricCorrections` (with `submitterUid == request.auth.uid` enforced by rule) and respond to admin `info_requested` questions. `users/{uid}` writes preserve `createdAt` immutably and enforce capped arrays (`favorites.size() <= 500`, `setlists.bhajanIds.size() <= 200`).
+- **Admin Gate**: `ADMIN_EMAIL` defaults to `pschax@gmail.com`. `isAdmin()` in Firestore rules checks verified admin email or custom `admin == true` claim. Server routes verify Firebase Bearer ID tokens via `verifyAdminBearerToken()` / `verifyUserBearerToken()` (`apps/web/src/lib/firebase-admin.ts`), while `center-auth.ts` gates `/api/centers/*` with strict `401`/`403` Bearer auth in Cloud mode and explicit `x-bhajami-local-*` test headers in `DISABLE_CLOUD_FIRESTORE_SYNC=1` tests.
+- **Rules Size Constraint**: `firestore.rules` stays under the Cloud Firestore 1,000-expression AST ceiling. All edits to `firestore.rules` are delegated to the `firestore-rules-author` subagent and verified with `firebase deploy --only firestore:rules --dry-run`.
+- **Client User Writes & Privacy Isolation**: Signed-in non-anonymous users can submit `lyricCorrections`, respond to `info_requested` questions, update `users/{uid}` (`createdAt` immutable, `centerIds` locked against direct client writes while `homeCenterId` remains user-editable, `favorites.size() <= 500`), and manage owner-only `users/{uid}/setlists/{setlistId}`.
+- **Sai Center Rules Isolation**: `isActiveCenterMember(centerId)` and `isCenterCoordinator(centerId)` scope direct Firestore reads; all writes under `centers/{centerId}` are locked (`allow write: if false;`) to server Admin SDK transactions (`runTransaction()`). `centers`, `members`, and `sessions` never persist emails or phones (using zero-PII `"FirstName L."` labels via `deriveChoirDisplayLabel`).
 
 ---
 
@@ -174,22 +187,32 @@ Both TypeScript and Python compile identical normalization & similarity function
   - Respects explicit `preferredRecordingId` (user) or `defaultRecordingId` / `isDefault` (admin merge selection).
 - **Chromatic Pitch Mapping (`pitch.ts`)**: Bidirectional parser across Pancham (`1 Pancham`–`7 Pancham`, half-steps `.5`), Western notes (`C`–`B`), and tanpura root frequencies (`130.81 Hz`–`246.94 Hz`).
 
+### 5.5 Themes, Queue, User Preferences, Setlists & Sai Centers (`themes.ts`, `queue.ts`, `user-prefs.ts`, `setlists.ts`, `centers.ts`)
+- **Devotional Themes (`themes.ts`)**: 12 WCAG AA palettes (`8` light, `4` dark — adding `prashanthi-dawn`, `prashanthi-dusk`, `human-values-dawn`, and `human-values-dusk`) resolving `'system'`, legacy `'light'`/`'dark'`, and explicit `DevotionalThemeId` values identically across CSS tokens and React Native styles, with Human Values themes keeping Petal Blue on structural chrome/chips, Sarva Dharma Saffron on primary CTAs/scrubbers, frosted glass strictly on floating bars/sliders, matte surfaces under lyrics, and `sketchInk` / `sketchOpacity` driving 12 theme-colored translucent sketch PNG backdrops (`body::before` on Web + `THEME_SKETCH_ASSETS` on Mobile).
+- **Queue & Recently Played (`queue.ts`)**: Deduplicated `insertPlayNext`, `appendToUserQueue`, `advancePlaybackQueue`, `getUpcomingPrefetchEntries`, `normalizeRecentlyPlayedIds`, and cross-device `mergeRecentlyPlayedIds` (`<= MAX_RECENTLY_PLAYED = 20`) synced with foreground/focus refresh + minimized-dock flash/resume feedback (`StreamRadioView.tsx` & `apps/mobile/App.tsx`).
+- **Synced User Preferences (`user-prefs.ts`)**: Offline favorite delta queue (`recordFavoriteDelta`, `mergeFavoriteIds` ensuring cross-device unlikes are never resurrected), `mergeUserPreferencesOnSignIn`, `formatDevotionalGreeting` (`"Sairam, <first_name>!"`), `pickPreferredLyricsSetIndex` (exact script pass before alias matching), and shared font bounds (`14..30`).
+- **Setlists & Slideshow Engine (`setlists.ts`)**: `computeAutoProjectorFontSize` (`22..52 px`), `resolveSecondaryScriptIndex` (dual-script pairing), `buildSlideshowSlide` (carrying optional `singerLabel` & `customPitch`), `buildRuleCompliantSetlistDoc`, and `BroadcastChannel('bhajami_slideshow_v1')` state contract.
+- **Sai Centers & Candidate Pool (`centers.ts`)**: Zero-PII `deriveChoirDisplayLabel` (`"Priya R."`), `validateSlotClaim` (allows multi-singer duplicate proposals by default when `preventDuplicateBhajan === false`; when toggled `true` mid-window, blocks only new duplicate proposals while keeping existing rows intact; counts `proposed + selected` against `maxSlotsPerSinger` default `2`, freeing quota when demoted to `alternate` or `withdrawn`), `groupCandidatePoolByBhajan`, `applyCoordinatorSlotDecision` (atomic lead selection + `autoDemoteCompeting` + `finalizedOrder` reconciliation), and `projectSelectedSessionSlotsToSlideshowItems`.
+
 ---
 
 ## 6. Web Application (`apps/web`)
 
 ### 6.1 Pages & Core Components
-- **`/` (`JamStudioClient.tsx`, `StreamRadioView.tsx`)**:
-  - **Home View**: Quick search across Roman & 9 Indic scripts (with main matched results box + **"Play as Playlist (N)"** + optional Same-Raga suggestions box with **"Play as Playlist (N)"** + Close-Enough fallback), Random Stream / ✨ For You / ♥ Liked Playlist launchers, deity filter chips, and curated discovery shelves.
-  - **Stream View (`StreamRadioView.tsx`)**: Continuous radio player with `Discovery`, `For You`, `Liked`, or active **Temporary Playlist** mode (`"Playing <N> tracks from Search/Raga"`). Supports **Audio vs Video** mode toggle, **Autoplay Next**, pitch reference display, full scrollable lyrics + script switcher + pitch transpose indicator, **Cross-Language Edition Notice** (`"Note: The <Language> version of this bhajan is here."`) navigating in-app to linked translations, and **`YouTubeSegmentPlayer.tsx`** with timestamped chapter start/end (`startSec`, `endSec`) and non-embeddable external link fallback.
-  - **Minimized Persistent Player Dock**: Stays active when navigating between Stream, Home, and Liked views; keeps YouTube's `200x200 px` player cleanly visible when Video mode is minimized.
-  - **Account & Community Workflows**: `AuthDialog.tsx` (Firebase Google/Email sign-in + guest fallback), `user-library.ts` (favorites synced to `users/{uid}`), `SuggestCorrectionDialog.tsx` (4 contribution types + MP3/audio upload up to 25 MB), `ThemeToggle.tsx` (Light/Dark CSS variables), `index-cache.ts` (IndexedDB storage of catalog shards, automatically clearing stale `bhajans` object store whenever `catalogMeta.version` increments).
+- **`/` (`JamStudioClient.tsx`, `StreamRadioView.tsx`, `CentersView.tsx`, `SlideshowOverlay.tsx`)**:
+  - **Home View**: Quick search across Roman, 9 Indic scripts & full stanza lyrics (with main matched results box, track-row **Quick-Project** overlay icon, **"Play as Playlist (N)"**, **"Slideshow"**, **"Save Setlist"**, Same-Raga suggestions box, and Close-Enough fallback), `"Sairam, <first_name>!"` greeting, Random Stream / For You / Liked launchers, deity filter chips, and curated discovery shelves.
+  - **Stream View (`StreamRadioView.tsx`)**: Continuous radio player with `Discovery`, `For You`, `Liked`, or active **Temporary Playlist** mode, `+ Next` / `+ Queue`, Language / Deity / Raga / Beat / Tempo stream filters, **Audio vs Video** local-only toggle, **Autoplay Next**, pitch reference display, full scrollable lyrics + script switcher + **Project** trigger, **Cross-Language Edition Notice**, and **`YouTubeSegmentPlayer.tsx`** (`startSec`, `endSec`, external fallback).
+  - **Liked & Saved Setlists**: Synced favorites shelf + owner-only **Saved Setlists** (`user-setlists.ts`) with inline reorder (`↑`/`↓`), Play as Playlist, and 1-click **Slideshow** launch.
+  - **Slideshow & `/slideshow/projector`**: Full-screen distraction-free lyrics overlay (`SlideshowOverlay.tsx`) launchable from track rows, the Stream font-size toolbar (`Projector`), or the minimized dock. Uses `resolveSlideshowLayout` (`packages/shared/src/setlists.ts`) + `computeAutoProjectorFontSize` so short landscape screens (`width > height`, `width >= 500`, `height < 540`) switch to a **1/3 left scrollable controls + Meaning rail** (`«` / `☰ Controls` collapsible) paired with a **2/3 right auto-fitted lyrics canvas** (`20–54px`), while portrait/tall views center cleanly without top clipping. Supports `followStream` continuous tracking (natural auto-advance and manual Prev/Next stay in full-screen projector mode across active playlists/streams), keyboard shortcuts (`←`/`→`/`Space`, `B` blackout, `F` fullscreen, `+/-` font resize, `Esc`), dual-script split, audio controls, lead singer & pitch badges, bounded 4-worker offline pre-caching, and dual-screen projector window (`/slideshow/projector` synced via `BroadcastChannel('bhajami_slideshow_v1')` with Screen Wake Lock).
+  - **Sai Centers (`CentersView.tsx`)**: Center directory, invite-code / approval onboarding, Studio Admin center registration, session creation, phonetic bhajan sign-up picker, candidate-pool curation (including live mid-session `preventDuplicateBhajan` & `maxSlotsPerSinger` adjustments), balance summary, PII-minimized roster/role management, and **Open Session in Slideshow**.
+  - **Minimized Persistent Player Dock**: Stays active when navigating across Home, Stream, Liked, and Centers; keeps YouTube's `200x200 px` player cleanly visible when Video mode is minimized.
+  - **Account & Community Workflows**: `AuthDialog.tsx` (Firebase Google/Email sign-in + `"Sairam !!"` guest greeting + Account Sheet syncing `users/{uid}` preferences, favorites delta queue, and JSON export/delete), `SuggestCorrectionDialog.tsx` (4 contribution types + anonymous `"Universal Sairam"` lyric suggestion flow launchable directly via **Suggest Lyrics** buttons right inside Web & Mobile lyrics areas, backed by strict `firestore.rules` `isValidUniversalSairamCreate` + IP rate limit), `ThemeToggle.tsx` (12 devotional themes), `index-cache.ts` (IndexedDB shard store invalidated on `catalogMeta.version` increment).
 - **`/admin/corrections` (`AdminModerationClient.tsx`)**:
   - Gated in Cloud mode to verified `ADMIN_EMAIL` (`pschax@gmail.com`).
   - **Community Moderation Tabs**: `Waiting for Approval`, `Info Requested` (two-way contributor Q&A loop), `Approved`, `Rejected`, `Email Outbox`.
   - **Daily Curation Workbench** (auto-selected when community pending is `0` and `Doubt > 0` or `Speed > 0`):
     - **`Needs Verification (Doubt)`**: Side-by-side comparison of candidate duplicates (`fetchedTargetIdsRef` deduplicated fetch, `YouTubeSegmentPlayer` audio verification, recording default radio selector, `Keep Distinct` with 1,000-char reason note + quick reason buttons, `Approve Merge & Save Alias`, `Exclude Non-Bhajan`).
-    - **`Missing Lyrics`**: Curate multi-script lyrics sets and full metadata (Deity, Raga, Arohanam/Avarohanam, Gents/Ladies Pitch, Beat, Tempo, Sargam/Western notation, Meaning) with revision snapshots.
+    - **`Missing Lyrics`**: Shard-backed queue (`collectMissingLyricsEntriesCloud`) exposing all missing-lyrics vocal entries (`156`) with search, cursor pagination, **`↻ Scan All Missing Lyrics`** (`rescan_missing_lyrics` Firestore flag sync), and script/speed/meaning/lyrics editing with revision snapshots (all `"Title Seed"` / `"awaiting Sai Rhythms"` stubs stripped cleanly via `filterAuthenticLyricsSets`).
     - **`Tempo / Cadence`**: Shard-backed queue of vocal bhajans missing canonical cadence, live search across title/deity/raga, pagination (`50`/page), on-demand **`▶ Listen`** recording loader, 6 quick buttons (**`S`**, **`MS`**, **`M`**, **`MF`**, **`F`**, **`VF`**), **"Default Remaining (N) to Medium"** with confirmation + chunked progress bar (`50`/batch) + auto shard flush, and **"Sync Search Index Now"**.
     - **`Ambiguous >6.5m`**: Long multi-bhajan compilation YouTube recordings flagged for splitting or exclusion.
     - **`Duplicate Clearance Log`**: Combined audit history from `doNotMergePairs`, `entityAliases`, and local JSONL with `.jsonl` download.
@@ -212,6 +235,12 @@ Both TypeScript and Python compile identical normalization & similarity function
 | `/api/corrections` | `GET`, `POST` | GET: Auth (Admin sees all; user sees own); POST: Non-anon auth | Lists or submits `LyricCorrection` + dispatches Admin email (`Resend` -> `Gmail SMTP` -> local outbox JSON). |
 | `/api/corrections/[id]` | `GET`, `PATCH` | Owner (`submit_followup`) / Admin (`approve`, `request_info`, `reject`) | Moderates submissions, applies `bhajamiOverride` + revisions + `recordAdminCatalogMutation`, notifies contributor/admin. |
 | `/api/admin/curation` | `GET`, `POST` | Admin | GET views: `needs_verification`, `missing_lyrics`, `missing_tempo` (`q`, `cursor`, `limit`), `ambiguous_long`, `runs`, `duplicate_log`. POST actions: `approve_merge`, `keep_distinct`, `publish_curated`, `exclude_non_bhajan`, `set_tempo`, `default_unmarked_tempo_medium`, `flush_search_index`. |
+| `/api/centers` | `GET`, `POST` | Auth (`POST`: Studio Admin only) | Lists active Sai Centers with caller membership (`myMembership`); Admin creates Center + generates one-time invite code (salted `sha256` hash stored in `private/auth`). |
+| `/api/centers/[centerId]/join` | `POST` | Non-anon auth | Joins via Invite Code (`status: 'active'`, `isLeadSinger: true`, `emailOutreachOptIn: true`), requests approval (`'pending'`), or leaves center. |
+| `/api/centers/[centerId]/members` | `GET`, `POST` | Member / Coordinator (`POST`: Coordinator or Admin) | Lists zero-PII roster; approves/rejects pending members, toggles `role` (syncing `coordinatorUids`) / `isLeadSinger`, removes members, or rotates invite code. |
+| `/api/centers/[centerId]/sessions` | `GET`, `POST` | Member / Coordinator (`POST`: Coordinator or Admin) | Lists center sessions (`draft` hidden from non-coordinators) or creates session (`preventDuplicateBhajan: false`, `maxSlotsPerSinger: 2` defaults). |
+| `/api/centers/[centerId]/sessions/[sessionId]` | `GET`, `PATCH` | Member / Coordinator (`PATCH`: Coordinator or Admin) | Reads session detail; Coordinator updates live settings (mid-session `preventDuplicateBhajan`, `maxSlotsPerSinger`, `status`, `finalizedOrder`) or applies `decide_slot` (`autoDemoteCompeting`). |
+| `/api/centers/[centerId]/sessions/[sessionId]/signup` | `POST` | Active member / Coordinator / Admin | Atomic Firestore transaction to `claim` a candidate slot (`validateSlotClaim`) or `withdraw` own slot. |
 | `/api/health` | `GET` | Public | Returns `{ ok, cloudConfigured, catalogVersion, bhajanCount }`. |
 | `/api/local-audio` | `GET` | Local dev only (`LOCAL_ARCHIVE_ENABLED=true`) | HTTP `Range`-capable MP3 streaming restricted to allowlisted local archive directories. |
 | `/api/uploaded-audio` | `GET`, `POST` | POST: Non-anon auth; GET: Public | Uploads (max 25 MB audio formats) and streams community-contributed audio files from `apps/web/data/uploads`. |
@@ -220,11 +249,17 @@ Both TypeScript and Python compile identical normalization & similarity function
 
 ## 7. Mobile Application (`apps/mobile` — Expo 52 / React Native 0.76)
 
-- **Startup & Splash**: `BhajamiSplashOverlay.tsx` runs a multilingual wordmark animation (`splash-sequence.ts`) while `fetchCloudCatalogIndex()` (`cloud-catalog.ts`) loads `catalogMeta/latest` + parallel `catalogIndexShards` directly from Firestore REST (`saibhajanverse`), falling back to `AsyncStorage` (`mobile-storage.ts`) or bundled `catalog-index.v1.json`.
-- **LAN API Resolution (`resolveDefaultApiBase`)**: Uses `EXPO_PUBLIC_API_BASE_URL` if set, otherwise auto-resolves the Metro bundler host (`bundleScriptUrl` IP at `:3000`) or Android emulator bridge (`10.0.2.2:3000`).
+- **Startup, Version-Skip & LRU Cache**: `BhajamiSplashOverlay.tsx` runs a multilingual wordmark animation (`splash-sequence.ts`) while `fetchCloudCatalogIndex()` (`cloud-catalog.ts`) checks `catalogMeta/latest`, skips redundant `catalogIndexShards` downloads when AsyncStorage matches `version` & `totalBhajans`, and reads/writes up to `100` full `Bhajan` docs in a persistent AsyncStorage LRU (`mobile-storage.ts`), falling back cleanly to bundled `catalog-index.v1.json`.
+- **Unified Auth, Themes, Slideshow & Sai Centers**:
+  - `mobile-firebase.ts` (Firebase JS SDK `v11` with AsyncStorage persistence) & `AccountModal.tsx` power Google/Email Sign-In, favorites delta sync, synced practice preferences, and the `"Sairam, <first_name>!"` greeting.
+  - `ThemePickerModal.tsx` exposes all 12 devotional palettes with `System` / explicit overrides and 4-dot swatch previews.
+  - `SlideshowModal.tsx` + track-row quick-project triggers + `mobile-setlists.ts` mirror Web's big-lyrics view, dual-script split, lead/pitch attribution badges, owner-only saved setlists, and `resolveSlideshowLayout` responsive modes (clean non-clipping portrait stacking and collapsible **1/3 left controls+Meaning / 2/3 right auto-fitted lyrics** split in landscape `>= 500px` wide).
+  - `CentersModal.tsx` + `mobile-centers.ts` connect via `getMobileFirebaseIdToken()` to `/api/centers/*` for invite-code joins, phonetic bhajan sign-ups, coordinator candidate curation, and 1-click launching into `SlideshowModal`.
+- **RN Web Compatibility Guards**: Avoids JSX `pointerEvents=` props (using `style.pointerEvents`), uses `boxShadow`/`textShadow` on `Platform.OS === 'web'`, and sets `useNativeDriver: Platform.OS !== 'web'` across animations (`mobile-catalog.test.ts` enforces these statically).
+- **LAN API Resolution (`resolveDefaultApiBase`)**: Uses `EXPO_PUBLIC_API_BASE_URL` if set, otherwise auto-resolves the Metro bundler host (`bundleScriptUrl` IP at `:3000`), Web `location.hostname:3000`, or Android emulator bridge (`10.0.2.2:3000`).
 - **Concurrency-Safe Audio (`SingleActiveAudioController` in `audio-controller.ts`)**:
   - Uses a monotonic `opToken` plus an active `trackedSounds` registry and serialized async teardown (`safeStopAndUnload`) so rapid track skips, play/pause double-taps, mid-load stops, MP3 ↔ YouTube switches, or stale `didJustFinish` callbacks can never leave two `Audio.Sound` instances playing simultaneously.
-  - `MobileYouTubePlayer.tsx` embeds YouTube IFrame Player API with JS pause/stop hooks during track switches and `origin=https://saibhajanverse.web.app`.
+  - `MobileYouTubePlayer.tsx` embeds YouTube IFrame Player API with `enablejsapi: 1`, `origin`, and `isReady` lifecycle guards prior to calling `pauseVideo` / `stopVideo`.
 - **Responsive Minimized Player Dock (`resolveMiniDockLayout` in `search-and-playback.ts`)**: Adapts cleanly across 5 explicit form factors:
   - `ultra_compact` (`width < 360`): video docked above controls, 2-row compact slim bar.
   - `phone_portrait` (`360 <= width < 431`): left video thumbnail (`<=200x200`) + right 2-col controls grid (`Prev`, `Play/Pause`, `Skip`, `Like`, `Close`, `Open Video/Lyrics`).
@@ -240,10 +275,11 @@ Both TypeScript and Python compile identical normalization & similarity function
 | :--- | :--- |
 | `crawl_sairhythms.py` | Polite rate-limited scraper with SQLite checkpointing (`crawl_state.sqlite3`) extracting lyrics, raga, beat, tempo, pitch, glossary, Sai Rhythms recordings, and missing-field flags (`has_tempo`, etc.). |
 | `sync_sssmediacentre.py` | Parses `sssmc_bhajan_a_day_urls.txt` / `/listen` pages, indexing SSS Media Centre MP3 recordings (`sssmediacentre_bhajan_a_day`). |
-| `sync_youtube.py` | Ingests SSS Bhajans & Prasanthi Mandir Live videos/chapters via YouTube Data API (`youtubeVideos` provenance, `embeddable` check, `ambiguous_long >6.5m` tagging, title cleanup). |
+| `sync_youtube.py` | Ingests SSS Bhajans & Prasanthi Mandir Live videos/chapters via YouTube Data API (`youtubeVideos` provenance, `embeddable` check, `ambiguous_long >6.5m` tagging, `Lyrics & Meaning` + `Meaning:` extraction, title cleanup & headless stub title backfill). |
 | `classify_special_tracks.py` | Classifies `instrumental`, `karaoke`, and `special` channel tracks and repairs truncated YouTube titles. |
 | `normalize_legacy_youtube_docs.py` | Idempotently upgrades legacy `yt_*` Firestore docs to canonical `lyricsSets`, cleaned titles, and recording schemas. |
-| `check_duplicates.py` | Compares newly ingested/unverified records against the corpus using `phonetics.py`, staging `needs_verification` candidates. |
+| `enrich_missing_lyrics.py` | Multi-source reconciliation & enrichment for vocal bhajans with missing lyrics (including headless `youtube_prasanthi_mandir_live` stubs): extracts YouTube `Lyrics`/`Meaning` from `youtubeVideos` & batched YouTube Data API v3 (plus opt-in HTTP 429-circuit-broken watch fallback), discovers SSS Bhajans YouTube matches by Indic lyrics proximity, merges high-proximity matches into canonical Sai Rhythms / SSSMC records promoting SSS Media Centre (`sssmediacentre_bhajan_a_day`, `youtube_sss_bhajans`) to default while keeping all versions in `recordings`, and hydrates distinct new bhajans in-place. |
+| `check_duplicates.py` | Compares newly ingested/unverified records against the corpus using `phonetics.py` (with recording-label fallback for headless stubs), staging `needs_verification` candidates. |
 | `auto_resolve_duplicates.py` | Deterministic & curated heuristic duplicate resolver (`--apply --publish-firestore --max-writes 2500`), cross-language N-way `relatedLanguageVersions` linker, Anjaneya -> Hanuman normalizer, and Prasanthi Mandir schedule footer stripper. |
 | `index_builder.py` | Compiles slim `BhajanIndexEntry` docs (normalizing canonical `tempo`), packs `<= 345 KB` shards, computes `CatalogStats` (including `missingTempoCount`), and publishes `catalogMeta/latest` + `packages/shared/data/catalog-index.v1.json`. |
 | `build_catalog.py` | Rebuilds local offline fallback catalog JSON from pipeline outputs. |
@@ -253,7 +289,7 @@ Both TypeScript and Python compile identical normalization & similarity function
 - Never auto-merge a 1-line namavali with a multi-stanza bhajan unless explicit repetition notation (`(4)`) proves equivalence.
 - Never auto-merge shared-recording candidates when lyrics overlap `< 0.40` (routes false positives to `doNotMergePairs`).
 - Preserves admin-verified `bhajamiOverride: true` lyrics/metadata and respects `doNotMergePairs` symmetrically.
-- Runs twice daily via [daily-catalog-sync.yml](.github/workflows/daily-catalog-sync.yml) (`cron: '15 6,18 * * *'`) under `concurrency: { group: daily-catalog-sync, cancel-in-progress: false }`, plus supports on-demand `workflow_dispatch` inputs (`skip_sairhythms`, `run_youtube`, `run_sssmediacentre`, `run_duplicate_check`, `run_auto_resolve_duplicates`, `classify_special_tracks`, `normalize_legacy_youtube`).
+- Runs twice daily via [daily-catalog-sync.yml](.github/workflows/daily-catalog-sync.yml) (`cron: '15 6,18 * * *'`) under `concurrency: { group: daily-catalog-sync, cancel-in-progress: false }` — running `enrich_missing_lyrics.py` (`--source firestore --apply --publish-firestore --search-sss-youtube`) ahead of duplicate checking and shard rebuilding — plus supports on-demand `workflow_dispatch` inputs (`skip_sairhythms`, `run_youtube`, `run_sssmediacentre`, `run_enrich_missing_lyrics`, `run_duplicate_check`, `run_auto_resolve_duplicates`, `classify_special_tracks`, `normalize_legacy_youtube`).
 
 ---
 
@@ -264,9 +300,15 @@ Both TypeScript and Python compile identical normalization & similarity function
 - **Structured Logging (`apps/web/src/lib/logger.ts`)**: Single-line JSON logs (`ts`, `level`, `route`, `errCode`, `httpStatus`, `docPath`, `message`) safe for PII/secret exclusion.
 - **Verification Suites**:
   - `npm run test:phonetics`: TS (`packages/shared/tests/phonetics.test.ts`) + Python (`tools/catalog-pipeline/test_phonetics.py`) Module 0 golden parity (`100+` vectors).
-  - `npm run test:search`: Indic transliteration, unified search, boolean AND/OR, bidirectional raga equivalence, 6-level canonical tempo, Same-Raga gating, and 30-min cooldown shard patcher (`search.test.ts` + `catalog-index-sync.test.ts`).
+  - `npm run test:search`: Indic transliteration, unified search, boolean AND/OR, bidirectional raga equivalence, 6-level canonical tempo, Same-Raga gating, full-lyrics indexing, and 30-min cooldown shard patcher (`search.test.ts` + `catalog-index-sync.test.ts`).
   - `npm run test:recommendations`: Same-raga recommendations, recording priority tiers, vocal isolation, temporary playlists (`recommendations.test.ts`).
+  - `npm run test:themes`: 12 devotional palettes contrast & platform resolver (`themes.test.ts`).
+  - `npm run test:queue`: Play Next, Add to Queue, queue advancement, prefetch selection, recently played (`queue.test.ts`).
+  - `npm run test:user-prefs`: Offline favorite delta queue, cross-device unlike safety, preference merge, script/pitch selection (`user-prefs.test.ts`).
+  - `npm run test:setlists`: Rule-compliant setlist projection, auto projector font sizing, dual-script pairing, `BroadcastChannel` slide building (`setlists.test.ts`).
+  - `npm run test:centers`: Zero-PII choir labels, `validateSlotClaim`, mid-window duplicate toggle, quota freeing, coordinator selection & slideshow projection (`centers.test.ts`).
+  - `npm run test:phase3`: Server `/api/centers/*` Bearer `401`/`403` enforcement, invite-code/approval joins, multi-singer pool & concurrency tests, zero-PII assertions (`centers-and-signups.test.ts`).
   - `npm run test:phase1`: Missing-field calculation & API auth contracts (`missing-fields.test.ts` + `api-auth-contracts.test.ts`).
-  - `npm run test:phase5`: Isolated HTTP port `3099` curation workflows (`publish_curated`, `keep_distinct`, `approve_merge`, `exclude_non_bhajan`, `set_tempo`, `default_unmarked_tempo_medium`), YouTube CSS/TOS invariants, and Admin UI hook regression guards (`curation-and-playback.test.ts`).
-  - `npm run test:mobile`: Cloud shard loading, slugAlias lookup, playback action resolution, LAN URL discovery, responsive mini-dock layout across 5 form factors, and `SingleActiveAudioController` race tests (`mobile-catalog.test.ts`).
-  - `python3 -m unittest discover -s tools/catalog-pipeline -p 'test_*.py'`: Full crawler, YouTube classifier, SSS Media Centre parser, phonetics, and duplicate resolver suite (`47` tests).
+  - `npm run test:phase5`: Isolated HTTP port `3099` curation workflows, YouTube CSS/TOS invariants, and Admin UI hook regression guards (`curation-and-playback.test.ts`).
+  - `npm run test:mobile`: Cloud shard loading, version-skip check, slugAlias lookup, playback resolution, LAN URL discovery, responsive mini-dock layout, RN Web / YouTube lifecycle static checks, and `SingleActiveAudioController` race tests (`mobile-catalog.test.ts`).
+  - `python3 -m unittest discover -s tools/catalog-pipeline -p 'test_*.py'`: Full crawler, YouTube classifier, SSS Media Centre parser, phonetics, and duplicate resolver suite.

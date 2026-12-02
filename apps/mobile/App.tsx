@@ -1,8 +1,13 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  AppState,
+  Image,
   InteractionManager,
+  Modal,
   NativeModules,
+  PanResponder,
   Platform,
   Pressable,
   SafeAreaView,
@@ -13,28 +18,73 @@ import {
   useColorScheme,
   useWindowDimensions,
   View,
+  type ViewStyle,
 } from 'react-native';
-import { Audio } from 'expo-av';
+import { Audio, InterruptionModeAndroid, InterruptionModeIOS } from 'expo-av';
+import * as Haptics from 'expo-haptics';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
+import { onAuthStateChanged } from 'firebase/auth';
+import { AccountModal } from './src/components/AccountModal';
 import { BhajamiSplashOverlay } from './src/components/BhajamiSplashOverlay';
+import { CentersModal } from './src/components/CentersModal';
+import { DevotionalButton } from './src/components/DevotionalButton';
+import { DevotionalSlider } from './src/components/DevotionalSlider';
+import { GlassSurface } from './src/components/GlassSurface';
+import { SkeletonBox, SkeletonLyricsBlock } from './src/components/SkeletonShimmer';
+import { SlideshowModal } from './src/components/SlideshowModal';
+import { SuggestLyricsModal } from './src/components/SuggestLyricsModal';
+import { THEME_SKETCH_ASSETS } from './src/lib/theme-sketch-assets';
+import { ThemePickerModal } from './src/components/ThemePickerModal';
 import {
+  advancePlaybackQueue,
+  appendToUserQueue,
   buildStreamQueue,
   buildTemporaryPlaylistQueue,
+  clampLyricsFontSize,
+  computeSameRagaEntries,
   computeSimilarBhajans,
   createBhajanSearchIndex,
+  DEFAULT_MOBILE_LYRICS_FONT_SIZE,
+  extractFirstName,
+  filterAuthenticLyricsSets,
+  formatDevotionalGreeting,
   formatSearchMatchBadge,
+  generateSetlistId,
+  getUpcomingPrefetchEntries,
+  getUserInitials,
   groupRecommendationsByRaga,
+  insertPlayNext,
+  MAX_LYRICS_FONT_SIZE,
+  mergeRecentlyPlayedIds,
+  mergeUserPreferencesOnSignIn,
+  MIN_LYRICS_FONT_SIZE,
   normalizeRagaKey,
+  pickPreferredLyricsSetIndex,
   pickStreamRecording,
+  recordFavoriteDelta,
+  recordRecentlyPlayed,
+  removeFromUserQueue,
+  reorderSetlistItems,
+  resolveDevotionalTheme,
   resolveLikedSet,
+  resolveRecentlyPlayedEntries,
+  sanitizeSyncedUserPreferences,
   searchBhajanIndexEntries,
+  STREAM_BEAT_OPTIONS,
+  STREAM_LANGUAGE_OPTIONS,
+  STREAM_TEMPO_OPTIONS,
   type Bhajan,
   type BhajanIndexEntry,
   type BhajanRecommendation,
   type CatalogIndexPayload,
+  type SetlistItem,
+  type StreamLanguageFilter,
   type StreamMediaMode,
   type StreamModeKind,
+  type SyncedUserPreferences,
+  type ThemePreference,
+  type UserSetlist,
 } from '@bhajami/shared';
 import {
   MobileYouTubePlayer,
@@ -51,15 +101,41 @@ import {
   getBundledCatalogIndex,
 } from './src/lib/cloud-catalog';
 import {
+  clearCachedBhajanDetails,
+  loadCachedBhajanDetails,
   loadCachedCatalogIndex,
+  loadPendingFavoriteOps,
   loadStoredLikedIds,
+  loadStoredLyricsFontSize,
   loadStoredMediaMode,
-  loadStoredThemeMode,
+  loadStoredPracticePrefs,
+  loadStoredRecentlyPlayedIds,
+  loadStoredThemePreference,
+  saveCachedBhajanDetail,
   saveCachedCatalogIndex,
+  savePendingFavoriteOps,
   saveStoredLikedIds,
+  saveStoredLyricsFontSize,
   saveStoredMediaMode,
-  saveStoredThemeMode,
+  saveStoredPracticePrefs,
+  saveStoredRecentlyPlayedIds,
+  saveStoredThemePreference,
 } from './src/lib/mobile-storage';
+import {
+  consumeMobileGoogleRedirect,
+  getMobileFirebaseAuth,
+  isMobileFirebaseConfigured,
+  mapFirebaseUserToMobileSession,
+  syncLoadMobileUserProfile,
+  syncSaveMobileUserProfile,
+  type MobileSessionUser,
+} from './src/lib/mobile-firebase';
+import {
+  loadMobileSetlists,
+  syncDeleteMobileSetlist,
+  syncLoadMobileSetlists,
+  syncSaveMobileSetlist,
+} from './src/lib/mobile-setlists';
 import {
   resolveDefaultApiBase,
   resolveMiniDockLayout,
@@ -67,6 +143,20 @@ import {
 } from './src/lib/search-and-playback';
 
 type AppTab = 'home' | 'stream' | 'liked';
+type MobileNowPlayingTab = 'lyrics' | 'up_next' | 'same_raga';
+
+const USE_NATIVE_DRIVER = Platform.OS !== 'web';
+
+const MOBILE_INTENT_LANGUAGES: ReadonlyArray<{
+  value: StreamLanguageFilter;
+  label: string;
+}> = [
+  { value: 'english', label: 'English' },
+  { value: 'tamil', label: 'Tamil' },
+  { value: 'telugu', label: 'Telugu' },
+  { value: 'japanese', label: 'Japanese' },
+  { value: 'spanish', label: 'Spanish' },
+];
 
 const DEFAULT_API_BASE = resolveDefaultApiBase({
   envBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL,
@@ -84,64 +174,52 @@ const MIN_LIKES_FOR_YOU = 3;
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
-interface ThemePalette {
-  mode: 'light' | 'dark';
-  bg: string;
-  surface: string;
-  surfaceRaised: string;
-  border: string;
-  text: string;
-  textMuted: string;
-  accent: string;
-  accentText: string;
-  chipBg: string;
-  badgeSuccessBg: string;
-  badgeSuccessText: string;
-  youtubeBg: string;
-  youtubeText: string;
+function formatClockMs(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '0:00';
+  const totalSec = Math.floor(ms / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
 }
-
-const LIGHT_THEME: ThemePalette = {
-  mode: 'light',
-  bg: '#FCF8F2',
-  surface: '#FFFDF9',
-  surfaceRaised: '#F6EDE0',
-  border: '#E5D3BC',
-  text: '#231710',
-  textMuted: '#6A5344',
-  accent: '#C45A1A',
-  accentText: '#FFFBF7',
-  chipBg: '#F1E2CE',
-  badgeSuccessBg: '#E4F3EA',
-  badgeSuccessText: '#1C5B38',
-  youtubeBg: '#B91C1C',
-  youtubeText: '#FFFFFF',
-};
-
-const DARK_THEME: ThemePalette = {
-  mode: 'dark',
-  bg: '#131019',
-  surface: '#1C1725',
-  surfaceRaised: '#261F33',
-  border: '#3A2F4D',
-  text: '#F7EFE6',
-  textMuted: '#B9A99B',
-  accent: '#F09B4B',
-  accentText: '#1A1109',
-  chipBg: '#2F2640',
-  badgeSuccessBg: '#193528',
-  badgeSuccessText: '#8CE0AE',
-  youtubeBg: '#DC2626',
-  youtubeText: '#FFFFFF',
-};
 
 export default function App() {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  const systemScheme = useColorScheme();
-  const [themeMode, setThemeMode] = useState<'light' | 'dark'>(
-    systemScheme === 'dark' ? 'dark' : 'light',
+  const systemSchemeRaw = useColorScheme();
+  const systemScheme: 'light' | 'dark' = systemSchemeRaw === 'dark' ? 'dark' : 'light';
+  const [themePreference, setThemePreference] = useState<ThemePreference>('system');
+  const [themePickerOpen, setThemePickerOpen] = useState(false);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [centersModalOpen, setCentersModalOpen] = useState(false);
+  const [suggestLyricsBhajan, setSuggestLyricsBhajan] = useState<Bhajan | null>(null);
+  const [authUser, setAuthUser] = useState<MobileSessionUser | null>(null);
+  const [syncStatus, setSyncStatus] = useState<'device' | 'syncing' | 'synced'>('device');
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [practicePrefs, setPracticePrefs] = useState<SyncedUserPreferences>({});
+  const [savedSetlists, setSavedSetlists] = useState<UserSetlist[]>([]);
+  const [loadingSetlists, setLoadingSetlists] = useState(false);
+  const [editingSetlistId, setEditingSetlistId] = useState<string | null>(null);
+  const [saveSetlistDraft, setSaveSetlistDraft] = useState<{
+    title: string;
+    occasion: string;
+    items: SetlistItem[];
+  } | null>(null);
+  const [slideshowState, setSlideshowState] = useState<{
+    open: boolean;
+    deckTitle: string;
+    items: SetlistItem[];
+    initialIndex: number;
+    followStream?: boolean;
+  } | null>(null);
+  const loadedSetlistUidRef = useRef<string | null>(null);
+  const firebaseConfigured = isMobileFirebaseConfigured();
+  const resolvedTheme = useMemo(
+    () => resolveDevotionalTheme(themePreference, systemScheme),
+    [themePreference, systemScheme],
   );
-  const theme = themeMode === 'dark' ? DARK_THEME : LIGHT_THEME;
+  const theme = useMemo(
+    () => ({ ...resolvedTheme, mode: resolvedTheme.scheme }),
+    [resolvedTheme],
+  );
 
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const apiBaseUrl = DEFAULT_API_BASE;
@@ -153,6 +231,8 @@ export default function App() {
   const [catalogIndex, setCatalogIndex] = useState<CatalogIndexPayload>(() =>
     getBundledCatalogIndex(),
   );
+  const catalogIndexRef = useRef(catalogIndex);
+  catalogIndexRef.current = catalogIndex;
   const [syncingIndex, setSyncingIndex] = useState(false);
   const [bhajanCache, setBhajanCache] = useState<Record<string, Bhajan>>({});
 
@@ -187,9 +267,13 @@ export default function App() {
   const [streamMediaMode, setStreamMediaMode] = useState<StreamMediaMode>('audio');
   const [streamAutoPlay, setStreamAutoPlay] = useState(true);
   const [streamMode, setStreamMode] = useState<StreamModeKind>('discovery');
+  const [streamLanguage, setStreamLanguage] = useState<StreamLanguageFilter>('sanskrit_hindi');
   const [streamDeity, setStreamDeity] = useState<string>('All');
   const [streamRaga, setStreamRaga] = useState<string>('');
+  const [streamBeat, setStreamBeat] = useState<string>('');
+  const [streamTempo, setStreamTempo] = useState<string>('');
   const [streamSeed, setStreamSeed] = useState(1);
+  const [nowPlayingTab, setNowPlayingTab] = useState<MobileNowPlayingTab>('lyrics');
   const [pinnedStreamEntry, setPinnedStreamEntry] = useState<BhajanIndexEntry | null>(null);
   const [tempPlaylist, setTempPlaylist] = useState<{
     label: string;
@@ -197,6 +281,12 @@ export default function App() {
     shuffleSeed: number;
   } | null>(null);
   const [streamIdx, setStreamIdx] = useState(0);
+  const [userQueue, setUserQueue] = useState<BhajanIndexEntry[]>([]);
+  const [activeUserEntry, setActiveUserEntry] = useState<BhajanIndexEntry | null>(null);
+  const [recentlyPlayedIds, setRecentlyPlayedIds] = useState<string[]>([]);
+  const [queueNotice, setQueueNotice] = useState<string | null>(null);
+  const prefetchingIdsRef = useRef<Set<string>>(new Set());
+  const queueNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [streamLoadingDetail, setStreamLoadingDetail] = useState(false);
   const [streamDetailFailed, setStreamDetailFailed] = useState(false);
   const [showStreamLyrics, setShowStreamLyrics] = useState(false);
@@ -213,13 +303,70 @@ export default function App() {
   // Direct MP3 playback via serialized SingleActiveAudioController (prevents overlapping async loads)
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);
+  const [audioPositionMs, setAudioPositionMs] = useState(0);
+  const [audioDurationMs, setAudioDurationMs] = useState(0);
+  const [lyricsFontSize, setLyricsFontSize] = useState(DEFAULT_MOBILE_LYRICS_FONT_SIZE);
+  const authUserRef = useRef<MobileSessionUser | null>(null);
+  authUserRef.current = authUser;
+  const practicePrefsRef = useRef<SyncedUserPreferences>(practicePrefs);
+  practicePrefsRef.current = practicePrefs;
+  const likedIdsRef = useRef<string[]>(likedIds);
+  likedIdsRef.current = likedIds;
+  const themePrefRef = useRef<ThemePreference>(themePreference);
+  themePrefRef.current = themePreference;
+  const lyricsFontSizeRef = useRef<number>(lyricsFontSize);
+  lyricsFontSizeRef.current = lyricsFontSize;
+  const recentlyPlayedIdsRef = useRef<string[]>(recentlyPlayedIds);
+  recentlyPlayedIdsRef.current = recentlyPlayedIds;
+  const recentDirtyRef = useRef(false);
+  const lastProfilePullAtRef = useRef(0);
+  const streamIsMinimizedRef = useRef(false);
+  const streamSessionActiveRef = useRef(false);
+  const activeStreamEntryRef = useRef<BhajanIndexEntry | null>(null);
+  const effectiveStreamPlayingRef = useRef(false);
+  const toggleStreamPlayPauseRef = useRef<() => void>(() => {});
+  const miniDockFlashAnim = useRef(new Animated.Value(0)).current;
+  const miniDockFlashOpacity = useMemo(
+    () =>
+      miniDockFlashAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, 0.2],
+      }),
+    [miniDockFlashAnim],
+  );
+  const [miniDockFlashing, setMiniDockFlashing] = useState(false);
+  const triggerMiniDockFlash = useCallback(() => {
+    setMiniDockFlashing(true);
+    miniDockFlashAnim.stopAnimation();
+    miniDockFlashAnim.setValue(0);
+    Animated.sequence([
+      Animated.timing(miniDockFlashAnim, { toValue: 1, duration: 180, useNativeDriver: false }),
+      Animated.timing(miniDockFlashAnim, { toValue: 0.2, duration: 170, useNativeDriver: false }),
+      Animated.timing(miniDockFlashAnim, { toValue: 1, duration: 200, useNativeDriver: false }),
+      Animated.timing(miniDockFlashAnim, { toValue: 0, duration: 480, useNativeDriver: false }),
+    ]).start(({ finished }) => {
+      if (finished) {
+        setMiniDockFlashing(false);
+      }
+    });
+  }, [miniDockFlashAnim]);
+  const userDocExistsRef = useRef(false);
+  const syncDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const streamAutoPlayRef = useRef(streamAutoPlay);
   streamAutoPlayRef.current = streamAutoPlay;
   const audioControllerRef = useRef<SingleActiveAudioController | null>(null);
   if (!audioControllerRef.current) {
     audioControllerRef.current = createSingleActiveAudioController(
       async (uri, onStatus) => {
-        await Audio.setAudioModeAsync({ playsInSilentModeIOS: true }).catch(() => {});
+        await Audio.setAudioModeAsync({
+          allowsRecordingIOS: false,
+          playsInSilentModeIOS: true,
+          staysActiveInBackground: true,
+          interruptionModeIOS: InterruptionModeIOS.DoNotMix,
+          interruptionModeAndroid: InterruptionModeAndroid.DoNotMix,
+          shouldDuckAndroid: true,
+          playThroughEarpieceAndroid: false,
+        }).catch(() => {});
         const { sound } = await Audio.Sound.createAsync(
           { uri },
           { shouldPlay: false },
@@ -230,9 +377,132 @@ export default function App() {
       {
         onPlayingChange: setIsAudioPlaying,
         onLoadingChange: setIsLoadingAudio,
+        onProgressChange: (pos, dur) => {
+          setAudioPositionMs(pos);
+          setAudioDurationMs(dur);
+        },
       },
     );
   }
+
+  const handleSeekAudioMs = useCallback((nextMs: number) => {
+    setAudioPositionMs(nextMs);
+    void audioControllerRef.current?.seekTo(nextMs);
+  }, []);
+
+  const flushCloudSync = useCallback(
+    async (overrides?: {
+      favorites?: readonly string[];
+      recentlyPlayed?: readonly string[];
+      preferences?: SyncedUserPreferences;
+      markLogin?: boolean;
+    }) => {
+      if (syncDebounceTimerRef.current) {
+        clearTimeout(syncDebounceTimerRef.current);
+        syncDebounceTimerRef.current = null;
+      }
+      const activeUser = authUserRef.current;
+      if (!activeUser?.uid) return;
+      setSyncStatus('syncing');
+      const result = await syncSaveMobileUserProfile({
+        uid: activeUser.uid,
+        docExists: userDocExistsRef.current,
+        favorites: overrides?.favorites ?? likedIdsRef.current,
+        recentlyPlayed: overrides?.recentlyPlayed ?? recentlyPlayedIdsRef.current,
+        preferences: overrides?.preferences ?? practicePrefsRef.current,
+        email: activeUser.email,
+        displayName: activeUser.name,
+        photoURL: activeUser.photoURL ?? null,
+        markLogin: overrides?.markLogin,
+      });
+      userDocExistsRef.current = result.docExists;
+      if (result.ok) {
+        recentDirtyRef.current = false;
+        setSyncStatus('synced');
+        setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+      } else {
+        setSyncStatus('device');
+      }
+    },
+    [],
+  );
+
+  const scheduleCloudSync = useCallback(() => {
+    if (!authUserRef.current?.uid) return;
+    if (syncDebounceTimerRef.current) {
+      clearTimeout(syncDebounceTimerRef.current);
+    }
+    setSyncStatus('syncing');
+    syncDebounceTimerRef.current = setTimeout(() => {
+      void flushCloudSync();
+    }, 1000);
+  }, [flushCloudSync]);
+
+  const pullLatestMobileCloudProfile = useCallback(async (force = false) => {
+    const activeUser = authUserRef.current;
+    if (!activeUser?.uid) return;
+    if (recentDirtyRef.current || syncDebounceTimerRef.current) {
+      await flushCloudSync();
+    }
+    const nowMs = Date.now();
+    if (!force && nowMs - lastProfilePullAtRef.current < 20000) return;
+    lastProfilePullAtRef.current = nowMs;
+
+    const profile = await syncLoadMobileUserProfile(activeUser.uid);
+    if (authUserRef.current?.uid !== activeUser.uid) return;
+    userDocExistsRef.current = profile.docExists;
+    setLikedIds(profile.favorites);
+    likedIdsRef.current = profile.favorites;
+
+    const localRecent = await loadStoredRecentlyPlayedIds(activeUser.uid);
+    const mergedRecent = mergeRecentlyPlayedIds({
+      remote: profile.remoteRecentlyPlayed,
+      local: localRecent,
+      hasRemoteField: profile.hasRemoteRecentlyPlayed,
+      localDirty: recentDirtyRef.current,
+    });
+    setRecentlyPlayedIds(mergedRecent);
+    recentlyPlayedIdsRef.current = mergedRecent;
+    await saveStoredRecentlyPlayedIds(mergedRecent, activeUser.uid);
+
+    const guestPrefs = sanitizeSyncedUserPreferences({
+      ...practicePrefsRef.current,
+      theme: themePrefRef.current,
+      fontSize: lyricsFontSizeRef.current,
+    });
+    const mergedPrefs = mergeUserPreferencesOnSignIn({
+      remoteDocExists: profile.docExists,
+      remotePrefs: profile.remotePrefs,
+      guestPrefs,
+    });
+    setPracticePrefs(mergedPrefs.resolved);
+    practicePrefsRef.current = mergedPrefs.resolved;
+    await saveStoredPracticePrefs(mergedPrefs.resolved);
+    if (mergedPrefs.resolved.theme) {
+      setThemePreference(mergedPrefs.resolved.theme);
+      themePrefRef.current = mergedPrefs.resolved.theme;
+      await saveStoredThemePreference(mergedPrefs.resolved.theme);
+    }
+    setSyncStatus('synced');
+    setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+  }, [flushCloudSync]);
+
+  const handleLyricsFontSizeChange = useCallback(
+    (nextSize: number) => {
+      const clamped = clampLyricsFontSize(nextSize, DEFAULT_MOBILE_LYRICS_FONT_SIZE);
+      setLyricsFontSize(clamped);
+      lyricsFontSizeRef.current = clamped;
+      void saveStoredLyricsFontSize(clamped);
+      setPracticePrefs((prev) => {
+        const next = sanitizeSyncedUserPreferences({ ...prev, fontSize: clamped });
+        practicePrefsRef.current = next;
+        void saveStoredPracticePrefs(next);
+        return next;
+      });
+      scheduleCloudSync();
+    },
+    [scheduleCloudSync],
+  );
 
   const unloadAudio = useCallback(async () => {
     await audioControllerRef.current?.stopAndUnload();
@@ -251,13 +521,19 @@ export default function App() {
     }
   }, [activeTab]);
 
-  const refreshCloudCatalog = useCallback(async () => {
+  const refreshCloudCatalog = useCallback(async (seedCachedIndex?: CatalogIndexPayload | null) => {
     setSyncingIndex(true);
     try {
-      const result = await fetchCloudCatalogIndex({ projectId: DEFAULT_FIREBASE_PROJECT_ID });
+      const cachedCandidate = seedCachedIndex ?? catalogIndexRef.current;
+      const result = await fetchCloudCatalogIndex({
+        projectId: DEFAULT_FIREBASE_PROJECT_ID,
+        cachedIndex: cachedCandidate,
+      });
       if (result.source === 'cloud' && result.payload.entries.length > 0) {
         setCatalogIndex(result.payload);
+        catalogIndexRef.current = result.payload;
         setBhajanCache({});
+        await clearCachedBhajanDetails();
         await saveCachedCatalogIndex(result.payload);
       }
     } finally {
@@ -279,21 +555,50 @@ export default function App() {
     void (async () => {
       try {
         setBootProgress(0.38);
-        const [storedLikes, storedTheme, storedMediaMode, cachedIndex] = await Promise.all([
+        const [
+          storedLikes,
+          storedRecent,
+          storedThemePref,
+          storedLyricsSize,
+          storedPracticePrefs,
+          storedMediaMode,
+          cachedIndex,
+        ] = await Promise.all([
           loadStoredLikedIds(),
-          loadStoredThemeMode(),
+          loadStoredRecentlyPlayedIds(),
+          loadStoredThemePreference(),
+          loadStoredLyricsFontSize(),
+          loadStoredPracticePrefs(),
           loadStoredMediaMode(),
           loadCachedCatalogIndex(),
         ]);
         if (cancelled) return;
         if (storedLikes.length > 0) setLikedIds(storedLikes);
-        if (storedTheme) setThemeMode(storedTheme);
+        if (storedRecent.length > 0) {
+          setRecentlyPlayedIds(storedRecent);
+          recentlyPlayedIdsRef.current = storedRecent;
+        }
+        if (storedThemePref) setThemePreference(storedThemePref);
+        if (storedLyricsSize) setLyricsFontSize(storedLyricsSize);
+        if (Object.keys(storedPracticePrefs).length > 0) {
+          setPracticePrefs(storedPracticePrefs);
+          practicePrefsRef.current = storedPracticePrefs;
+        }
         if (storedMediaMode) setStreamMediaMode(storedMediaMode);
+
+        let effectiveIndex = catalogIndexRef.current;
         if (cachedIndex && cachedIndex.version > 0 && cachedIndex.entries.length > 0) {
           setCatalogIndex(cachedIndex);
+          catalogIndexRef.current = cachedIndex;
+          effectiveIndex = cachedIndex;
         }
+        const persistedDetails = await loadCachedBhajanDetails(effectiveIndex.version);
+        if (!cancelled && Object.keys(persistedDetails).length > 0) {
+          setBhajanCache(persistedDetails);
+        }
+
         setBootProgress(0.75);
-        await refreshCloudCatalog();
+        await refreshCloudCatalog(effectiveIndex);
         if (!cancelled) {
           setBootProgress(1);
           setBootHydrated(true);
@@ -312,6 +617,178 @@ export default function App() {
       clearTimeout(fallbackTimer);
     };
   }, [refreshCloudCatalog]);
+
+  // Listen to Firebase Auth state & consume Web OAuth redirects cleanly
+  useEffect(() => {
+    const auth = getMobileFirebaseAuth();
+    if (!auth) return;
+    let cancelled = false;
+    void consumeMobileGoogleRedirect();
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      if (cancelled) return;
+      if (fbUser && !fbUser.isAnonymous) {
+        setAuthUser(mapFirebaseUserToMobileSession(fbUser));
+      } else {
+        setAuthUser(null);
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, []);
+
+  // Hydrate cloud profile, favorites & synced practice prefs on sign-in; revert cleanly on sign-out
+  useEffect(() => {
+    let cancelled = false;
+    const activeUid = authUser?.uid;
+    if (!activeUid) {
+      userDocExistsRef.current = false;
+      recentDirtyRef.current = false;
+      setSyncStatus('device');
+      setLastSyncedAt(null);
+      void Promise.all([
+        loadStoredLikedIds(null),
+        loadStoredRecentlyPlayedIds(null),
+      ]).then(([guestIds, guestRecent]) => {
+        if (!cancelled) {
+          setLikedIds(guestIds);
+          setRecentlyPlayedIds(guestRecent);
+          recentlyPlayedIdsRef.current = guestRecent;
+        }
+      });
+      return;
+    }
+
+    setSyncStatus('syncing');
+    void (async () => {
+      const profile = await syncLoadMobileUserProfile(activeUid);
+      if (cancelled) return;
+      userDocExistsRef.current = profile.docExists;
+      lastProfilePullAtRef.current = Date.now();
+      setLikedIds(profile.favorites);
+      likedIdsRef.current = profile.favorites;
+
+      const localRecent = await loadStoredRecentlyPlayedIds(activeUid);
+      if (cancelled) return;
+      const mergedRecent = mergeRecentlyPlayedIds({
+        remote: profile.remoteRecentlyPlayed,
+        local: localRecent,
+        hasRemoteField: profile.hasRemoteRecentlyPlayed,
+        localDirty: recentDirtyRef.current,
+      });
+      setRecentlyPlayedIds(mergedRecent);
+      recentlyPlayedIdsRef.current = mergedRecent;
+      await saveStoredRecentlyPlayedIds(mergedRecent, activeUid);
+      const shouldPushInitialRecent =
+        !profile.hasRemoteRecentlyPlayed && mergedRecent.length > 0;
+
+      const guestPrefs = sanitizeSyncedUserPreferences({
+        ...practicePrefsRef.current,
+        theme: themePrefRef.current,
+        fontSize: lyricsFontSizeRef.current,
+      });
+      const mergedPrefs = mergeUserPreferencesOnSignIn({
+        remoteDocExists: profile.docExists,
+        remotePrefs: profile.remotePrefs,
+        guestPrefs,
+      });
+      setPracticePrefs(mergedPrefs.resolved);
+      practicePrefsRef.current = mergedPrefs.resolved;
+      await saveStoredPracticePrefs(mergedPrefs.resolved);
+
+      if (mergedPrefs.resolved.theme) {
+        setThemePreference(mergedPrefs.resolved.theme);
+        themePrefRef.current = mergedPrefs.resolved.theme;
+        await saveStoredThemePreference(mergedPrefs.resolved.theme);
+      }
+      if (typeof mergedPrefs.resolved.fontSize === 'number') {
+        const clamped = clampLyricsFontSize(
+          mergedPrefs.resolved.fontSize,
+          DEFAULT_MOBILE_LYRICS_FONT_SIZE,
+        );
+        setLyricsFontSize(clamped);
+        lyricsFontSizeRef.current = clamped;
+        await saveStoredLyricsFontSize(clamped);
+      }
+
+      const shouldSave =
+        !profile.docExists ||
+        profile.hadGuestMerge ||
+        profile.hadPendingOps ||
+        mergedPrefs.shouldPushInitial ||
+        shouldPushInitialRecent;
+
+      if (shouldSave) {
+        const saved = await syncSaveMobileUserProfile({
+          uid: activeUid,
+          docExists: profile.docExists,
+          favorites: profile.favorites,
+          recentlyPlayed: mergedRecent,
+          preferences: mergedPrefs.resolved,
+          email: authUser.email,
+          displayName: authUser.name,
+          photoURL: authUser.photoURL ?? null,
+          markLogin: true,
+        });
+        if (!cancelled) {
+          userDocExistsRef.current = saved.docExists;
+          recentDirtyRef.current = false;
+          if (profile.hadGuestMerge) {
+            await saveStoredLikedIds([], null);
+          }
+        }
+      }
+      if (!cancelled) {
+        setSyncStatus('synced');
+        setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser?.email, authUser?.name, authUser?.photoURL, authUser?.uid]);
+
+  // Flush pending debounced sync when app backgrounds; refresh when returning to foreground/focus
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') {
+        if (syncDebounceTimerRef.current || recentDirtyRef.current) {
+          void flushCloudSync();
+        }
+      } else {
+        void pullLatestMobileCloudProfile(false);
+      }
+    });
+    const hasDoc = Platform.OS === 'web' && typeof document !== 'undefined';
+    const onWebVis = () => {
+      if (document.visibilityState === 'hidden') {
+        if (syncDebounceTimerRef.current || recentDirtyRef.current) {
+          void flushCloudSync();
+        }
+      } else if (document.visibilityState === 'visible') {
+        void pullLatestMobileCloudProfile(false);
+      }
+    };
+    const onWebFocus = () => {
+      void pullLatestMobileCloudProfile(false);
+    };
+    if (hasDoc) {
+      document.addEventListener('visibilitychange', onWebVis);
+      window.addEventListener('focus', onWebFocus);
+    }
+    return () => {
+      sub.remove();
+      if (hasDoc) {
+        document.removeEventListener('visibilitychange', onWebVis);
+        window.removeEventListener('focus', onWebFocus);
+      }
+      if (syncDebounceTimerRef.current) {
+        clearTimeout(syncDebounceTimerRef.current);
+      }
+    };
+  }, [flushCloudSync, pullLatestMobileCloudProfile]);
 
   const likedSet = useMemo(
     () => resolveLikedSet(likedIds, catalogIndex.entries),
@@ -426,9 +903,6 @@ export default function App() {
       ? `Same Raga: ${homeSearch.seedRagas.slice(0, 2).join(' · ')}`
       : `Same Raga as "${trimmedDeferredQuery}"`;
 
-  const likedIdsRef = useRef(likedIds);
-  likedIdsRef.current = likedIds;
-
   const streamQueue = useMemo(() => {
     if (tempPlaylist) {
       return buildTemporaryPlaylistQueue(tempPlaylist.entries, {
@@ -438,8 +912,11 @@ export default function App() {
     const base = buildStreamQueue(catalogIndex.entries, {
       mode: streamMode,
       likedIds: likedIdsRef.current,
+      languageFilter: streamMode === 'discovery' ? streamLanguage : 'all',
       deityFilter: streamDeity,
       ragaFilter: streamRaga,
+      beatFilter: streamBeat,
+      tempoFilter: streamTempo,
       seed: streamSeed,
     });
     if (!pinnedStreamEntry) return base;
@@ -447,24 +924,112 @@ export default function App() {
   }, [
     catalogIndex.entries,
     pinnedStreamEntry,
+    streamBeat,
     streamDeity,
+    streamLanguage,
     streamMode,
     streamRaga,
     streamSeed,
+    streamTempo,
     tempPlaylist,
   ]);
 
   useEffect(() => {
     setPinnedStreamEntry(null);
+    setActiveUserEntry(null);
     setStreamIdx(0);
-  }, [streamDeity, streamMode, streamRaga, streamSeed]);
+  }, [streamBeat, streamDeity, streamLanguage, streamMode, streamRaga, streamSeed, streamTempo]);
 
   const safeStreamIdx =
     streamQueue.length > 0 ? Math.min(streamIdx, streamQueue.length - 1) : 0;
-  const activeStreamEntry: BhajanIndexEntry | null = streamQueue[safeStreamIdx] ?? null;
+  const activeStreamEntry: BhajanIndexEntry | null =
+    activeUserEntry ?? (streamQueue[safeStreamIdx] ?? null);
   const activeStreamBhajan: Bhajan | null = activeStreamEntry
     ? bhajanCache[activeStreamEntry.id] ?? null
     : null;
+
+  const currentSameRagaEntries = useMemo(
+    () => computeSameRagaEntries(activeStreamEntry, catalogIndex.entries, 10),
+    [activeStreamEntry, catalogIndex.entries],
+  );
+  const sameRagaDisplayEntries: BhajanIndexEntry[] =
+    currentSameRagaEntries.length > 0
+      ? currentSameRagaEntries
+      : similarRecs.slice(0, 8).map((r) => r.entry);
+
+  const hasCustomStreamFilters = Boolean(
+    streamDeity !== 'All' ||
+      streamRaga !== '' ||
+      streamBeat !== '' ||
+      streamTempo !== '' ||
+      (streamMode === 'discovery' && streamLanguage !== 'sanskrit_hindi'),
+  );
+
+  const resetStreamFilters = useCallback(() => {
+    setTempPlaylist(null);
+    setActiveUserEntry(null);
+    setStreamLanguage('sanskrit_hindi');
+    setStreamDeity('All');
+    setStreamRaga('');
+    setStreamBeat('');
+    setStreamTempo('');
+    setStreamSeed((s) => s + 1);
+  }, []);
+
+  const streamQueueRef = useRef(streamQueue);
+  streamQueueRef.current = streamQueue;
+  const tempPlaylistRef = useRef(tempPlaylist);
+  tempPlaylistRef.current = tempPlaylist;
+  const safeStreamIdxRef = useRef(safeStreamIdx);
+  safeStreamIdxRef.current = safeStreamIdx;
+  const userQueueRef = useRef(userQueue);
+  userQueueRef.current = userQueue;
+  const activeUserEntryRef = useRef(activeUserEntry);
+  activeUserEntryRef.current = activeUserEntry;
+
+  const showQueueNotice = useCallback((message: string) => {
+    setQueueNotice(message);
+    if (queueNoticeTimerRef.current) clearTimeout(queueNoticeTimerRef.current);
+    queueNoticeTimerRef.current = setTimeout(() => {
+      setQueueNotice(null);
+    }, 2400);
+  }, []);
+
+  const handlePlayNext = useCallback(
+    (entry: BhajanIndexEntry) => {
+      setUserQueue((prev) => insertPlayNext(prev, entry));
+      setStreamSessionActive(true);
+      showQueueNotice(`Queued next: ${entry.title}`);
+    },
+    [showQueueNotice],
+  );
+
+  const handleAddToQueue = useCallback(
+    (entry: BhajanIndexEntry) => {
+      setUserQueue((prev) => appendToUserQueue(prev, entry));
+      setStreamSessionActive(true);
+      showQueueNotice(`Added to queue: ${entry.title}`);
+    },
+    [showQueueNotice],
+  );
+
+  const handleSelectUserQueueIndex = useCallback((idx: number) => {
+    setUserQueue((prev) => {
+      const picked = prev[idx];
+      if (!picked) return prev;
+      setActiveUserEntry(picked);
+      setStreamSessionActive(true);
+      return prev.filter((_, i) => i !== idx);
+    });
+  }, []);
+
+  const handleRemoveUserQueueItem = useCallback((bhajanId: string) => {
+    setUserQueue((prev) => removeFromUserQueue(prev, bhajanId));
+  }, []);
+
+  const handleClearUserQueue = useCallback(() => {
+    setUserQueue([]);
+  }, []);
 
   const loadDetailForId = useCallback(
     async (
@@ -479,6 +1044,7 @@ export default function App() {
         const doc = await fetchCloudBhajanDetail(id, { projectId: DEFAULT_FIREBASE_PROJECT_ID });
         if (doc) {
           setBhajanCache((prev) => ({ ...prev, [id]: doc, [doc.id]: doc }));
+          void saveCachedBhajanDetail(catalogIndexRef.current.version, doc);
         } else {
           setFailed(true);
         }
@@ -491,6 +1057,46 @@ export default function App() {
     [],
   );
 
+  const ensureDetailForSlideshow = useCallback(
+    async (id: string): Promise<Bhajan | null> => {
+      if (bhajanCache[id]) return bhajanCache[id];
+      const doc = await fetchCloudBhajanDetail(id, { projectId: DEFAULT_FIREBASE_PROJECT_ID });
+      if (doc) {
+        setBhajanCache((prev) => ({ ...prev, [id]: doc, [doc.id]: doc }));
+        void saveCachedBhajanDetail(catalogIndexRef.current.version, doc);
+        return doc;
+      }
+      return null;
+    },
+    [bhajanCache],
+  );
+
+  const ensureSetlistsLoaded = useCallback(async () => {
+    const activeUid = authUserRef.current?.uid ?? null;
+    const scopeKey = activeUid || 'guest';
+    if (loadedSetlistUidRef.current === scopeKey) return;
+    loadedSetlistUidRef.current = scopeKey;
+    if (!activeUid) {
+      const localList = await loadMobileSetlists(null);
+      setSavedSetlists(localList);
+      return;
+    }
+    setLoadingSetlists(true);
+    try {
+      const list = await syncLoadMobileSetlists(activeUid);
+      setSavedSetlists(list);
+    } finally {
+      setLoadingSetlists(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadedSetlistUidRef.current = null;
+    if (activeTab === 'liked') {
+      void ensureSetlistsLoaded();
+    }
+  }, [activeTab, authUser?.uid, ensureSetlistsLoaded]);
+
   // Lazy-fetch Stream detail whenever Stream is open OR minimized dock is active
   useEffect(() => {
     const id = activeStreamEntry?.id;
@@ -502,6 +1108,85 @@ export default function App() {
     void loadDetailForId(id, setStreamLoadingDetail, setStreamDetailFailed);
   }, [activeStreamEntry?.id, activeTab, bhajanCache, loadDetailForId, streamSessionActive]);
 
+  // Next-track detail prefetch for near-instant skip transitions
+  useEffect(() => {
+    if ((activeTab !== 'stream' && !streamSessionActive) || !activeStreamEntry?.id) {
+      return;
+    }
+    const upcoming = getUpcomingPrefetchEntries({
+      baseQueue: streamQueue,
+      baseIndex: safeStreamIdx,
+      userQueue,
+      activeEntryId: activeStreamEntry.id,
+      count: 2,
+    });
+    for (const candidate of upcoming) {
+      if (bhajanCache[candidate.id] || prefetchingIdsRef.current.has(candidate.id)) {
+        continue;
+      }
+      prefetchingIdsRef.current.add(candidate.id);
+      void (async () => {
+        try {
+          const doc = await fetchCloudBhajanDetail(candidate.id, {
+            projectId: DEFAULT_FIREBASE_PROJECT_ID,
+          });
+          if (doc) {
+            setBhajanCache((prev) =>
+              prev[candidate.id] ? prev : { ...prev, [candidate.id]: doc, [doc.id]: doc },
+            );
+            void saveCachedBhajanDetail(catalogIndexRef.current.version, doc);
+          }
+        } catch {
+          // Non-fatal prefetch error
+        } finally {
+          prefetchingIdsRef.current.delete(candidate.id);
+        }
+      })();
+    }
+  }, [
+    activeStreamEntry?.id,
+    activeTab,
+    bhajanCache,
+    safeStreamIdx,
+    streamQueue,
+    streamSessionActive,
+    userQueue,
+  ]);
+
+  // Record Recently Played history in AsyncStorage & sync across devices
+  useEffect(() => {
+    if ((activeTab !== 'stream' && !streamSessionActive) || !activeStreamEntry?.id) return;
+    const entryId = activeStreamEntry.id;
+    setRecentlyPlayedIds((prev) => {
+      if (prev[0] === entryId) return prev;
+      const next = recordRecentlyPlayed(prev, entryId);
+      recentlyPlayedIdsRef.current = next;
+      const activeUid = authUserRef.current?.uid ?? null;
+      void saveStoredRecentlyPlayedIds(next, activeUid);
+      if (activeUid) {
+        recentDirtyRef.current = true;
+        scheduleCloudSync();
+      }
+      return next;
+    });
+  }, [activeStreamEntry?.id, activeTab, scheduleCloudSync, streamSessionActive]);
+
+  const recentlyPlayedEntries = useMemo(
+    () => resolveRecentlyPlayedEntries(recentlyPlayedIds, catalogIndex.entries, 6),
+    [catalogIndex.entries, recentlyPlayedIds],
+  );
+
+  const handleClearRecentlyPlayed = useCallback(() => {
+    setRecentlyPlayedIds([]);
+    recentlyPlayedIdsRef.current = [];
+    const activeUid = authUserRef.current?.uid ?? null;
+    void saveStoredRecentlyPlayedIds([], activeUid);
+    if (activeUid) {
+      recentDirtyRef.current = true;
+      scheduleCloudSync();
+    }
+  }, [scheduleCloudSync]);
+
   useEffect(() => {
     setShowStreamLyrics(false);
     setStreamYtPlaying(false);
@@ -510,23 +1195,65 @@ export default function App() {
     setShowStreamVersions(false);
   }, [activeStreamEntry?.id]);
 
-  const handleToggleLike = useCallback((bhajanId: string) => {
-    setLikedIds((prev) => {
-      const next = prev.includes(bhajanId)
-        ? prev.filter((id) => id !== bhajanId)
-        : [bhajanId, ...prev];
-      void saveStoredLikedIds(next);
-      return next;
-    });
-  }, []);
+  const handleToggleLike = useCallback(
+    (bhajanId: string) => {
+      setLikedIds((prev) => {
+        const exists = prev.includes(bhajanId);
+        const next = exists ? prev.filter((id) => id !== bhajanId) : [bhajanId, ...prev];
+        likedIdsRef.current = next;
+        const activeUid = authUserRef.current?.uid ?? null;
+        void saveStoredLikedIds(next, activeUid);
+        if (activeUid) {
+          void loadPendingFavoriteOps(activeUid).then((ops) => {
+            void savePendingFavoriteOps(activeUid, recordFavoriteDelta(ops, bhajanId, !exists));
+          });
+          scheduleCloudSync();
+        }
+        return next;
+      });
+    },
+    [scheduleCloudSync],
+  );
 
-  const handleToggleTheme = useCallback(() => {
-    setThemeMode((prev) => {
-      const next = prev === 'light' ? 'dark' : 'light';
-      void saveStoredThemeMode(next);
-      return next;
-    });
-  }, []);
+  const handleSelectThemePreference = useCallback(
+    (nextPref: ThemePreference) => {
+      setThemePreference(nextPref);
+      themePrefRef.current = nextPref;
+      void saveStoredThemePreference(nextPref);
+      setPracticePrefs((prev) => {
+        const next = sanitizeSyncedUserPreferences({ ...prev, theme: nextPref });
+        practicePrefsRef.current = next;
+        void saveStoredPracticePrefs(next);
+        return next;
+      });
+      scheduleCloudSync();
+    },
+    [scheduleCloudSync],
+  );
+
+  const handleUpdatePracticePrefs = useCallback(
+    (patch: Partial<SyncedUserPreferences>) => {
+      setPracticePrefs((prev) => {
+        const next = sanitizeSyncedUserPreferences({ ...prev, ...patch });
+        practicePrefsRef.current = next;
+        void saveStoredPracticePrefs(next);
+        if (typeof next.fontSize === 'number') {
+          const clamped = clampLyricsFontSize(next.fontSize, DEFAULT_MOBILE_LYRICS_FONT_SIZE);
+          setLyricsFontSize(clamped);
+          lyricsFontSizeRef.current = clamped;
+          void saveStoredLyricsFontSize(clamped);
+        }
+        if (patch.theme) {
+          setThemePreference(patch.theme);
+          themePrefRef.current = patch.theme;
+          void saveStoredThemePreference(patch.theme);
+        }
+        return next;
+      });
+      scheduleCloudSync();
+    },
+    [scheduleCloudSync],
+  );
 
   const handleMediaModeChange = useCallback((next: StreamMediaMode) => {
     setSelectedStreamRecId(null);
@@ -535,13 +1262,37 @@ export default function App() {
   }, []);
 
   const playEntryInStream = useCallback(
-    (entry: BhajanIndexEntry) => {
+    (entry: BhajanIndexEntry, options?: { openPlayer?: boolean }) => {
+      if (
+        streamSessionActiveRef.current &&
+        streamIsMinimizedRef.current &&
+        !options?.openPlayer &&
+        activeStreamEntryRef.current?.id === entry.id
+      ) {
+        triggerMiniDockFlash();
+        if (Platform.OS !== 'web') {
+          void Haptics.selectionAsync().catch(() => {});
+        }
+        if (!effectiveStreamPlayingRef.current) {
+          toggleStreamPlayPauseRef.current();
+          showQueueNotice(`Resumed "${entry.title}" in mini player`);
+        } else {
+          showQueueNotice(`Already playing "${entry.title}" in mini player`);
+        }
+        return;
+      }
+
+      setActiveUserEntry(null);
+      const existingIdx = streamQueue.findIndex((item) => item.id === entry.id);
       if (tempPlaylist) {
-        setTempPlaylist(null);
-        setPinnedStreamEntry(entry);
-        setStreamIdx(0);
+        if (existingIdx >= 0) {
+          setStreamIdx(existingIdx);
+        } else {
+          setTempPlaylist(null);
+          setPinnedStreamEntry(entry);
+          setStreamIdx(0);
+        }
       } else {
-        const existingIdx = streamQueue.findIndex((item) => item.id === entry.id);
         if (existingIdx >= 0) {
           setStreamIdx(existingIdx);
         } else {
@@ -550,15 +1301,18 @@ export default function App() {
         }
       }
       setStreamSessionActive(true);
-      setActiveTab('stream');
+      if (options?.openPlayer) {
+        setActiveTab('stream');
+      }
     },
-    [streamQueue, tempPlaylist],
+    [showQueueNotice, streamQueue, tempPlaylist, triggerMiniDockFlash],
   );
 
   const startTemporaryPlaylist = useCallback(
     (label: string, entries: readonly BhajanIndexEntry[]) => {
       const playlistQueue = buildTemporaryPlaylistQueue(entries);
       if (playlistQueue.length === 0) return;
+      setActiveUserEntry(null);
       setPinnedStreamEntry(null);
       setTempPlaylist({
         label,
@@ -580,7 +1334,7 @@ export default function App() {
         (item) => item.id === targetId || item.slug === targetId,
       );
       if (match) {
-        playEntryInStream(match);
+        playEntryInStream(match, { openPlayer: true });
         return;
       }
       try {
@@ -589,24 +1343,27 @@ export default function App() {
         });
         if (!doc) return;
         setBhajanCache((prev) => ({ ...prev, [targetId]: doc, [doc.id]: doc }));
-        playEntryInStream({
-          id: doc.id,
-          slug: doc.slug,
-          title: doc.title,
-          deity: doc.deity ?? undefined,
-          language: doc.language ?? undefined,
-          ragaName: doc.raga?.name ?? undefined,
-          beat: doc.beat ?? undefined,
-          searchText: doc.title.toLowerCase(),
-          phoneticTokens: [],
-          lyricsMissing: doc.lyricsMissing === true,
-          matchStatus: doc.matchStatus ?? 'verified',
-          missingFields: doc.missingFields ?? [],
-          recordingCount: doc.recordings.length,
-          metadataSource: doc.metadataSource ?? 'community_contributed',
-          trackType: doc.trackType,
-          slugAliases: doc.slugAliases,
-        });
+        playEntryInStream(
+          {
+            id: doc.id,
+            slug: doc.slug,
+            title: doc.title,
+            deity: doc.deity ?? undefined,
+            language: doc.language ?? undefined,
+            ragaName: doc.raga?.name ?? undefined,
+            beat: doc.beat ?? undefined,
+            searchText: doc.title.toLowerCase(),
+            phoneticTokens: [],
+            lyricsMissing: doc.lyricsMissing === true,
+            matchStatus: doc.matchStatus ?? 'verified',
+            missingFields: doc.missingFields ?? [],
+            recordingCount: doc.recordings.length,
+            metadataSource: doc.metadataSource ?? 'community_contributed',
+            trackType: doc.trackType,
+            slugAliases: doc.slugAliases,
+          },
+          { openPlayer: true },
+        );
       } catch {
         // Ignore transient offline lookup error
       }
@@ -646,11 +1403,19 @@ export default function App() {
 
   const advanceStream = useCallback(
     (delta: number) => {
-      setStreamIdx((idx) =>
-        streamQueue.length > 0 ? (idx + delta + streamQueue.length) % streamQueue.length : 0,
-      );
+      const direction: 1 | -1 = delta < 0 ? -1 : 1;
+      const nextState = advancePlaybackQueue({
+        baseQueue: streamQueueRef.current,
+        baseIndex: safeStreamIdxRef.current,
+        userQueue: userQueueRef.current,
+        activeUserEntry: activeUserEntryRef.current,
+        direction,
+      });
+      setStreamIdx(nextState.baseIndex);
+      setUserQueue(nextState.userQueue);
+      setActiveUserEntry(nextState.activeUserEntry);
     },
-    [streamQueue.length],
+    [],
   );
 
   // Auto-play direct audio streams (`expo-av`) via SingleActiveAudioController
@@ -774,6 +1539,7 @@ export default function App() {
     if (miniDockLayout.lyricsAction === 'jump_to_stream') {
       setShowMiniLyrics(false);
       setShowStreamLyrics(true);
+      setNowPlayingTab('lyrics');
       setActiveTab('stream');
     } else {
       setShowMiniLyrics((v) => !v);
@@ -789,12 +1555,428 @@ export default function App() {
     void unloadAudio();
   }, [unloadAudio]);
 
+  // Horizontal swipe-to-skip gesture on the minimized bar header/controls (never wrapping the scrubber or lyrics scroll)
+  const miniSwipeX = useRef(new Animated.Value(0)).current;
+  const miniDockPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_evt, gestureState) =>
+          Math.abs(gestureState.dx) > 18 &&
+          Math.abs(gestureState.dx) > Math.abs(gestureState.dy) * 1.6,
+        onPanResponderMove: (_evt, gestureState) => {
+          const clamped = Math.max(-64, Math.min(64, gestureState.dx));
+          miniSwipeX.setValue(clamped);
+        },
+        onPanResponderRelease: (_evt, gestureState) => {
+          if (gestureState.dx <= -56) {
+            if (Platform.OS !== 'web') {
+              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+            }
+            advanceRef.current(1);
+          } else if (gestureState.dx >= 56) {
+            if (Platform.OS !== 'web') {
+              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+            }
+            advanceRef.current(-1);
+          }
+          Animated.spring(miniSwipeX, {
+            toValue: 0,
+            useNativeDriver: USE_NATIVE_DRIVER,
+            speed: 24,
+            bounciness: 6,
+          }).start();
+        },
+        onPanResponderTerminate: () => {
+          Animated.spring(miniSwipeX, {
+            toValue: 0,
+            useNativeDriver: USE_NATIVE_DRIVER,
+            speed: 24,
+            bounciness: 6,
+          }).start();
+        },
+      }),
+    [miniSwipeX],
+  );
+
+  // Sync lock-screen / media-key metadata & controls when running in Expo Web
+  const effectiveStreamPlaying =
+    streamPlayback.kind === 'youtube' ? streamYtPlaying : isAudioPlaying;
+  streamIsMinimizedRef.current = streamIsMinimized;
+  streamSessionActiveRef.current = streamSessionActive;
+  activeStreamEntryRef.current = activeStreamEntry;
+  effectiveStreamPlayingRef.current = effectiveStreamPlaying;
+  toggleStreamPlayPauseRef.current = handleToggleStreamPlayPause;
+  useEffect(() => {
+    if (
+      Platform.OS !== 'web' ||
+      typeof navigator === 'undefined' ||
+      !('mediaSession' in navigator) ||
+      !activeStreamEntry
+    ) {
+      return;
+    }
+    const ms = navigator.mediaSession;
+    const artist =
+      [activeStreamEntry.deity, activeStreamEntry.ragaName || activeStreamBhajan?.raga?.name]
+        .filter(Boolean)
+        .join(' · ') || 'bhaJami';
+    try {
+      if (typeof MediaMetadata !== 'undefined') {
+        ms.metadata = new MediaMetadata({
+          title: activeStreamEntry.title,
+          artist,
+          album: 'bhaJami · Sathya Sai Bhajans',
+        });
+      }
+      ms.playbackState = effectiveStreamPlaying ? 'playing' : 'paused';
+    } catch {
+      // Ignore partial MediaMetadata implementations
+    }
+
+    const bindHandler = (
+      action: MediaSessionAction,
+      handler: MediaSessionActionHandler | null,
+    ) => {
+      try {
+        ms.setActionHandler(action, handler);
+      } catch {
+        // Unsupported action
+      }
+    };
+
+    bindHandler('play', () => handleToggleStreamPlayPause());
+    bindHandler('pause', () => handleToggleStreamPlayPause());
+    bindHandler('previoustrack', () => advanceRef.current(-1));
+    bindHandler('nexttrack', () => advanceRef.current(1));
+
+    return () => {
+      bindHandler('play', null);
+      bindHandler('pause', null);
+      bindHandler('previoustrack', null);
+      bindHandler('nexttrack', null);
+    };
+  }, [
+    activeStreamBhajan?.raga?.name,
+    activeStreamEntry,
+    effectiveStreamPlaying,
+    handleToggleStreamPlayPause,
+  ]);
+
+  const openSlideshowForEntries = useCallback(
+    (deckTitle: string, entries: readonly BhajanIndexEntry[], initialIdx = 0) => {
+      if (entries.length === 0) return;
+      const items: SetlistItem[] = entries.slice(0, 200).map((entry) => ({
+        bhajanId: entry.id,
+        titleFallback: entry.title,
+      }));
+      const target = entries[Math.max(0, Math.min(entries.length - 1, initialIdx))];
+      if (target) {
+        playEntryInStream(target, { openPlayer: false });
+      }
+      setSlideshowState({
+        open: true,
+        deckTitle,
+        items,
+        initialIndex: initialIdx,
+      });
+    },
+    [playEntryInStream],
+  );
+
+  const openSlideshowForSetlist = useCallback(
+    (setlist: UserSetlist, initialIdx = 0) => {
+      if (setlist.items.length === 0) return;
+      const targetItem = setlist.items[Math.max(0, Math.min(setlist.items.length - 1, initialIdx))];
+      const matched = catalogIndex.entries.find(
+        (e) => e.id === targetItem?.bhajanId || e.slug === targetItem?.bhajanId,
+      );
+      if (matched) {
+        playEntryInStream(matched, { openPlayer: false });
+      }
+      setSlideshowState({
+        open: true,
+        deckTitle: setlist.title,
+        items: setlist.items,
+        initialIndex: initialIdx,
+      });
+    },
+    [catalogIndex.entries, playEntryInStream],
+  );
+
+  const openLiveStreamSlideshow = useCallback(() => {
+    const active = activeStreamEntryRef.current;
+    if (!active) return;
+    setSlideshowState({
+      open: true,
+      deckTitle: tempPlaylistRef.current?.label || active.title,
+      items: [],
+      initialIndex: 0,
+      followStream: true,
+    });
+  }, []);
+
+  const handleQuickProject = useCallback(
+    (entry: BhajanIndexEntry) => {
+      playEntryInStream(entry, { openPlayer: false });
+      setSlideshowState({
+        open: true,
+        deckTitle: tempPlaylistRef.current?.label || entry.title,
+        items: [],
+        initialIndex: 0,
+        followStream: true,
+      });
+    },
+    [playEntryInStream],
+  );
+
+  const handleSaveSetlistSubmit = useCallback(async () => {
+    if (!saveSetlistDraft || !saveSetlistDraft.title.trim() || saveSetlistDraft.items.length === 0) {
+      return;
+    }
+    const cleanTitle = saveSetlistDraft.title.trim().slice(0, 150);
+    const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const newSetlist: UserSetlist = {
+      id: generateSetlistId(cleanTitle),
+      title: cleanTitle,
+      occasion: saveSetlistDraft.occasion.trim().slice(0, 120) || null,
+      bhajanIds: saveSetlistDraft.items.map((item) => item.bhajanId).slice(0, 200),
+      items: saveSetlistDraft.items.slice(0, 200),
+      script: practicePrefsRef.current.preferredScript ?? 'auto',
+      isArchived: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const activeUid = authUserRef.current?.uid ?? null;
+    const res = await syncSaveMobileSetlist(activeUid, newSetlist);
+    setSavedSetlists(res.setlists);
+    setSaveSetlistDraft(null);
+    showQueueNotice(
+      res.ok && activeUid
+        ? `Saved setlist "${cleanTitle}" to your account`
+        : `Saved setlist "${cleanTitle}" on this device`,
+    );
+  }, [saveSetlistDraft, showQueueNotice]);
+
+  const handleMoveSetlistItem = useCallback(
+    async (setlist: UserSetlist, fromIdx: number, toIdx: number) => {
+      const nextItems = reorderSetlistItems(setlist.items, fromIdx, toIdx);
+      const updated: UserSetlist = {
+        ...setlist,
+        items: nextItems,
+        bhajanIds: nextItems.map((i) => i.bhajanId),
+        updatedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+      };
+      const res = await syncSaveMobileSetlist(authUserRef.current?.uid ?? null, updated);
+      setSavedSetlists(res.setlists);
+    },
+    [],
+  );
+
+  const handleRemoveSetlistItem = useCallback(
+    async (setlist: UserSetlist, bhajanId: string) => {
+      const nextItems = setlist.items.filter((i) => i.bhajanId !== bhajanId);
+      const activeUid = authUserRef.current?.uid ?? null;
+      if (nextItems.length === 0) {
+        const res = await syncDeleteMobileSetlist(activeUid, setlist.id);
+        setSavedSetlists(res.setlists);
+        setEditingSetlistId(null);
+        return;
+      }
+      const updated: UserSetlist = {
+        ...setlist,
+        items: nextItems,
+        bhajanIds: nextItems.map((i) => i.bhajanId),
+        updatedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+      };
+      const res = await syncSaveMobileSetlist(activeUid, updated);
+      setSavedSetlists(res.setlists);
+    },
+    [],
+  );
+
+  const handleDeleteSetlist = useCallback(
+    async (setlistId: string) => {
+      const res = await syncDeleteMobileSetlist(authUserRef.current?.uid ?? null, setlistId);
+      setSavedSetlists(res.setlists);
+      if (editingSetlistId === setlistId) setEditingSetlistId(null);
+      showQueueNotice('Deleted setlist');
+    },
+    [editingSetlistId, showQueueNotice],
+  );
+
+  const handlePlaySetlist = useCallback(
+    (setlist: UserSetlist) => {
+      const entriesById = new Map(catalogIndex.entries.map((e) => [e.id, e]));
+      const resolvedEntries = setlist.items
+        .map((item) => entriesById.get(item.bhajanId))
+        .filter((e): e is BhajanIndexEntry => Boolean(e));
+      if (resolvedEntries.length > 0) {
+        startTemporaryPlaylist(setlist.title, resolvedEntries);
+      }
+    },
+    [catalogIndex.entries, startTemporaryPlaylist],
+  );
+
+  function renderQueueButtons(entry: BhajanIndexEntry) {
+    return (
+      <>
+        <Pressable
+          onPress={() => handleQuickProject(entry)}
+          style={[
+            styles.smallBtn,
+            {
+              borderWidth: 1,
+              borderColor: theme.accent,
+              backgroundColor: theme.surfaceRaised,
+            },
+          ]}
+          accessibilityLabel={`Play and project ${entry.title} lyrics`}
+        >
+          <Text style={[styles.smallBtnText, { color: theme.accent }]}>⛶</Text>
+        </Pressable>
+        <Pressable
+          onPress={() => handlePlayNext(entry)}
+          style={[
+            styles.smallBtn,
+            {
+              borderWidth: 1,
+              borderColor: theme.border,
+              backgroundColor: theme.surfaceRaised,
+            },
+          ]}
+          accessibilityLabel={`Play ${entry.title} next`}
+        >
+          <Text style={[styles.smallBtnText, { color: theme.text }]}>+ Next</Text>
+        </Pressable>
+        <Pressable
+          onPress={() => handleAddToQueue(entry)}
+          style={[
+            styles.smallBtn,
+            {
+              borderWidth: 1,
+              borderColor: theme.border,
+              backgroundColor: theme.surfaceRaised,
+            },
+          ]}
+          accessibilityLabel={`Add ${entry.title} to queue`}
+        >
+          <Text style={[styles.smallBtnText, { color: theme.text }]}>+ Queue</Text>
+        </Pressable>
+      </>
+    );
+  }
+
+  function renderTrackRow(
+    entry: BhajanIndexEntry,
+    options?: {
+      badge?: string | null;
+      keyPrefix?: string;
+      onPressRow?: () => void;
+    },
+  ) {
+    const liked = likedSet.has(entry.id);
+    const isCurrent = Boolean(streamSessionActive && activeStreamEntry?.id === entry.id);
+    const metaLine =
+      [
+        entry.deity,
+        entry.language,
+        entry.ragaName,
+        entry.beat,
+        entry.tempo,
+        `${entry.recordingCount} audio`,
+      ]
+        .filter(Boolean)
+        .join(' · ') || 'Bhajan';
+    return (
+      <View
+        key={`${options?.keyPrefix || 'mob-row'}-${entry.id}`}
+        style={[
+          styles.trackRow,
+          {
+            backgroundColor: isCurrent ? theme.surfaceRaised : theme.bg,
+            borderColor: isCurrent ? theme.accent : theme.border,
+          },
+        ]}
+      >
+        <Pressable
+          onPress={options?.onPressRow ?? (() => playEntryInStream(entry))}
+          style={styles.trackRowMain}
+          accessibilityLabel={`Play ${entry.title}`}
+        >
+          <View
+            style={[
+              styles.trackRowIcon,
+              {
+                backgroundColor: isCurrent ? theme.accent : theme.surface,
+                borderColor: isCurrent ? theme.accent : theme.border,
+              },
+            ]}
+          >
+            <Text
+              style={{
+                color: isCurrent ? theme.accentText : theme.accent,
+                fontSize: 12,
+                fontWeight: '800',
+              }}
+            >
+              {isCurrent ? '♫' : '▶'}
+            </Text>
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <View style={styles.trackRowTitleLine}>
+              <Text
+                numberOfLines={1}
+                style={[styles.trackRowTitle, { color: theme.text, flexShrink: 1 }]}
+              >
+                {entry.title}
+              </Text>
+              {options?.badge ? (
+                <View style={[styles.badge, { backgroundColor: theme.chipBg }]}>
+                  <Text style={[styles.badgeText, { color: theme.text }]}>{options.badge}</Text>
+                </View>
+              ) : null}
+            </View>
+            <Text numberOfLines={1} style={[styles.listMeta, { color: theme.textMuted }]}>
+              {metaLine}
+            </Text>
+          </View>
+        </Pressable>
+        <View style={styles.trackRowActions}>
+          {renderQueueButtons(entry)}
+          <Pressable
+            onPress={() => handleToggleLike(entry.id)}
+            style={[
+              styles.compactActionBtn,
+              {
+                borderWidth: 1,
+                borderColor: liked ? theme.accent : theme.border,
+                backgroundColor: theme.surfaceRaised,
+              },
+            ]}
+            accessibilityLabel={liked ? `Unlike ${entry.title}` : `Like ${entry.title}`}
+          >
+            <Text style={[styles.compactActionText, { color: liked ? theme.accent : theme.text }]}>
+              {liked ? '♥' : '♡'}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
+
   function renderRecommendationCard(rec: BhajanRecommendation) {
     const liked = likedSet.has(rec.entry.id);
+    const isCurrent = Boolean(streamSessionActive && activeStreamEntry?.id === rec.entry.id);
     return (
       <View
         key={rec.entry.id}
-        style={[styles.recCard, { backgroundColor: theme.surface, borderColor: theme.border }]}
+        style={[
+          styles.recCard,
+          {
+            backgroundColor: isCurrent ? theme.surfaceRaised : theme.surface,
+            borderColor: isCurrent ? theme.accent : theme.border,
+          },
+        ]}
       >
         <View style={styles.chipWrap}>
           {rec.reasons.slice(0, 2).map((reason) => (
@@ -817,8 +1999,11 @@ export default function App() {
             onPress={() => playEntryInStream(rec.entry)}
             style={[styles.smallBtn, { backgroundColor: theme.accent }]}
           >
-            <Text style={[styles.smallBtnText, { color: theme.accentText }]}>Stream</Text>
+            <Text style={[styles.smallBtnText, { color: theme.accentText }]}>
+              {isCurrent ? '♫ Playing' : '▶ Play'}
+            </Text>
           </Pressable>
+          {renderQueueButtons(rec.entry)}
           <Pressable
             onPress={() => handleToggleLike(rec.entry.id)}
             style={[
@@ -838,11 +2023,30 @@ export default function App() {
       </View>
     );
   }
-
-  const effectiveStreamPlaying =
-    streamPlayback.kind === 'youtube' ? streamYtPlaying : isAudioPlaying;
   const activeStreamLiked = activeStreamEntry ? likedSet.has(activeStreamEntry.id) : false;
-  const streamLyricsSets = activeStreamBhajan?.lyricsSets ?? [];
+  const streamLyricsSets = filterAuthenticLyricsSets(activeStreamBhajan?.lyricsSets);
+  const openSuggestLyricsForActive = () => {
+    const target: Bhajan | null =
+      activeStreamBhajan ??
+      (activeStreamEntry
+        ? {
+            id: activeStreamEntry.id,
+            slug: activeStreamEntry.slug,
+            title: activeStreamEntry.title,
+            deity: activeStreamEntry.deity ?? null,
+            language: activeStreamEntry.language ?? null,
+            raga: activeStreamEntry.ragaName ? { name: activeStreamEntry.ragaName } : null,
+            beat: activeStreamEntry.beat ?? null,
+            tempo: activeStreamEntry.tempo ?? null,
+            lyricsSets: [],
+            glossary: [],
+            recordings: [],
+            lyricsMissing: true,
+            metadataSource: activeStreamEntry.metadataSource,
+          }
+        : null);
+    if (target) setSuggestLyricsBhajan(target);
+  };
   const safeStreamLyricsIdx =
     streamLyricsSets.length > 0 ? Math.min(miniLyricsSetIdx, streamLyricsSets.length - 1) : 0;
   const activeStreamLyricsSet = streamLyricsSets[safeStreamLyricsIdx] ?? null;
@@ -903,13 +2107,29 @@ export default function App() {
   );
 
   useEffect(() => {
-    setMiniLyricsSetIdx(0);
+    setMiniLyricsSetIdx(pickPreferredLyricsSetIndex(streamLyricsSets, practicePrefs.preferredScript));
+  }, [activeStreamBhajan?.id, activeStreamEntry?.id, practicePrefs.preferredScript, streamLyricsSets]);
+
+  useEffect(() => {
     miniLyricsScrollRef.current?.scrollTo({ y: 0, animated: false });
-  }, [activeStreamEntry?.id]);
+  }, [activeStreamEntry?.id, safeStreamLyricsIdx]);
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]}>
       <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
+      <View
+        style={[
+          StyleSheet.absoluteFillObject,
+          styles.bgSketchLayer,
+          { pointerEvents: 'none' },
+        ]}
+      >
+        <Image
+          source={THEME_SKETCH_ASSETS[theme.id]}
+          resizeMode="contain"
+          style={[styles.bgSketchImage, { opacity: theme.sketchOpacity }]}
+        />
+      </View>
 
       {/* Header */}
       <View
@@ -918,32 +2138,98 @@ export default function App() {
           { backgroundColor: theme.surface, borderBottomColor: theme.border },
         ]}
       >
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.brandTitle, { color: theme.text }]}>bhaJami · भजामि</Text>
+        <View style={styles.headerBrand}>
+          <Text numberOfLines={1} style={[styles.brandTitle, { color: theme.text }]}>
+            bhaJami · भजामि
+          </Text>
         </View>
-        <Pressable
-          onPress={() => void refreshCloudCatalog()}
-          disabled={syncingIndex}
-          style={[
-            styles.modeButton,
-            { backgroundColor: theme.surfaceRaised, borderColor: theme.border },
-          ]}
-        >
-          <Text style={[styles.modeButtonText, { color: theme.text }]}>
-            {syncingIndex ? 'Syncing...' : 'Sync'}
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={handleToggleTheme}
-          style={[
-            styles.modeButton,
-            { backgroundColor: theme.surfaceRaised, borderColor: theme.border },
-          ]}
-        >
-          <Text style={[styles.modeButtonText, { color: theme.text }]}>
-            {theme.mode === 'light' ? 'Dark' : 'Light'}
-          </Text>
-        </Pressable>
+        <View style={styles.headerActions}>
+          <Pressable
+            onPress={() => {
+              void refreshCloudCatalog();
+              void pullLatestMobileCloudProfile(true);
+            }}
+            disabled={syncingIndex}
+            style={[
+              styles.modeButton,
+              { backgroundColor: theme.surfaceRaised, borderColor: theme.border },
+            ]}
+          >
+            <Text style={[styles.modeButtonText, { color: theme.text }]}>
+              {syncingIndex ? 'Syncing...' : 'Sync'}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setThemePickerOpen(true)}
+            accessibilityLabel={`Choose devotional theme palette. Current: ${theme.name}`}
+            style={[
+              styles.modeButton,
+              styles.themeHeaderBtn,
+              { backgroundColor: theme.surfaceRaised, borderColor: theme.border },
+            ]}
+          >
+            <View style={styles.themeHeaderSwatches}>
+              <View
+                style={[
+                  styles.themeHeaderDot,
+                  { backgroundColor: theme.bg, borderColor: theme.borderStrong },
+                ]}
+              />
+              <View
+                style={[
+                  styles.themeHeaderDot,
+                  styles.themeHeaderDotOverlap,
+                  { backgroundColor: theme.accent, borderColor: theme.borderStrong },
+                ]}
+              />
+            </View>
+            <Text
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              style={[styles.modeButtonText, { color: theme.text, maxWidth: 112 }]}
+            >
+              {theme.shortName}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setAccountModalOpen(true)}
+            accessibilityLabel={
+              authUser ? `Open account settings for ${authUser.name}` : 'Sign in to bhaJami'
+            }
+            style={[
+              styles.modeButton,
+              styles.accountHeaderBtn,
+              {
+                backgroundColor: authUser ? theme.accent : theme.surfaceRaised,
+                borderColor: authUser ? theme.accent : theme.border,
+              },
+            ]}
+          >
+            {authUser ? (
+              <>
+                <View
+                  style={[
+                    styles.accountHeaderAvatar,
+                    { backgroundColor: theme.bg, borderColor: theme.accentText },
+                  ]}
+                >
+                  <Text style={[styles.accountHeaderAvatarText, { color: theme.accent }]}>
+                    {getUserInitials(authUser.name, authUser.email)}
+                  </Text>
+                </View>
+                <Text
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  style={[styles.modeButtonText, { color: theme.accentText, maxWidth: 82 }]}
+                >
+                  {extractFirstName(authUser.name, authUser.email) || 'Account'}
+                </Text>
+              </>
+            ) : (
+              <Text style={[styles.modeButtonText, { color: theme.text }]}>Sign In</Text>
+            )}
+          </Pressable>
+        </View>
       </View>
 
       {/* Main Content + Single Persistent Stream Player Slot (reordered visually on Stream tab without unmounting!) */}
@@ -958,70 +2244,197 @@ export default function App() {
           {activeTab === 'home' && (
             <View style={styles.sectionStack}>
               <View
-                style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}
+                style={[
+                  styles.greetingBanner,
+                  { backgroundColor: theme.surface, borderColor: theme.border },
+                ]}
               >
-                <Text style={[styles.heroTitle, { color: theme.text }]}>
-                  Your Sathya Sai Bhajans Companion
+                <Text style={[styles.greetingTitle, { color: theme.text }]}>
+                  {formatDevotionalGreeting(authUser?.name, authUser?.email)}
                 </Text>
                 <Text style={[styles.metaLine, { color: theme.textMuted }]}>
-                  Stream bhajans audio-first (MP3 when available, inline YouTube otherwise), curate
-                  favorites with ♥, and discover similar Ragas.
+                  {authUser
+                    ? syncStatus === 'synced'
+                      ? 'Synced across devices'
+                      : syncStatus === 'syncing'
+                        ? 'Syncing preferences…'
+                        : 'Saved on this device'
+                    : 'Sign in anytime to sync likes & history'}
                 </Text>
-
-                <View style={styles.heroActions}>
-                  <Pressable
-                    onPress={() => {
-                      setTempPlaylist(null);
-                      setStreamMode('discovery');
-                      setStreamSeed((s) => s + 1);
-                      setStreamSessionActive(true);
-                      setActiveTab('stream');
-                    }}
-                    style={[styles.playBtn, { backgroundColor: theme.accent }]}
-                  >
-                    <Text style={[styles.playBtnText, { color: theme.accentText }]}>
-                      ▶ Start Random Stream
-                    </Text>
-                  </Pressable>
-
-                  {canShowForYou && (
-                    <Pressable
-                      onPress={() => {
-                        setTempPlaylist(null);
-                        setStreamMode('for_you');
-                        setStreamSeed((s) => s + 1);
-                        setStreamSessionActive(true);
-                        setActiveTab('stream');
-                      }}
-                      style={[styles.playBtn, { backgroundColor: theme.badgeSuccessText }]}
-                    >
-                      <Text style={[styles.playBtnText, { color: '#FFFFFF' }]}>✨ For You</Text>
-                    </Pressable>
-                  )}
-
-                  <Pressable
-                    onPress={() => setActiveTab('liked')}
-                    style={[
-                      styles.secondaryBtn,
-                      { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
-                    ]}
-                  >
-                    <Text style={[styles.secondaryBtnText, { color: theme.text }]}>
-                      ♥ Liked ({likedEntries.length})
-                    </Text>
-                  </Pressable>
-                </View>
-
+              </View>
+              <View
+                style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}
+              >
                 <TextInput
                   value={homeQuery}
                   onChangeText={setHomeQuery}
-                  placeholder="Try Vittala, devi or krishna, slow and devi, keherwa beat in bhoop..."
+                  placeholder="Search bhajans, ragas, deities, beats, speeds…"
                   placeholderTextColor={theme.textMuted}
+                  returnKeyType="search"
+                  onSubmitEditing={() => {
+                    if (homeSearchResults[0]?.entry) {
+                      playEntryInStream(homeSearchResults[0].entry);
+                    }
+                  }}
                   style={[
                     styles.searchInput,
                     { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text },
                   ]}
                 />
+
+                {!deferredHomeQuery.trim() && (
+                  <>
+                    <View style={styles.heroActions}>
+                      <DevotionalButton
+                        theme={theme}
+                        variant="primary"
+                        style={{ flexGrow: 1 }}
+                        onPress={() => {
+                          setTempPlaylist(null);
+                          setActiveUserEntry(null);
+                          setStreamMode('discovery');
+                          setStreamLanguage('sanskrit_hindi');
+                          setStreamDeity('All');
+                          setStreamRaga('');
+                          setStreamBeat('');
+                          setStreamTempo('');
+                          setStreamSeed((s) => s + 1);
+                          setStreamSessionActive(true);
+                          setActiveTab('stream');
+                        }}
+                      >
+                        <Text style={[styles.playBtnText, { color: theme.accentText }]}>
+                          ▶ Random Stream (Sanskrit/Hindi)
+                        </Text>
+                      </DevotionalButton>
+
+                      {canShowForYou && (
+                        <DevotionalButton
+                          theme={theme}
+                          variant="success"
+                          style={{ flexGrow: 1 }}
+                          onPress={() => {
+                            setTempPlaylist(null);
+                            setActiveUserEntry(null);
+                            setStreamMode('for_you');
+                            setStreamSeed((s) => s + 1);
+                            setStreamSessionActive(true);
+                            setActiveTab('stream');
+                          }}
+                        >
+                          <Text style={[styles.playBtnText, { color: '#FFFFFF' }]}>✨ For You</Text>
+                        </DevotionalButton>
+                      )}
+
+                      <Pressable
+                        onPress={() => setActiveTab('liked')}
+                        style={[
+                          styles.secondaryBtn,
+                          { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        ]}
+                      >
+                        <Text style={[styles.secondaryBtnText, { color: theme.text }]}>
+                          ♥ Liked ({likedEntries.length})
+                        </Text>
+                      </Pressable>
+                    </View>
+
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      style={styles.chipsRow}
+                    >
+                      {MOBILE_INTENT_LANGUAGES.map((lang) => (
+                        <Pressable
+                          key={`mob-intent-${lang.value}`}
+                          onPress={() => {
+                            setTempPlaylist(null);
+                            setActiveUserEntry(null);
+                            setStreamMode('discovery');
+                            setStreamLanguage(lang.value);
+                            setStreamDeity('All');
+                            setStreamRaga('');
+                            setStreamBeat('');
+                            setStreamTempo('');
+                            setStreamSeed((s) => s + 1);
+                            setStreamSessionActive(true);
+                            setActiveTab('stream');
+                          }}
+                          style={[styles.chip, { backgroundColor: theme.chipBg }]}
+                        >
+                          <Text style={{ color: theme.text, fontSize: 12, fontWeight: '600' }}>
+                            ▶ {lang.label}
+                          </Text>
+                        </Pressable>
+                      ))}
+                      <Pressable
+                        onPress={() => {
+                          setTempPlaylist(null);
+                          setActiveUserEntry(null);
+                          setStreamMode('discovery');
+                          setStreamLanguage('sanskrit_hindi');
+                          setStreamDeity('All');
+                          setStreamRaga('');
+                          setStreamBeat('');
+                          setStreamTempo('Slow');
+                          setStreamSeed((s) => s + 1);
+                          setStreamSessionActive(true);
+                          setActiveTab('stream');
+                        }}
+                        style={[styles.chip, { backgroundColor: theme.chipBg }]}
+                      >
+                        <Text style={{ color: theme.text, fontSize: 12, fontWeight: '600' }}>
+                          ▶ Slow
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => {
+                          setTempPlaylist(null);
+                          setActiveUserEntry(null);
+                          setStreamMode('discovery');
+                          setStreamLanguage('sanskrit_hindi');
+                          setStreamDeity('All');
+                          setStreamRaga('');
+                          setStreamBeat('');
+                          setStreamTempo('Fast');
+                          setStreamSeed((s) => s + 1);
+                          setStreamSessionActive(true);
+                          setActiveTab('stream');
+                        }}
+                        style={[styles.chip, { backgroundColor: theme.chipBg }]}
+                      >
+                        <Text style={{ color: theme.text, fontSize: 12, fontWeight: '600' }}>
+                          ▶ Fast
+                        </Text>
+                      </Pressable>
+                      {deities
+                        .filter((d) => d !== 'All')
+                        .map((deity) => (
+                          <Pressable
+                            key={`mob-intent-deity-${deity}`}
+                            onPress={() => {
+                              setTempPlaylist(null);
+                              setActiveUserEntry(null);
+                              setStreamMode('discovery');
+                              setStreamLanguage('sanskrit_hindi');
+                              setStreamDeity(deity);
+                              setStreamRaga('');
+                              setStreamBeat('');
+                              setStreamTempo('');
+                              setStreamSeed((s) => s + 1);
+                              setStreamSessionActive(true);
+                              setActiveTab('stream');
+                            }}
+                            style={[styles.chip, { backgroundColor: theme.chipBg }]}
+                          >
+                            <Text style={{ color: theme.text, fontSize: 12, fontWeight: '600' }}>
+                              ▶ {deity}
+                            </Text>
+                          </Pressable>
+                        ))}
+                    </ScrollView>
+                  </>
+                )}
 
                 {deferredHomeQuery.trim().length > 0 && (
                   <View style={styles.sectionStack}>
@@ -1037,17 +2450,60 @@ export default function App() {
                       </Text>
                       <View style={styles.searchActionWrap}>
                         {mainPlaylistEntries.length > 0 && (
-                          <Pressable
-                            onPress={() =>
-                              startTemporaryPlaylist(mainPlaylistLabel, mainPlaylistEntries)
-                            }
-                            style={[styles.smallBtn, { backgroundColor: theme.accent }]}
-                            accessibilityLabel={`Play as Playlist (${mainPlaylistEntries.length}) for search results`}
-                          >
-                            <Text style={[styles.smallBtnText, { color: theme.accentText }]}>
-                              ▶ Play as Playlist ({mainPlaylistEntries.length})
-                            </Text>
-                          </Pressable>
+                          <>
+                            <Pressable
+                              onPress={() =>
+                                startTemporaryPlaylist(mainPlaylistLabel, mainPlaylistEntries)
+                              }
+                              style={[styles.smallBtn, { backgroundColor: theme.accent }]}
+                              accessibilityLabel={`Play as Playlist (${mainPlaylistEntries.length}) for search results`}
+                            >
+                              <Text style={[styles.smallBtnText, { color: theme.accentText }]}>
+                                ▶ Play as Playlist ({mainPlaylistEntries.length})
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() =>
+                                openSlideshowForEntries(mainPlaylistLabel, mainPlaylistEntries, 0)
+                              }
+                              style={[
+                                styles.smallBtn,
+                                {
+                                  borderWidth: 1,
+                                  borderColor: theme.border,
+                                  backgroundColor: theme.surfaceRaised,
+                                },
+                              ]}
+                            >
+                              <Text style={[styles.smallBtnText, { color: theme.text }]}>
+                                Slideshow
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() =>
+                                setSaveSetlistDraft({
+                                  title: mainPlaylistLabel.slice(0, 120),
+                                  occasion: '',
+                                  items: mainPlaylistEntries.slice(0, 200).map((e) => ({
+                                    bhajanId: e.id,
+                                    titleFallback: e.title,
+                                  })),
+                                })
+                              }
+                              style={[
+                                styles.smallBtn,
+                                {
+                                  borderWidth: 1,
+                                  borderColor: theme.border,
+                                  backgroundColor: theme.surfaceRaised,
+                                },
+                              ]}
+                            >
+                              <Text style={[styles.smallBtnText, { color: theme.text }]}>
+                                Save Setlist
+                              </Text>
+                            </Pressable>
+                          </>
                         )}
                         {homeSearchTotal > 8 && (
                           <>
@@ -1092,66 +2548,12 @@ export default function App() {
                       </View>
                     </View>
 
-                    {homeSearchResults.map((match) => {
-                      const { entry } = match;
-                      const liked = likedSet.has(entry.id);
-                      const matchBadge = formatSearchMatchBadge(match.matchedField);
-                      return (
-                        <View
-                          key={entry.id}
-                          style={[
-                            styles.recCard,
-                            { backgroundColor: theme.bg, borderColor: theme.border },
-                          ]}
-                        >
-                          {matchBadge && (
-                            <View style={styles.chipWrap}>
-                              <View
-                                style={[
-                                  styles.badge,
-                                  { backgroundColor: theme.chipBg },
-                                ]}
-                              >
-                                <Text style={[styles.badgeText, { color: theme.text }]}>
-                                  {matchBadge}
-                                </Text>
-                              </View>
-                            </View>
-                          )}
-                          <Text style={[styles.listTitle, { color: theme.text }]}>{entry.title}</Text>
-                          <Text style={[styles.listMeta, { color: theme.textMuted }]}>
-                            {[entry.deity, entry.language, entry.ragaName, entry.beat, entry.tempo, `${entry.recordingCount} audio`]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </Text>
-                          <View style={styles.recActionsRow}>
-                            <Pressable
-                              onPress={() => playEntryInStream(entry)}
-                              style={[styles.smallBtn, { backgroundColor: theme.accent }]}
-                            >
-                              <Text style={[styles.smallBtnText, { color: theme.accentText }]}>
-                                Stream
-                              </Text>
-                            </Pressable>
-                            <Pressable
-                              onPress={() => handleToggleLike(entry.id)}
-                              style={[
-                                styles.smallBtn,
-                                {
-                                  borderWidth: 1,
-                                  borderColor: theme.border,
-                                  backgroundColor: theme.surfaceRaised,
-                                },
-                              ]}
-                            >
-                              <Text style={[styles.smallBtnText, { color: theme.text }]}>
-                                {liked ? '♥ Liked' : '♡ Like'}
-                              </Text>
-                            </Pressable>
-                          </View>
-                        </View>
-                      );
-                    })}
+                    {homeSearchResults.map((match) =>
+                      renderTrackRow(match.entry, {
+                        badge: formatSearchMatchBadge(match.matchedField),
+                        keyPrefix: 'mob-search',
+                      }),
+                    )}
 
                     {homeSearchTotal > 0 && homeRagaResults.length > 0 && (
                       <View
@@ -1358,6 +2760,44 @@ export default function App() {
                 )}
               </View>
 
+              {!deferredHomeQuery.trim() && recentlyPlayedEntries.length > 0 && (
+                <View style={styles.sectionStack}>
+                  <View style={styles.sectionHeaderRow}>
+                    <Text style={[styles.sectionHeading, { color: theme.text }]}>
+                      Jump Back In
+                    </Text>
+                    <Pressable onPress={handleClearRecentlyPlayed}>
+                      <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>
+                        Clear
+                      </Text>
+                    </Pressable>
+                  </View>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.recentHorizontalRow}
+                  >
+                    {recentlyPlayedEntries.map((entry) => (
+                      <Pressable
+                        key={`mob-recent-${entry.id}`}
+                        onPress={() => playEntryInStream(entry)}
+                        style={[
+                          styles.recentTile,
+                          { backgroundColor: theme.surface, borderColor: theme.border },
+                        ]}
+                      >
+                        <Text numberOfLines={1} style={[styles.recentTileTitle, { color: theme.text }]}>
+                          ▶ {entry.title}
+                        </Text>
+                        <Text numberOfLines={1} style={[styles.listMeta, { color: theme.textMuted }]}>
+                          {[entry.deity, entry.ragaName].filter(Boolean).join(' · ') || 'Bhajan'}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                </View>
+              )}
+
               {ragaShelves.map((shelf) => (
                 <View key={shelf.ragaName} style={styles.sectionStack}>
                   <View style={styles.sectionHeaderRow}>
@@ -1367,8 +2807,12 @@ export default function App() {
                     <Pressable
                       onPress={() => {
                         setTempPlaylist(null);
+                        setActiveUserEntry(null);
+                        setStreamLanguage('all');
                         setStreamRaga(shelf.ragaName);
                         setStreamDeity('All');
+                        setStreamBeat('');
+                        setStreamTempo('');
                         setStreamMode('discovery');
                         setStreamSeed((s) => s + 1);
                         setStreamSessionActive(true);
@@ -1401,29 +2845,33 @@ export default function App() {
             </View>
           )}
 
-          {/* STREAM CONTROLS + LYRICS + UP NEXT (scrolled below the persistent active Stream Player) */}
+          {/* STREAM CONTROLS + 3-TAB NOW PLAYING (Lyrics default / Up Next / Same Raga) */}
           {activeTab === 'stream' && (
             <View style={styles.sectionStack}>
               <View
                 style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}
               >
-                <View style={styles.heroActions}>
-                  <Pressable
+                <View
+                  style={[
+                    styles.segmentedPillRow,
+                    {
+                      backgroundColor:
+                        Platform.OS === 'android' ? theme.tonalContainer : theme.glassBg,
+                      borderColor:
+                        Platform.OS === 'android' ? theme.border : theme.glassBorder,
+                      borderRadius: Platform.OS === 'android' ? 16 : 999,
+                    },
+                  ]}
+                >
+                  <DevotionalButton
+                    theme={theme}
+                    variant="pill"
+                    size="sm"
+                    active={!tempPlaylist && streamMode === 'discovery'}
                     onPress={() => {
                       setTempPlaylist(null);
                       setStreamMode('discovery');
                     }}
-                    style={[
-                      styles.smallBtn,
-                      {
-                        backgroundColor:
-                          !tempPlaylist && streamMode === 'discovery'
-                            ? theme.accent
-                            : theme.surfaceRaised,
-                        borderWidth: 1,
-                        borderColor: theme.border,
-                      },
-                    ]}
                   >
                     <Text
                       style={[
@@ -1438,24 +2886,17 @@ export default function App() {
                     >
                       Random Stream
                     </Text>
-                  </Pressable>
+                  </DevotionalButton>
                   {canShowForYou && (
-                    <Pressable
+                    <DevotionalButton
+                      theme={theme}
+                      variant="pill"
+                      size="sm"
+                      active={!tempPlaylist && streamMode === 'for_you'}
                       onPress={() => {
                         setTempPlaylist(null);
                         setStreamMode('for_you');
                       }}
-                      style={[
-                        styles.smallBtn,
-                        {
-                          backgroundColor:
-                            !tempPlaylist && streamMode === 'for_you'
-                              ? theme.accent
-                              : theme.surfaceRaised,
-                          borderWidth: 1,
-                          borderColor: theme.border,
-                        },
-                      ]}
                     >
                       <Text
                         style={[
@@ -1470,24 +2911,17 @@ export default function App() {
                       >
                         For You
                       </Text>
-                    </Pressable>
+                    </DevotionalButton>
                   )}
-                  <Pressable
+                  <DevotionalButton
+                    theme={theme}
+                    variant="pill"
+                    size="sm"
+                    active={!tempPlaylist && streamMode === 'liked_only'}
                     onPress={() => {
                       setTempPlaylist(null);
                       setStreamMode('liked_only');
                     }}
-                    style={[
-                      styles.smallBtn,
-                      {
-                        backgroundColor:
-                          !tempPlaylist && streamMode === 'liked_only'
-                            ? theme.accent
-                            : theme.surfaceRaised,
-                        borderWidth: 1,
-                        borderColor: theme.border,
-                      },
-                    ]}
                   >
                     <Text
                       style={[
@@ -1502,35 +2936,10 @@ export default function App() {
                     >
                       Liked Radio ({likedSet.size})
                     </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() =>
-                      handleMediaModeChange(streamMediaMode === 'audio' ? 'video' : 'audio')
-                    }
-                    style={[
-                      styles.smallBtn,
-                      {
-                        backgroundColor:
-                          streamMediaMode === 'audio'
-                            ? theme.badgeSuccessBg
-                            : theme.surfaceRaised,
-                        borderWidth: 1,
-                        borderColor: theme.border,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.smallBtnText,
-                        {
-                          color:
-                            streamMediaMode === 'audio' ? theme.badgeSuccessText : theme.text,
-                        },
-                      ]}
-                    >
-                      Mode: {streamMediaMode === 'audio' ? 'Audio' : 'Video'}
-                    </Text>
-                  </Pressable>
+                  </DevotionalButton>
+                </View>
+
+                <View style={styles.heroActions}>
                   <Pressable
                     onPress={() => setStreamAutoPlay((v) => !v)}
                     style={[
@@ -1569,6 +2978,23 @@ export default function App() {
                   >
                     <Text style={[styles.smallBtnText, { color: theme.text }]}>Reshuffle</Text>
                   </Pressable>
+                  {hasCustomStreamFilters && (
+                    <Pressable
+                      onPress={resetStreamFilters}
+                      style={[
+                        styles.smallBtn,
+                        {
+                          borderWidth: 1,
+                          borderColor: theme.border,
+                          backgroundColor: theme.surfaceRaised,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.accent }]}>
+                        Reset Filters
+                      </Text>
+                    </Pressable>
+                  )}
                 </View>
 
                 {tempPlaylist && (
@@ -1607,6 +3033,41 @@ export default function App() {
                   </View>
                 )}
 
+                {!tempPlaylist && streamMode === 'discovery' && (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={styles.chipsRow}
+                  >
+                    {STREAM_LANGUAGE_OPTIONS.map((lang) => (
+                      <Pressable
+                        key={`stream-lang-${lang.value}`}
+                        onPress={() => {
+                          setTempPlaylist(null);
+                          setStreamLanguage(lang.value);
+                        }}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor:
+                              streamLanguage === lang.value ? theme.accent : theme.chipBg,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            color: streamLanguage === lang.value ? theme.accentText : theme.text,
+                            fontSize: 12,
+                            fontWeight: '600',
+                          }}
+                        >
+                          {lang.shortLabel}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                )}
+
                 {!tempPlaylist && (
                   <ScrollView
                     horizontal
@@ -1633,6 +3094,73 @@ export default function App() {
                           }}
                         >
                           {deity}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                )}
+
+                {!tempPlaylist && (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={styles.chipsRow}
+                  >
+                    {STREAM_BEAT_OPTIONS.map((opt) => (
+                      <Pressable
+                        key={`beat-${opt.value || 'all'}`}
+                        onPress={() => {
+                          setTempPlaylist(null);
+                          setStreamBeat(opt.value);
+                        }}
+                        style={[
+                          styles.chip,
+                          { backgroundColor: streamBeat === opt.value ? theme.accent : theme.chipBg },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            color: streamBeat === opt.value ? theme.accentText : theme.text,
+                            fontSize: 12,
+                            fontWeight: '600',
+                          }}
+                        >
+                          {opt.label}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                )}
+
+                {!tempPlaylist && (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={styles.chipsRow}
+                  >
+                    {STREAM_TEMPO_OPTIONS.map((opt) => (
+                      <Pressable
+                        key={`tempo-${opt.value || 'all'}`}
+                        onPress={() => {
+                          setTempPlaylist(null);
+                          setStreamTempo(opt.value);
+                        }}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor:
+                              streamTempo === opt.value ? theme.accent : theme.chipBg,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            color: streamTempo === opt.value ? theme.accentText : theme.text,
+                            fontSize: 12,
+                            fontWeight: '600',
+                          }}
+                        >
+                          {opt.label}
                         </Text>
                       </Pressable>
                     ))}
@@ -1691,63 +3219,299 @@ export default function App() {
                   </ScrollView>
                 )}
 
-                {activeStreamBhajan?.lyricsSets?.[0]?.lines?.length ? (
-                  <View>
-                    <Pressable onPress={() => setShowStreamLyrics((v) => !v)}>
-                      <Text
-                        style={[styles.smallBtnText, { color: theme.accent, paddingVertical: 4 }]}
-                      >
-                        {showStreamLyrics ? '▼ Hide Lyrics' : '▶ Show Lyrics'} (
-                        {activeStreamBhajan.lyricsSets[0].language})
-                      </Text>
-                    </Pressable>
-                    {showStreamLyrics && (
-                      <View style={styles.lyricsBox}>
-                        {activeStreamBhajan.lyricsSets[0].lines.map((line, i) => (
-                          <Text
-                            key={`${activeStreamBhajan.id}-sl-${i}`}
-                            style={[styles.lyricLine, { color: theme.text }]}
-                          >
-                            {line}
-                          </Text>
-                        ))}
-                        {renderRelatedLanguageNotes(activeStreamBhajan.relatedLanguageVersions, false)}
-                      </View>
-                    )}
-                  </View>
-                ) : null}
-
                 {!activeStreamEntry && (
                   <Text style={[styles.metaLine, { color: theme.textMuted }]}>
                     {streamMode === 'liked_only'
                       ? 'Tap ♥ Like on any bhajan first to listen to your Liked Radio.'
-                      : 'No playable bhajans match your current Deity/Raga filters.'}
+                      : 'No playable bhajans match your current Language/Deity/Raga/Beat/Speed filters.'}
                   </Text>
                 )}
               </View>
 
-              {streamQueue.length > 1 && (
-                <View style={styles.sectionStack}>
-                  <Text style={[styles.sectionHeading, { color: theme.text }]}>
-                    {tempPlaylist ? 'Up Next in Playlist' : 'Up Next in Stream'}
-                  </Text>
-                  {streamQueue
-                    .slice(safeStreamIdx + 1, safeStreamIdx + 7)
-                    .map((item, offset) => (
-                      <Pressable
-                        key={`${item.id}-${offset}`}
-                        onPress={() => setStreamIdx(safeStreamIdx + 1 + offset)}
-                        style={[
-                          styles.listRow,
-                          { backgroundColor: theme.surface, borderColor: theme.border },
-                        ]}
+              {activeStreamEntry && (
+                <View
+                  style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}
+                >
+                  <View
+                    style={[
+                      styles.segmentedPillRow,
+                      {
+                        backgroundColor:
+                          Platform.OS === 'android' ? theme.tonalContainer : theme.glassBg,
+                        borderColor:
+                          Platform.OS === 'android' ? theme.border : theme.glassBorder,
+                        borderRadius: Platform.OS === 'android' ? 16 : 999,
+                      },
+                    ]}
+                  >
+                    {(
+                      [
+                        ['lyrics', 'Lyrics'],
+                        [
+                          'up_next',
+                          `Up Next (${userQueue.length + Math.max(0, streamQueue.length - safeStreamIdx - 1)})`,
+                        ],
+                        ['same_raga', `Same Raga (${sameRagaDisplayEntries.length})`],
+                      ] as const
+                    ).map(([tabKey, label]) => (
+                      <DevotionalButton
+                        key={tabKey}
+                        theme={theme}
+                        variant="pill"
+                        size="sm"
+                        active={nowPlayingTab === tabKey}
+                        onPress={() => setNowPlayingTab(tabKey)}
                       >
-                        <Text style={[styles.listTitle, { color: theme.text }]}>{item.title}</Text>
-                        <Text style={[styles.listMeta, { color: theme.textMuted }]}>
-                          {[item.deity, item.ragaName].filter(Boolean).join(' · ') || 'Audio Linked'}
+                        <Text
+                          style={[
+                            styles.smallBtnText,
+                            {
+                              color: nowPlayingTab === tabKey ? theme.accentText : theme.text,
+                            },
+                          ]}
+                        >
+                          {label}
                         </Text>
-                      </Pressable>
+                      </DevotionalButton>
                     ))}
+                  </View>
+
+                  {nowPlayingTab === 'lyrics' && (
+                    <View style={styles.sectionStack}>
+                      {streamLoadingDetail && !activeStreamBhajan ? (
+                        <SkeletonLyricsBlock theme={theme} />
+                      ) : activeStreamLyricsSet?.lines?.length ? (
+                        <View style={styles.lyricsBox}>
+                          <View
+                            style={[
+                              styles.lyricsSizeBox,
+                              { backgroundColor: theme.bg, borderColor: theme.border },
+                            ]}
+                          >
+                            {streamLyricsSets.length > 1 && (
+                              <View style={styles.heroActions}>
+                                {streamLyricsSets.map((setItem, idx) => (
+                                  <DevotionalButton
+                                    key={`${setItem.script}-${idx}`}
+                                    theme={theme}
+                                    variant="pill"
+                                    size="sm"
+                                    active={idx === safeStreamLyricsIdx}
+                                    onPress={() => setMiniLyricsSetIdx(idx)}
+                                  >
+                                    <Text
+                                      style={[
+                                        styles.smallBtnText,
+                                        {
+                                          color:
+                                            idx === safeStreamLyricsIdx
+                                              ? theme.accentText
+                                              : theme.text,
+                                        },
+                                      ]}
+                                    >
+                                      {setItem.script}
+                                    </Text>
+                                  </DevotionalButton>
+                                ))}
+                              </View>
+                            )}
+                            <View style={styles.inlineRow}>
+                              <Text style={[styles.statusText, { color: theme.textMuted }]}>
+                                Verse Size: {lyricsFontSize}px
+                              </Text>
+                              <View style={{ flex: 1 }}>
+                                <DevotionalSlider
+                                  theme={theme}
+                                  min={MIN_LYRICS_FONT_SIZE}
+                                  max={MAX_LYRICS_FONT_SIZE}
+                                  step={1}
+                                  value={lyricsFontSize}
+                                  accessibilityLabel="Lyrics verse text size"
+                                  formatValueText={(v) => `${Math.round(v)} pixels`}
+                                  onChange={handleLyricsFontSizeChange}
+                                />
+                              </View>
+                              <Pressable
+                                onPress={openLiveStreamSlideshow}
+                                style={[
+                                  styles.miniLyricsActionBtn,
+                                  { borderColor: theme.accent, backgroundColor: theme.surfaceRaised },
+                                ]}
+                                accessibilityLabel="Open full-screen lyrics projector"
+                              >
+                                <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>
+                                  ⛶ Projector
+                                </Text>
+                              </Pressable>
+                              <Pressable
+                                onPress={openSuggestLyricsForActive}
+                                style={[
+                                  styles.miniLyricsActionBtn,
+                                  { borderColor: theme.border, backgroundColor: theme.bg },
+                                ]}
+                                accessibilityLabel="Suggest lyrics correction or addition"
+                              >
+                                <Text style={[styles.miniLyricsActionText, { color: theme.text }]}>
+                                  ✎ Suggest
+                                </Text>
+                              </Pressable>
+                            </View>
+                          </View>
+                          {activeStreamLyricsSet.lines.map((line, i) => (
+                            <Text
+                              key={`${activeStreamBhajan?.id ?? 'stream'}-sl-${i}`}
+                              style={[
+                                styles.lyricLine,
+                                {
+                                  color: theme.text,
+                                  fontSize: lyricsFontSize,
+                                  lineHeight: Math.round(lyricsFontSize * 1.46),
+                                },
+                              ]}
+                            >
+                              {line}
+                            </Text>
+                          ))}
+                          {(practicePrefs.showMeaning ?? true) && activeStreamBhajan?.meaning ? (
+                            <Text
+                              style={[
+                                styles.statusText,
+                                {
+                                  color: theme.textMuted,
+                                  marginTop: 8,
+                                  paddingTop: 8,
+                                  borderTopWidth: 1,
+                                  borderTopColor: theme.border,
+                                },
+                              ]}
+                            >
+                              Meaning: {activeStreamBhajan.meaning}
+                            </Text>
+                          ) : null}
+                          {renderRelatedLanguageNotes(
+                            activeStreamBhajan?.relatedLanguageVersions,
+                            false,
+                          )}
+                        </View>
+                      ) : (
+                        <View style={{ gap: 8, paddingTop: 4 }}>
+                          <Text style={[styles.statusText, { color: theme.textMuted }]}>
+                            Lyrics are not yet available for this bhajan.
+                          </Text>
+                          <View style={styles.inlineRow}>
+                            <DevotionalButton
+                              theme={theme}
+                              variant="primary"
+                              size="sm"
+                              onPress={openSuggestLyricsForActive}
+                            >
+                              <Text style={{ color: theme.accentText, fontWeight: '700', fontSize: 12 }}>
+                                + Suggest Lyrics
+                              </Text>
+                            </DevotionalButton>
+                            <Text style={[styles.metaLine, { color: theme.textMuted, flex: 1 }]}>
+                              Submits to Admin Queue (as Universal Sairam when signed out)
+                            </Text>
+                          </View>
+                        </View>
+                      )}
+                    </View>
+                  )}
+
+                  {nowPlayingTab === 'up_next' && (
+                    <View style={styles.sectionStack}>
+                      {userQueue.length > 0 && (
+                        <View style={styles.sectionStack}>
+                          <View style={styles.sectionHeaderRow}>
+                            <Text style={[styles.sectionHeading, { color: theme.text }]}>
+                              Next in Queue ({userQueue.length})
+                            </Text>
+                            <Pressable onPress={handleClearUserQueue}>
+                              <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>
+                                Clear
+                              </Text>
+                            </Pressable>
+                          </View>
+                          {userQueue.map((item, idx) => (
+                            <View
+                              key={`mob-uq-${item.id}`}
+                              style={[
+                                styles.listRow,
+                                styles.userQueueRow,
+                                { backgroundColor: theme.bg, borderColor: theme.border },
+                              ]}
+                            >
+                              <Pressable
+                                onPress={() => handleSelectUserQueueIndex(idx)}
+                                style={{ flex: 1, minWidth: 0 }}
+                              >
+                                <Text style={[styles.listTitle, { color: theme.text }]}>
+                                  {item.title}
+                                </Text>
+                                <Text style={[styles.listMeta, { color: theme.textMuted }]}>
+                                  {[item.deity, item.ragaName, item.tempo].filter(Boolean).join(' · ') || 'Queued'}
+                                </Text>
+                              </Pressable>
+                              <Pressable
+                                onPress={() => handleRemoveUserQueueItem(item.id)}
+                                style={[
+                                  styles.miniGridCloseBtn,
+                                  { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                                ]}
+                                accessibilityLabel={`Remove ${item.title} from queue`}
+                              >
+                                <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>✕</Text>
+                              </Pressable>
+                            </View>
+                          ))}
+                        </View>
+                      )}
+
+                      <Text style={[styles.sectionHeading, { color: theme.text }]}>
+                        {tempPlaylist ? 'Up Next in Playlist' : 'Up Next in Stream'}
+                      </Text>
+                      {streamQueue.length > 1 ? (
+                        streamQueue
+                          .slice(safeStreamIdx + 1, safeStreamIdx + 10)
+                          .map((item, offset) =>
+                            renderTrackRow(item, {
+                              keyPrefix: `mob-upnext-${offset}`,
+                              onPressRow: () => {
+                                setActiveUserEntry(null);
+                                setStreamIdx(safeStreamIdx + 1 + offset);
+                              },
+                            }),
+                          )
+                      ) : (
+                        <Text style={[styles.statusText, { color: theme.textMuted }]}>
+                          Reshuffle or change filters above to load more bhajans.
+                        </Text>
+                      )}
+                    </View>
+                  )}
+
+                  {nowPlayingTab === 'same_raga' && (
+                    <View style={styles.sectionStack}>
+                      <Text style={[styles.sectionHeading, { color: theme.text }]}>
+                        {currentSameRagaEntries.length > 0 && activeStreamEntry.ragaName
+                          ? `Same Raga · ${activeStreamEntry.ragaName}`
+                          : 'Recommended From Your Liked Ragas'}
+                      </Text>
+                      {sameRagaDisplayEntries.length > 0 ? (
+                        sameRagaDisplayEntries.map((item) =>
+                          renderTrackRow(item, {
+                            keyPrefix: 'mob-sameraga',
+                            onPressRow: () => playEntryInStream(item, { openPlayer: true }),
+                          }),
+                        )
+                      ) : (
+                        <Text style={[styles.statusText, { color: theme.textMuted }]}>
+                          Tap ♡ Like on bhajans you enjoy to unlock personalized Raga suggestions.
+                        </Text>
+                      )}
+                    </View>
+                  )}
                 </View>
               )}
             </View>
@@ -1763,22 +3527,69 @@ export default function App() {
                   Your Liked Bhajans ({likedEntries.length})
                 </Text>
                 <Text style={[styles.metaLine, { color: theme.textMuted }]}>
-                  Saved automatically on your device across restarts.
+                  {authUser
+                    ? syncStatus === 'synced'
+                      ? `Synced to your account (${authUser.email || authUser.name})`
+                      : syncStatus === 'syncing'
+                        ? 'Syncing favorites with your account…'
+                        : 'Saved on this device'
+                    : 'Saved on your device — Sign In to sync across devices.'}
                 </Text>
                 {likedEntries.length > 0 && (
                   <View style={styles.heroActions}>
-                    <Pressable
+                    <DevotionalButton
+                      theme={theme}
+                      variant="primary"
+                      style={{ flexGrow: 1 }}
                       onPress={() => {
                         setTempPlaylist(null);
+                        setActiveUserEntry(null);
                         setStreamMode('liked_only');
+                        setStreamRaga(likedRagaFilter);
                         setStreamSeed((s) => s + 1);
                         setStreamSessionActive(true);
                         setActiveTab('stream');
                       }}
-                      style={[styles.playBtn, { backgroundColor: theme.accent }]}
                     >
                       <Text style={[styles.playBtnText, { color: theme.accentText }]}>
                         ▶ Stream Liked Radio
+                      </Text>
+                    </DevotionalButton>
+                    <Pressable
+                      onPress={() =>
+                        openSlideshowForEntries(
+                          likedRagaFilter ? `Liked · ${likedRagaFilter}` : 'Liked Bhajans',
+                          filteredLikedEntries,
+                          0,
+                        )
+                      }
+                      style={[
+                        styles.secondaryBtn,
+                        { backgroundColor: theme.surfaceRaised, borderColor: theme.border },
+                      ]}
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.text }]}>Slideshow</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() =>
+                        setSaveSetlistDraft({
+                          title: likedRagaFilter
+                            ? `Liked (${likedRagaFilter})`
+                            : 'My Devotional Setlist',
+                          occasion: '',
+                          items: filteredLikedEntries.slice(0, 200).map((e) => ({
+                            bhajanId: e.id,
+                            titleFallback: e.title,
+                          })),
+                        })
+                      }
+                      style={[
+                        styles.secondaryBtn,
+                        { backgroundColor: theme.surfaceRaised, borderColor: theme.border },
+                      ]}
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.text }]}>
+                        Save Setlist
                       </Text>
                     </Pressable>
                   </View>
@@ -1833,51 +3644,205 @@ export default function App() {
                 )}
 
                 {filteredLikedEntries.length > 0 ? (
-                  filteredLikedEntries.map((entry) => (
-                    <View
-                      key={entry.id}
-                      style={[
-                        styles.recCard,
-                        { backgroundColor: theme.bg, borderColor: theme.border },
-                      ]}
-                    >
-                      <Text style={[styles.listTitle, { color: theme.text }]}>{entry.title}</Text>
-                      <Text style={[styles.listMeta, { color: theme.textMuted }]}>
-                        {[entry.deity, entry.language, entry.ragaName, `${entry.recordingCount} audio`]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </Text>
-                      <View style={styles.recActionsRow}>
-                        <Pressable
-                          onPress={() => playEntryInStream(entry)}
-                          style={[styles.smallBtn, { backgroundColor: theme.accent }]}
-                        >
-                          <Text style={[styles.smallBtnText, { color: theme.accentText }]}>
-                            Stream
-                          </Text>
-                        </Pressable>
-                        <Pressable
-                          onPress={() => handleToggleLike(entry.id)}
-                          style={[
-                            styles.smallBtn,
-                            {
-                              borderWidth: 1,
-                              borderColor: theme.accent,
-                              backgroundColor: theme.surfaceRaised,
-                            },
-                          ]}
-                        >
-                          <Text style={[styles.smallBtnText, { color: theme.accent }]}>
-                            ♥ Remove
-                          </Text>
-                        </Pressable>
-                      </View>
-                    </View>
-                  ))
+                  filteredLikedEntries.map((entry) =>
+                    renderTrackRow(entry, { keyPrefix: 'mob-liked' }),
+                  )
                 ) : (
                   <Text style={[styles.metaLine, { color: theme.textMuted }]}>
                     No liked bhajans yet. Start Random Stream or search Home and tap ♡ Like!
                   </Text>
+                )}
+              </View>
+
+              <View
+                style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}
+              >
+                <View style={styles.sectionHeaderRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.sectionHeading, { color: theme.text }]}>
+                      My Saved Setlists & Slideshows ({savedSetlists.length})
+                    </Text>
+                    <Text style={[styles.metaLine, { color: theme.textMuted }]}>
+                      {authUser
+                        ? loadingSetlists
+                          ? 'Loading cloud setlists…'
+                          : 'Synced across your devices'
+                        : 'Saved on device — Sign In to sync'}
+                    </Text>
+                  </View>
+                  {userQueue.length > 0 && (
+                    <Pressable
+                      onPress={() =>
+                        setSaveSetlistDraft({
+                          title: 'Practice Setlist',
+                          occasion: '',
+                          items: userQueue.slice(0, 200).map((e) => ({
+                            bhajanId: e.id,
+                            titleFallback: e.title,
+                          })),
+                        })
+                      }
+                      style={[styles.smallBtn, { backgroundColor: theme.accent }]}
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.accentText }]}>
+                        Save Queue ({userQueue.length})
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+
+                {savedSetlists.length === 0 ? (
+                  <Text style={[styles.metaLine, { color: theme.textMuted }]}>
+                    No saved setlists yet. Tap “Save Setlist” above or in Search Results.
+                  </Text>
+                ) : (
+                  savedSetlists.map((setlist) => {
+                    const isEditing = editingSetlistId === setlist.id;
+                    return (
+                      <View
+                        key={setlist.id}
+                        style={[
+                          styles.setlistCard,
+                          { backgroundColor: theme.bg, borderColor: theme.border },
+                        ]}
+                      >
+                        <Text style={[styles.listTitle, { color: theme.text }]}>
+                          {setlist.title}
+                        </Text>
+                        <Text style={[styles.listMeta, { color: theme.textMuted }]}>
+                          {setlist.items.length}{' '}
+                          {setlist.items.length === 1 ? 'bhajan' : 'bhajans'}
+                          {setlist.occasion ? ` · ${setlist.occasion}` : ''}
+                        </Text>
+                        <View style={styles.recActionsRow}>
+                          <Pressable
+                            onPress={() => openSlideshowForSetlist(setlist, 0)}
+                            style={[styles.smallBtn, { backgroundColor: theme.accent }]}
+                          >
+                            <Text style={[styles.smallBtnText, { color: theme.accentText }]}>
+                              Slideshow
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => handlePlaySetlist(setlist)}
+                            style={[
+                              styles.smallBtn,
+                              {
+                                borderWidth: 1,
+                                borderColor: theme.border,
+                                backgroundColor: theme.surfaceRaised,
+                              },
+                            ]}
+                          >
+                            <Text style={[styles.smallBtnText, { color: theme.text }]}>
+                              ▶ Play
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => setEditingSetlistId(isEditing ? null : setlist.id)}
+                            style={[
+                              styles.smallBtn,
+                              {
+                                borderWidth: 1,
+                                borderColor: theme.border,
+                                backgroundColor: theme.surfaceRaised,
+                              },
+                            ]}
+                          >
+                            <Text style={[styles.smallBtnText, { color: theme.text }]}>
+                              {isEditing ? 'Done' : 'Edit'}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => void handleDeleteSetlist(setlist.id)}
+                            style={[
+                              styles.smallBtn,
+                              {
+                                borderWidth: 1,
+                                borderColor: theme.border,
+                                backgroundColor: theme.surfaceRaised,
+                              },
+                            ]}
+                          >
+                            <Text style={[styles.smallBtnText, { color: theme.accent }]}>
+                              Delete
+                            </Text>
+                          </Pressable>
+                        </View>
+
+                        {isEditing && (
+                          <View style={[styles.setlistEditWrap, { borderTopColor: theme.border }]}>
+                            {setlist.items.map((item, idx) => (
+                              <View
+                                key={`${setlist.id}-${item.bhajanId}`}
+                                style={styles.setlistEditRow}
+                              >
+                                <Text
+                                  numberOfLines={1}
+                                  style={[styles.listMeta, { color: theme.text, flex: 1 }]}
+                                >
+                                  {idx + 1}. {item.titleFallback || item.bhajanId}
+                                </Text>
+                                <View style={styles.trackRowActions}>
+                                  <Pressable
+                                    disabled={idx === 0}
+                                    onPress={() => void handleMoveSetlistItem(setlist, idx, idx - 1)}
+                                    style={[
+                                      styles.smallBtn,
+                                      {
+                                        borderWidth: 1,
+                                        borderColor: theme.border,
+                                        backgroundColor: theme.surfaceRaised,
+                                        opacity: idx === 0 ? 0.45 : 1,
+                                      },
+                                    ]}
+                                  >
+                                    <Text style={[styles.smallBtnText, { color: theme.text }]}>
+                                      ↑
+                                    </Text>
+                                  </Pressable>
+                                  <Pressable
+                                    disabled={idx === setlist.items.length - 1}
+                                    onPress={() => void handleMoveSetlistItem(setlist, idx, idx + 1)}
+                                    style={[
+                                      styles.smallBtn,
+                                      {
+                                        borderWidth: 1,
+                                        borderColor: theme.border,
+                                        backgroundColor: theme.surfaceRaised,
+                                        opacity: idx === setlist.items.length - 1 ? 0.45 : 1,
+                                      },
+                                    ]}
+                                  >
+                                    <Text style={[styles.smallBtnText, { color: theme.text }]}>
+                                      ↓
+                                    </Text>
+                                  </Pressable>
+                                  <Pressable
+                                    onPress={() =>
+                                      void handleRemoveSetlistItem(setlist, item.bhajanId)
+                                    }
+                                    style={[
+                                      styles.smallBtn,
+                                      {
+                                        borderWidth: 1,
+                                        borderColor: theme.border,
+                                        backgroundColor: theme.surfaceRaised,
+                                      },
+                                    ]}
+                                  >
+                                    <Text style={[styles.smallBtnText, { color: theme.accent }]}>
+                                      ✕
+                                    </Text>
+                                  </Pressable>
+                                </View>
+                              </View>
+                            ))}
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })
                 )}
               </View>
 
@@ -1911,9 +3876,42 @@ export default function App() {
                         : undefined,
                     ]
                 : styles.streamStageCard,
-              { backgroundColor: theme.surface, borderColor: theme.border },
+              {
+                backgroundColor: streamIsMinimized ? 'transparent' : theme.surface,
+                borderColor:
+                  streamIsMinimized && miniDockFlashing
+                    ? theme.accent
+                    : streamIsMinimized
+                      ? theme.glassBorder
+                      : theme.border,
+                borderWidth: streamIsMinimized && miniDockFlashing ? 2.5 : 1,
+                overflow: streamIsMinimized ? 'hidden' : 'visible',
+              },
             ]}
           >
+            <View key="mini-glass-bg" style={[StyleSheet.absoluteFillObject, { pointerEvents: 'none' }]}>
+              {streamIsMinimized ? (
+                <>
+                  <GlassSurface
+                    theme={theme}
+                    borderRadius={Platform.OS === 'ios' ? 20 : 14}
+                    style={StyleSheet.absoluteFillObject}
+                  >
+                    {null}
+                  </GlassSurface>
+                  <Animated.View
+                    style={[
+                      StyleSheet.absoluteFillObject,
+                      {
+                        backgroundColor: theme.accent,
+                        opacity: miniDockFlashOpacity,
+                        pointerEvents: 'none',
+                      },
+                    ]}
+                  />
+                </>
+              ) : null}
+            </View>
             {streamIsMinimized ? (
               miniDockLayout.showInlineLyrics ? (
                 <View
@@ -1967,6 +3965,18 @@ export default function App() {
                     >
                       <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>
                         Hide Lyrics
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={openLiveStreamSlideshow}
+                      style={[
+                        styles.miniLyricsActionBtn,
+                        { borderColor: theme.accent, backgroundColor: theme.surfaceRaised },
+                      ]}
+                      accessibilityLabel="Expand lyrics to full-screen projector"
+                    >
+                      <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>
+                        ⛶
                       </Text>
                     </Pressable>
                   </View>
@@ -2084,9 +4094,22 @@ export default function App() {
                         Loading lyrics…
                       </Text>
                     ) : (
-                      <Text style={[styles.statusText, { color: theme.textMuted }]}>
-                        Lyrics are not yet available for this bhajan.
-                      </Text>
+                      <View style={{ gap: 6 }}>
+                        <Text style={[styles.statusText, { color: theme.textMuted }]}>
+                          Lyrics are not yet available for this bhajan.
+                        </Text>
+                        <Pressable
+                          onPress={openSuggestLyricsForActive}
+                          style={[
+                            styles.miniLyricsActionBtn,
+                            { alignSelf: 'flex-start', borderColor: theme.accent, backgroundColor: theme.surfaceRaised },
+                          ]}
+                        >
+                          <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>
+                            + Suggest Lyrics
+                          </Text>
+                        </Pressable>
+                      </View>
                     )}
                   </ScrollView>
                 </View>
@@ -2308,7 +4331,10 @@ export default function App() {
                   </View>
                 </View>
               ) : miniDockLayout.slimBarTwoRow ? (
-                <View style={styles.miniDockAudioCol}>
+                <Animated.View
+                  style={[styles.miniDockAudioCol, { transform: [{ translateX: miniSwipeX }] }]}
+                  {...miniDockPanResponder.panHandlers}
+                >
                   <View style={styles.miniDockTopRow}>
                     <Pressable onPress={() => setActiveTab('stream')} style={{ flex: 1, minWidth: 0 }}>
                       <Text numberOfLines={1} style={[styles.miniKicker, { color: theme.accent }]}>
@@ -2373,9 +4399,12 @@ export default function App() {
                       <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>Aa</Text>
                     </Pressable>
                   </View>
-                </View>
+                </Animated.View>
               ) : miniDockLayout.slimBarCompactControls ? (
-                <View style={styles.miniDockTopRow}>
+                <Animated.View
+                  style={[styles.miniDockTopRow, { transform: [{ translateX: miniSwipeX }] }]}
+                  {...miniDockPanResponder.panHandlers}
+                >
                   <Pressable onPress={() => setActiveTab('stream')} style={{ flex: 1, minWidth: 0 }}>
                     <Text numberOfLines={1} style={[styles.listTitle, { color: theme.text }]}>
                       {activeStreamEntry.title}
@@ -2428,9 +4457,12 @@ export default function App() {
                       <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>✕</Text>
                     </Pressable>
                   </View>
-                </View>
+                </Animated.View>
               ) : (
-                <View style={styles.miniDockTopRow}>
+                <Animated.View
+                  style={[styles.miniDockTopRow, { transform: [{ translateX: miniSwipeX }] }]}
+                  {...miniDockPanResponder.panHandlers}
+                >
                   <Pressable onPress={() => setActiveTab('stream')} style={{ flex: 1, minWidth: 0 }}>
                     <Text numberOfLines={1} style={[styles.miniKicker, { color: theme.accent }]}>
                       {`${effectiveStreamPlaying ? 'Playing' : 'Paused'} ${streamPlayback.kind === 'audio' ? 'Audio' : 'Video'} · ${safeStreamIdx + 1}/${streamQueue.length}`}
@@ -2522,14 +4554,16 @@ export default function App() {
                       <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>✕</Text>
                     </Pressable>
                   </View>
-                </View>
+                </Animated.View>
               )
             ) : (
               <View style={styles.sectionStack}>
                 <View style={styles.chipWrap}>
                   <View style={[styles.badge, { backgroundColor: theme.chipBg }]}>
                     <Text style={[styles.badgeText, { color: theme.text }]}>
-                      Track {safeStreamIdx + 1} of {streamQueue.length}
+                      {activeUserEntry
+                        ? 'Queued'
+                        : `Track ${safeStreamIdx + 1} of ${streamQueue.length}`}
                     </Text>
                   </View>
                   {activeStreamEntry.deity ? (
@@ -2542,7 +4576,7 @@ export default function App() {
                   {(activeStreamEntry.language || activeStreamBhajan?.language) ? (
                     <View style={[styles.badge, { backgroundColor: theme.chipBg }]}>
                       <Text style={[styles.badgeText, { color: theme.text }]}>
-                        Language: {activeStreamEntry.language || activeStreamBhajan?.language}
+                        {activeStreamEntry.language || activeStreamBhajan?.language}
                       </Text>
                     </View>
                   ) : null}
@@ -2550,6 +4584,13 @@ export default function App() {
                     <View style={[styles.badge, { backgroundColor: theme.chipBg }]}>
                       <Text style={[styles.badgeText, { color: theme.text }]}>
                         Raga: {activeStreamEntry.ragaName}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {activeStreamEntry.beat ? (
+                    <View style={[styles.badge, { backgroundColor: theme.chipBg }]}>
+                      <Text style={[styles.badgeText, { color: theme.text }]}>
+                        {activeStreamEntry.beat}
                       </Text>
                     </View>
                   ) : null}
@@ -2563,7 +4604,7 @@ export default function App() {
                   {!streamHasAudioOption && streamHasVideoOption && streamMediaMode === 'audio' && (
                     <View style={[styles.badge, { backgroundColor: theme.chipBg }]}>
                       <Text style={[styles.badgeText, { color: theme.textMuted }]}>
-                        YouTube-only (no MP3 yet)
+                        YouTube-only
                       </Text>
                     </View>
                   )}
@@ -2572,43 +4613,124 @@ export default function App() {
                 <Text style={[styles.bhajanTitle, { color: theme.text }]}>
                   {activeStreamEntry.title}
                 </Text>
+                {(activeStreamBhajan?.gentsPitch?.raw || activeStreamBhajan?.ladiesPitch?.raw) ? (
+                  <Text style={[styles.listMeta, { color: theme.textMuted }]}>
+                    {activeStreamBhajan.gentsPitch?.raw ? (
+                      <Text
+                        style={
+                          practicePrefs.preferredPitchVoice === 'gents'
+                            ? { color: theme.accent, fontWeight: '700' }
+                            : undefined
+                        }
+                      >
+                        Gents: {activeStreamBhajan.gentsPitch.raw}
+                      </Text>
+                    ) : null}
+                    {activeStreamBhajan.gentsPitch?.raw && activeStreamBhajan.ladiesPitch?.raw
+                      ? ' · '
+                      : ''}
+                    {activeStreamBhajan.ladiesPitch?.raw ? (
+                      <Text
+                        style={
+                          practicePrefs.preferredPitchVoice === 'ladies'
+                            ? { color: theme.accent, fontWeight: '700' }
+                            : undefined
+                        }
+                      >
+                        Ladies: {activeStreamBhajan.ladiesPitch.raw}
+                      </Text>
+                    ) : null}
+                  </Text>
+                ) : null}
 
-                <View style={styles.recActionsRow}>
-                  <Pressable
-                    onPress={() => advanceStream(-1)}
+                <View style={styles.npControlsCluster}>
+                  <View
                     style={[
-                      styles.smallBtn,
-                      { borderWidth: 1, borderColor: theme.border, backgroundColor: theme.bg },
-                    ]}
-                  >
-                    <Text style={[styles.smallBtnText, { color: theme.text }]}>◀ Prev</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => handleToggleLike(activeStreamEntry.id)}
-                    style={[
-                      styles.smallBtn,
+                      styles.segmentedPillRow,
                       {
-                        borderWidth: 1,
-                        borderColor: activeStreamLiked ? theme.accent : theme.border,
-                        backgroundColor: theme.bg,
+                        backgroundColor:
+                          Platform.OS === 'android' ? theme.tonalContainer : theme.glassBg,
+                        borderColor:
+                          Platform.OS === 'android' ? theme.border : theme.glassBorder,
+                        borderRadius: Platform.OS === 'android' ? 14 : 999,
                       },
                     ]}
                   >
-                    <Text
+                    <DevotionalButton
+                      theme={theme}
+                      variant="pill"
+                      size="sm"
+                      active={streamMediaMode === 'audio'}
+                      onPress={() => handleMediaModeChange('audio')}
+                    >
+                      <Text
+                        style={[
+                          styles.smallBtnText,
+                          {
+                            color: streamMediaMode === 'audio' ? theme.accentText : theme.text,
+                          },
+                        ]}
+                      >
+                        Audio
+                      </Text>
+                    </DevotionalButton>
+                    <DevotionalButton
+                      theme={theme}
+                      variant="pill"
+                      size="sm"
+                      active={streamMediaMode === 'video'}
+                      onPress={() => handleMediaModeChange('video')}
+                    >
+                      <Text
+                        style={[
+                          styles.smallBtnText,
+                          {
+                            color: streamMediaMode === 'video' ? theme.accentText : theme.text,
+                          },
+                        ]}
+                      >
+                        Video{streamHasVideoOption ? '' : ' ·'}
+                      </Text>
+                    </DevotionalButton>
+                  </View>
+
+                  <View style={styles.recActionsRow}>
+                    <Pressable
+                      onPress={() => advanceStream(-1)}
                       style={[
-                        styles.smallBtnText,
-                        { color: activeStreamLiked ? theme.accent : theme.text },
+                        styles.smallBtn,
+                        { borderWidth: 1, borderColor: theme.border, backgroundColor: theme.bg },
                       ]}
                     >
-                      {activeStreamLiked ? '♥ Liked' : '♡ Like'}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => advanceStream(1)}
-                    style={[styles.smallBtn, { backgroundColor: theme.accent }]}
-                  >
-                    <Text style={[styles.smallBtnText, { color: theme.accentText }]}>Next ▶</Text>
-                  </Pressable>
+                      <Text style={[styles.smallBtnText, { color: theme.text }]}>◀ Prev</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => handleToggleLike(activeStreamEntry.id)}
+                      style={[
+                        styles.smallBtn,
+                        {
+                          borderWidth: 1,
+                          borderColor: activeStreamLiked ? theme.accent : theme.border,
+                          backgroundColor: theme.bg,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.smallBtnText,
+                          { color: activeStreamLiked ? theme.accent : theme.text },
+                        ]}
+                      >
+                        {activeStreamLiked ? '♥ Liked' : '♡ Like'}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => advanceStream(1)}
+                      style={[styles.smallBtn, { backgroundColor: theme.accent }]}
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.accentText }]}>Next ▶</Text>
+                    </Pressable>
+                  </View>
                 </View>
               </View>
             )}
@@ -2625,11 +4747,6 @@ export default function App() {
                 autoPlay={streamAutoPlay}
                 minimized={streamIsMinimized}
                 collapsed={streamIsMinimized && !ytMiniExpanded}
-                onMediaModeChange={
-                  !streamIsMinimized && streamMediaMode === 'video'
-                    ? handleMediaModeChange
-                    : undefined
-                }
                 onPlayStateChange={setStreamYtPlaying}
                 onEnded={() => {
                   if (streamAutoPlay) advanceStream(1);
@@ -2637,8 +4754,8 @@ export default function App() {
                 theme={theme}
               />
             ) : streamIsMinimized ? null : streamLoadingDetail && !activeStreamBhajan ? (
-              <View style={styles.inlineRow}>
-                <ActivityIndicator color={theme.accent} />
+              <View style={styles.sectionStack}>
+                <SkeletonBox theme={theme} height={46} borderRadius={14} />
                 <Text style={[styles.statusText, { color: theme.textMuted }]}>
                   Loading stream audio and lyrics…
                 </Text>
@@ -2666,40 +4783,60 @@ export default function App() {
               </View>
             ) : streamPlayback.kind === 'audio' ? (
               <View style={styles.sectionStack}>
-                <Pressable
+                <DevotionalButton
+                  theme={theme}
+                  variant="primary"
+                  accessibilityLabel={isAudioPlaying ? 'Pause audio' : 'Play audio'}
                   onPress={() => void playAudioUri(streamPlayback.uri)}
-                  style={[styles.playBtn, { backgroundColor: theme.accent }]}
                 >
                   {isLoadingAudio ? (
                     <ActivityIndicator color={theme.accentText} />
                   ) : (
                     <Text style={[styles.playBtnText, { color: theme.accentText }]}>
-                      {isAudioPlaying ? 'Pause Audio' : '▶ Play Audio'}
+                      {isAudioPlaying ? '⏸' : '▶'}
                     </Text>
                   )}
-                </Pressable>
-                {streamHasVideoOption && streamMediaMode === 'audio' && (
-                  <View style={styles.inlineRow}>
-                    <Text style={[styles.statusText, { color: theme.textMuted, flex: 1 }]}>
-                      Direct MP3 audio · Video available
+                </DevotionalButton>
+                <View
+                  style={[
+                    styles.scrubberBox,
+                    {
+                      backgroundColor:
+                        Platform.OS === 'android' ? theme.tonalContainer : theme.glassBg,
+                      borderColor:
+                        Platform.OS === 'android' ? theme.border : theme.glassBorder,
+                    },
+                  ]}
+                >
+                  <View style={styles.scrubberRow}>
+                    <Text style={[styles.timeLabel, { color: theme.textMuted }]}>
+                      {formatClockMs(audioPositionMs)}
                     </Text>
-                    <Pressable
-                      onPress={() => handleMediaModeChange('video')}
-                      style={[
-                        styles.smallBtn,
-                        {
-                          borderWidth: 1,
-                          borderColor: theme.border,
-                          backgroundColor: theme.surfaceRaised,
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.smallBtnText, { color: theme.text }]}>
-                        Show Video
-                      </Text>
-                    </Pressable>
+                    <View style={{ flex: 1 }}>
+                      <DevotionalSlider
+                        theme={theme}
+                        min={0}
+                        max={audioDurationMs > 0 ? audioDurationMs : 100}
+                        step={500}
+                        value={
+                          audioDurationMs > 0
+                            ? Math.min(audioPositionMs, audioDurationMs)
+                            : 0
+                        }
+                        disabled={audioDurationMs <= 0}
+                        accessibilityLabel="Audio playback position"
+                        formatValueText={(v) =>
+                          `${formatClockMs(v)} of ${formatClockMs(audioDurationMs)}`
+                        }
+                        onChange={setAudioPositionMs}
+                        onChangeEnd={handleSeekAudioMs}
+                      />
+                    </View>
+                    <Text style={[styles.timeLabel, { color: theme.textMuted, textAlign: 'right' }]}>
+                      {formatClockMs(audioDurationMs)}
+                    </Text>
                   </View>
-                )}
+                </View>
               </View>
             ) : (
               <Text style={[styles.statusText, { color: theme.textMuted }]}>
@@ -2778,46 +4915,286 @@ export default function App() {
                 )}
               </View>
             )}
+            {streamIsMinimized &&
+              streamPlayback.kind === 'audio' &&
+              audioDurationMs > 0 &&
+              !miniDockLayout.showInlineLyrics && (
+                <View style={styles.miniScrubberRow}>
+                  <Text style={[styles.timeLabel, { color: theme.textMuted }]}>
+                    {formatClockMs(audioPositionMs)}
+                  </Text>
+                  <View style={{ flex: 1 }}>
+                    <DevotionalSlider
+                      theme={theme}
+                      min={0}
+                      max={audioDurationMs}
+                      step={500}
+                      value={Math.min(audioPositionMs, audioDurationMs)}
+                      accessibilityLabel="Minimized audio playback position"
+                      formatValueText={(v) =>
+                        `${formatClockMs(v)} of ${formatClockMs(audioDurationMs)}`
+                      }
+                      onChange={setAudioPositionMs}
+                      onChangeEnd={handleSeekAudioMs}
+                    />
+                  </View>
+                  <Text style={[styles.timeLabel, { color: theme.textMuted, textAlign: 'right' }]}>
+                    {formatClockMs(audioDurationMs)}
+                  </Text>
+                </View>
+              )}
           </View>
         )}
       </View>
 
-      {/* Bottom Tab Navigation Bar (>= 46pt touch targets) */}
+      {/* Bottom Tab Navigation Bar (>= 46pt touch targets, floating Liquid Glass on iOS / M3 tonal bar on Android) */}
       <View
         style={[
-          styles.bottomTabs,
-          { backgroundColor: theme.surface, borderTopColor: theme.border },
+          styles.bottomTabsHost,
+          Platform.OS === 'android'
+            ? [styles.bottomTabsAndroidHost, { borderTopColor: theme.border, backgroundColor: theme.tonalContainer }]
+            : styles.bottomTabsIosHost,
         ]}
       >
-        {(
-          [
-            ['home', 'Home'],
-            ['stream', 'Stream'],
-            ['liked', `Liked (${likedEntries.length})`],
-          ] as const
-        ).map(([tabKey, label]) => {
-          const active = activeTab === tabKey;
-          return (
+        <GlassSurface
+          theme={theme}
+          borderRadius={Platform.OS === 'ios' ? 999 : 0}
+          style={
+            Platform.OS === 'android'
+              ? { borderWidth: 0, elevation: 0, shadowOpacity: 0 }
+              : undefined
+          }
+        >
+          <View style={styles.bottomTabsInner}>
+            {(
+              [
+                ['home', 'Home'],
+                ['stream', 'Stream'],
+                ['liked', `Liked (${likedEntries.length})`],
+              ] as const
+            ).map(([tabKey, label]) => {
+              const active = activeTab === tabKey;
+              return (
+                <Pressable
+                  key={tabKey}
+                  onPress={() => setActiveTab(tabKey)}
+                  android_ripple={
+                    Platform.OS === 'android'
+                      ? { color: theme.rippleColor, borderless: true }
+                      : undefined
+                  }
+                  style={[
+                    styles.bottomTabBtn,
+                    active
+                      ? {
+                          backgroundColor: theme.activeIndicatorBg,
+                          borderRadius: 999,
+                        }
+                      : null,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.bottomTabLabel,
+                      { color: active ? theme.text : theme.textMuted },
+                    ]}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
             <Pressable
-              key={tabKey}
-              onPress={() => setActiveTab(tabKey)}
-              style={[
-                styles.bottomTabBtn,
-                active ? { backgroundColor: theme.surfaceRaised } : null,
-              ]}
+              onPress={() => setCentersModalOpen(true)}
+              android_ripple={
+                Platform.OS === 'android'
+                  ? { color: theme.rippleColor, borderless: true }
+                  : undefined
+              }
+              style={styles.bottomTabBtn}
             >
-              <Text
+              <Text style={[styles.bottomTabLabel, { color: theme.textMuted }]}>Centers</Text>
+            </Pressable>
+          </View>
+        </GlassSurface>
+      </View>
+
+      {queueNotice ? (
+        <View
+          style={[
+            styles.queueToastBanner,
+            { backgroundColor: theme.surface, borderColor: theme.accent, pointerEvents: 'none' },
+          ]}
+        >
+          <Text numberOfLines={1} style={[styles.smallBtnText, { color: theme.text }]}>
+            {queueNotice}
+          </Text>
+        </View>
+      ) : null}
+
+      <ThemePickerModal
+        visible={themePickerOpen}
+        onClose={() => setThemePickerOpen(false)}
+        themePreference={themePreference}
+        systemScheme={systemScheme}
+        activeTheme={theme}
+        onSelectTheme={handleSelectThemePreference}
+      />
+
+      <AccountModal
+        visible={accountModalOpen}
+        onClose={() => setAccountModalOpen(false)}
+        theme={theme}
+        user={authUser}
+        firebaseConfigured={firebaseConfigured}
+        syncStatus={syncStatus}
+        lastSyncedAt={lastSyncedAt}
+        preferences={practicePrefs}
+        likedIds={likedIds}
+        recentlyPlayedIds={recentlyPlayedIds}
+        onUpdatePreferences={handleUpdatePracticePrefs}
+        onOpenThemePicker={() => setThemePickerOpen(true)}
+        onOpenCenters={() => setCentersModalOpen(true)}
+        onSyncNow={() => pullLatestMobileCloudProfile(true)}
+        onBeforeSignOut={() => flushCloudSync()}
+        onSignedOut={() => setAuthUser(null)}
+        onSignedIn={(signedUser) => setAuthUser(signedUser)}
+      />
+
+      <CentersModal
+        visible={centersModalOpen}
+        onClose={() => setCentersModalOpen(false)}
+        theme={theme}
+        user={authUser}
+        apiBaseUrl={apiBaseUrl}
+        catalogEntries={catalogIndex.entries}
+        preferredVoice={practicePrefs.preferredPitchVoice ?? 'both'}
+        onOpenAuth={() => setAccountModalOpen(true)}
+        onOpenSlideshow={(deckTitle, items, initialIndex = 0) =>
+          setSlideshowState({
+            open: true,
+            deckTitle,
+            items,
+            initialIndex,
+          })
+        }
+      />
+
+      {saveSetlistDraft ? (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          onRequestClose={() => setSaveSetlistDraft(null)}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={styles.modalScroll}>
+              <View
                 style={[
-                  styles.bottomTabLabel,
-                  { color: active ? theme.accent : theme.textMuted },
+                  styles.modalSheet,
+                  { backgroundColor: theme.surface, borderColor: theme.borderStrong },
                 ]}
               >
-                {label}
-              </Text>
-            </Pressable>
-          );
+                <Text style={[styles.heroTitle, { color: theme.text }]}>
+                  Save Setlist ({saveSetlistDraft.items.length})
+                </Text>
+                <TextInput
+                  value={saveSetlistDraft.title}
+                  onChangeText={(text) =>
+                    setSaveSetlistDraft((prev) => (prev ? { ...prev, title: text } : null))
+                  }
+                  placeholder="Setlist title"
+                  placeholderTextColor={theme.textMuted}
+                  style={[
+                    styles.modalInput,
+                    { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text },
+                  ]}
+                />
+                <TextInput
+                  value={saveSetlistDraft.occasion}
+                  onChangeText={(text) =>
+                    setSaveSetlistDraft((prev) => (prev ? { ...prev, occasion: text } : null))
+                  }
+                  placeholder="Occasion (optional, e.g. Sunday Satsang)"
+                  placeholderTextColor={theme.textMuted}
+                  style={[
+                    styles.modalInput,
+                    { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text },
+                  ]}
+                />
+                <View style={styles.recActionsRow}>
+                  <Pressable
+                    onPress={() => setSaveSetlistDraft(null)}
+                    style={[
+                      styles.smallBtn,
+                      {
+                        borderWidth: 1,
+                        borderColor: theme.border,
+                        backgroundColor: theme.surfaceRaised,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.smallBtnText, { color: theme.text }]}>Cancel</Text>
+                  </Pressable>
+                  <Pressable
+                    disabled={!saveSetlistDraft.title.trim()}
+                    onPress={() => void handleSaveSetlistSubmit()}
+                    style={[styles.smallBtn, { backgroundColor: theme.accent }]}
+                  >
+                    <Text style={[styles.smallBtnText, { color: theme.accentText }]}>
+                      Save Setlist
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      ) : null}
+
+      <SlideshowModal
+        visible={Boolean(slideshowState?.open)}
+        onClose={() => setSlideshowState(null)}
+        theme={theme}
+        deckTitle={slideshowState?.deckTitle ?? 'Slideshow'}
+        items={slideshowState?.items ?? []}
+        initialIndex={slideshowState?.initialIndex ?? 0}
+        catalogEntries={catalogIndex.entries}
+        bhajanCache={bhajanCache}
+        ensureDetail={ensureDetailForSlideshow}
+        preferredScript={practicePrefs.preferredScript ?? 'auto'}
+        showMeaningDefault={practicePrefs.showMeaning ?? true}
+        preferredPitchVoice={practicePrefs.preferredPitchVoice ?? 'both'}
+        isPlaying={effectiveStreamPlaying}
+        onTogglePlayPause={handleToggleStreamPlayPause}
+        onPlaySlideEntry={(entry) => playEntryInStream(entry, { openPlayer: false })}
+        followStream={Boolean(slideshowState?.followStream)}
+        activeStreamEntry={activeStreamEntry}
+        upcomingStreamEntries={getUpcomingPrefetchEntries({
+          baseQueue: streamQueue,
+          baseIndex: safeStreamIdx,
+          userQueue,
+          activeEntryId: activeStreamEntry?.id ?? null,
+          count: 3,
         })}
-      </View>
+        streamPositionLabel={
+          streamQueue.length > 0
+            ? `${tempPlaylist?.label ?? 'Stream Radio'} · ${safeStreamIdx + 1}/${streamQueue.length}`
+            : null
+        }
+        onPrevTrack={() => advanceStream(-1)}
+        onNextTrack={() => advanceStream(1)}
+      />
+
+      <SuggestLyricsModal
+        visible={Boolean(suggestLyricsBhajan)}
+        onClose={() => setSuggestLyricsBhajan(null)}
+        theme={theme}
+        bhajan={suggestLyricsBhajan}
+        activeScriptIndex={safeStreamLyricsIdx}
+        user={authUser}
+        apiBaseUrl={apiBaseUrl}
+      />
 
       <BhajamiSplashOverlay
         visible={showSplashOverlay}
@@ -2830,16 +5207,94 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
+  safe: { flex: 1, position: 'relative' },
+  bgSketchLayer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  bgSketchImage: {
+    width: '88%',
+    height: '72%',
+    maxWidth: 560,
+    maxHeight: 560,
+  },
   header: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 8,
+    justifyContent: 'space-between',
+    rowGap: 8,
+    columnGap: 8,
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderBottomWidth: 1,
   },
-  brandTitle: { fontSize: 19, fontWeight: '700' },
+  headerBrand: {
+    flexShrink: 0,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    gap: 6,
+    flexShrink: 1,
+    maxWidth: '100%',
+  },
+  brandTitle: { fontSize: 18, fontWeight: '700' },
+  accountHeaderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  accountHeaderAvatar: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  accountHeaderAvatarText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  greetingBanner: {
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  greetingTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  setlistCard: {
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+    gap: 8,
+  },
+  setlistEditWrap: {
+    marginTop: 4,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    gap: 6,
+  },
+  setlistEditRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   brandSubtitle: { fontSize: 12, marginTop: 2 },
   modeButton: {
     borderWidth: 1,
@@ -2850,6 +5305,65 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   modeButtonText: { fontSize: 12, fontWeight: '600' },
+  themeHeaderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  themeHeaderSwatches: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  themeHeaderDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    borderWidth: 1.2,
+  },
+  themeHeaderDotOverlap: {
+    marginLeft: -4,
+  },
+  segmentedPillRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+    padding: 4,
+    borderWidth: 1,
+  },
+  lyricsSizeBox: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginBottom: 8,
+    gap: 6,
+  },
+  scrubberBox: {
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  scrubberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  miniScrubberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    width: '100%',
+  },
+  timeLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    minWidth: 34,
+    fontVariant: ['tabular-nums'],
+  },
   container: { padding: 14, gap: 14, paddingBottom: 24 },
   sectionStack: { gap: 10 },
   sectionHeaderRow: {
@@ -3196,19 +5710,70 @@ const styles = StyleSheet.create({
   },
   compactActionText: { fontSize: 12, fontWeight: '700' },
   listRow: { borderWidth: 1, borderRadius: 12, padding: 12, marginBottom: 8 },
+  userQueueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  recentHorizontalRow: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  recentTile: {
+    width: 190,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 2,
+  },
+  recentTileTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  queueToastBanner: {
+    position: 'absolute',
+    alignSelf: 'center',
+    bottom: 76,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    ...(Platform.select({
+      web: { boxShadow: '0px 4px 8px rgba(0, 0, 0, 0.2)' } as unknown as ViewStyle,
+      default: {
+        elevation: 6,
+        shadowColor: '#000000',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.2,
+        shadowRadius: 8,
+      },
+    }) ?? {}),
+    maxWidth: '88%',
+  },
   listTitle: { fontSize: 15, fontWeight: '600' },
   listMeta: { fontSize: 12, marginTop: 2 },
-  bottomTabs: {
-    flexDirection: 'row',
+  bottomTabsHost: {
+    paddingTop: 4,
+  },
+  bottomTabsIosHost: {
+    paddingHorizontal: 12,
+    paddingBottom: 6,
+  },
+  bottomTabsAndroidHost: {
     borderTopWidth: 1,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
+  },
+  bottomTabsInner: {
+    flexDirection: 'row',
+    paddingHorizontal: 6,
+    paddingVertical: 5,
     gap: 6,
   },
   bottomTabBtn: {
     flex: 1,
     minHeight: 46,
-    borderRadius: 12,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,
@@ -3233,4 +5798,47 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
   },
   modalInput: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9 },
+  npControlsCluster: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  trackRow: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  trackRowMain: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  trackRowIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  trackRowTitleLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  trackRowTitle: {
+    fontSize: 14.5,
+    fontWeight: '700',
+  },
+  trackRowActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 6,
+  },
 });

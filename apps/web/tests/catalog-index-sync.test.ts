@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { BhajanIndexEntry, CatalogIndexShardDoc, CatalogMetaDoc } from '@bhajami/shared';
+import { searchBhajanIndexEntries, type Bhajan, type BhajanIndexEntry, type CatalogIndexShardDoc, type CatalogMetaDoc } from '@bhajami/shared';
 import {
   applyIncrementalShardMutations,
   decideIndexSyncMode,
   INDEX_SYNC_COOLDOWN_MS,
+  projectBhajanForShard,
   shouldAutoFlushPending,
 } from '../src/lib/catalog-index-sync';
 
@@ -132,5 +133,48 @@ describe('Admin catalog index 30-minute cooldown & incremental shard patcher', (
     });
     assert.equal(overflow.nextMeta.shardIds.length, 3);
     assert.equal(overflow.nextMeta.totalBhajans, 4);
+  });
+
+  it('indexes deduplicated full lyrics beyond line 2 so later stanza phrases match search', () => {
+    const bhajan: Bhajan = {
+      id: '2gdpPXipgjlDyXE5uq8n',
+      slug: 'bhavanasha-puttaparthi-purisha',
+      title: 'Bhavanasha Puttaparthi Purisha',
+      deity: 'Shiva',
+      language: 'Sanskrit / Hindi',
+      raga: { name: 'Chakravakam / Ahir Bhairav' },
+      lyricsSets: [
+        {
+          language: 'Roman',
+          script: 'roman',
+          lines: [
+            'Bhavanasha Puttaparthipurisha',
+            'Jaya Shiva Shankara Hey Paramesha',
+            'Bhavanasha Puttaparthipurisha',
+            'Mrityumjaya Himashailagireesha',
+            'Mohanakara Mana Mohana Vinasha',
+            'Jyothi Prakasha Sathya Saisha',
+            'Jaya Shiva Shankara Hey Paramesha',
+          ],
+        },
+      ],
+      glossary: [],
+      recordings: [
+        {
+          id: 'sair_ref_1',
+          label: 'Sai Rhythms Audio',
+          collection: 'sairhythms_ref',
+          externalUrl: 'https://sairhythms.sathyasai.org/audio/sample.mp3',
+        },
+      ],
+      metadataSource: 'sairhythms_verified',
+    };
+
+    const entry = projectBhajanForShard(bhajan);
+    assert.ok(entry.searchText.includes('Jyothi Prakasha Sathya Saisha'));
+    const search = searchBhajanIndexEntries([entry], 'jyoti prakasa');
+    assert.equal(search.totalMatches, 1);
+    assert.equal(search.results[0].entry.id, '2gdpPXipgjlDyXE5uq8n');
+    assert.equal(search.results[0].matchedField, 'lyrics');
   });
 });

@@ -8,9 +8,13 @@ For complete system architecture, schemas, algorithms, API contracts, and CI/pip
 
 ## Key Capabilities
 
-- **Cross-Script Indic Search**: Search seamlessly across Roman spelling variations (`Gauri`/`Gowri`, `Paahi`/`Pahi`, `Bhajo Rey`/`Bhajorey`, `Mey`/`May`/`Mei`/`Mein`), 9 native Indic scripts (`Devanagari`, `Telugu`, `Tamil`, `Kannada`, `Malayalam`, `Bengali`, `Gujarati`, `Odia`, `Gurmukhi`), and compound phrases.
+- **Cross-Script & Full-Lyrics Indic Search**: Search seamlessly across Roman spelling variations (`Gauri`/`Gowri`, `Paahi`/`Pahi`, `Bhajo Rey`/`Bhajorey`, `Mey`/`May`/`Mei`/`Mein`), 9 native Indic scripts (`Devanagari`, `Telugu`, `Tamil`, `Kannada`, `Malayalam`, `Bengali`, `Gujarati`, `Odia`, `Gurmukhi`), compound phrases, and deduplicated full-bhajan stanza lyrics (`v50` index).
 - **Boolean & Multi-Facet Queries**: Combine filters naturally with `and`, `or`, `in`, and `with` (e.g., `"devi and mohanam"`, `"devi or krishna"`, `"devi or krishna in mohanam"`, `"japanese and 7 beat"`, `"slow and devi"`), with bidirectional paired raga equivalence (`Mohanam <-> Bhoop`, `Kalyani <-> Yaman`, etc.) and 6 canonical speeds (`Slow`, `Medium Slow`, `Medium`, `Medium Fast`, `Fast`, `Very Fast`).
-- **Audio-First Radio & Playlist Player**: Instant Random Stream, personalized `For You`, `Liked Playlist`, and 1-click full-result **Play as Playlist** for both exact search matches and Same-Raga suggestions, with sticky Audio/Video toggle, scrollable lyrics, script switching, pitch references, and responsive minimized player dock across mobile, tablet, and desktop.
+- **Audio-First Radio, Rich Filters & Up-Next Queue**: Instant Random Stream (with Language, Deity, Raga, Beat/Tala, and Tempo filters), personalized `For You`, `Liked Playlist`, `+ Next` / `+ Queue` playback queue (`packages/shared/src/queue.ts`), and 1-click **Play as Playlist** for search matches and Same-Raga suggestions, with sticky Audio/Video toggle, scrollable lyrics, script switching, pitch references, and responsive minimized player dock across mobile, tablet, and desktop.
+- **12 Devotional Themes & Dynamic Sketch Backdrop (Web & Mobile)**: 8 light + 4 dark WCAG AA devotional palettes (`packages/shared/src/themes.ts`) — including **Prashanthi Home · Dawn/Dusk** and **Human Values · Dawn/Dusk** — paired with a theme-tinted translucent sketch background (`sai-sketch-<themeId>.png`, generated via `tools/design/generate_theme_sketches.swift`) that automatically switches ink color and subtle opacity (`0.11–0.13`) alongside each theme while keeping lyrics cards, dialogs, and popovers solidly matte.
+- **Unified Account, Greeting & Community Contributions**: Google & Email Sign-In on Web & Mobile with `"Sairam, <first_name>!"` greeting (and **`Sairam !!`** when signed out), Account Sheet (`AuthDialog` / `AccountModal`), cloud-synced favorites (using offline delta queues so cross-device unlikes never resurrect), cross-device **Recently Played** ("Jump Back In") history sync (`users/{uid}.recentlyPlayed` refreshing automatically on focus/foreground), practice preferences, minimized-dock border/tint flash & resume feedback, boot/SSR cache optimizations, and in-place **`Suggest Lyrics`** buttons on bhajan lyrics panels supporting signed-out `"Universal Sairam"` community submissions into the Admin Queue.
+- **Instant Quick-Project, Multi-Song Slideshow & Dual-Screen Projector**: Launch full-screen lyrics projection from any track row, the Web Stream font-size toolbar (`Projector`), or the Mobile minimized player (`⛶` beside `Hide Lyrics`). When launched during stream/playlist playback (`followStream`), automatic track transitions and manual Prev/Next navigation remain continuously in full-screen projector mode until closed. Automatically adapts between clean centered portrait stacking and a **1/3 left controls + meaning / 2/3 right huge-lyrics split layout** in landscape (`>= 500px` wide) with wrapped-line auto-font sizing (`20–54px`) and a collapsible rail (`«` / `☰`). Supports dual-script split, blackout (`B`), keyboard controls, offline pre-caching, dedicated dual-screen `/slideshow/projector` (`BroadcastChannel`), and owner-only **Saved Setlists** (`users/{uid}/setlists/{id}`).
+- **Sai Centers & Candidate-Pool Sign-Ups → Slideshow**: Admin-created Sai Centers (`/api/centers/*`), invite-code & coordinator-approval onboarding, multi-singer candidate pools (`preventDuplicateBhajan: false` default toggleable mid-window, `maxSlotsPerSinger: 2` default, `isLeadSinger: true` default), privacy-minimized zero-PII rosters, coordinator lead selection & lineup ordering, and 1-click **Open Session in Slideshow** with lead singer & pitch attribution.
 - **Cross-Language Linking**: Connects translated bhajan editions in-app (`"Note: The <Language> version of this bhajan is here."`) without mixing distinct-language entries.
 - **Admin Curation & Crowdsourcing Workbench (`/admin/corrections`)**: Review community lyric/metadata/audio submissions, two-way contributor follow-up emails, side-by-side duplicate resolution (`Needs Verification`), missing lyrics curation, and rapid 6-button (`S`, `MS`, `M`, `MF`, `F`, `VF`) tempo/cadence tagging.
 
@@ -20,14 +24,14 @@ For complete system architecture, schemas, algorithms, API contracts, and CI/pip
 
 | Directory / File | Description |
 | :--- | :--- |
-| `packages/shared/` | Shared TypeScript types, Indic phonetics & 9-script transliterator, inverted search engine, raga/tempo/beat facet parser, recommendations, pitch math, line diffing |
-| `apps/web/` | Next.js 15 App Router web frontend, REST API routes, IndexedDB cache, Firestore REST/Admin sync, and Admin Workbench |
-| `apps/mobile/` | Expo 52 / React Native app (iOS, Android, Expo Web) with offline AsyncStorage cache and concurrency-safe `SingleActiveAudioController` |
-| `tools/catalog-pipeline/` | Python crawlers (`Sai Rhythms`, `SSS Media Centre`, `YouTube`), track classifier, phonetic duplicate checker & auto-resolver, and sharded Firestore index publisher |
+| `packages/shared/` | Shared TypeScript types, Indic phonetics & 9-script transliterator, inverted search engine, raga/tempo/beat facet parser, recommendations, pitch math, line diffing, themes (`themes.ts`), queue (`queue.ts`), user prefs (`user-prefs.ts`), setlists (`setlists.ts`), Sai Centers (`centers.ts`) |
+| `apps/web/` | Next.js 15 App Router web frontend, REST & Sai Center API routes (`/api/centers/*`), `/slideshow/projector`, IndexedDB & SSR caches, Firestore REST/Admin sync, and Admin Workbench |
+| `apps/mobile/` | Expo 52 / React Native app (iOS, Android, Expo Web) with Firebase Auth (`AccountModal`), `CentersModal`, `SlideshowModal`, `ThemePickerModal`, offline AsyncStorage cache, and concurrency-safe `SingleActiveAudioController` |
+| `tools/catalog-pipeline/` | Python crawlers (`Sai Rhythms`, `SSS Media Centre`, `YouTube`), track classifier, multi-source missing-lyrics enricher (`enrich_missing_lyrics.py`), phonetic duplicate checker & auto-resolver, and sharded Firestore index publisher |
 | `firestore.rules` & `firestore.indexes.json` | Cloud Firestore security rules and composite indexes for project `saibhajanverse` |
 | `.github/workflows/daily-catalog-sync.yml` | Twice-daily scheduled Cloud Firestore catalog crawl, deduplication, and search shard rebuild |
 | `LDD.md` | Full Low-Level Design Document covering architecture, schemas, algorithms, APIs, and constraints |
-| `HANDOFF-3.md` | Current catalog snapshot (`v48`), operational guardrails, and next-step continuation guide |
+| `HANDOFF-3.md` | Current catalog snapshot (`v50`), Phase 1–3 working status, guardrails, and next-step continuation guide |
 
 ---
 
@@ -85,10 +89,13 @@ Key variables in `apps/web/.env.local`:
 npm run dev
 ```
 
-- Main app: `http://localhost:3000`
+- Main app: `http://localhost:3000` (includes `Home`, `Stream Radio`, `Liked` + Saved Setlists, and `Centers`)
+- Dual-screen lyrics projector: `http://localhost:3000/slideshow/projector`
 - Admin Curation & Moderation Workbench: `http://localhost:3000/admin/corrections` (sign in with the verified `ADMIN_EMAIL` Google account when running in Cloud mode)
 
 ### 4. Run the Mobile App (Expo)
+
+To enable Firebase Google/Email Sign-In and cloud sync on Mobile, create a gitignored `apps/mobile/.env.local` with the matching `EXPO_PUBLIC_FIREBASE_*` keys (`API_KEY`, `AUTH_DOMAIN`, `PROJECT_ID`, `STORAGE_BUCKET`, `MESSAGING_SENDER_ID`, `APP_ID`).
 
 ```bash
 cd apps/mobile
@@ -97,7 +104,7 @@ npm start
 npm run web
 ```
 
-> On physical devices over Wi-Fi (`Expo Go`), `apps/mobile` automatically discovers the Metro host LAN IP on port `3000` for API calls, or reads `Catalog` shards directly from Cloud Firestore REST (`saibhajanverse`). Override via `EXPO_PUBLIC_API_BASE_URL` if needed.
+> On physical devices over Wi-Fi (`Expo Go`), `apps/mobile` automatically discovers the Metro host LAN IP on port `3000` for API calls (including `/api/centers/*`), or reads `Catalog` shards directly from Cloud Firestore REST (`saibhajanverse`). Override via `EXPO_PUBLIC_API_BASE_URL` if needed.
 
 ---
 
@@ -115,6 +122,12 @@ npm run test:search
 # Recommendations, Same-Raga scoring, recording priority tiers, playlists
 npm run test:recommendations
 
+# Devotional palettes, Play Next / Up Next queue, user prefs sync, setlists & slideshow helpers
+npm run test:themes && npm run test:queue && npm run test:user-prefs && npm run test:setlists
+
+# Sai Centers & Candidate-Pool Sign-Ups (shared engine + API auth/concurrency contracts)
+npm run test:centers && npm run test:phase3
+
 # Missing-field evaluation & API auth contracts
 npm run test:phase1
 
@@ -127,8 +140,11 @@ npm run test:mobile
 # Mobile TypeScript typecheck
 ./node_modules/.bin/tsc -p apps/mobile/tsconfig.json --noEmit
 
-# Python catalog pipeline tests (crawler, YouTube classifier, SSSMC parser, duplicate resolver)
+# Python catalog pipeline tests (crawler, YouTube classifier, SSSMC parser, missing-lyrics enricher, duplicate resolver)
 python3 -m unittest discover -s tools/catalog-pipeline -p 'test_*.py'
+
+# Read-only dry-run audit of vocal missing-lyrics entries against live catalog shards (zero writes)
+python3 tools/catalog-pipeline/enrich_missing_lyrics.py --source rest --dry-run --format summary
 ```
 
 ### Non-Destructive Web Production Build Verification

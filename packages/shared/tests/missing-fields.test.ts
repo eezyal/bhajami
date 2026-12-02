@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  filterAuthenticLyricsSets,
   getMissingBhajanFields,
+  hasAuthenticBhajanLyrics,
+  isPlaceholderLyricsSet,
   parsePitchString,
   parsePitchStringOptional,
   type Bhajan,
@@ -108,6 +111,38 @@ describe('getMissingBhajanFields', () => {
     b.firstLineNotes = null;
     b.lyricsSets = [b.lyricsSets[0]];
     assert.deepEqual(getMissingBhajanFields(b), ['notation', 'alternateScripts']);
+  });
+
+  it('filters synthetic Title Seed / awaiting Sai Rhythms placeholders reliably', () => {
+    assert.equal(
+      isPlaceholderLyricsSet({
+        language: 'Roman (Title Seed)',
+        lines: ['Allah Eshwar Ek Hi Nam'],
+      }),
+      true,
+    );
+    assert.equal(
+      isPlaceholderLyricsSet({
+        language: 'Roman',
+        lines: ['Full lyrics awaiting Sai Rhythms sync.'],
+      }),
+      true,
+    );
+    assert.equal(
+      isPlaceholderLyricsSet({
+        language: 'Sanskrit / Hindi',
+        lines: ['Allah Eshwar Ek Hi Nam', 'Sathya Sai Tera Pyara Nam'],
+      }),
+      false,
+    );
+    const filtered = filterAuthenticLyricsSets([
+      { language: 'Roman (Title Seed)', lines: ['Stub'] },
+      { language: 'Roman', lines: ['Real line 1', 'Real line 2'] },
+    ]);
+    assert.equal(filtered.length, 1);
+    assert.equal(hasAuthenticBhajanLyrics({ lyricsSets: [{ language: 'Roman (Title Seed)', lines: ['Stub'] }] }), false);
+    assert.equal(hasAuthenticBhajanLyrics({ lyricsMissing: true, lyricsSets: filtered }), false);
+    assert.equal(hasAuthenticBhajanLyrics({ lyricsMissing: false, lyricsSets: filtered }), true);
   });
 });
 

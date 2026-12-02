@@ -7,46 +7,30 @@
 ## 1. Repository, Deployment & Conversation Lineage
 
 - **Workspace root**: `/Users/chax/.gemini/antigravity/scratch/bhajami`
-- **GitHub**: `https://github.com/eezyal/bhajami.git` (`main` branch; code HEAD prior to this doc commit: `fc46100`)
+- **GitHub**: `https://github.com/eezyal/bhajami.git` (`main` branch; latest committed HEAD: `2671aa4` — includes automated missing-lyrics pipeline; **uncommitted local working tree** contains 12 Devotional Themes, Queue/Stream Filters, Phases 1–3, Universal Sairam UI, and living docs pending user commit)
 - **Firebase project**: `saibhajanverse` (`.firebaserc`, App Hosting backend `bhajami-web` configured in `firebase.json` & `apphosting.yaml`)
-- **Local dev environment**: `.env.local` has Firebase Web config (`NEXT_PUBLIC_FIREBASE_*`) without a local service account file (`GOOGLE_APPLICATION_CREDENTIALS`). Cloud writes from local Admin UI work via Google Sign-In (`pschax@gmail.com`) forwarding a Firebase Bearer ID token to Firestore REST. Cloud CI writes use `FIREBASE_SERVICE_ACCOUNT_JSON` in GitHub Actions.
+- **Live Rules State**: Updated [firestore.rules](./firestore.rules) covering Phase 1–3 (`preferredPitchVoice`, `choirDisplayName`, `recentlyPlayed <= 30`, `users/{uid}/setlists`, `centers/{centerId}` + subcollections, `homeCenterId`, client-immutable `centerIds`) is **deployed live** on `saibhajanverse`.
+- **Local dev environment**:
+  - `apps/web/.env.local` has Firebase Web config (`NEXT_PUBLIC_FIREBASE_*`) without a local service account file (`GOOGLE_APPLICATION_CREDENTIALS`). Server `/api/centers/*` falls back to local `centers-store.json` (`BHAJAMI_DATA_DIR`) when no Admin service account exists locally, and uses Firestore `runTransaction()` in Cloud environments with Admin credentials.
+  - `apps/mobile/.env.local` (gitignored) holds `EXPO_PUBLIC_FIREBASE_*` keys for Mobile Firebase v11 Auth & Cloud Firestore sync.
 - **Conversation chain**:
   - Prior handoffs: [HANDOFF.md](./HANDOFF.md), [handoff-2.md](./handoff-2.md)
   - Conversation 1: `conversation://a29845f2-b154-4b13-8d94-6a331f53689e`
   - Conversation 2: `conversation://5d2c941c-abbc-49e1-9f4c-14839f77dd5c`
-  - Conversation 3 (current): `conversation://efaba49e-9897-432c-8bb9-9fdadf0d82a9`
+  - Conversation 3: `conversation://efaba49e-9897-432c-8bb9-9fdadf0d82a9`
+  - Conversation 4 (current): `conversation://7edfdc96-cbf0-48fc-a905-29a165675882`
 
 ---
 
 ## 2. Verified Live Cloud Firestore State (`catalogMeta/latest`)
 
-Verified live via Firestore REST on **2026-12-01 (`15:55:53Z`)** after admin bulk-defaulted all unmarked vocal bhajans to `Medium`:
+Verified live via Firestore REST after `2671aa4` (`daily-catalog-sync.yml` run `46951370221` executed `enrich_missing_lyrics.py`, `check_duplicates.py`, `auto_resolve_duplicates.py`, and `index_builder.py` on `2026-12-02T19:25:59Z`):
 
-- **Manifest version**: **`v48`** across **`8` shards** (`v40_shard_001` .. `v40_shard_008`, `indexHash`: `91d27c1b76acc90c`, `pendingBhajanIds: []`)
-- **Total catalog items**: **`3,610`**
-  - Vocal Bhajans (`trackType: "bhajan"`): **`3,557`**
-  - Instrumental: **`29`**
-  - Special: **`18`**
-  - Karaoke: **`6`**
-- **Metadata sources**:
-  - `sairhythms_verified`: **`3,250`**
-  - `youtube_sss_bhajans`: **`165`**
-  - `community_contributed`: **`147`**
-  - `youtube_prasanthi_mandir_live`: **`31`**
-  - `sssmediacentre_verified`: **`13`**
-  - `admin_curated`: **`4`**
-- **Admin Queue Counts**:
-  - `needsVerificationCount` (Duplicate Doubt Queue): **`0`**
-  - `missingTempoCount` (Tempo / Cadence Queue): **`0`** (all unmarked vocal bhajans were defaulted to `Medium`; future individual speed refinements will come via crowdsourced community suggestions -> admin approval)
-  - `missingLyricsCount`: **`154`**
-- **Live Canonical Speed (`tempo`) Distribution across 3,610 Shards**:
-  - `Slow`: **`272`**
-  - `Medium Slow`: **`451`**
-  - `Medium`: **`1,878`**
-  - `Medium Fast`: **`747`**
-  - `Fast`: **`205`**
-  - `Very Fast`: **`5`**
-  - Unset (`MISSING`): **`52`** (matches the `52` instrumental/special/karaoke non-vocal items excluded from tempo curation)
+- **Manifest version**: **`v52`** (`3,486` total catalog entries)
+- **Live `stats`**:
+  - `verifiedSaiRhythmsCount`: **`3,275`** · `youtubeVideosCount`: **`1,448`** · `bhajanDownloaderCount`: **`377`**
+  - `missingLyricsCount`: **`9`** (dropped from **`156`** -> **`9`**, a **94.2%** reduction)
+  - `needsVerificationCount`: **`7`** · `missingTempoCount`: **`3`**
 
 ---
 
@@ -69,19 +53,51 @@ Verified live via Firestore REST on **2026-12-01 (`15:55:53Z`)** after admin bul
 
 ---
 
+## 3B. Work Completed in Conversation 4 (`0e5b481` + Uncommitted Phases 1–3 Working Tree)
+
+1. **Full-Lyrics Search Indexing (`0e5b481`, `v50`) + Audio & RN Web Cleanup**:
+   - Indexed deduplicated full-bhajan stanza lyrics beyond line 2 in `tools/catalog-pipeline/index_builder.py`, rebuilt live Firestore shards to `v50` (`9` shards).
+   - Fixed Mobile RN Web deprecation warnings (`style.pointerEvents`, `boxShadow`/`textShadow`, `Platform.OS !== 'web'` for `useNativeDriver`) and guarded `MobileYouTubePlayer.tsx` (`enablejsapi: 1`, `origin`, `isReady` teardown guard).
+2. **12 Devotional Themes, Translucent Sketch Backdrop, Queue & Stream Filters (`packages/shared/src/themes.ts`, `queue.ts`)**:
+   - Added 12 WCAG AA devotional themes (`8` light, `4` dark — including **Prashanthi Home · Dawn/Dusk** and **Human Values · Dawn/Dusk**) plus `sketchInk` / `sketchOpacity` tokens and 12 theme-tinted alpha PNGs generated by [generate_theme_sketches.swift](./tools/design/generate_theme_sketches.swift) in Web `apps/web/public/images/sketch/` (`body::before` fixed backdrop with `forced-colors` & `prefers-reduced-transparency` guards, gently translucent `.card`, and solid matte lyrics/dialogs) and Mobile `apps/mobile/assets/sketch/` (`THEME_SKETCH_ASSETS`).
+   - Added `+ Next` / `+ Queue` playback queue (`queue.ts`), Recently Played strip, and Stream filters (Language, Deity, Raga, Beat/Tala, Tempo).
+3. **Phase 1 — Unified Auth, Account Sheet, Greeting & Cache Optimizations**:
+   - Added Firebase v11 Auth & `AccountModal` on Mobile (`mobile-firebase.ts`, `metro.config.js`, gitignored `apps/mobile/.env.local`), header avatar pill, `"Sairam, <first_name>!"` greeting, `users/{uid}` synced preferences (`user-prefs.ts` offline favorite delta queue so unlikes stay deleted), Web SSR TTL/LRU cache (`catalog-store.ts`), Mobile boot version-skip (`cloud-catalog.ts`) + persistent 100-item `Bhajan` LRU (`mobile-storage.ts`). `mediaMode` (`audio` vs `video`) stays strictly local per device.
+4. **Phase 2 — Quick-Project, Multi-Song Slideshow, Dual-Screen Projector & Saved Setlists**:
+   - Created `packages/shared/src/setlists.ts`, Web `SlideshowOverlay.tsx` + `/slideshow/projector` (`BroadcastChannel('bhajami_slideshow_v1')`), Mobile `SlideshowModal.tsx`, track-row Quick-Project triggers, and owner-only `users/{uid}/setlists/{id}` persistence (`user-setlists.ts`, `mobile-setlists.ts`).
+5. **Phase 3 — Admin-Created Sai Centers & Candidate-Pool Sign-Ups → Slideshow**:
+   - Deployed Phase 3 [firestore.rules](./firestore.rules) live (`isActiveCenterMember`, `isCenterCoordinator`, `allow write: if false;` under `centers/*`, client-immutable `centerIds`).
+   - Built [centers.ts](./packages/shared/src/centers.ts), [center-auth.ts](./apps/web/src/lib/center-auth.ts), [center-store.ts](./apps/web/src/lib/center-store.ts), 6 `/api/centers/*` endpoints, Web [CentersView.tsx](./apps/web/src/components/CentersView.tsx), and Mobile [CentersModal.tsx](./apps/mobile/src/components/CentersModal.tsx).
+   - Enforces `preventDuplicateBhajan: false` default (toggleable mid-window while keeping existing candidates), `maxSlotsPerSinger: 2` default (quota freed on `'alternate'`/`'withdrawn'`), `isLeadSinger: true` default, zero-PII rosters, and 1-click **Open Session in Slideshow** carrying `Lead: <singerLabel>` and `Pitch: <customPitch>`.
+6. **Cross-Device Recently Played Sync, Minimized Dock Flash & Continuous Playlist Projector**:
+   - Syncs bounded `recentlyPlayed` history (`<= 20`) onto `users/{uid}` across Web & Mobile (`mergeRecentlyPlayedIds` in `queue.ts`), pulling fresh cross-device updates on tab focus, app foreground (`AppState`), Header `Sync`, and `AccountModal`/`AuthDialog` Sync Now.
+   - Tapping an already-active bhajan from Home/"Jump Back In" while minimized flashes the minimized player dock (`bhajami-mini-dock-flash` on Web, animated accent border + tint overlay on Mobile) and resumes playback automatically if paused.
+   - Added quick-expand **`⛶` / `Projector`** triggers beside `Hide Lyrics` in Mobile's minimized dock and beside the `Verse Size` slider in Web/Mobile Stream lyrics, with `followStream` continuous playlist/stream tracking so natural auto-advance and Prev/Next remain in projector mode until exited.
+7. **Responsive Portrait & Landscape 1/3 + 2/3 Projector Layout (`resolveSlideshowLayout`)**:
+   - Fixed vertical center-clipping on scroll in both Mobile (`SlideshowModal.tsx`) and Web (`SlideshowOverlay.tsx` + `globals.css`) using flex spacers / `margin-block: auto`.
+   - Added `resolveSlideshowLayout(...)` and wrapped-line `computeAutoProjectorFontSize(...)` in `packages/shared/src/setlists.ts` so landscape (`vw > vh && vw >= 500`) renders a collapsible (`«` / `☰`) **1/3 left rail** (close, offline pill, script/Auto/A-/A+/Meaning/Blackout, Prev/Play/Next, metadata pills, and Meaning below controls) beside a **2/3+ right canvas** dedicated to huge auto-fitted lyrics (`20–54px`), while portrait and narrow split-screen (`< 500px`) stack cleanly.
+8. **Full Missing-Lyrics Admin Queue, Anonymous "Universal Sairam" Suggestions & Guest Greeting**:
+   - Fixed the `Missing Lyrics (156)` discrepancy in `curation-store.ts` (`collectMissingLyricsEntriesCloud` / `listMissingLyricsCloudPage`) so all shard-flagged vocal bhajans (`156`, paginated + searchable) appear in `/admin/corrections` alongside **`↻ Scan All Missing Lyrics`** (`rescan_missing_lyrics`) and Script/Tempo/Meaning inputs.
+   - Added `isPlaceholderLyricsSet` / `filterAuthenticLyricsSets` (`packages/shared/src/missing-fields.ts`) and applied across Web & Mobile catalog parsers so synthetic `"Roman (Title Seed)"` / `"awaiting Sai Rhythms"` lines never mask missing lyrics.
+   - Deployed updated [firestore.rules](./firestore.rules) (`isValidUniversalSairamCreate`) and updated `POST /api/corrections`, `StreamRadioView.tsx`, `SuggestCorrectionDialog.tsx`, and Mobile [SuggestLyricsModal.tsx](./apps/mobile/src/components/SuggestLyricsModal.tsx) with **`Suggest Lyrics`** buttons right inside lyrics panels so even signed-out users can submit lyrics as **`"Universal Sairam"`** (anonymous) into the Admin Queue.
+   - Updated `formatDevotionalGreeting` and Web/Mobile Home banners to greet signed-out visitors with **`Sairam !!`**.
+9. **Multi-Source Missing-Lyrics Reconciliation & Enrichment Pipeline (`enrich_missing_lyrics.py` — Committed `2671aa4`, Executed Live in CI Run `46951370221`)**:
+   - **Root-Cause Diagnosis**: `147 / 156` missing-lyrics vocal entries were headless `youtube_prasanthi_mandir_live` stubs (`title: null`, `metadataSource: null`, `bhajamiOverride: true`) that were skipped by `check_duplicates.py` (`prepare_bhajan` lacked recording-label fallback) and `auto_resolve_duplicates.py` (`MANUAL:source_missing_lyrics`).
+   - Built [enrich_missing_lyrics.py](./tools/catalog-pipeline/enrich_missing_lyrics.py) + [test_enrich_missing_lyrics.py](./tools/catalog-pipeline/test_enrich_missing_lyrics.py) (`10` unit tests; `58/58` Python pipeline tests passing), enhanced [sync_youtube.py](./tools/catalog-pipeline/sync_youtube.py) (`Lyrics & Meaning` + `Meaning:` parsing & headless stub backfill) and [check_duplicates.py](./tools/catalog-pipeline/check_duplicates.py) (`_derive_fallback_title`), and wired `run_enrich_missing_lyrics` into [daily-catalog-sync.yml](./.github/workflows/daily-catalog-sync.yml).
+   - **Live Cloud Firestore Run (`46951370221` -> `v52`)**: Scanned **`156`** missing-lyrics vocal entries (`147` headless stubs); fetched **`153`** YouTube descriptions (`147` with valid lyrics via `youtubeVideos` + YouTube Data API v3, zero HTTP 429s); executed **`428` Firestore writes**: **`136` `AUTO_MERGE_TO_CATALOG`** (promoting SSS Media Centre `sssmediacentre_bhajan_a_day` / `youtube_sss_bhajans` to `defaultRecordingId` / `isDefault: true` while keeping Sai Rhythms & Prasanthi Mandir Live in `recordings`, e.g., `allah-eshwar-ek-hi-nam -> allah-eshwar-ek-hi-naam`), **`1` `HYDRATE_IN_PLACE`**, **`10` `HYDRATE_AND_QUEUE_REVIEW`**, and **`9` `REPAIR_STUB_QUEUE_MANUAL`**. Plus **`13` `AUTO_MERGE`** in the subsequent `auto_resolve_duplicates.py` pass, cutting live `missingLyricsCount` from **`156` -> `9`**.
+
+---
+
 ## 4. Planned / Upcoming Product Feature Areas (From User Discussions)
 
-The user explicitly deferred these features to upcoming iterations (awaiting exact feature specs when the next conversation starts):
-1. **Rich Stream / Radio Filtering (`Language`, `Deity`, `Raga`, `Beat`, `Speed`, Non-English Language Streams)**:
-   - Currently other-language bhajans (Japanese, English, Spanish, etc.) are intentionally separated from default mixed/Hindi-Sanskrit streams or linked via `relatedLanguageVersions`. The user wants dedicated per-language stream capabilities and sub-filters inside Stream (deity, raga, beat/tala, cadence/speed).
-2. **Crowdsourced Speed/Tempo Refinements**:
-   - Because the remaining `1,005` unmarked vocal bhajans were defaulted to `Medium`, future user-submitted speed edits should flow smoothly through `SuggestCorrectionDialog` (`metadata_addition` / `tempo`) and Admin approval (`Missing` / `Correction` review) — optionally offering the 6 `CANONICAL_TEMPO_OPTIONS` selector in `SuggestCorrectionDialog` and `AdminModerationClient`.
-3. **Track Taxonomy Expansion (Karaoke / Instrumental Mode)**:
-   - `29` instrumental and `6` karaoke tracks are already isolated via `trackType` (`bhajan` | `instrumental` | `karaoke` | `special`) ready for a future dedicated Instrumental/Karaoke player mode.
-4. **AI Search Mode (Future)**:
-   - User noted search bar may gain an optional AI mode later, keeping deterministic Indic/Boolean search crisp now.
-5. **Remaining `154` Missing Lyrics & Public Launch Polish**:
-   - Clear remaining `missingLyricsCount: 154` items via Admin/crowdsourcing, deploy/sync App Hosting (`saibhajanverse`), and run production EAS builds (`docs/public_launch_checklist.md`).
+Architecture & cost plan finalized in `/Users/chax/.gemini/antigravity/brain/7edfdc96-cbf0-48fc-a905-29a165675882/account-architecture-and-cost-analysis.md`:
+1. **Phase 4 — Google Forms Outreach & Coordinator-Only Sheets Sync (Next Phase)**:
+   - Public Google Form URL (`publicGoogleFormUrl`, already supported in schema/UI) viewable by all active center members; linked Google Sheet URL stored strictly in Coordinator-only `centers/{centerId}/sessions/{sessionId}/private/coordinator`.
+   - Apps Script submission webhook (`centers/{centerId}/private/webhook`) + BCC lead-singer email outreach respecting `isLeadSinger: true` & `emailOutreachOptIn: true` (`outreachLogs`).
+2. **Rich Stream / Radio Expansion, Crowdsourced Speed Refinements & Instrumental/Karaoke Mode**:
+   - Dedicated Instrumental/Karaoke toggle leveraging `trackType` (`29` instrumental, `6` karaoke), and community `SuggestCorrectionDialog` refinements for tempo/missing lyrics (`154` remaining).
+3. **AI Search Mode (Future)** & **Public Launch Polish**:
+   - App Hosting deploy (`saibhajanverse`) and production EAS builds (`docs/public_launch_checklist.md`).
 
 ---
 
@@ -92,22 +108,26 @@ The user explicitly deferred these features to upcoming iterations (awaiting exa
 2. **`firestore.rules` Complexity Limit**:
    - Cloud Firestore enforces a strict 1,000-expression limit. Use the specialist `firestore-rules-author` subagent for any rules change and deploy cleanly with `firebase-tools`.
 3. **No Accidental Untracked Commits**:
-   - `apps/web/data/duplicate-clearance-log.jsonl` and `apps/web/.env.local` live locally and must never be committed.
-4. **Preserve Running `next dev` State During Build Checks**:
+   - `apps/web/data/duplicate-clearance-log.jsonl`, `apps/web/.env.local`, and `apps/mobile/.env.local` live locally and must never be committed.
+4. **RN Web Compatibility Static Guard**:
+   - `apps/mobile/tests/mobile-catalog.test.ts` statically rejects deprecated `pointerEvents=` JSX props and unguarded `useNativeDriver: true` in `apps/mobile`. Keep `useNativeDriver: Platform.OS !== 'web'` and `style.pointerEvents`.
+5. **Mandatory Documentation Sync**:
+   - Per `.agents/rules/AGENTS.md`, always update `README.md`, `LDD.md`, and `HANDOFF-3.md` whenever features, APIs, schemas, rules, or test suites change.
+6. **Preserve Running `next dev` State During Build Checks**:
    - Always test production builds with:
      ```bash
      NEXT_DIST_DIR=.next-verify npm run build && rm -rf apps/web/.next-verify && git checkout -- apps/web/tsconfig.json apps/web/next-env.d.ts
      ```
-5. **Cloud REST Pagination & `no-store` Caching**:
-   - Never strip `{ cache: 'no-store' }` or `pendingBhajanIds` from [firestore-rest.ts](./apps/web/src/lib/firestore-rest.ts). Notice `apps/web/src/app/admin/corrections/page.tsx` runs dynamic SSR, and local Cloud Admin writes rely on Bearer ID tokens when `GOOGLE_APPLICATION_CREDENTIALS` is not set.
+7. **Cloud REST Pagination & `no-store` Caching**:
+   - Never strip `{ cache: 'no-store' }` or `pendingBhajanIds` from [firestore-rest.ts](./apps/web/src/lib/firestore-rest.ts).
 
 ---
 
 ## 6. Essential Verification & CI Commands
 
 ```bash
-# Full local test suite + mobile typecheck
-npm run test:phonetics && npm run test:search && npm run test:recommendations && npm run test:phase1 && npm run test:phase5 && npm run test:mobile && ./node_modules/.bin/tsc -p apps/mobile/tsconfig.json --noEmit && python3 -m unittest discover -s tools/catalog-pipeline -p 'test_*.py'
+# Full local test suite (all 12 JS/TS + Python suites) + mobile typecheck
+npm run test:centers && npm run test:phase3 && npm run test:setlists && npm run test:user-prefs && npm run test:search && npm run test:recommendations && npm run test:queue && npm run test:themes && npm run test:phonetics && npm run test:phase1 && npm run test:phase5 && npm run test:mobile && ./node_modules/.bin/tsc -p apps/mobile/tsconfig.json --noEmit && python3 -m unittest discover -s tools/catalog-pipeline -p 'test_*.py'
 
 # Non-destructive Web production build check
 NEXT_DIST_DIR=.next-verify npm run build && rm -rf apps/web/.next-verify && git checkout -- apps/web/tsconfig.json apps/web/next-env.d.ts

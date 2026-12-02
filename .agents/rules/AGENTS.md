@@ -1,9 +1,7 @@
 # bhaJami Workspace Rules
 
 ## 1. Visual & Devotional Aesthetic
-Both themes MUST preserve an authentic Sathya Sai devotional vibe:
-- **Prasanthi Dawn (Light):** Warm ivory & sandalwood paper (`#FDF8F0`, card `#FFFDF9`), saffron (`#C84B0F`), vermilion (`#B71C1C`), antique temple gold (`#B8860B`), deep sandal ink (`#241710`).
-- **Mandir Sandhya (Dark):** Deep bronze-obsidian (`#14100E`, card `#1F1815`), warm diya amber (`#FFB300`), soft gold (`#FFD54F`), parchment ink (`#F6EDE2`) — comfortable in dim bhajan halls & Akhanda sessions.
+All 8 devotional palettes (default light **Prasanthi Dawn** `#FDF8F0` / `#C4631D` and default dark **Mandir Sandhya** `#14100E` / `#FFB300`) MUST preserve an authentic Sathya Sai devotional vibe with WCAG AA contrast.
 
 ## 2. Pitch & Musical Data Standard
 - Always display pitches in **dual Pancham (`1–7`, including half-steps like `1.5`, `4.5`, `6.5`) AND Western (`C–B`) notation** (e.g., `2 Pancham / D`, `6 Pancham / A`).
@@ -24,3 +22,9 @@ Both themes MUST preserve an authentic Sathya Sai devotional vibe:
 - Use `:is(:user-invalid, .user-invalid-fallback)` and `data-error` → `aria-describedby` syncing for form validation.
 - Use `focusgroup="tablist nomemory"` + `aria-selected` border-bottom shape indicator + `hidden="until-found"` with inner panel wrappers for tabs.
 - Use `container-type: inline-size` with sticky headers and stacked `@container (width < 600px)` card layout for data tables.
+
+## 6. Mandatory Documentation Sync on Feature Changes
+Whenever any feature, schema change, API route, security rule, CLI script, or test suite is added or modified, ALWAYS update the workspace's living docs in the same task/turn before concluding:
+- [README.md](./README.md) — user/developer capabilities, environment variables, and verification commands.
+- [LDD.md](./LDD.md) — system architecture, Mermaid diagram, Firestore collections & security rules, shared algorithms, Web/Mobile components, and API contracts.
+- [HANDOFF-3.md](./HANDOFF-3.md) (or latest active handoff document) — live Cloud catalog snapshot, completed phase/feature summaries, upcoming roadmap, guardrails, and exact test commands.

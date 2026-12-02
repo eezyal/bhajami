@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import {
   CANONICAL_TEMPO_OPTIONS,
+  UNIVERSAL_SAIRAM_EMAIL,
+  UNIVERSAL_SAIRAM_NAME,
   computeLyricsDiff,
   type Bhajan,
   type BhajanRevision,
@@ -54,6 +56,28 @@ const QUICK_DISTINCT_REASONS = [
   'Instrumental vs Vocal',
   'Different deity / bhajan',
 ] as const;
+
+const CURATION_SCRIPT_CHOICES = [
+  'Sanskrit / Hindi (Roman)',
+  'Devanagari (Hindi / Sanskrit)',
+  'Telugu',
+  'Tamil',
+  'Kannada',
+  'Malayalam',
+  'Bengali',
+  'Gujarati',
+  'English',
+  'Spanish',
+  'Russian (Cyrillic)',
+  'Japanese',
+] as const;
+
+function isUniversalSairamSubmission(item: LyricCorrection): boolean {
+  return (
+    item.submitterEmail?.trim().toLowerCase() === UNIVERSAL_SAIRAM_EMAIL ||
+    (!item.submitterUid && item.submitterName === UNIVERSAL_SAIRAM_NAME)
+  );
+}
 
 interface AdminModerationClientProps {
   initialCorrections: LyricCorrection[];
@@ -159,6 +183,12 @@ export function AdminModerationClient({
   );
   const [tempoNextCursor, setTempoNextCursor] = useState<string | null>(null);
   const [tempoSearch, setTempoSearch] = useState('');
+  const [missingLyricsRemainingCount, setMissingLyricsRemainingCount] = useState<number>(
+    catalogStats?.missingLyricsCount ?? 0,
+  );
+  const [missingLyricsNextCursor, setMissingLyricsNextCursor] = useState<string | null>(null);
+  const [missingLyricsSearch, setMissingLyricsSearch] = useState('');
+  const [rescanningMissingLyrics, setRescanningMissingLyrics] = useState(false);
   const [tempoSavingId, setTempoSavingId] = useState<string | null>(null);
   const [tempoBulkRunning, setTempoBulkRunning] = useState(false);
   const [tempoBulkProgress, setTempoBulkProgress] = useState<{
@@ -295,6 +325,11 @@ export function AdminModerationClient({
             if (!opts?.search?.trim() && typeof data.totalMatching === 'number') {
               setTempoRemainingCount(data.totalMatching);
             }
+          } else if (view === 'missing_lyrics') {
+            setMissingLyricsNextCursor(data.nextCursor ?? null);
+            if (!opts?.search?.trim() && typeof data.totalMatching === 'number') {
+              setMissingLyricsRemainingCount(data.totalMatching);
+            }
           }
           if (opts?.append) {
             setCurationItems((prev) => {
@@ -320,12 +355,29 @@ export function AdminModerationClient({
 
   useEffect(() => {
     if (cloudMode && !isAuthorizedAdmin) return;
-    if (activeTab === 'daily_curation' && curationView !== 'missing_tempo') {
+    if (
+      activeTab === 'daily_curation' &&
+      curationView !== 'missing_tempo' &&
+      curationView !== 'missing_lyrics'
+    ) {
       void loadCurationData(curationView);
     } else if (activeTab === 'pipeline_health') {
       void loadCurationData('runs');
     }
   }, [activeTab, cloudMode, curationView, isAuthorizedAdmin, loadCurationData]);
+
+  useEffect(() => {
+    if (cloudMode && !isAuthorizedAdmin) return;
+    if (activeTab !== 'daily_curation' || curationView !== 'missing_lyrics') return;
+    if (!missingLyricsSearch.trim()) {
+      void loadCurationData('missing_lyrics');
+      return;
+    }
+    const handle = window.setTimeout(() => {
+      void loadCurationData('missing_lyrics', undefined, { search: missingLyricsSearch });
+    }, 250);
+    return () => window.clearTimeout(handle);
+  }, [activeTab, cloudMode, curationView, isAuthorizedAdmin, loadCurationData, missingLyricsSearch]);
 
   useEffect(() => {
     if (cloudMode && !isAuthorizedAdmin) return;
@@ -824,6 +876,42 @@ export function AdminModerationClient({
     }
   };
 
+  const handleRescanMissingLyrics = async () => {
+    if (rescanningMissingLyrics) return;
+    setRescanningMissingLyrics(true);
+    setCurationError(null);
+    setCurationNotice(null);
+    try {
+      const { ok, json, status, token } = await postCurationJsonWithAuth({
+        action: 'rescan_missing_lyrics',
+        maxBatch: 250,
+      });
+      if (!ok) {
+        const msg =
+          typeof json.error === 'string'
+            ? json.error
+            : `Failed scanning missing lyrics (HTTP ${status}).`;
+        setCurationError(msg);
+        setCurationNotice({ kind: 'error', text: msg });
+        return;
+      }
+      const scanned = typeof json.scannedCount === 'number' ? json.scannedCount : 0;
+      const updated = typeof json.updatedCount === 'number' ? json.updatedCount : 0;
+      const remaining = typeof json.remainingCount === 'number' ? json.remainingCount : missingLyricsRemainingCount;
+      setMissingLyricsRemainingCount(remaining);
+      await loadCurationData('missing_lyrics', token, { search: missingLyricsSearch });
+      const msg = `Scanned ${scanned} missing-lyrics records · ${updated} Firestore flags synced (${remaining} in Missing Lyrics queue).`;
+      setCurationNotice({ kind: 'success', text: msg });
+      setBanner(msg);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Network error scanning missing lyrics.';
+      setCurationError(msg);
+      setCurationNotice({ kind: 'error', text: msg });
+    } finally {
+      setRescanningMissingLyrics(false);
+    }
+  };
+
   const handleDefaultRemainingToMedium = async () => {
     if (tempoBulkRunning || tempoRemainingCount <= 0) return;
     const confirmed =
@@ -1161,8 +1249,8 @@ export function AdminModerationClient({
                 Missing Speed / Cadence: {tempoRemainingCount}
               </span>
             )}
-            {(catalogStats.missingLyricsCount ?? 0) > 0 && (
-              <span className="badge">Missing Lyrics: {catalogStats.missingLyricsCount}</span>
+            {missingLyricsRemainingCount > 0 && (
+              <span className="badge">Missing Lyrics: {missingLyricsRemainingCount}</span>
             )}
           </div>
         )}
@@ -1409,9 +1497,19 @@ export function AdminModerationClient({
                                 </div>
                               </td>
                               <td>
-                                <div>{item.submitterName}</div>
+                                <div>
+                                  {item.submitterName}
+                                  {isUniversalSairamSubmission(item) && (
+                                    <>
+                                      {' '}
+                                      <span className="badge badge-type">Anonymous</span>
+                                    </>
+                                  )}
+                                </div>
                                 <div style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
-                                  {item.submitterEmail}
+                                  {isUniversalSairamSubmission(item)
+                                    ? 'Universal Sairam (No email)'
+                                    : item.submitterEmail}
                                 </div>
                               </td>
                               <td>{item.reasonOrSource}</td>
@@ -1500,8 +1598,8 @@ export function AdminModerationClient({
                     ],
                     [
                       'missing_lyrics',
-                      (catalogStats?.missingLyricsCount ?? 0) > 0
-                        ? `Missing Lyrics (${catalogStats!.missingLyricsCount})`
+                      missingLyricsRemainingCount > 0
+                        ? `Missing Lyrics (${missingLyricsRemainingCount})`
                         : 'Missing Lyrics',
                     ],
                     [
@@ -1828,11 +1926,76 @@ export function AdminModerationClient({
                   )}
                 </div>
               ) : curationItems.length === 0 ? (
-                <p style={{ color: 'var(--muted)' }}>
-                  No items waiting in &quot;{curationView.replace('_', ' ')}&quot;.
-                </p>
+                <>
+                  {curationView === 'missing_lyrics' && (
+                    <div className="tempo-queue-toolbar" style={{ marginBottom: '0.85rem' }}>
+                      <div className="tempo-queue-search-wrap">
+                        <label htmlFor="missing-lyrics-search" className="tempo-sr-only">
+                          Filter missing-lyrics bhajans by title, deity, raga, or id
+                        </label>
+                        <input
+                          id="missing-lyrics-search"
+                          type="search"
+                          className="input-control"
+                          placeholder="Filter missing-lyrics bhajans by title, deity, raga, or id..."
+                          value={missingLyricsSearch}
+                          onChange={(e) => setMissingLyricsSearch(e.target.value)}
+                        />
+                      </div>
+                      <div className="tempo-queue-toolbar-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={rescanningMissingLyrics || curationLoading}
+                          onClick={handleRescanMissingLyrics}
+                        >
+                          {rescanningMissingLyrics ? 'Scanning…' : '↻ Scan All Missing Lyrics'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  <p style={{ color: 'var(--muted)' }}>
+                    {curationView === 'missing_lyrics' && missingLyricsSearch.trim()
+                      ? `No missing-lyrics bhajans matched "${missingLyricsSearch.trim()}".`
+                      : `No items waiting in "${curationView.replace('_', ' ')}".`}
+                  </p>
+                </>
               ) : (
                 <>
+                  {curationView === 'missing_lyrics' && (
+                    <div style={{ display: 'grid', gap: '0.65rem', marginBottom: '0.85rem' }}>
+                      <div className="tempo-queue-toolbar">
+                        <div className="tempo-queue-search-wrap">
+                          <label htmlFor="missing-lyrics-search" className="tempo-sr-only">
+                            Filter missing-lyrics bhajans by title, deity, raga, or id
+                          </label>
+                          <input
+                            id="missing-lyrics-search"
+                            type="search"
+                            className="input-control"
+                            placeholder="Filter missing-lyrics bhajans by title, deity, raga, or id..."
+                            value={missingLyricsSearch}
+                            onChange={(e) => setMissingLyricsSearch(e.target.value)}
+                          />
+                        </div>
+                        <div className="tempo-queue-toolbar-actions">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            disabled={rescanningMissingLyrics || curationLoading}
+                            onClick={handleRescanMissingLyrics}
+                          >
+                            {rescanningMissingLyrics ? 'Scanning…' : '↻ Scan All Missing Lyrics'}
+                          </button>
+                        </div>
+                      </div>
+                      {renderInlineCurationNotice()}
+                      <p className="field-hint" style={{ margin: 0 }}>
+                        Showing {curationItems.length} of {missingLyricsRemainingCount || curationItems.length} missing-lyrics vocal bhajans. Select any row below to enter script, lyrics, meaning &amp; metadata and publish live.
+                      </p>
+                    </div>
+                  )}
+
                   <div className="table-wrapper" style={{ marginBottom: '1rem' }}>
                     <table className="mod-table">
                       <thead>
@@ -1871,6 +2034,25 @@ export function AdminModerationClient({
                       </tbody>
                     </table>
                   </div>
+
+                  {curationView === 'missing_lyrics' && missingLyricsNextCursor && (
+                    <div style={{ marginBottom: '1rem' }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={curationLoading || rescanningMissingLyrics}
+                        onClick={() =>
+                          void loadCurationData('missing_lyrics', undefined, {
+                            search: missingLyricsSearch,
+                            cursor: missingLyricsNextCursor,
+                            append: true,
+                          })
+                        }
+                      >
+                        {curationLoading ? 'Loading…' : 'Load next 25 bhajans'}
+                      </button>
+                    </div>
+                  )}
 
                   {selectedCurationItem && (
                     <div className="control-box">
@@ -2348,12 +2530,70 @@ export function AdminModerationClient({
                         </div>
                       </div>
 
+                      <div className="pitch-grid" style={{ marginBottom: '0.75rem' }}>
+                        <div className="form-field">
+                          <label htmlFor="curate-script">Lyrics Script / Language</label>
+                          <select
+                            id="curate-script"
+                            className="select-control"
+                            value={curatedScript}
+                            onChange={(e) => {
+                              setCurationFormDirty(true);
+                              setCuratedScript(e.target.value);
+                            }}
+                          >
+                            {!CURATION_SCRIPT_CHOICES.some((c) => c === curatedScript) && (
+                              <option value={curatedScript}>{curatedScript}</option>
+                            )}
+                            {CURATION_SCRIPT_CHOICES.map((sc) => (
+                              <option key={sc} value={sc}>
+                                {sc}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="form-field">
+                          <label htmlFor="curate-tempo">Canonical Speed / Tempo</label>
+                          <select
+                            id="curate-tempo"
+                            className="select-control"
+                            value={typeof curatedMeta.tempo === 'string' ? curatedMeta.tempo : ''}
+                            onChange={(e) => {
+                              setCurationFormDirty(true);
+                              setCuratedMeta((m) => ({ ...m, tempo: e.target.value }));
+                            }}
+                          >
+                            <option value="">(Unset)</option>
+                            {CANONICAL_TEMPO_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="form-field">
+                          <label htmlFor="curate-meaning">Meaning / Notes</label>
+                          <input
+                            id="curate-meaning"
+                            type="text"
+                            className="input-control"
+                            placeholder="Devotional translation or summary..."
+                            value={curatedMeta.meaning || ''}
+                            onChange={(e) => {
+                              setCurationFormDirty(true);
+                              setCuratedMeta((m) => ({ ...m, meaning: e.target.value }));
+                            }}
+                          />
+                        </div>
+                      </div>
+
                       <div className="form-field">
                         <label htmlFor="curate-lyrics">Curated Lyrics (one verse per line)</label>
                         <textarea
                           id="curate-lyrics"
                           rows={5}
                           className="textarea-control"
+                          placeholder="Paste or type verses here (one line per verse)..."
                           value={curatedLyricsText}
                           onChange={(e) => {
                             setCurationFormDirty(true);
@@ -2529,8 +2769,13 @@ export function AdminModerationClient({
                 </div>
                 <h2 style={{ margin: 0 }}>{selected.bhajanTitle}</h2>
                 <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.85rem', color: 'var(--muted)' }}>
-                  Submitted by <strong>{selected.submitterName}</strong> ({selected.submitterEmail}) ·{' '}
-                  {selected.reasonOrSource}
+                  Submitted by <strong>{selected.submitterName}</strong>{' '}
+                  {isUniversalSairamSubmission(selected) ? (
+                    <span className="badge badge-type">Universal Sairam · Anonymous</span>
+                  ) : (
+                    <>({selected.submitterEmail})</>
+                  )}{' '}
+                  · {selected.reasonOrSource}
                 </p>
               </div>
               {selected.emailNotification && (
@@ -2815,7 +3060,12 @@ export function AdminModerationClient({
                     <button
                       type="button"
                       className="btn btn-warn"
-                      disabled={actionBusy}
+                      disabled={actionBusy || isUniversalSairamSubmission(selected)}
+                      title={
+                        isUniversalSairamSubmission(selected)
+                          ? 'Anonymous Universal Sairam submissions have no email for follow-up — edit & approve or reject directly.'
+                          : undefined
+                      }
                       onClick={() => handleDecision('request_info')}
                     >
                       Request Further Information

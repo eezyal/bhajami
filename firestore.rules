@@ -153,9 +153,14 @@ rules_version = '2';
 //   - errorMessage: string | null (optional, <= 2000)
 //
 // Collection: lyricCorrections
-// Document ID: {correctionId}
-// Access: Create by signed-in non-anonymous users (submitterUid == auth.uid, status == 'pending' only);
-//         Read by admin or original signed-in submitter (submitterUid == auth.uid);
+// Document ID: {correctionId} (10..120 chars required on unauthenticated Universal Sairam creates)
+// Access: Create by signed-in non-anonymous users (submitterUid == auth.uid, status == 'pending' only),
+//           or unauthenticated "Universal Sairam" lyric suggestions (request.auth == null,
+//           submitterUid absent/null, status == 'pending',
+//           submissionType in ['lyric_correction', 'alternate_lyrics'],
+//           proposedLyrics size 1..200, audioSubmission absent/null);
+//         Read by admin or original signed-in submitter (submitterUid == auth.uid;
+//           submitterUid == null docs are readable by admin only);
 //         Update by admin, or by original non-anonymous submitter for follow-up
 //           when status in ['info_requested', 'rejected'];
 //         Delete by admin only.
@@ -163,16 +168,16 @@ rules_version = '2';
 //   - bhajanId: string (required, 1..120, immutable)
 //   - bhajanTitle: string (required, 1..200)
 //   - script: string (required, 1..40)
-//   - submissionType: string | null (optional, ['lyric_correction', 'alternate_lyrics', 'new_bhajan', 'metadata_addition'])
+//   - submissionType: string | null (optional, ['lyric_correction', 'alternate_lyrics', 'new_bhajan', 'metadata_addition']; ['lyric_correction', 'alternate_lyrics'] required on Universal Sairam create)
 //   - alternateScriptKind: string | null (optional, <= 40)
 //   - originalLyrics: list (required, size <= 200)
-//   - proposedLyrics: list (required, size 0..200)
+//   - proposedLyrics: list (required, size 0..200; >= 1 on Universal Sairam create)
 //   - proposedMetadata: map | null (optional, ProposedMetadataPatch keys <= 20)
-//   - audioSubmission: map | null (optional, url/label/mimeType/durationSec/sourceKind)
+//   - audioSubmission: map | null (optional, url/label/mimeType/durationSec/sourceKind; absent or null on Universal Sairam create)
 //   - reasonOrSource: string (required, <= 1000)
-//   - submitterUid: string | null (optional; on create must equal auth.uid; immutable)
-//   - submitterName: string (required, 1..120, immutable)
-//   - submitterEmail: string (required, 3..254, immutable)
+//   - submitterUid: string | null (optional; on signed-in create must equal auth.uid; absent or null on Universal Sairam create; immutable)
+//   - submitterName: string (required, 1..120, 'Universal Sairam' on Universal Sairam create, immutable)
+//   - submitterEmail: string (required, 3..254, 'universal-sairam@bhajami.app' on Universal Sairam create, immutable)
 //   - status: string (required, 'pending' on create; ['pending', 'info_requested', 'approved', 'rejected'] on update)
 //   - createdAt: timestamp | ISO string (required, immutable)
 //   - reviewedAt: timestamp | ISO string | null (optional, absent or null on create)
@@ -190,10 +195,14 @@ rules_version = '2';
 //   - uid: string (optional, must equal userId, immutable)
 //   - email: string | null (optional, 3..254)
 //   - displayName: string | null (optional, 1..120)
+//   - choirDisplayName: string | null (optional, 1..40)
 //   - photoURL: string | null (optional, valid http/https URL, <= 500)
 //   - preferredScript: string (optional, 1..40)
 //   - favorites: list (optional, <= 500 items)
-//   - preferences: map (optional, strictly bounded keys/types)
+//   - recentlyPlayed: list (optional, <= 30 strings)
+//   - preferences: map (optional, strictly bounded keys/types, incl. preferredPitchVoice)
+//   - homeCenterId: string | null (optional, 1..120)
+//   - centerIds: list (optional, <= 10 strings; Admin SDK managed, immutable by client)
 //   - createdAt: timestamp | ISO string (optional, immutable once set)
 //   - updatedAt: timestamp | ISO string (optional)
 //   - lastLoginAt: timestamp | ISO string (optional)
@@ -213,6 +222,16 @@ rules_version = '2';
 //   - isArchived: bool (optional)
 //   - createdAt: timestamp | ISO string (required, immutable)
 //   - updatedAt: timestamp | ISO string (optional)
+//
+// Collection: centers (Sai Centers, Phase 3+ Admin SDK managed; all client writes denied)
+// Document ID: {centerId}
+// Access: Non-anonymous signed-in read; all writes Admin SDK only.
+// Subcollections:
+//   - centers/{centerId}/private/{docId}: docId == 'coordinator' read by admin or center coordinator.
+//   - centers/{centerId}/members/{memberUid}: read by owner, active member, coordinator, or admin.
+//   - centers/{centerId}/sessions/{sessionId}: read by active member, coordinator, or admin.
+//   - centers/{centerId}/sessions/{sessionId}/private/{docId}: docId == 'coordinator' read by admin or coordinator.
+//   - centers/{centerId}/outreachLogs/{logId}: read by admin or center coordinator.
 //
 // Collection: mail
 // Document ID: {mailId}
@@ -254,6 +273,20 @@ service cloud.firestore {
     // Check if the authenticated user owns the document path
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if the user is an active member of the given Sai Center
+    function isActiveCenterMember(centerId) {
+      return isNonAnonymousAuth() &&
+        exists(/databases/$(database)/documents/centers/$(centerId)/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/centers/$(centerId)/members/$(request.auth.uid)).data.status == 'active';
+    }
+
+    // Check if the user is a coordinator of the given Sai Center
+    function isCenterCoordinator(centerId) {
+      return isNonAnonymousAuth() &&
+        exists(/databases/$(database)/documents/centers/$(centerId)) &&
+        request.auth.uid in get(/databases/$(database)/documents/centers/$(centerId)).data.coordinatorUids;
     }
 
     // Validate required fields exist
@@ -490,6 +523,31 @@ service cloud.firestore {
         (!('contributorRepliedAt' in data) || data.contributorRepliedAt == null || isValidTimestampOrIso(data.contributorRepliedAt));
     }
 
+    function isValidUniversalSairamCreate(data, correctionId) {
+      return request.auth == null &&
+        correctionId.size() >= 10 &&
+        correctionId.size() <= 120 &&
+        isValidLyricCorrection(data) &&
+        'status' in data &&
+        data.status == 'pending' &&
+        (!('submitterUid' in data) || data.submitterUid == null) &&
+        data.submitterName == 'Universal Sairam' &&
+        data.submitterEmail == 'universal-sairam@bhajami.app' &&
+        'submissionType' in data &&
+        data.submissionType in ['lyric_correction', 'alternate_lyrics'] &&
+        data.proposedLyrics is list &&
+        data.proposedLyrics.size() >= 1 &&
+        data.proposedLyrics.size() <= 200 &&
+        (!('audioSubmission' in data) || data.audioSubmission == null) &&
+        (!('reviewedAt' in data) || data.reviewedAt == null) &&
+        (!('reviewedBy' in data) || data.reviewedBy == null) &&
+        (!('reviewNote' in data) || data.reviewNote == null) &&
+        (!('infoRequestedAt' in data) || data.infoRequestedAt == null) &&
+        (!('infoRequestNote' in data) || data.infoRequestNote == null) &&
+        (!('contributorReply' in data) || data.contributorReply == null) &&
+        (!('contributorRepliedAt' in data) || data.contributorRepliedAt == null);
+    }
+
     function isValidYouTubeVideoDoc(data, videoId) {
       let requiredKeys = [
         'videoId',
@@ -561,6 +619,7 @@ service cloud.firestore {
           'theme',
           'fontSize',
           'preferredScript',
+          'preferredPitchVoice',
           'showMeaning',
           'showTransliteration',
           'showChordHints',
@@ -570,6 +629,7 @@ service cloud.firestore {
         isOptionalString(prefs, 'theme', 1, 40) &&
         (!('fontSize' in prefs) || (prefs.fontSize is number && prefs.fontSize >= 8 && prefs.fontSize <= 72)) &&
         isOptionalString(prefs, 'preferredScript', 1, 40) &&
+        (!('preferredPitchVoice' in prefs) || prefs.preferredPitchVoice in ['both', 'gents', 'ladies']) &&
         (!('showMeaning' in prefs) || prefs.showMeaning is bool) &&
         (!('showTransliteration' in prefs) || prefs.showTransliteration is bool) &&
         (!('showChordHints' in prefs) || prefs.showChordHints is bool) &&
@@ -582,10 +642,14 @@ service cloud.firestore {
         'uid',
         'email',
         'displayName',
+        'choirDisplayName',
         'photoURL',
         'preferredScript',
         'favorites',
+        'recentlyPlayed',
         'preferences',
+        'homeCenterId',
+        'centerIds',
         'createdAt',
         'updatedAt',
         'lastLoginAt'
@@ -605,15 +669,21 @@ service cloud.firestore {
 
       return hasOnlyAllowedFields(allowedKeys) &&
         !data.keys().hasAny(forbiddenPrivilegeKeys) &&
-        data.keys().size() <= 10 &&
+        data.keys().size() <= 14 &&
         (!('uid' in data) || (data.uid is string && data.uid == userId)) &&
         isOptionalNullableString(data, 'email', 3, 254) &&
         isOptionalNullableString(data, 'displayName', 1, 120) &&
+        isOptionalNullableString(data, 'choirDisplayName', 1, 40) &&
         (!('photoURL' in data) || data.photoURL == null || isValidUrl(data.photoURL)) &&
         isOptionalString(data, 'preferredScript', 1, 40) &&
         (!('favorites' in data) || (data.favorites is list && data.favorites.size() <= 500 &&
           (data.favorites.size() == 0 || data.favorites[0] is string))) &&
+        (!('recentlyPlayed' in data) || (data.recentlyPlayed is list && data.recentlyPlayed.size() <= 30 &&
+          (data.recentlyPlayed.size() == 0 || data.recentlyPlayed[0] is string))) &&
         (!('preferences' in data) || isValidUserPreferences(data.preferences)) &&
+        isOptionalNullableString(data, 'homeCenterId', 1, 120) &&
+        (!('centerIds' in data) || (data.centerIds is list && data.centerIds.size() <= 10 &&
+          (data.centerIds.size() == 0 || data.centerIds[0] is string))) &&
         (!('createdAt' in data) || isValidTimestampOrIso(data.createdAt)) &&
         (!('updatedAt' in data) || isValidTimestampOrIso(data.updatedAt)) &&
         (!('lastLoginAt' in data) || isValidTimestampOrIso(data.lastLoginAt));
@@ -869,19 +939,22 @@ service cloud.firestore {
          'submitterUid' in resource.data &&
          resource.data.submitterUid == request.auth.uid);
 
-      allow create: if isNonAnonymousAuth() &&
-        'status' in request.resource.data &&
-        request.resource.data.status == 'pending' &&
-        'submitterUid' in request.resource.data &&
-        request.resource.data.submitterUid == request.auth.uid &&
-        isValidLyricCorrection(request.resource.data) &&
-        (!('reviewedAt' in request.resource.data) || request.resource.data.reviewedAt == null) &&
-        (!('reviewedBy' in request.resource.data) || request.resource.data.reviewedBy == null) &&
-        (!('reviewNote' in request.resource.data) || request.resource.data.reviewNote == null) &&
-        (!('infoRequestedAt' in request.resource.data) || request.resource.data.infoRequestedAt == null) &&
-        (!('infoRequestNote' in request.resource.data) || request.resource.data.infoRequestNote == null) &&
-        (!('contributorReply' in request.resource.data) || request.resource.data.contributorReply == null) &&
-        (!('contributorRepliedAt' in request.resource.data) || request.resource.data.contributorRepliedAt == null);
+      allow create: if (
+          isNonAnonymousAuth() &&
+          'status' in request.resource.data &&
+          request.resource.data.status == 'pending' &&
+          'submitterUid' in request.resource.data &&
+          request.resource.data.submitterUid == request.auth.uid &&
+          isValidLyricCorrection(request.resource.data) &&
+          (!('reviewedAt' in request.resource.data) || request.resource.data.reviewedAt == null) &&
+          (!('reviewedBy' in request.resource.data) || request.resource.data.reviewedBy == null) &&
+          (!('reviewNote' in request.resource.data) || request.resource.data.reviewNote == null) &&
+          (!('infoRequestedAt' in request.resource.data) || request.resource.data.infoRequestedAt == null) &&
+          (!('infoRequestNote' in request.resource.data) || request.resource.data.infoRequestNote == null) &&
+          (!('contributorReply' in request.resource.data) || request.resource.data.contributorReply == null) &&
+          (!('contributorRepliedAt' in request.resource.data) || request.resource.data.contributorRepliedAt == null)
+        ) ||
+        isValidUniversalSairamCreate(request.resource.data, correctionId);
 
       allow update: if isValidLyricCorrection(request.resource.data) &&
         areImmutableFieldsUnchanged([
@@ -930,10 +1003,15 @@ service cloud.firestore {
     // Private user profiles and personal bhajan setlists (strict owner-only isolation)
     match /users/{userId} {
       allow read: if isOwner(userId);
-      allow create: if isOwner(userId) && isValidUser(request.resource.data, userId);
+      allow create: if isOwner(userId) &&
+        isValidUser(request.resource.data, userId) &&
+        (!('centerIds' in request.resource.data) || request.resource.data.centerIds.size() == 0);
       allow update: if isOwner(userId) &&
         isValidUser(request.resource.data, userId) &&
-        areImmutableFieldsUnchanged(['uid', 'createdAt']);
+        areImmutableFieldsUnchanged(['uid', 'createdAt']) &&
+        ((!('centerIds' in resource.data) && !('centerIds' in request.resource.data)) ||
+         (('centerIds' in resource.data) && ('centerIds' in request.resource.data) &&
+          resource.data.centerIds == request.resource.data.centerIds));
       allow delete: if isOwner(userId);
 
       match /setlists/{setlistId} {
@@ -944,6 +1022,37 @@ service cloud.firestore {
           isValidSetlist(request.resource.data, userId, setlistId) &&
           areImmutableFieldsUnchanged(['id', 'ownerUid', 'createdAt']);
         allow delete: if isOwner(userId);
+      }
+    }
+
+    // Sai Centers, rosters, sessions, and outreach logs (all writes Admin SDK only)
+    match /centers/{centerId} {
+      allow read: if isNonAnonymousAuth();
+      allow write: if false;
+
+      match /private/{docId} {
+        allow read: if docId == 'coordinator' && (isAdmin() || isCenterCoordinator(centerId));
+        allow write: if false;
+      }
+
+      match /members/{memberUid} {
+        allow read: if isOwner(memberUid) || isActiveCenterMember(centerId) || isCenterCoordinator(centerId) || isAdmin();
+        allow write: if false;
+      }
+
+      match /sessions/{sessionId} {
+        allow read: if isActiveCenterMember(centerId) || isCenterCoordinator(centerId) || isAdmin();
+        allow write: if false;
+
+        match /private/{docId} {
+          allow read: if docId == 'coordinator' && (isAdmin() || isCenterCoordinator(centerId));
+          allow write: if false;
+        }
+      }
+
+      match /outreachLogs/{logId} {
+        allow read: if isAdmin() || isCenterCoordinator(centerId);
+        allow write: if false;
       }
     }
 

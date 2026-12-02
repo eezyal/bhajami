@@ -1,4 +1,5 @@
 import {
+  filterAuthenticLyricsSets,
   getMissingBhajanFields,
   parsePitchStringOptional,
   type Bhajan,
@@ -168,6 +169,21 @@ export function parseFirestoreBhajan(
         ]
       : rawLyricsSets;
 
+  const authenticLyricsSets = filterAuthenticLyricsSets(lyricsSets);
+  const trackType: TrackType | undefined =
+    fields.trackType === 'bhajan' ||
+    fields.trackType === 'instrumental' ||
+    fields.trackType === 'karaoke' ||
+    fields.trackType === 'special'
+      ? (fields.trackType as TrackType)
+      : undefined;
+  const isSpecial =
+    trackType === 'instrumental' || trackType === 'karaoke' || trackType === 'special';
+  const lyricsMissing =
+    fields.lyricsMissing === true || (!isSpecial && authenticLyricsSets.length === 0)
+      ? true
+      : undefined;
+
   const bhajan: Bhajan = {
     id: bhajanId,
     slug: typeof fields.slug === 'string' ? fields.slug : bhajanId,
@@ -192,7 +208,7 @@ export function parseFirestoreBhajan(
         : null,
     notesRange: typeof fields.notesRange === 'string' ? fields.notesRange : null,
     meaning: typeof fields.meaning === 'string' ? fields.meaning : null,
-    lyricsSets,
+    lyricsSets: authenticLyricsSets,
     glossary: Array.isArray(fields.glossary) ? (fields.glossary as Bhajan['glossary']) : [],
     recordings: mergeRecordings(normalizedBaseRecs, addedRecs),
     addedRecordings: addedRecs.length ? addedRecs : undefined,
@@ -208,15 +224,9 @@ export function parseFirestoreBhajan(
         : legacyYtId
           ? 'youtube_sss_bhajans'
           : 'community_contributed',
-    trackType:
-      fields.trackType === 'bhajan' ||
-      fields.trackType === 'instrumental' ||
-      fields.trackType === 'karaoke' ||
-      fields.trackType === 'special'
-        ? (fields.trackType as TrackType)
-        : undefined,
+    trackType,
     isEstimated: fields.isEstimated === true ? true : undefined,
-    lyricsMissing: fields.lyricsMissing === true ? true : undefined,
+    lyricsMissing,
     matchStatus:
       fields.matchStatus === 'verified' ||
       fields.matchStatus === 'needs_verification' ||
@@ -276,11 +286,30 @@ export function getBundledBhajanById(id: string): Bhajan | null {
   const cleanId = id.trim();
   if (!cleanId) return null;
   const catalog = bundledCatalogJson as unknown as CatalogPayload;
-  return (
+  const match =
     catalog.bhajans.find(
       (b) => b.id === cleanId || b.slug === cleanId || b.slugAliases?.includes(cleanId),
-    ) ?? null
-  );
+    ) ?? null;
+  if (!match) return null;
+  const authenticLyricsSets = filterAuthenticLyricsSets(match.lyricsSets ?? []);
+  const isSpecial =
+    match.trackType === 'instrumental' ||
+    match.trackType === 'karaoke' ||
+    match.trackType === 'special';
+  if (!isSpecial && authenticLyricsSets.length === 0) {
+    return {
+      ...match,
+      lyricsSets: [],
+      lyricsMissing: true,
+      missingFields: match.missingFields?.includes('lyrics')
+        ? match.missingFields
+        : ['lyrics', ...(match.missingFields ?? [])],
+    };
+  }
+  return {
+    ...match,
+    lyricsSets: authenticLyricsSets,
+  };
 }
 
 function buildDocsBaseUrl(projectId: string): string {
@@ -304,15 +333,17 @@ async function fetchJsonWithTimeout(
 
 /**
  * Loads the live two-tier cloud catalog index (`catalogMeta/latest` + parallel `catalogIndexShards`)
- * directly via Firestore REST APIs, falling back seamlessly to the bundled index when offline.
+ * directly via Firestore REST APIs, skipping shard downloads when `cachedIndex.version` matches
+ * `catalogMeta/latest.version`, and falling back seamlessly to the bundled index when offline.
  */
 export async function fetchCloudCatalogIndex(
   options: {
     projectId?: string;
     fetchImpl?: typeof fetch;
     timeoutMs?: number;
+    cachedIndex?: CatalogIndexPayload | null;
   } = {},
-): Promise<{ payload: CatalogIndexPayload; source: 'cloud' | 'bundled' }> {
+): Promise<{ payload: CatalogIndexPayload; source: 'cloud' | 'cached' | 'bundled' }> {
   const projectId = options.projectId || DEFAULT_FIREBASE_PROJECT_ID;
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? 8000;
@@ -328,6 +359,20 @@ export async function fetchCloudCatalogIndex(
       return { payload: getBundledCatalogIndex(), source: 'bundled' };
     }
     const meta = fromFirestoreFields(metaJson.fields) as unknown as CatalogMetaDoc;
+    const remoteVersion = Number(meta.version || 0);
+    const cached = options.cachedIndex;
+    const cachedCount = cached?.entries?.length ?? 0;
+    const remoteTotal = Number(meta.stats?.totalBhajans ?? cachedCount);
+    if (
+      cached &&
+      cached.version > 0 &&
+      cachedCount > 0 &&
+      remoteVersion > 0 &&
+      remoteVersion <= cached.version &&
+      remoteTotal === cachedCount
+    ) {
+      return { payload: cached, source: 'cached' };
+    }
     const shardIds = Array.isArray(meta.shardIds) ? meta.shardIds : [];
     if (shardIds.length === 0) {
       return { payload: getBundledCatalogIndex(), source: 'bundled' };

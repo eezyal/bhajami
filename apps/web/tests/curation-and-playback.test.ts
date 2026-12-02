@@ -540,6 +540,15 @@ describe('Phase 5 curation API, metadata edits, and YouTube TOS playback verific
     assert.match(adminModSrc, /getCurrentFirebaseIdToken\(true\)/);
     assert.match(css, /\.btn:disabled/);
     assert.match(css, /\.curation-inline-alert/);
+    // Guard against Android tonal rule overriding .btn-primary and dark meta overriding explicit [data-theme]
+    assert.match(
+      css,
+      /:root:not\(\[data-theme\]\):has\(>\s*head\s*>\s*meta\[name="color-scheme"\]\[content="dark"\]\)/,
+    );
+    assert.match(
+      css,
+      /:root\[data-platform-style="android"\]\s+\.btn:not\(\.btn-primary\):not\(\.btn-success\):not\(\.btn-danger\):not\(\.btn-warn\)/,
+    );
   });
 
   it('lists missing_tempo vocal queue, saves quick canonical tempo, and bulk-defaults remaining to Medium', async () => {
@@ -677,5 +686,34 @@ describe('Phase 5 curation API, metadata edits, and YouTube TOS playback verific
 
     const updatedVocal2 = await catalogStore.getBhajanDetail('tempo-test-vocal-2');
     assert.equal(updatedVocal2?.tempo, 'Medium');
+  });
+
+  it('scans missing_lyrics across the catalog and supports search filtering', async () => {
+    const searchRes = await fetch(`${baseUrl}/api/admin/curation?view=missing_lyrics&q=Ganesha`);
+    assert.equal(searchRes.status, 200);
+    const searchData = (await searchRes.json()) as {
+      view: string;
+      items: Array<{ id: string; lyricsMissing?: boolean }>;
+      totalMatching: number;
+    };
+    assert.equal(searchData.view, 'missing_lyrics');
+    assert.ok(Array.isArray(searchData.items));
+
+    const rescanRes = await fetch(`${baseUrl}/api/admin/curation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'rescan_missing_lyrics' }),
+    });
+    assert.equal(rescanRes.status, 200);
+    const rescanData = (await rescanRes.json()) as {
+      ok: boolean;
+      action: string;
+      scannedCount: number;
+      remainingCount: number;
+    };
+    assert.equal(rescanData.ok, true);
+    assert.equal(rescanData.action, 'rescan_missing_lyrics');
+    assert.ok(rescanData.scannedCount >= 1);
+    assert.ok(rescanData.remainingCount >= 0);
   });
 });
