@@ -1,6 +1,10 @@
 import { resolveBhajanLyricsSets } from './indic-script-convert';
 import type { Bhajan, BhajanIndexEntry, LyricsSet } from './types';
-import type { PreferredScriptPreference, UserPitchVoicePreference } from './user-prefs';
+import {
+  pickPreferredLyricsSetIndex,
+  type PreferredScriptPreference,
+  type UserPitchVoicePreference,
+} from './user-prefs';
 
 export const MAX_SETLIST_ITEMS = 200;
 export const SLIDESHOW_BROADCAST_CHANNEL = 'bhajami_slideshow_v1';
@@ -584,12 +588,15 @@ export function computeAutoProjectorFontSize(
 }
 
 /**
- * Picks the companion script index for dual-script projection (preferring `'roman'` paired
- * with an Indic script, or the next available script index).
+ * Picks a distinct-script companion index for dual-script projection:
+ * - Never pairs two sets with the same normalized `script` (e.g. two Roman wording variations).
+ * - If primary is non-Roman, pairs with `'roman'` (or the first distinct script).
+ * - If primary is `'roman'`, pairs with `preferredScript` (when non-Roman/non-auto) or the first distinct script.
  */
 export function resolveSecondaryScriptIndex(
-  lyricsSets: ReadonlyArray<{ script?: string }>,
+  lyricsSets: ReadonlyArray<{ script?: string; language?: string; label?: string; scriptKind?: string }>,
   primaryIdx: number,
+  preferredScript?: PreferredScriptPreference | string | null,
 ): number | null {
   if (!Array.isArray(lyricsSets) || lyricsSets.length < 2) return null;
   const safePrimary = primaryIdx >= 0 && primaryIdx < lyricsSets.length ? primaryIdx : 0;
@@ -600,12 +607,33 @@ export function resolveSecondaryScriptIndex(
       (s, i) => i !== safePrimary && (s.script || '').trim().toLowerCase() === 'roman',
     );
     if (romanIdx >= 0) return romanIdx;
+  } else {
+    const pref = (preferredScript || 'auto').trim().toLowerCase();
+    if (pref && pref !== 'auto' && pref !== 'roman') {
+      const prefIdx = pickPreferredLyricsSetIndex(lyricsSets, pref);
+      const prefScript = (lyricsSets[prefIdx]?.script || '').trim().toLowerCase();
+      if (prefIdx !== safePrimary && prefScript && prefScript !== primaryScript) {
+        return prefIdx;
+      }
+    }
   }
 
   for (let i = 0; i < lyricsSets.length; i += 1) {
-    if (i !== safePrimary) return i;
+    const candidateScript = (lyricsSets[i]?.script || '').trim().toLowerCase();
+    if (i !== safePrimary && candidateScript !== primaryScript) {
+      return i;
+    }
   }
   return null;
+}
+
+/** Returns true when at least one distinct script is available for side-by-side Dual Script mode. */
+export function hasDistinctSecondaryScript(
+  lyricsSets: ReadonlyArray<{ script?: string; language?: string; label?: string; scriptKind?: string }>,
+  primaryIdx: number,
+  preferredScript?: PreferredScriptPreference | string | null,
+): boolean {
+  return resolveSecondaryScriptIndex(lyricsSets, primaryIdx, preferredScript) !== null;
 }
 
 /** Builds a normalized `SlideshowSlide` from a `SetlistItem`, index entry, and optional full `Bhajan`. */

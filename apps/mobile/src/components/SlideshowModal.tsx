@@ -21,6 +21,8 @@ import {
   formatDualPitchLabel,
   formatLyricsSetLabel,
   formatSlideshowNextCueText,
+  getPreferredScriptFallbackNotice,
+  hasDistinctSecondaryScript,
   pickPreferredLyricsSetIndex,
   pickRandomSketchId,
   pickStreamRecording,
@@ -348,11 +350,14 @@ export function SlideshowModal({
   const safeScriptIdx =
     lyricsSets.length > 0 ? Math.max(0, Math.min(lyricsSets.length - 1, scriptIdx)) : 0;
   const primarySet = lyricsSets[safeScriptIdx] ?? null;
-  const secondaryScriptIdx = dualScript
-    ? resolveSecondaryScriptIndex(lyricsSets, safeScriptIdx)
-    : null;
+  const canDualScript = hasDistinctSecondaryScript(lyricsSets, safeScriptIdx, activeScriptPrefKey);
+  const secondaryScriptIdx =
+    dualScript && canDualScript
+      ? resolveSecondaryScriptIndex(lyricsSets, safeScriptIdx, activeScriptPrefKey)
+      : null;
   const secondarySet =
     secondaryScriptIdx !== null ? lyricsSets[secondaryScriptIdx] ?? null : null;
+  const scriptFallbackNotice = getPreferredScriptFallbackNotice(lyricsSets, activeScriptPrefKey);
 
   const { isCompactMobile, isForcedLandscape, effectiveWidth, effectiveHeight } = useMemo(
     () => resolveMobileProjectorViewport(viewportWidth, viewportHeight),
@@ -613,7 +618,7 @@ export function SlideshowModal({
         })
       )}
 
-      {lyricsSets.length > 1 ? (
+      {canDualScript ? (
         <Pressable
           onPress={() => setDualScript((v) => !v)}
           style={[
@@ -860,7 +865,7 @@ export function SlideshowModal({
         <View style={sideBySideDual ? styles.lyricsColDual : undefined}>
           {dualScript && secondarySet ? (
             <Text style={[styles.colHeader, { color: theme.textMuted }]}>
-              {primarySet.script.toUpperCase()}
+              {formatLyricsSetLabel(primarySet, 'full')}
             </Text>
           ) : null}
           {primarySet.lines.map((line, i) => (
@@ -888,7 +893,7 @@ export function SlideshowModal({
             ]}
           >
             <Text style={[styles.colHeader, { color: theme.textMuted }]}>
-              {secondarySet.script.toUpperCase()}
+              {formatLyricsSetLabel(secondarySet, 'full')}
             </Text>
             {secondarySet.lines.map((line, i) => (
               <Text
@@ -1115,6 +1120,11 @@ export function SlideshowModal({
                 {slide.title}
               </Text>
               {renderMetaChips()}
+              {scriptFallbackNotice ? (
+                <Text style={{ color: theme.textMuted, fontSize: 11.5, marginTop: 4 }}>
+                  {scriptFallbackNotice}
+                </Text>
+              ) : null}
             </View>
 
             <View style={styles.stageSplitBody}>

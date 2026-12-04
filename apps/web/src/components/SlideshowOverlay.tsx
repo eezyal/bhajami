@@ -8,6 +8,8 @@ import {
   formatDualPitchLabel,
   formatLyricsSetLabel,
   formatSlideshowNextCueText,
+  getPreferredScriptFallbackNotice,
+  hasDistinctSecondaryScript,
   pickPreferredLyricsSetIndex,
   pickRandomSketchAsset,
   pickStreamRecording,
@@ -412,11 +414,14 @@ export function SlideshowOverlay({
   const safeScriptIdx =
     lyricsSets.length > 0 ? Math.max(0, Math.min(lyricsSets.length - 1, scriptIdx)) : 0;
   const primarySet = lyricsSets[safeScriptIdx] ?? null;
-  const secondaryScriptIdx = dualScript
-    ? resolveSecondaryScriptIndex(lyricsSets, safeScriptIdx)
-    : null;
+  const canDualScript = hasDistinctSecondaryScript(lyricsSets, safeScriptIdx, activeScriptPrefKey);
+  const secondaryScriptIdx =
+    dualScript && canDualScript
+      ? resolveSecondaryScriptIndex(lyricsSets, safeScriptIdx, activeScriptPrefKey)
+      : null;
   const secondarySet =
     secondaryScriptIdx !== null ? lyricsSets[secondaryScriptIdx] ?? null : null;
+  const scriptFallbackNotice = getPreferredScriptFallbackNotice(lyricsSets, activeScriptPrefKey);
 
   const { isCompactMobile, isForcedLandscape, effectiveWidth, effectiveHeight } = useMemo(
     () => resolveMobileProjectorViewport(viewport.width, viewport.height),
@@ -722,7 +727,7 @@ export function SlideshowOverlay({
       } else if (lower === 's' && lyricsSets.length > 1) {
         event.preventDefault();
         setScriptIdx((idx) => (idx + 1) % lyricsSets.length);
-      } else if (lower === 'd' && lyricsSets.length > 1) {
+      } else if (lower === 'd' && canDualScript) {
         event.preventDefault();
         setDualScript((v) => !v);
       } else if (lower === 'f') {
@@ -741,6 +746,7 @@ export function SlideshowOverlay({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     canStepSlides,
+    canDualScript,
     handleStep,
     lyricsSets.length,
     onToggleMute,
@@ -826,7 +832,7 @@ export function SlideshowOverlay({
       >
         <div className="slideshow-lyrics-col" style={{ fontSize: `${fontSizePx}px` }}>
           {dualScript && secondarySet && (
-            <div className="slideshow-col-label">{primarySet.script}</div>
+            <div className="slideshow-col-label">{formatLyricsSetLabel(primarySet, 'full')}</div>
           )}
           {primarySet.lines.map((line, i) =>
             line.trim().length === 0 ? (
@@ -841,7 +847,7 @@ export function SlideshowOverlay({
 
         {dualScript && secondarySet && (
           <div className="slideshow-lyrics-col" style={{ fontSize: `${fontSizePx}px` }}>
-            <div className="slideshow-col-label">{secondarySet.script}</div>
+            <div className="slideshow-col-label">{formatLyricsSetLabel(secondarySet, 'full')}</div>
             {secondarySet.lines.map((line, i) =>
               line.trim().length === 0 ? (
                 <div key={`s-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
@@ -1122,7 +1128,7 @@ export function SlideshowOverlay({
                 </div>
               ) : null}
 
-              {lyricsSets.length > 1 && (
+              {canDualScript && (
                 <button
                   type="button"
                   className={`btn btn-sm${dualScript ? ' btn-primary' : ''}`}
@@ -1284,7 +1290,7 @@ export function SlideshowOverlay({
             </div>
           ) : null}
 
-          {lyricsSets.length > 1 && (
+          {canDualScript && (
             <button
               type="button"
               className={`btn btn-sm${dualScript ? ' btn-primary' : ''}`}
@@ -1454,6 +1460,11 @@ export function SlideshowOverlay({
               {slide.notes && (
                 <p className="field-hint" style={{ margin: '0.25rem 0 0' }}>
                   {slide.notes}
+                </p>
+              )}
+              {scriptFallbackNotice && (
+                <p className="field-hint" style={{ margin: '0.25rem 0 0', fontSize: '0.78rem' }}>
+                  {scriptFallbackNotice}
                 </p>
               )}
             </div>

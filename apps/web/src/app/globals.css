@@ -4600,6 +4600,9 @@ input.header-search-input::-webkit-search-cancel-button {
   flex-wrap: wrap;
   gap: 0.6rem;
   padding: 0.7rem 1.25rem;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
@@ -4617,11 +4620,17 @@ input.header-search-input::-webkit-search-cancel-button {
   align-items: center;
   flex-wrap: wrap;
   gap: 0.45rem;
+  min-width: 0;
 }
 
 .slideshow-deck-badge {
   font-weight: 700;
   font-size: 0.92rem;
+  min-width: 0;
+  max-width: min(36vw, 320px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .slideshow-stage {
@@ -4928,8 +4937,8 @@ input.header-search-input::-webkit-search-cancel-button {
 .slideshow-col-label {
   font-size: 0.78rem;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  text-transform: none;
+  letter-spacing: 0.04em;
   color: var(--muted);
   margin-bottom: 0.45rem;
 }

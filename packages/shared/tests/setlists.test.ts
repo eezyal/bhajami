@@ -11,6 +11,7 @@ import {
   computeAutoProjectorFontSize,
   formatSlideshowNextCueText,
   generateSetlistId,
+  hasDistinctSecondaryScript,
   MAX_SETLIST_ITEMS,
   reorderSetlistItems,
   resolveMobileProjectorViewport,
@@ -100,9 +101,36 @@ test('computeAutoProjectorFontSize, resolveSecondaryScriptIndex, and buildSlides
   assert.ok(shortSize >= 22 && shortSize <= 52);
   assert.ok(dualShortSize >= 22 && dualShortSize <= 52);
 
-  const sets = [{ script: 'roman' }, { script: 'devanagari' }, { script: 'telugu' }] as const;
-  assert.equal(resolveSecondaryScriptIndex(sets, 1), 0);
-  assert.equal(resolveSecondaryScriptIndex(sets, 0), 1);
+  const sets = [
+    { script: 'roman', language: 'Original' },
+    { script: 'roman', language: 'Variation' },
+    { script: 'devanagari', language: 'Hindi' },
+    { script: 'telugu', language: 'Telugu' },
+  ] as const;
+  assert.equal(resolveSecondaryScriptIndex(sets, 2), 0);
+  assert.equal(resolveSecondaryScriptIndex(sets, 0), 2);
+  assert.equal(resolveSecondaryScriptIndex(sets, 0, 'telugu'), 3);
+  assert.equal(hasDistinctSecondaryScript(sets, 0, 'telugu'), true);
+  assert.equal(
+    resolveSecondaryScriptIndex(
+      [
+        { script: 'roman', language: 'Original' },
+        { script: 'roman', language: 'Variation' },
+      ],
+      0,
+    ),
+    null,
+  );
+  assert.equal(
+    hasDistinctSecondaryScript(
+      [
+        { script: 'roman', language: 'Original' },
+        { script: 'roman', language: 'Variation' },
+      ],
+      0,
+    ),
+    false,
+  );
   assert.equal(resolveSecondaryScriptIndex([{ script: 'roman' }], 0), null);
 
   const slide = buildSlideshowSlide({

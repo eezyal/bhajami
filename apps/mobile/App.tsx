@@ -59,6 +59,7 @@ import {
   formatLyricsSetLabel,
   formatSearchMatchBadge,
   generateSetlistId,
+  getPreferredScriptFallbackNotice,
   getUpcomingPrefetchEntries,
   getUserInitials,
   groupRecommendationsByRaga,
@@ -2278,6 +2279,10 @@ export default function App() {
   const safeStreamLyricsIdx =
     streamLyricsSets.length > 0 ? Math.min(miniLyricsSetIdx, streamLyricsSets.length - 1) : 0;
   const activeStreamLyricsSet = streamLyricsSets[safeStreamLyricsIdx] ?? null;
+  const streamScriptFallbackNotice = getPreferredScriptFallbackNotice(
+    streamLyricsSets,
+    practicePrefs.preferredScript,
+  );
   const streamLyricsLines = activeStreamLyricsSet?.lines ?? [];
   const hasStreamLyrics = streamLyricsLines.some((line) => line.trim().length > 0);
   const miniStreamMetaLine = [
@@ -3719,6 +3724,16 @@ export default function App() {
                               ]}
                             >
                               Auto-transliterated script · Tap Suggest Change above to refine
+                            </Text>
+                          ) : null}
+                          {streamScriptFallbackNotice ? (
+                            <Text
+                              style={[
+                                styles.statusText,
+                                { color: theme.textMuted, fontSize: 12, marginTop: 4 },
+                              ]}
+                            >
+                              {streamScriptFallbackNotice}
                             </Text>
                           ) : null}
                           {(practicePrefs.showMeaning ?? true) && activeStreamBhajan?.meaning ? (

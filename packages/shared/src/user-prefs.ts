@@ -91,11 +91,47 @@ export function formatLyricsSetLabel(
       return mode === 'short' ? 'Romaji' : 'Romaji (Japanese)';
     }
     if (/^variation$/i.test(lang)) {
-      return mode === 'short' ? 'Var.' : 'Roman · Variation';
+      return mode === 'short' ? 'Roman (Alt)' : 'Roman · Alternate Wording';
     }
     return mode === 'short' ? lang.slice(0, 10) : lang;
   }
   return lang || script || 'Script';
+}
+
+const SCRIPT_NOTICE_NAMES: Record<string, string> = {
+  devanagari: 'Devanagari',
+  telugu: 'Telugu',
+  tamil: 'Tamil',
+  kannada: 'Kannada',
+  malayalam: 'Malayalam',
+  gujarati: 'Gujarati',
+  gurmukhi: 'Punjabi',
+  bengali: 'Bengali',
+  assamese: 'Assamese',
+  japanese: 'Japanese',
+};
+
+/**
+ * Returns a concise, non-intrusive notice when the user's global `preferredScript`
+ * is an Indic/Japanese script that is not yet available on the current bhajan.
+ */
+export function getPreferredScriptFallbackNotice(
+  lyricsSets: ReadonlyArray<{ script?: string }>,
+  preferredScript?: PreferredScriptPreference | string | null,
+): string | null {
+  if (!Array.isArray(lyricsSets) || lyricsSets.length === 0) return null;
+  const pref = (preferredScript || 'auto').trim().toLowerCase();
+  if (!pref || pref === 'auto' || pref === 'roman') return null;
+
+  const hasMatch = lyricsSets.some((item) => {
+    const sc = (item.script || '').trim().toLowerCase();
+    if (pref === 'japanese') return sc === 'japanese' || sc === 'cjk';
+    return sc === pref;
+  });
+  if (hasMatch) return null;
+
+  const displayName = SCRIPT_NOTICE_NAMES[pref] || pref;
+  return `${displayName} script not yet added for this bhajan — showing Roman`;
 }
 
 export interface SyncedUserPreferences {

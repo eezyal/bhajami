@@ -5,6 +5,7 @@ import {
   extractFirstName,
   formatDevotionalGreeting,
   formatLyricsSetLabel,
+  getPreferredScriptFallbackNotice,
   getUserInitials,
   LYRICS_SCRIPT_OPTIONS,
   mergeFavoriteIds,
@@ -140,7 +141,29 @@ test('pickPreferredLyricsSetIndex selects matching scriptKind, label, or languag
   assert.equal(formatLyricsSetLabel({ script: 'assamese', language: 'Assamese' }, 'full'), 'অসমীয়া (Assamese)');
   assert.equal(formatLyricsSetLabel({ script: 'japanese', language: 'Japanese (日本語)' }, 'short'), '日本語');
   assert.equal(formatLyricsSetLabel({ script: 'roman', language: 'Japanese' }, 'short'), 'Romaji');
+  assert.equal(formatLyricsSetLabel({ script: 'roman', language: 'Variation' }, 'short'), 'Roman (Alt)');
+  assert.equal(formatLyricsSetLabel({ script: 'roman', language: 'Variation' }, 'full'), 'Roman · Alternate Wording');
   assert.equal(formatLyricsSetLabel({ script: 'roman', language: 'Sanskrit / Hindi' }, 'short'), 'Roman');
+
+  assert.equal(
+    getPreferredScriptFallbackNotice([{ script: 'roman', language: 'Original' }], 'telugu'),
+    'Telugu script not yet added for this bhajan — showing Roman',
+  );
+  assert.equal(
+    getPreferredScriptFallbackNotice(
+      [{ script: 'roman', language: 'Original' }, { script: 'telugu', language: 'Telugu' }],
+      'telugu',
+    ),
+    null,
+  );
+  assert.equal(
+    getPreferredScriptFallbackNotice([{ script: 'roman', language: 'Original' }], 'auto'),
+    null,
+  );
+  assert.equal(
+    getPreferredScriptFallbackNotice([{ script: 'roman', language: 'Original' }], 'roman'),
+    null,
+  );
 
   // Real Japanese script must beat Romaji set whose language is "Japanese"
   const jpSets = [

@@ -5,6 +5,7 @@ import {
   computeAutoProjectorFontSize,
   DEFAULT_SKETCH_ID,
   formatDualPitchLabel,
+  formatLyricsSetLabel,
   formatSlideshowNextCueText,
   isSafeSketchMaskUrl,
   isValidCustomSketchId,
@@ -96,9 +97,15 @@ export default function ProjectorPage() {
   const activeSlide = state?.slide ?? null;
   const sets = activeSlide?.lyricsSets ?? [];
   const primary = state ? sets[state.activeScriptIdx] ?? sets[0] ?? null : null;
-  const secondary =
+  const rawSecondary =
     state && state.dualScript && state.secondScriptIdx !== null
       ? sets[state.secondScriptIdx] ?? null
+      : null;
+  const secondary =
+    rawSecondary &&
+    primary &&
+    (rawSecondary.script || '').trim().toLowerCase() !== (primary.script || '').trim().toLowerCase()
+      ? rawSecondary
       : null;
 
   const aspectRatio: ProjectorAspectRatio = state?.aspectRatio ?? 'auto';
@@ -262,7 +269,9 @@ export default function ProjectorPage() {
                 className={`slideshow-lyrics-grid${secondary ? ' slideshow-lyrics-dual' : ''}`}
               >
                 <div className="slideshow-lyrics-col" style={{ fontSize: `${effectiveFontSizePx}px` }}>
-                  {secondary && <div className="slideshow-col-label">{primary.script}</div>}
+                  {secondary && (
+                    <div className="slideshow-col-label">{formatLyricsSetLabel(primary, 'full')}</div>
+                  )}
                   {primary.lines.map((line, i) =>
                     line.trim().length === 0 ? (
                       <div key={`p-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
@@ -275,7 +284,7 @@ export default function ProjectorPage() {
                 </div>
                 {secondary && (
                   <div className="slideshow-lyrics-col" style={{ fontSize: `${effectiveFontSizePx}px` }}>
-                    <div className="slideshow-col-label">{secondary.script}</div>
+                    <div className="slideshow-col-label">{formatLyricsSetLabel(secondary, 'full')}</div>
                     {secondary.lines.map((line, i) =>
                       line.trim().length === 0 ? (
                         <div key={`s-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />

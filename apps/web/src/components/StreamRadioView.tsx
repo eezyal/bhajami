@@ -5,6 +5,7 @@ import {
   clampLyricsFontSize,
   DEFAULT_WEB_LYRICS_FONT_SIZE,
   formatLyricsSetLabel,
+  getPreferredScriptFallbackNotice,
   MAX_LYRICS_FONT_SIZE,
   MIN_LYRICS_FONT_SIZE,
   pickPreferredLyricsSetIndex,
@@ -364,6 +365,10 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     const idx = pickPreferredLyricsSetIndex(lyricsSets, preferredScript);
     return lyricsSets[idx]?.script !== 'roman' ? idx : lyricsSets.findIndex((s) => s.script !== 'roman');
   }, [lyricsSets, preferredScript]);
+  const scriptFallbackNotice = useMemo(
+    () => getPreferredScriptFallbackNotice(lyricsSets, preferredScript),
+    [lyricsSets, preferredScript],
+  );
   const safeLyricsSetIdx =
     lyricsSets.length > 0 ? Math.min(miniLyricsSetIdx, lyricsSets.length - 1) : 0;
   const activeLyricsSet = lyricsSets[safeLyricsSetIdx] ?? null;
@@ -1776,6 +1781,11 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                             {line}
                           </div>
                         ))}
+                        {scriptFallbackNotice && (
+                          <p className="field-hint" style={{ margin: '0.25rem 0 0', fontSize: '0.78rem' }}>
+                            {scriptFallbackNotice}
+                          </p>
+                        )}
                         {(activeLyricsSet.source === 'ai_transliterated' || activeLyricsSet.source === 'derived') && (
                           <p className="field-hint" style={{ margin: '0.25rem 0 0', fontSize: '0.78rem' }}>
                             Auto-transliterated script
