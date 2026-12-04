@@ -26,6 +26,7 @@ export const VALID_LYRICS_SCRIPT_KINDS: ReadonlySet<string> = new Set<LyricsScri
   'gurmukhi',
   'arabic',
   'cyrillic',
+  'japanese',
   'cjk',
   'other',
 ]);
@@ -49,6 +50,7 @@ export const LYRICS_SCRIPT_OPTIONS: ReadonlyArray<LyricsScriptOption> = [
   { value: 'gurmukhi', label: 'Punjabi (ਪੰਜਾਬੀ)', shortLabel: 'ਪੰਜਾਬੀ', nativeLabel: 'ਪੰਜਾਬੀ' },
   { value: 'bengali', label: 'Bengali (বাংলা)', shortLabel: 'বাংলা', nativeLabel: 'বাংলা' },
   { value: 'assamese', label: 'Assamese (অসমীয়া)', shortLabel: 'অসমীয়া', nativeLabel: 'অসমীয়া' },
+  { value: 'japanese', label: 'Japanese (日本語)', shortLabel: '日本語', nativeLabel: '日本語' },
 ];
 
 const SCRIPT_DISPLAY_MAP: Record<string, { full: string; short: string }> = {
@@ -62,6 +64,8 @@ const SCRIPT_DISPLAY_MAP: Record<string, { full: string; short: string }> = {
   bengali: { full: 'বাংলা (Bengali)', short: 'বাংলা' },
   assamese: { full: 'অসমীয়া (Assamese)', short: 'অসমীয়া' },
   odia: { full: 'ଓଡ଼ିଆ (Odia)', short: 'ଓଡ଼ିଆ' },
+  japanese: { full: '日本語 (Japanese)', short: '日本語' },
+  cjk: { full: '日本語 / CJK', short: '日本語' },
 };
 
 /**
@@ -83,6 +87,9 @@ export function formatLyricsSetLabel(
       return 'Roman';
     }
     if (/^english$/i.test(lang)) return 'English';
+    if (/^japanese$/i.test(lang)) {
+      return mode === 'short' ? 'Romaji' : 'Romaji (Japanese)';
+    }
     if (/^variation$/i.test(lang)) {
       return mode === 'short' ? 'Var.' : 'Roman · Variation';
     }
@@ -351,6 +358,7 @@ export function pickPreferredLyricsSetIndex(
     const kind = (item.scriptKind || '').trim().toLowerCase();
     const script = (item.script || '').trim().toLowerCase();
     if (kind === target || script === target) return i;
+    if (target === 'japanese' && (kind === 'cjk' || script === 'cjk')) return i;
   }
 
   for (let i = 0; i < lyricsSets.length; i += 1) {
@@ -358,6 +366,10 @@ export function pickPreferredLyricsSetIndex(
     const script = (item.script || '').trim().toLowerCase();
     const label = (item.label || '').trim().toLowerCase();
     const language = (item.language || '').trim().toLowerCase();
+
+    if (target !== 'roman' && script === 'roman') {
+      continue;
+    }
 
     for (const alias of aliases) {
       if (

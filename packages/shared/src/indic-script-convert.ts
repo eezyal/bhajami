@@ -1,3 +1,4 @@
+import { containsJapaneseScript, convertRomajiLinesToJapaneseKana } from './japanese-script-convert';
 import { filterAuthenticLyricsSets } from './missing-fields';
 import type { LyricsScriptKind, LyricsSet } from './types';
 
@@ -52,7 +53,8 @@ export function detectActualUnicodeScript(lines: readonly string[]): LyricsScrip
   if (/[\u0A00-\u0A7F]/.test(joined)) return 'gurmukhi';
   if (/[\u0600-\u06FF]/.test(joined)) return 'arabic';
   if (/[\u0400-\u04FF]/.test(joined)) return 'cyrillic';
-  if (/[\u3040-\u30FF\u4E00-\u9FFF]/.test(joined)) return 'cjk';
+  if (/[\u3040-\u30FF]/.test(joined)) return 'japanese';
+  if (/[\u4E00-\u9FFF]/.test(joined)) return 'cjk';
   return null;
 }
 
@@ -725,33 +727,67 @@ export function convertDevanagariLinesToScript(
  * (`telugu`, `tamil`, `kannada`, `malayalam`, `gujarati`, `gurmukhi`, `bengali`, `assamese`).
  */
 export function resolveBhajanLyricsSets(
-  input: { lyricsSets?: readonly LyricsSet[] | null } | readonly LyricsSet[] | null | undefined,
+  input:
+    | { lyricsSets?: readonly LyricsSet[] | null; language?: string | null }
+    | readonly LyricsSet[]
+    | null
+    | undefined,
 ): LyricsSet[] {
   const rawSets = Array.isArray(input)
     ? input
     : (input as { lyricsSets?: readonly LyricsSet[] | null } | null | undefined)?.lyricsSets;
+  const bhajanLang = !Array.isArray(input) && input && typeof input === 'object'
+    ? String((input as { language?: string | null }).language || '')
+    : '';
   const authentic = filterAuthenticLyricsSets(rawSets);
   if (authentic.length === 0) return [];
 
   const normalized = authentic.map((item) => normalizeLyricsSetScript(item));
+  const resolved: LyricsSet[] = [...normalized];
+  const presentScripts = new Set<LyricsScriptKind>(normalized.map((item) => item.script));
+
   const devaSet = normalized.find(
     (item) => item.script === 'devanagari' && containsDevanagari(item.lines.join('\n')),
   );
-  if (!devaSet) {
-    return normalized;
+  if (devaSet) {
+    for (const target of DERIVED_INDIC_SCRIPTS) {
+      if (presentScripts.has(target)) continue;
+      presentScripts.add(target);
+      resolved.push({
+        language: DERIVED_SCRIPT_LABELS[target],
+        script: target,
+        lines: convertDevanagariLinesToScript(devaSet.lines, target),
+        source: 'derived',
+      });
+    }
   }
 
-  const presentScripts = new Set<LyricsScriptKind>(normalized.map((item) => item.script));
-  const resolved: LyricsSet[] = [...normalized];
-
-  for (const target of DERIVED_INDIC_SCRIPTS) {
-    if (presentScripts.has(target)) continue;
-    resolved.push({
-      language: DERIVED_SCRIPT_LABELS[target],
-      script: target,
-      lines: convertDevanagariLinesToScript(devaSet.lines, target),
-      source: 'derived',
-    });
+  const hasStoredJapanese = normalized.some(
+    (item) =>
+      (item.script === 'japanese' || item.script === 'cjk') &&
+      containsJapaneseScript(item.lines.join('\n')),
+  );
+  if (!hasStoredJapanese) {
+    const jpRomajiSet =
+      normalized.find(
+        (item) =>
+          item.script === 'roman' && /japanese/i.test(item.language || ''),
+      ) ??
+      (/japanese/i.test(bhajanLang)
+        ? normalized.find(
+            (item) =>
+              item.script === 'roman' &&
+              !/sanskrit|hindi|english|spanish|french|german|arabic/i.test(item.language || ''),
+          )
+        : undefined);
+    if (jpRomajiSet) {
+      resolved.push({
+        language: 'Japanese (ひらがな)',
+        script: 'japanese',
+        lines: convertRomajiLinesToJapaneseKana(jpRomajiSet.lines),
+        source: 'derived',
+      });
+    }
   }
 
   return resolved;

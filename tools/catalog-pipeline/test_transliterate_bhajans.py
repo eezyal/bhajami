@@ -110,6 +110,39 @@ class TestTransliterateBhajans(unittest.TestCase):
         self.assertEqual(updated["lyricsSets"][2]["script"], "devanagari")
         self.assertEqual(updated["lyricsSets"][2]["source"], "ai_transliterated")
 
+    def test_japanese_eligibility_verification_and_doc_patch(self) -> None:
+        jp_doc = {
+            "id": "aa-subete-no-inochi-no",
+            "language": "Japanese",
+            "trackType": "bhajan",
+            "missingFields": ["alternateScripts"],
+            "lyricsSets": [
+                {"language": "Sanskrit / Hindi", "script": "roman", "lines": ["Aao Pyaarey Nayana Hamarey"]},
+                {"language": "Japanese", "script": "roman", "lines": ["Aa Subete no Inochi no Kami", "We Love You Sai Ram"]},
+            ],
+        }
+        self.assertTrue(tb.is_eligible_for_japanese_transliteration(jp_doc))
+        romaji = tb.extract_primary_japanese_roman_lyrics(jp_doc)
+        self.assertEqual(romaji, ["Aa Subete no Inochi no Kami", "We Love You Sai Ram"])
+
+        ok, ratio, reason = tb.verify_japanese_transliteration(
+            romaji,
+            ["ああ 全ての命の神", "We Love You サイ・ラム"],
+        )
+        self.assertTrue(ok, f"Expected Japanese verification pass, got {reason} ({ratio})")
+
+        bad_ok, _, bad_reason = tb.verify_japanese_transliteration(
+            romaji, ["Aa Subete no Inochi no Kami", "We Love You Sai Ram"]
+        )
+        self.assertFalse(bad_ok)
+        self.assertIn("low_japanese_ratio", bad_reason)
+
+        updated, changed = tb.apply_japanese_to_bhajan_doc(jp_doc, ["ああ 全ての命の神", "We Love You サイ・ラム"])
+        self.assertTrue(changed)
+        self.assertEqual(updated["missingFields"], [])
+        self.assertEqual(updated["lyricsSets"][2]["script"], "japanese")
+        self.assertEqual(updated["lyricsSets"][2]["source"], "ai_transliterated")
+
 
 if __name__ == "__main__":
     unittest.main()

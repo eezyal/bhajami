@@ -635,6 +635,7 @@ export function buildSlideshowSlide(params: {
     rawScript === 'gurmukhi' ||
     rawScript === 'arabic' ||
     rawScript === 'cyrillic' ||
+    rawScript === 'japanese' ||
     rawScript === 'cjk' ||
     rawScript === 'other'
       ? rawScript
@@ -652,7 +653,10 @@ export function buildSlideshowSlide(params: {
         ...catalogLyrics,
       ]
     : catalogLyrics;
-  const lyricsSets = resolveBhajanLyricsSets(rawLyricsSets);
+  const lyricsSets = resolveBhajanLyricsSets({
+    lyricsSets: rawLyricsSets,
+    language: detail?.language ?? entry?.language ?? null,
+  });
 
   const isCustomUnlisted = bhajanId.startsWith('custom:');
 

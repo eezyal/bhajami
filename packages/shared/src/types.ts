@@ -56,6 +56,7 @@ export type LyricsScriptKind =
   | 'gurmukhi'
   | 'arabic'
   | 'cyrillic'
+  | 'japanese'
   | 'cjk'
   | 'other';
 

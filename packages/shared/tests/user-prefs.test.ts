@@ -131,12 +131,22 @@ test('pickPreferredLyricsSetIndex selects matching scriptKind, label, or languag
   assert.equal(pickPreferredLyricsSetIndex(sets, 'kannada'), 0);
   assert.equal(pickPreferredLyricsSetIndex([], 'telugu'), 0);
 
-  assert.equal(LYRICS_SCRIPT_OPTIONS.length, 11);
+  assert.equal(LYRICS_SCRIPT_OPTIONS.length, 12);
   assert.deepEqual(
     LYRICS_SCRIPT_OPTIONS.map((o) => o.value),
-    ['auto', 'roman', 'devanagari', 'telugu', 'tamil', 'kannada', 'malayalam', 'gujarati', 'gurmukhi', 'bengali', 'assamese'],
+    ['auto', 'roman', 'devanagari', 'telugu', 'tamil', 'kannada', 'malayalam', 'gujarati', 'gurmukhi', 'bengali', 'assamese', 'japanese'],
   );
   assert.equal(formatLyricsSetLabel({ script: 'telugu', language: 'Telugu' }, 'short'), 'తెలుగు');
   assert.equal(formatLyricsSetLabel({ script: 'assamese', language: 'Assamese' }, 'full'), 'অসমীয়া (Assamese)');
+  assert.equal(formatLyricsSetLabel({ script: 'japanese', language: 'Japanese (日本語)' }, 'short'), '日本語');
+  assert.equal(formatLyricsSetLabel({ script: 'roman', language: 'Japanese' }, 'short'), 'Romaji');
   assert.equal(formatLyricsSetLabel({ script: 'roman', language: 'Sanskrit / Hindi' }, 'short'), 'Roman');
+
+  // Real Japanese script must beat Romaji set whose language is "Japanese"
+  const jpSets = [
+    { script: 'roman', language: 'Japanese' },
+    { script: 'japanese', language: 'Japanese (日本語)' },
+  ];
+  assert.equal(pickPreferredLyricsSetIndex(jpSets, 'japanese'), 1);
+  assert.equal(pickPreferredLyricsSetIndex([{ script: 'roman', language: 'Japanese' }], 'japanese'), 0);
 });

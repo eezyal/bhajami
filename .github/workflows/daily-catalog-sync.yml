@@ -309,9 +309,10 @@ jobs:
             fi
 
             if [ "$RUN_TRANSLITERATE_BHAJANS" = "true" ] && [ -n "$GEMINI_API_KEY" ]; then
-              echo "Running Gemini Devanagari transliteration for eligible Sanskrit/Hindi bhajans..."
+              echo "Running Gemini Devanagari & Japanese transliteration for eligible bhajans..."
               python3 tools/catalog-pipeline/transliterate_bhajans.py \
                 --source firestore \
+                --mode all \
                 --limit 200 \
                 --apply \
                 --publish-firestore \
