@@ -80,6 +80,24 @@ test('Gurmukhi emits explicit vowels, tippi vs bindi, and addak geminates', () =
   assert.equal(pa.includes('ਈਂ'), true, `Long vowel ई + anusvara should use bindi: ${pa}`);
   assert.equal(pa.includes('ੀਂ'), true, `Long matra ी + anusvara should use bindi: ${pa}`);
   assert.equal(pa.includes('ੱਠ'), true, `विट्ठल should emit addak before ਠ: ${pa}`);
+
+  const teSai = convertDevanagariToIndicScript('साईं राम', 'telugu');
+  assert.equal(teSai.includes('సాయి'), true, `Telugu should render idiomatic సాయి: ${teSai}`);
+  assert.equal(teSai.includes('సాఈం'), false, `Telugu must avoid literal సాఈం: ${teSai}`);
+
+  const taSai = convertDevanagariToIndicScript('साईं राम', 'tamil');
+  assert.equal(taSai.includes('ஸாயி'), true, `Tamil should render idiomatic ஸாயி: ${taSai}`);
+  assert.equal(taSai.includes('ஸாஈம்'), false, `Tamil must avoid literal ஸாஈம்: ${taSai}`);
+
+  const paSai = convertDevanagariToIndicScript('साईं राम', 'gurmukhi');
+  assert.equal(paSai.includes('ਸਾਈਂ'), true, `Gurmukhi must retain ਸਾਈਂ: ${paSai}`);
+
+  const teMa = convertDevanagariToIndicScript('जय माँ', 'telugu');
+  assert.equal(teMa.includes('మా'), true, `Telugu should render माँ as మా: ${teMa}`);
+  assert.equal(teMa.includes('మాం'), false, `Telugu must avoid మాం for माँ: ${teMa}`);
+
+  const tePahi = convertDevanagariToIndicScript('पाहि माम्', 'telugu');
+  assert.equal(tePahi.includes('మామ్'), true, `Telugu must keep माम् as మామ్: ${tePahi}`);
 });
 
 test('Assamese uses distinct ৰ and ৱ while Bengali keeps র and ব', () => {

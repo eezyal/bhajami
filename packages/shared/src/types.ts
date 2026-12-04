@@ -65,6 +65,7 @@ export interface LyricsSet {
   script: LyricsScriptKind;
   lines: string[];
   source?: 'curated' | 'ai_transliterated' | 'derived';
+  sourceHash?: string;
 }
 
 export interface GlossaryEntry {

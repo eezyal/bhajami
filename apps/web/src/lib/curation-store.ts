@@ -770,11 +770,17 @@ function buildCuratedLyricsSets(params: {
   const existingIdx = baseSets.findIndex(
     (s) => s.language.toLowerCase() === label.toLowerCase() || s.script === kind,
   );
+  const updatedEntry: LyricsSet = {
+    language: label,
+    script: kind,
+    lines,
+    ...(kind !== 'roman' ? { source: 'curated' as const } : {}),
+  };
   if (existingIdx >= 0) {
-    baseSets[existingIdx] = { language: label, script: kind, lines };
+    baseSets[existingIdx] = updatedEntry;
     return baseSets;
   }
-  return [{ language: label, script: kind, lines }, ...baseSets];
+  return [updatedEntry, ...baseSets];
 }
 
 function prepareApproveMergeData(params: {

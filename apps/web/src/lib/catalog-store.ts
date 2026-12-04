@@ -1299,10 +1299,12 @@ function buildUpdatedLyricsSets(
     const sameIdx = nextSets.findIndex(
       (ls) => ls.language.toLowerCase() === label.toLowerCase(),
     );
+    const altKind = inferScriptKind(finalLyrics, current.script, current.alternateScriptKind);
     const altEntry: Bhajan['lyricsSets'][number] = {
       language: label,
-      script: inferScriptKind(finalLyrics, current.script, current.alternateScriptKind),
+      script: altKind,
       lines: finalLyrics,
+      ...(altKind !== 'roman' ? { source: 'curated' as const } : {}),
     };
     if (sameIdx >= 0) {
       nextSets[sameIdx] = altEntry;
@@ -1324,16 +1326,25 @@ function buildUpdatedLyricsSets(
     (ls) => ls.language.toLowerCase() === (current.script || 'Roman').toLowerCase(),
   );
   if (targetIdx >= 0) {
+    const nextKind = inferScriptKind(finalLyrics, current.script, nextSets[targetIdx].script);
+    const { sourceHash: _omittedHash, source: prevSource, ...restSet } = nextSets[targetIdx];
     nextSets[targetIdx] = {
-      ...nextSets[targetIdx],
-      script: inferScriptKind(finalLyrics, current.script, nextSets[targetIdx].script),
+      ...restSet,
+      script: nextKind,
       lines: finalLyrics,
+      ...(nextKind !== 'roman'
+        ? { source: 'curated' as const }
+        : prevSource
+          ? { source: prevSource }
+          : {}),
     };
   } else {
+    const nextKind = inferScriptKind(finalLyrics, current.script);
     nextSets.unshift({
       language: current.script || 'Roman',
-      script: inferScriptKind(finalLyrics, current.script),
+      script: nextKind,
       lines: finalLyrics,
+      ...(nextKind !== 'roman' ? { source: 'curated' as const } : {}),
     });
   }
   return nextSets;
@@ -1595,13 +1606,15 @@ export async function reviewCorrection(params: {
   if (current.submissionType === 'new_bhajan') {
     const newTitle = mergedMeta?.title || current.bhajanTitle;
     const newLang = mergedMeta?.language || current.script || undefined;
+    const newKind = inferScriptKind(finalLyrics, current.script || newLang);
     const newLyricsSets: Bhajan['lyricsSets'] =
       finalLyrics.length > 0
         ? [
             {
               language: current.script || newLang || 'Sanskrit / Hindi',
-              script: inferScriptKind(finalLyrics, current.script || newLang),
+              script: newKind,
               lines: finalLyrics,
+              ...(newKind !== 'roman' ? { source: 'curated' as const } : {}),
             },
           ]
         : [];

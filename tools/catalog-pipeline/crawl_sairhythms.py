@@ -769,6 +769,23 @@ def merge_with_existing_doc(crawled_doc: dict[str, Any], existing_doc: Mapping[s
     merged["createdAt"] = existing_doc.get("createdAt") or crawled_clean.get("crawledAt") or utc_now_iso()
     merged["updatedAt"] = utc_now_iso()
 
+    # Preserve human-curated or AI-transliterated companion scripts not freshly supplied in non-Latin Unicode.
+    merged_sets = [dict(s) for s in (crawled_clean.get("lyricsSets") or []) if isinstance(s, Mapping)]
+    supplied_authentic_scripts: set[str] = set()
+    for cs in merged_sets:
+        c_lines = "\n".join(str(line or "") for line in (cs.get("lines") or []))
+        if re.search(r"[\u0400-\u04FF\u0600-\u06FF\u0900-\u0D7F\u3040-\u30FF\u4E00-\u9FFF]", c_lines):
+            supplied_authentic_scripts.add(str(cs.get("script") or "").strip().lower())
+    for ex_set in existing_doc.get("lyricsSets") or []:
+        if not isinstance(ex_set, Mapping):
+            continue
+        src_kind = str(ex_set.get("source") or "").strip().lower()
+        script_kind = str(ex_set.get("script") or "").strip().lower()
+        if src_kind in ("curated", "ai_transliterated") and script_kind and script_kind not in supplied_authentic_scripts:
+            merged_sets.append(dict(ex_set))
+    if merged_sets:
+        merged["lyricsSets"] = merged_sets
+
     # Preserve non-sairhythms community/local recordings and approved slug aliases.
     crawled_recs = list(crawled_clean.get("recordings") or [])
     seen_ids = {r.get("id") for r in crawled_recs if isinstance(r, Mapping)}

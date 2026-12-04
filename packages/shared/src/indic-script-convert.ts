@@ -698,6 +698,13 @@ function convertDevanagariToGurmukhi(rawText: string): string {
   return out;
 }
 
+const SOUTH_INDIAN_SCRIPTS = new Set<DerivedIndicScriptKind>([
+  'telugu',
+  'tamil',
+  'kannada',
+  'malayalam',
+]);
+
 /**
  * Converts Devanagari lyrics text into any of the 8 supported derived Indic scripts
  * (`telugu`, `tamil`, `kannada`, `malayalam`, `gujarati`, `gurmukhi`, `bengali`, `assamese`),
@@ -708,9 +715,14 @@ export function convertDevanagariToIndicScript(
   target: DerivedIndicScriptKind,
 ): string {
   if (!text || !DEVANAGARI_RE.test(text)) return text;
-  if (target === 'tamil') return convertDevanagariToTamil(text);
-  if (target === 'gurmukhi') return convertDevanagariToGurmukhi(text);
-  return convertDevanagariToBrahmi(text, target);
+  const normalized = SOUTH_INDIAN_SCRIPTS.has(target)
+    ? text
+        .replace(/साईं?(?=$|[^\u0900-\u097F]|[\u0915-\u0939])/g, 'सायि')
+        .replace(/माँ(?=$|[^\u0900-\u097F])/g, 'मा')
+    : text;
+  if (target === 'tamil') return convertDevanagariToTamil(normalized);
+  if (target === 'gurmukhi') return convertDevanagariToGurmukhi(normalized);
+  return convertDevanagariToBrahmi(normalized, target);
 }
 
 /** Line-by-line wrapper around `convertDevanagariToIndicScript`. */

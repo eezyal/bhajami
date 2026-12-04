@@ -112,6 +112,40 @@ class SaiRhythmsParserTests(unittest.TestCase):
         self.assertIn("yt_abc123", rec_ids)
         self.assertEqual(len(rec_ids), 4)
 
+    def test_merge_with_existing_doc_preserves_ai_transliterated_and_curated_lyrics_sets(self) -> None:
+        crawled = crawler.parse_sairhythms_html("sundara-sundara-vinayaka", FIXTURE_HTML)
+        assert crawled is not None
+        crawled["lyricsSets"] = [
+            s for s in crawled["lyricsSets"] if s.get("script") == "roman"
+        ]
+        existing = {
+            "id": crawled["id"],
+            "lyricsSets": [
+                {"language": "Sanskrit / Hindi", "script": "roman", "lines": ["Sundara Sundara Vinayaka"]},
+                {
+                    "language": "Sanskrit / Hindi (Devanagari)",
+                    "script": "devanagari",
+                    "lines": ["सुन्दर सुन्दर विनायक"],
+                    "source": "ai_transliterated",
+                    "sourceHash": "abc123def456",
+                },
+                {
+                    "language": "Telugu",
+                    "script": "telugu",
+                    "lines": ["సుందర సుందర వినాయక"],
+                    "source": "curated",
+                },
+            ],
+            "recordings": [],
+        }
+        merged = crawler.merge_with_existing_doc(crawled, existing)
+        scripts = {s["script"]: s for s in merged["lyricsSets"]}
+        self.assertIn("devanagari", scripts)
+        self.assertEqual(scripts["devanagari"]["source"], "ai_transliterated")
+        self.assertEqual(scripts["devanagari"]["sourceHash"], "abc123def456")
+        self.assertIn("telugu", scripts)
+        self.assertEqual(scripts["telugu"]["source"], "curated")
+
     def test_missing_fields_honors_empty_lyrics_and_omits_fake_placeholders(self) -> None:
         minimal_html = """
         <html class="node-type-devotional-song">

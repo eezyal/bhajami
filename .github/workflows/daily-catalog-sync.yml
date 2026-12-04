@@ -76,10 +76,15 @@ on:
         default: true
         type: boolean
       run_transliterate_bhajans:
-        description: 'Transliterate new Sanskrit/Hindi Roman bhajans to canonical Devanagari via Gemini (requires GEMINI_API_KEY)'
+        description: 'Transliterate new Sanskrit/Hindi & Japanese Roman bhajans via Gemini (requires GEMINI_API_KEY)'
         required: false
         default: false
         type: boolean
+      transliterate_limit:
+        description: 'Max eligible bhajans per script mode to transliterate in this run (-1 for all)'
+        required: false
+        default: '200'
+        type: string
 
 concurrency:
   group: daily-catalog-sync
@@ -145,7 +150,8 @@ jobs:
           CLASSIFY_SPECIAL_TRACKS: ${{ inputs.classify_special_tracks || 'false' }}
           RUN_ENRICH_MISSING_LYRICS: ${{ github.event_name == 'schedule' && 'true' || inputs.run_enrich_missing_lyrics }}
           RUN_AUTO_RESOLVE_DUPLICATES: ${{ github.event_name == 'schedule' && 'true' || inputs.run_auto_resolve_duplicates }}
-          RUN_TRANSLITERATE_BHAJANS: ${{ inputs.run_transliterate_bhajans || 'false' }}
+          RUN_TRANSLITERATE_BHAJANS: ${{ github.event_name == 'schedule' && 'true' || inputs.run_transliterate_bhajans }}
+          TRANSLITERATE_LIMIT: ${{ inputs.transliterate_limit || '200' }}
         run: |
           if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
             echo "FIREBASE_SERVICE_ACCOUNT_JSON secret not configured; skipping cloud sync steps."
@@ -263,12 +269,38 @@ jobs:
             IS_WEEKLY_MAINTENANCE="true"
           fi
 
+          # 2-read Admin delta check: detect direct Web Admin edits since last transliteration sweep
+          ADMIN_TRANSLIT_DELTA=$(python3 - <<'PY'
+          import os
+          import firebase_admin
+          from firebase_admin import credentials, firestore
+
+          if not firebase_admin._apps:
+              firebase_admin.initialize_app(credentials.Certificate(os.environ["GOOGLE_APPLICATION_CREDENTIALS"]))
+          db = firestore.client()
+          meta_snap = db.collection("catalogMeta").document("latest").get()
+          sync_snap = db.collection("syncState").document("transliteration").get()
+          meta = meta_snap.to_dict() if meta_snap.exists else {}
+          sync = sync_snap.to_dict() if sync_snap.exists else {}
+
+          pending = list(meta.get("pendingBhajanIds") or [])
+          last_admin = str(meta.get("lastAdminChangeAt") or "")
+          last_translit = str(sync.get("lastRunAt") or "")
+
+          if pending or not last_translit or (last_admin and last_admin > last_translit):
+              print("true")
+          else:
+              print("false")
+          PY
+          )
+
           SHOULD_RUN_DOWNSTREAM="false"
           if [ "$CATALOG_DELTAS" -gt 0 ] || [ "$FORCE_DOWNSTREAM" = "true" ] || [ "$IS_WEEKLY_MAINTENANCE" = "true" ] || [ "$SKIP_SAIRHYTHMS" = "true" ]; then
             SHOULD_RUN_DOWNSTREAM="true"
           fi
-          echo "Delta gate: catalog_deltas=${CATALOG_DELTAS} weekly_maintenance=${IS_WEEKLY_MAINTENANCE} force_downstream=${FORCE_DOWNSTREAM} -> run_downstream=${SHOULD_RUN_DOWNSTREAM}"
+          echo "Delta gate: catalog_deltas=${CATALOG_DELTAS} admin_translit_delta=${ADMIN_TRANSLIT_DELTA} weekly_maintenance=${IS_WEEKLY_MAINTENANCE} force_downstream=${FORCE_DOWNSTREAM} -> run_downstream=${SHOULD_RUN_DOWNSTREAM}"
 
+          TRANSLIT_WRITES=0
           if [ "$SHOULD_RUN_DOWNSTREAM" = "true" ]; then
             if [ "$RUN_ENRICH_MISSING_LYRICS" != "false" ]; then
               echo "Running multi-source missing-lyrics reconciliation & enrichment..."
@@ -307,27 +339,35 @@ jobs:
             else
               echo "Auto-resolver skipped (run_auto_resolve_duplicates=false)."
             fi
+          fi
 
-            if [ "$RUN_TRANSLITERATE_BHAJANS" = "true" ] && [ -n "$GEMINI_API_KEY" ]; then
-              echo "Running Gemini Devanagari & Japanese transliteration for eligible bhajans..."
+          if [ "$RUN_TRANSLITERATE_BHAJANS" = "true" ] && [ -n "$GEMINI_API_KEY" ]; then
+            if [ "$SHOULD_RUN_DOWNSTREAM" = "true" ] || [ "$ADMIN_TRANSLIT_DELTA" = "true" ]; then
+              echo "Running Gemini Devanagari & Japanese delta transliteration (limit=${TRANSLITERATE_LIMIT})..."
+              TRANSLIT_OUT="${{ runner.temp }}/translit-summary.json"
               python3 tools/catalog-pipeline/transliterate_bhajans.py \
                 --source firestore \
                 --mode all \
-                --limit 200 \
+                --limit "$TRANSLITERATE_LIMIT" \
                 --apply \
                 --publish-firestore \
-                --skip-index-rebuild
-            elif [ "$RUN_TRANSLITERATE_BHAJANS" = "true" ]; then
-              echo "Transliteration requested but GEMINI_API_KEY secret is not configured; skipping."
+                --skip-index-rebuild | tee "$TRANSLIT_OUT"
+              TRANSLIT_WRITES=$(extract_bhajan_writes "$TRANSLIT_OUT")
+            else
+              echo "Transliteration gate: no crawler or admin lyric deltas detected."
             fi
+          elif [ "$RUN_TRANSLITERATE_BHAJANS" = "true" ]; then
+            echo "Transliteration requested but GEMINI_API_KEY secret is not configured; skipping."
+          fi
 
+          if [ "$SHOULD_RUN_DOWNSTREAM" = "true" ] || [ "$TRANSLIT_WRITES" -gt 0 ]; then
             echo "Rebuilding bounded Firestore search shards and catalogMeta/latest..."
             python3 tools/catalog-pipeline/index_builder.py \
               --source firestore \
               --publish-firestore \
               --max-firestore-writes 4000
           else
-            echo "0 catalog deltas ingested and not weekly maintenance window — skipping full-catalog enrich/dedup/index rebuild to save Firestore reads/writes."
+            echo "0 catalog/transliteration deltas ingested and not weekly maintenance window — skipping full-catalog enrich/dedup/index rebuild to save Firestore reads/writes."
           fi
 
       - name: Clean up temporary credentials

@@ -18,11 +18,14 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import sys
+import tempfile
+import time
 import urllib.parse
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
@@ -32,7 +35,9 @@ DEFAULT_FIRESTORE_PROJECT_ID = "saibhajanverse"
 DEFAULT_MODEL = "gemini-4-hydrogen"
 DEFAULT_MIN_SIM = 0.80
 DEFAULT_BATCH_SIZE = 20
-DEFAULT_MAX_WRITES = 2600
+DEFAULT_WORKERS = 4
+DEFAULT_FLUSH_EVERY = 40
+DEFAULT_MAX_WRITES = 4500
 
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
@@ -46,6 +51,10 @@ _DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 _JAPANESE_UNICODE_RE = re.compile(r"[\u3040-\u30FF\u4E00-\u9FFF]")
 _LATIN_ALPHA_RE = re.compile(r"[A-Za-z]")
 _NON_LATIN_SCRIPT_RE = re.compile(r"[\u0400-\u04FF\u0600-\u06FF\u3040-\u30FF\u4E00-\u9FFF]")
+_BOILERPLATE_CTA_LINE_RE = re.compile(
+    r"(?:click\s+on\s+the\s+link|to\s+learn\s+this\s+bhajan|subscribe\s+to\s+our|watch\s+the\s+video|https?://|www\.)",
+    re.IGNORECASE,
+)
 
 _INDEPENDENT_VOWELS: dict[int, str] = {
     0x05: "a",
@@ -336,7 +345,11 @@ def extract_primary_roman_lyrics(bhajan: Mapping[str, Any]) -> list[str] | None:
         script = str(item.get("script") or "roman").strip().lower()
         if script != "roman":
             continue
-        lines = [str(l or "").rstrip() for l in (item.get("lines") or []) if str(l or "").strip()]
+        lines = [
+            str(l or "").rstrip()
+            for l in (item.get("lines") or [])
+            if str(l or "").strip() and not _BOILERPLATE_CTA_LINE_RE.search(str(l or ""))
+        ]
         if not lines:
             continue
         joined = "\n".join(lines)
@@ -371,7 +384,11 @@ def extract_primary_japanese_roman_lyrics(bhajan: Mapping[str, Any]) -> list[str
             continue
         set_lang = str(item.get("language") or "").strip().lower()
         if "japanese" in set_lang:
-            lines = [str(l or "").rstrip() for l in (item.get("lines") or []) if str(l or "").strip()]
+            lines = [
+            str(l or "").rstrip()
+            for l in (item.get("lines") or [])
+            if str(l or "").strip() and not _BOILERPLATE_CTA_LINE_RE.search(str(l or ""))
+        ]
             if lines and not contains_japanese_unicode("\n".join(lines)):
                 return lines
 
@@ -384,10 +401,44 @@ def extract_primary_japanese_roman_lyrics(bhajan: Mapping[str, Any]) -> list[str
             set_lang = str(item.get("language") or "").strip().lower()
             if any(bad in set_lang for bad in ("sanskrit", "hindi", "english", "spanish", "french", "german", "arabic")):
                 continue
-            lines = [str(l or "").rstrip() for l in (item.get("lines") or []) if str(l or "").strip()]
+            lines = [
+            str(l or "").rstrip()
+            for l in (item.get("lines") or [])
+            if str(l or "").strip() and not _BOILERPLATE_CTA_LINE_RE.search(str(l or ""))
+        ]
             if lines and not contains_japanese_unicode("\n".join(lines)):
                 return lines
     return None
+
+
+def _partition_script_sets(
+    bhajan: Mapping[str, Any],
+    predicate: Callable[[str], bool],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Splits authentic sets matching `predicate` into `(human_or_curated, ai_transliterated)`."""
+    human_sets: list[dict[str, Any]] = []
+    ai_sets: list[dict[str, Any]] = []
+    for item in bhajan.get("lyricsSets") or []:
+        if not isinstance(item, Mapping) or _is_placeholder_set(item):
+            continue
+        lines = [str(l or "") for l in (item.get("lines") or [])]
+        if not predicate("\n".join(lines)):
+            continue
+        source_kind = str(item.get("source") or "").strip().lower()
+        if source_kind == "ai_transliterated":
+            ai_sets.append(dict(item))
+        else:
+            human_sets.append(dict(item))
+    return human_sets, ai_sets
+
+
+def compute_source_lyrics_hash(lines: Sequence[str]) -> str:
+    """Computes a stable 12-char SHA-256 fingerprint over normalized Roman lyrics lines."""
+    normalized = [re.sub(r"\s+", " ", str(line or "")).strip().lower() for line in lines]
+    filtered = [line for line in normalized if line]
+    if not filtered:
+        return ""
+    return hashlib.sha256("\n".join(filtered).encode("utf-8")).hexdigest()[:12]
 
 
 def _has_authentic_japanese(bhajan: Mapping[str, Any]) -> bool:
@@ -401,15 +452,22 @@ def _has_authentic_japanese(bhajan: Mapping[str, Any]) -> bool:
 
 
 def is_eligible_for_japanese_transliteration(bhajan: Mapping[str, Any]) -> bool:
-    """Returns True when a vocal Japanese bhajan needs Kanji+Kana transliteration."""
+    """Returns True when a vocal Japanese bhajan needs Kanji+Kana transliteration or refresh."""
     track_type = str(bhajan.get("trackType") or "bhajan").strip().lower()
     if track_type != "bhajan":
         return False
     if bhajan.get("lyricsMissing") is True:
         return False
-    if _has_authentic_japanese(bhajan):
+    romaji_lines = extract_primary_japanese_roman_lyrics(bhajan)
+    if not romaji_lines:
         return False
-    return extract_primary_japanese_roman_lyrics(bhajan) is not None
+    human_sets, ai_sets = _partition_script_sets(bhajan, contains_japanese_unicode)
+    if human_sets:
+        return False
+    if ai_sets:
+        current_hash = compute_source_lyrics_hash(romaji_lines)
+        return not any(str(s.get("sourceHash") or "") == current_hash for s in ai_sets)
+    return True
 
 
 def _has_authentic_devanagari(bhajan: Mapping[str, Any]) -> bool:
@@ -464,13 +522,11 @@ def is_eligible_for_devanagari_transliteration(
     *,
     include_untagged: bool = False,
 ) -> bool:
-    """Returns True when a vocal bhajan needs Devanagari transliteration."""
+    """Returns True when a vocal bhajan needs Devanagari transliteration or refresh."""
     track_type = str(bhajan.get("trackType") or "bhajan").strip().lower()
     if track_type != "bhajan":
         return False
     if bhajan.get("lyricsMissing") is True:
-        return False
-    if _has_authentic_devanagari(bhajan):
         return False
 
     roman_lines = extract_primary_roman_lyrics(bhajan)
@@ -478,11 +534,19 @@ def is_eligible_for_devanagari_transliteration(
         return False
 
     lang = str(bhajan.get("language") or "").strip().lower()
-    if "sanskrit" in lang or "hindi" in lang:
-        return True
-    if include_untagged and not lang:
-        return _looks_like_indic_roman(roman_lines)
-    return False
+    is_target_lang = ("sanskrit" in lang or "hindi" in lang) or (
+        include_untagged and not lang and _looks_like_indic_roman(roman_lines)
+    )
+    if not is_target_lang:
+        return False
+
+    human_sets, ai_sets = _partition_script_sets(bhajan, contains_devanagari)
+    if human_sets:
+        return False
+    if ai_sets:
+        current_hash = compute_source_lyrics_hash(roman_lines)
+        return not any(str(s.get("sourceHash") or "") == current_hash for s in ai_sets)
+    return True
 
 
 def build_transliteration_prompt(batch_items: Sequence[Mapping[str, Any]]) -> str:
@@ -501,10 +565,16 @@ def build_transliteration_prompt(batch_items: Sequence[Mapping[str, Any]]) -> st
         "Strict rules:\n"
         "1. Preserve the EXACT number of lines per bhajan — never merge, split, or omit lines.\n"
         "2. Preserve parenthetical cues verbatim (or numerals as-is), e.g., `(2)`, `(3)`, `(4)`, `[ ... ]`.\n"
-        "3. Use authentic Sanskrit/Hindi devotional orthography (e.g., `शरणम्`, `विट्ठल`, `गणपति`, `पाहि माम्`, `नारायण`, `प्रशान्ति`, `ईश्वर`, `साईं`).\n"
-        "4. Where Hindi sung cadence ends on a crisp consonant vs schwa-final Sanskrit (e.g. `Man` vs `Mana`, `Ram` vs `Rama`), reflect natural Devanagari usage cleanly (e.g. `मन्` or `मन`, `राम` or `राम्` consistently with the source line).\n"
-        "5. Do NOT translate into Hindi or English — strictly phonetic script transliteration.\n"
-        "6. Output ONLY valid JSON matching exactly:\n"
+        "3. **Vowel-length heuristic (`i/u/a` vs `ee/oo/aa`)**: Use long vowels (`आ/ा`, `ई/ी`, `ऊ/ू`) ONLY when:\n"
+        "   (a) explicitly spelled long in Roman (`aa`, `ee`, `ii`, `oo`, `uu`, e.g., `Paahi Maam` -> `पाहि माम्`, `Sayeesha` -> `सायीश`, `Roopa` -> `रूप`, `Devee` -> `देवी`), OR\n"
+        "   (b) on the **final syllable of a line** when the line ends on a vowel (sung lines sustain line-ending vowels, e.g., `... Janani` at line end -> `जननी`, `... Devi` at line end -> `देवी`, `... Ma` at line end -> `मा`), OR\n"
+        "   (c) unmistakable standard Sanskrit long stems (`Narayana` -> `नारायण`, `Mata` -> `माता`, `Durga` -> `दुर्गा`, `Rama` -> `राम`, `Shyama` -> `श्याम`, `Radha` -> `राधा`, `Sita` -> `सीता`, `Gopala` -> `गोपाल`, `Bhagawan` -> `भगवान`, `Ananda` -> `आनन्द`, `Prashanti` -> `प्रशान्ति`, `Sai` -> `साईं`).\n"
+        "   For ALL OTHER **mid-line words** written with a single `i` or `u` (not `ee`/`ii`/`oo`/`uu`), **use the short vowel** (`ि`/`ु`) instead of lengthening it — e.g., mid-line `Jagadodharini` -> `जगदोद्धारिणि` (short final `णि`, NOT `जगदोद्धारिणी`), mid-line `Chandi` -> `चण्डि`, mid-line `Devi` -> `देवि`, mid-line `Parvathi` -> `पार्वति`, mid-line `Ganapathi` -> `गणपति`, mid-line `Hari` -> `हरि`, mid-line `Gowri` -> `गौरि`.\n"
+        "4. **`Narayana` heuristic**: Always transliterate `Narayana` (and compounds such as `Adi Narayana`, `Sai Narayana`, `Lakshmi Narayana`, `Sathya Narayana`) as `नारायण` (`nārāyaṇa` — long `ना`, long `रा`, retroflex `ण`).\n"
+        "5. Use authentic Sanskrit/Hindi devotional orthography (e.g., `शरणम्`, `विट्ठल`, `गणपति`, `पाहि माम्`, `नारायण`, `प्रशान्ति`, `ईश्वर`, `साईं`).\n"
+        "6. Where Hindi sung cadence ends on a crisp consonant vs schwa-final Sanskrit (e.g. `Man` vs `Mana`, `Ram` vs `Rama`), reflect natural Devanagari usage cleanly (e.g. `मन्` or `मन`, `राम` or `राम्` consistently with the source line).\n"
+        "7. Do NOT translate into Hindi or English — strictly phonetic script transliteration.\n"
+        "8. Output ONLY valid JSON matching exactly:\n"
         '{"results": [{"id": "<id>", "lines": ["<line1>", "<line2>"]}]}'
         "\n\nInput bhajans JSON:\n"
         + json.dumps(payload, ensure_ascii=False)
@@ -538,6 +608,20 @@ def parse_gemini_transliteration_json(raw_text: str) -> dict[str, list[str]]:
     return out
 
 
+def _normalize_roundtrip_for_verify(text: str) -> str:
+    """Normalizes systematic Devanagari→Roman spelling variants for round-trip scoring only."""
+    s = str(text or "").lower()
+    s = re.sub(r"ng([kg])", r"n\1", s)
+    s = re.sub(r"ny([cj])", r"n\1", s)
+    s = re.sub(r"\bsa+i+n\b", "sai", s)
+    s = re.sub(r"\bmaan\b", "ma", s)
+    s = re.sub(r"\b(me|mai|ha|hai|he)n\b", r"\1", s)
+    s = re.sub(r"r[iu]", "ri", s)
+    s = re.sub(r"\b[ie]+sh", "ish", s)
+    s = re.sub(r"\bli[ye]+\b", "liye", s)
+    return s
+
+
 def verify_devanagari_transliteration(
     roman_lines: Sequence[str],
     deva_lines: Sequence[str],
@@ -558,8 +642,12 @@ def verify_devanagari_transliteration(
     if deva_ratio < 0.70:
         return False, 0.0, f"low_devanagari_ratio:{deva_ratio:.2f}"
 
-    round_tripped = [transliterate_devanagari_to_roman(line) for line in deva_lines]
-    sim = float(phonetics.compute_indic_lyrics_similarity(list(roman_lines), round_tripped))
+    norm_roman = [_normalize_roundtrip_for_verify(line) for line in roman_lines]
+    norm_roundtripped = [
+        _normalize_roundtrip_for_verify(transliterate_devanagari_to_roman(line))
+        for line in deva_lines
+    ]
+    sim = float(phonetics.compute_indic_lyrics_similarity(norm_roman, norm_roundtripped))
     if sim < min_sim:
         return False, sim, f"low_roundtrip_sim:{sim:.3f}"
     return True, sim, "ok"
@@ -625,7 +713,7 @@ def call_gemini_transliterate_batch(
 
     client = genai.Client(api_key=key)
     prompt = build_transliteration_prompt(batch_items)
-    interaction = client.interactions.create(model=model, input=prompt)
+    interaction = client.interactions.create(model=model, input=prompt, store=False)
     return parse_gemini_transliteration_json(interaction.output_text or "")
 
 
@@ -643,75 +731,119 @@ def call_gemini_japanese_batch(
 
     client = genai.Client(api_key=key)
     prompt = build_japanese_transliteration_prompt(batch_items)
-    interaction = client.interactions.create(model=model, input=prompt)
+    interaction = client.interactions.create(model=model, input=prompt, store=False)
     return parse_gemini_transliteration_json(interaction.output_text or "")
+
+
+def _upsert_ai_script_set(
+    doc: Mapping[str, Any],
+    new_lines: Sequence[str] | None,
+    *,
+    language_label: str,
+    script_name: str,
+    unicode_predicate: Callable[[str], bool],
+    extract_source_lines_fn: Callable[[Mapping[str, Any]], list[str] | None],
+    source_hash: str | None = None,
+) -> tuple[dict[str, Any], bool]:
+    """Normalizes mislabeled scripts and upserts an `ai_transliterated` set unless curated."""
+    updated = dict(doc)
+    raw_sets = list(updated.get("lyricsSets") or [])
+    normalized_sets, normalized_changed = normalize_mislabeled_lyrics_sets(raw_sets)
+    changed = normalized_changed
+
+    if new_lines:
+        human_sets, _ = _partition_script_sets({"lyricsSets": normalized_sets}, unicode_predicate)
+        if not human_sets:
+            resolved_hash = source_hash
+            if resolved_hash is None:
+                src_lines = extract_source_lines_fn(updated) or extract_source_lines_fn(doc)
+                resolved_hash = compute_source_lyrics_hash(src_lines) if src_lines else ""
+            entry: dict[str, Any] = {
+                "language": language_label,
+                "script": script_name,
+                "lines": list(new_lines),
+                "source": "ai_transliterated",
+            }
+            if resolved_hash:
+                entry["sourceHash"] = resolved_hash
+
+            ai_idx: int | None = None
+            for idx, item in enumerate(normalized_sets):
+                if _is_placeholder_set(item):
+                    continue
+                joined = "\n".join(str(l or "") for l in (item.get("lines") or []))
+                if (
+                    unicode_predicate(joined)
+                    and str(item.get("source") or "").strip().lower() == "ai_transliterated"
+                ):
+                    ai_idx = idx
+                    break
+
+            if ai_idx is not None:
+                if normalized_sets[ai_idx] != entry:
+                    normalized_sets[ai_idx] = entry
+                    changed = True
+            else:
+                normalized_sets.append(entry)
+                changed = True
+
+    updated["lyricsSets"] = normalized_sets
+    if new_lines:
+        existing_missing = list(updated.get("missingFields") or [])
+        filtered_missing = [f for f in existing_missing if f != "alternateScripts"]
+        if filtered_missing != existing_missing:
+            updated["missingFields"] = filtered_missing
+            changed = True
+
+    return updated, changed
 
 
 def apply_japanese_to_bhajan_doc(
     doc: Mapping[str, Any],
     jp_lines: Sequence[str] | None,
+    *,
+    source_hash: str | None = None,
 ) -> tuple[dict[str, Any], bool]:
-    """Returns `(updated_doc, changed)` normalizing mislabeled sets & adding Japanese Kanji/Kana."""
-    updated = dict(doc)
-    raw_sets = list(updated.get("lyricsSets") or [])
-    normalized_sets, normalized_changed = normalize_mislabeled_lyrics_sets(raw_sets)
-    changed = normalized_changed
-
-    if jp_lines and not _has_authentic_japanese({"lyricsSets": normalized_sets}):
-        normalized_sets.append(
-            {
-                "language": "Japanese (日本語)",
-                "script": "japanese",
-                "lines": list(jp_lines),
-                "source": "ai_transliterated",
-            }
-        )
-        changed = True
-
-    updated["lyricsSets"] = normalized_sets
-    if jp_lines:
-        existing_missing = list(updated.get("missingFields") or [])
-        filtered_missing = [f for f in existing_missing if f != "alternateScripts"]
-        if filtered_missing != existing_missing:
-            updated["missingFields"] = filtered_missing
-            changed = True
-
-    return updated, changed
+    """Returns `(updated_doc, changed)` normalizing mislabeled sets & upserting Japanese Kanji/Kana."""
+    return _upsert_ai_script_set(
+        doc,
+        jp_lines,
+        language_label="Japanese (日本語)",
+        script_name="japanese",
+        unicode_predicate=contains_japanese_unicode,
+        extract_source_lines_fn=extract_primary_japanese_roman_lyrics,
+        source_hash=source_hash,
+    )
 
 
 def apply_devanagari_to_bhajan_doc(
     doc: Mapping[str, Any],
     deva_lines: Sequence[str] | None,
+    *,
+    source_hash: str | None = None,
 ) -> tuple[dict[str, Any], bool]:
-    """Returns `(updated_doc, changed)` normalizing mislabeled scripts & adding Devanagari."""
-    updated = dict(doc)
-    raw_sets = list(updated.get("lyricsSets") or [])
-    normalized_sets, normalized_changed = normalize_mislabeled_lyrics_sets(raw_sets)
-    changed = normalized_changed
-
-    if deva_lines and not _has_authentic_devanagari({"lyricsSets": normalized_sets}):
-        normalized_sets.append(
-            {
-                "language": "Sanskrit / Hindi (Devanagari)",
-                "script": "devanagari",
-                "lines": list(deva_lines),
-                "source": "ai_transliterated",
-            }
-        )
-        changed = True
-
-    updated["lyricsSets"] = normalized_sets
-    if deva_lines:
-        existing_missing = list(updated.get("missingFields") or [])
-        filtered_missing = [f for f in existing_missing if f != "alternateScripts"]
-        if filtered_missing != existing_missing:
-            updated["missingFields"] = filtered_missing
-            changed = True
-
-    return updated, changed
+    """Returns `(updated_doc, changed)` normalizing mislabeled scripts & upserting Devanagari."""
+    return _upsert_ai_script_set(
+        doc,
+        deva_lines,
+        language_label="Sanskrit / Hindi (Devanagari)",
+        script_name="devanagari",
+        unicode_predicate=contains_devanagari,
+        extract_source_lines_fn=extract_primary_roman_lyrics,
+        source_hash=source_hash,
+    )
 
 
-def _load_all_docs_rest(project_id: str) -> list[dict[str, Any]]:
+def _load_all_docs_rest(
+    project_id: str,
+    *,
+    mode: str = "sanskrit_hindi",
+    limit: int | None = None,
+    jp_limit: int | None = None,
+    include_untagged: bool = False,
+    only_normalize_mislabeled: bool = False,
+    pinned_ids: Sequence[str] | None = None,
+) -> list[dict[str, Any]]:
     base = f"https://firestore.googleapis.com/v1/projects/{project_id}/databases/(default)/documents"
     meta = enricher._fetch_rest_json(f"{base}/catalogMeta/latest")["fields"]
     shard_ids = [
@@ -719,13 +851,64 @@ def _load_all_docs_rest(project_id: str) -> list[dict[str, Any]]:
         for v in meta.get("shardIds", {}).get("arrayValue", {}).get("values", [])
         if "stringValue" in v
     ]
+    pinned = [pid.strip() for pid in (pinned_ids or []) if pid and pid.strip()]
+    use_prefilter = bool(pinned) or (limit is not None and not only_normalize_mislabeled)
+
     ids: list[str] = []
+    seen_ids: set[str] = set()
+    for pid in pinned:
+        if pid not in seen_ids:
+            seen_ids.add(pid)
+            ids.append(pid)
+
+    indic_candidates: list[str] = []
+    jp_candidates: list[str] = []
+    all_shard_ids: list[str] = []
+
     for sid in shard_ids:
         sdoc = enricher._fetch_rest_json(f"{base}/catalogIndexShards/{urllib.parse.quote(sid, safe='')}")
         for ev in sdoc.get("fields", {}).get("entries", {}).get("arrayValue", {}).get("values", []):
             fields = ev.get("mapValue", {}).get("fields", {})
             bid = fields.get("id", {}).get("stringValue")
-            if bid:
+            if not bid:
+                continue
+            all_shard_ids.append(bid)
+            if not use_prefilter:
+                continue
+            track_type = (fields.get("trackType", {}).get("stringValue") or "bhajan").strip().lower()
+            lyrics_missing = bool(fields.get("lyricsMissing", {}).get("booleanValue", False))
+            if track_type != "bhajan" or lyrics_missing or bid in seen_ids:
+                continue
+            lang = (fields.get("language", {}).get("stringValue") or "").strip().lower()
+            if mode in ("sanskrit_hindi", "all") and (
+                "sanskrit" in lang or "hindi" in lang or (include_untagged and not lang)
+            ):
+                indic_candidates.append(bid)
+            if mode in ("japanese", "all") and "japanese" in lang:
+                jp_candidates.append(bid)
+
+    if use_prefilter:
+        if mode in ("sanskrit_hindi", "all"):
+            indic_cap = max(limit * 2, limit + 15) if limit is not None else len(indic_candidates)
+            for bid in sorted(indic_candidates)[:indic_cap]:
+                if bid not in seen_ids:
+                    seen_ids.add(bid)
+                    ids.append(bid)
+        if mode in ("japanese", "all"):
+            effective_jp_limit = jp_limit if jp_limit is not None else limit
+            jp_cap = (
+                max(effective_jp_limit * 2, effective_jp_limit + 15)
+                if effective_jp_limit is not None
+                else len(jp_candidates)
+            )
+            for bid in sorted(jp_candidates)[:jp_cap]:
+                if bid not in seen_ids:
+                    seen_ids.add(bid)
+                    ids.append(bid)
+    else:
+        for bid in all_shard_ids:
+            if bid not in seen_ids:
+                seen_ids.add(bid)
                 ids.append(bid)
 
     docs: list[dict[str, Any]] = []
@@ -738,10 +921,15 @@ def _load_all_docs_rest(project_id: str) -> list[dict[str, Any]]:
 
 def _load_all_docs_firestore() -> tuple[Any, list[dict[str, Any]]]:
     import firebase_admin
-    from firebase_admin import firestore as fb_firestore
+    from firebase_admin import credentials, firestore as fb_firestore
 
     if not firebase_admin._apps:
-        firebase_admin.initialize_app()
+        cred_path = str(os.environ.get("GOOGLE_APPLICATION_CREDENTIALS") or "").strip()
+        if cred_path and Path(cred_path).exists():
+            firebase_admin.initialize_app(credentials.Certificate(cred_path))
+        else:
+            project_id = os.environ.get("FIREBASE_PROJECT_ID", DEFAULT_FIRESTORE_PROJECT_ID)
+            firebase_admin.initialize_app(options={"projectId": project_id})
     db = fb_firestore.client()
     docs: list[dict[str, Any]] = []
     for snap in db.collection("bhajans").stream():
@@ -749,6 +937,31 @@ def _load_all_docs_firestore() -> tuple[Any, list[dict[str, Any]]]:
         data.setdefault("id", snap.id)
         docs.append(data)
     return db, docs
+
+
+def _call_batch_with_retry(
+    call_fn: Callable[[Sequence[Mapping[str, Any]]], dict[str, list[str]]],
+    batch_payload: Sequence[Mapping[str, Any]],
+    *,
+    retries: int = 3,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> dict[str, list[str]]:
+    """Calls a batch transliteration function with exponential backoff on transient failures."""
+    delays = (2.0, 5.0, 10.0)
+    last_exc: Exception | None = None
+    for attempt in range(max(1, retries)):
+        try:
+            res = call_fn(batch_payload)
+            return res if isinstance(res, dict) else {}
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            if attempt + 1 < retries:
+                sleep_fn(delays[min(attempt, len(delays) - 1)])
+    print(
+        f"[transliterate] batch failed after {retries} attempts ({type(last_exc).__name__}: {last_exc})",
+        file=sys.stderr,
+    )
+    return {}
 
 
 def _publish_patches_firestore(
@@ -790,11 +1003,15 @@ def run_transliteration_pipeline(
     project_id: str = DEFAULT_FIRESTORE_PROJECT_ID,
     mode: str = "sanskrit_hindi",
     limit: int | None = 25,
+    jp_limit: int | None = None,
     batch_size: int = DEFAULT_BATCH_SIZE,
+    workers: int = 1,
+    flush_every: int = DEFAULT_FLUSH_EVERY,
     model: str = DEFAULT_MODEL,
     min_sim: float = DEFAULT_MIN_SIM,
     include_untagged: bool = False,
     only_normalize_mislabeled: bool = False,
+    pinned_ids: Sequence[str] | None = None,
     apply: bool = False,
     publish_firestore: bool = False,
     skip_index_rebuild: bool = False,
@@ -802,23 +1019,61 @@ def run_transliteration_pipeline(
     transliterate_fn: Callable[[Sequence[Mapping[str, Any]]], dict[str, list[str]]] | None = None,
     japanese_transliterate_fn: Callable[[Sequence[Mapping[str, Any]]], dict[str, list[str]]] | None = None,
 ) -> dict[str, Any]:
+    effective_limit = None if (limit is not None and limit < 0) else limit
+    resolved_jp_limit = effective_limit if jp_limit is None else (None if jp_limit < 0 else jp_limit)
+
     db = None
     if source == "firestore":
         db, docs = _load_all_docs_firestore()
     else:
-        docs = _load_all_docs_rest(project_id)
+        docs = _load_all_docs_rest(
+            project_id,
+            mode=mode,
+            limit=effective_limit,
+            jp_limit=resolved_jp_limit,
+            include_untagged=include_untagged,
+            only_normalize_mislabeled=only_normalize_mislabeled,
+            pinned_ids=pinned_ids,
+        )
 
-    docs.sort(key=lambda d: str(d.get("id") or ""))
+    pinned_order = {
+        pid.strip(): idx for idx, pid in enumerate(pinned_ids or []) if pid and pid.strip()
+    }
+    docs.sort(
+        key=lambda d: (
+            (0, pinned_order[str(d.get("id") or "")])
+            if str(d.get("id") or "") in pinned_order
+            else (1, str(d.get("id") or ""))
+        )
+    )
 
     run_indic = mode in ("sanskrit_hindi", "all")
     run_japanese = mode in ("japanese", "all")
 
     normalized_only_count = 0
-    eligible_indic: list[tuple[dict[str, Any], list[str]]] = []
-    eligible_jp: list[tuple[dict[str, Any], list[str]]] = []
+    eligible_indic: list[tuple[dict[str, Any], list[str], str]] = []
+    eligible_jp: list[tuple[dict[str, Any], list[str], str]] = []
     patches_by_id: dict[str, dict[str, Any]] = {}
+    pending_write_queue: dict[str, dict[str, Any]] = {}
     preview_rows: list[dict[str, Any]] = []
     rejected_rows: list[dict[str, Any]] = []
+    firestore_writes = 0
+
+    def maybe_flush_firestore(*, force: bool = False) -> None:
+        nonlocal firestore_writes
+        if not (apply and publish_firestore):
+            return
+        if db is None:
+            raise RuntimeError("--publish-firestore requires --source firestore")
+        if not pending_write_queue:
+            return
+        if not force and len(pending_write_queue) < max(1, flush_every):
+            return
+        remaining = max(0, max_writes - firestore_writes)
+        if remaining > 0:
+            items = list(pending_write_queue.items())
+            firestore_writes += _publish_patches_firestore(db, items, max_writes=remaining)
+        pending_write_queue.clear()
 
     for doc in docs:
         bid = str(doc.get("id") or "")
@@ -828,134 +1083,163 @@ def run_transliteration_pipeline(
         if run_indic and is_eligible_for_devanagari_transliteration(doc, include_untagged=include_untagged):
             roman_lines = extract_primary_roman_lyrics(doc)
             if roman_lines:
-                eligible_indic.append((doc, roman_lines))
+                _, ai_deva = _partition_script_sets(doc, contains_devanagari)
+                elig_reason = "stale_source_hash" if ai_deva else "missing_script"
+                eligible_indic.append((doc, roman_lines, elig_reason))
                 matched_any = True
         if run_japanese and is_eligible_for_japanese_transliteration(doc):
             jp_romaji_lines = extract_primary_japanese_roman_lyrics(doc)
             if jp_romaji_lines:
-                eligible_jp.append((doc, jp_romaji_lines))
+                _, ai_jp = _partition_script_sets(doc, contains_japanese_unicode)
+                elig_reason = "stale_source_hash" if ai_jp else "missing_script"
+                eligible_jp.append((doc, jp_romaji_lines, elig_reason))
                 matched_any = True
         if not matched_any:
             updated_doc, norm_changed = apply_devanagari_to_bhajan_doc(doc, None)
             if norm_changed:
                 normalized_only_count += 1
                 patches_by_id[bid] = updated_doc
+                pending_write_queue[bid] = updated_doc
+                maybe_flush_firestore(force=False)
 
-    target_indic = eligible_indic[:limit] if (limit is not None and limit >= 0) else eligible_indic
-    target_jp = eligible_jp[:limit] if (limit is not None and limit >= 0) else eligible_jp
+    target_indic = eligible_indic[:effective_limit] if effective_limit is not None else eligible_indic
+    target_jp = eligible_jp[:resolved_jp_limit] if resolved_jp_limit is not None else eligible_jp
+
+    def _run_mode_chunks(
+        targets: Sequence[tuple[dict[str, Any], list[str], str]],
+        *,
+        mode_name: str,
+        default_lang: str,
+        output_key: str,
+        call_fn: Callable[[Sequence[Mapping[str, Any]]], dict[str, list[str]]],
+        verify_fn: Callable[[Sequence[str], Sequence[str]], tuple[bool, float, str]],
+        apply_fn: Callable[..., tuple[dict[str, Any], bool]],
+    ) -> None:
+        if not targets:
+            return
+        step = max(1, batch_size)
+        chunks = [targets[i : i + step] for i in range(0, len(targets), step)]
+        payloads = [
+            [
+                {
+                    "id": str(doc["id"]),
+                    "title": str(doc.get("title") or doc["id"]),
+                    "language": str(doc.get("language") or default_lang),
+                    "lines": lines,
+                }
+                for doc, lines, _ in chunk
+            ]
+            for chunk in chunks
+        ]
+
+        if workers > 1 and len(payloads) > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                batch_responses = list(
+                    pool.map(lambda p: _call_batch_with_retry(call_fn, p), payloads)
+                )
+        else:
+            batch_responses = [_call_batch_with_retry(call_fn, p) for p in payloads]
+
+        processed = 0
+        for chunk, ai_results in zip(chunks, batch_responses):
+            for doc, src_lines, elig_reason in chunk:
+                processed += 1
+                bid = str(doc["id"])
+                out_lines = ai_results.get(bid)
+                if not out_lines:
+                    rejected_rows.append(
+                        {"id": bid, "mode": mode_name, "reason": "missing_in_model_response", "sim": 0.0}
+                    )
+                    continue
+                ok, score, reason = verify_fn(src_lines, out_lines)
+                if ok:
+                    base_doc = patches_by_id.get(bid, doc)
+                    src_hash = compute_source_lyrics_hash(src_lines)
+                    updated_doc, changed = apply_fn(base_doc, out_lines, source_hash=src_hash)
+                    if changed:
+                        patches_by_id[bid] = updated_doc
+                        pending_write_queue[bid] = updated_doc
+                    preview_rows.append(
+                        {
+                            "id": bid,
+                            "mode": mode_name,
+                            "reason": elig_reason,
+                            "title": str(doc.get("title") or bid),
+                            "sim": round(score, 3),
+                            "sourceHash": src_hash,
+                            "romanLines": src_lines,
+                            output_key: out_lines,
+                        }
+                    )
+                else:
+                    rejected_rows.append(
+                        {
+                            "id": bid,
+                            "mode": mode_name,
+                            "title": str(doc.get("title") or bid),
+                            "reason": reason,
+                            "sim": round(score, 3),
+                            "romanLines": src_lines,
+                            output_key: out_lines,
+                        }
+                    )
+            maybe_flush_firestore(force=False)
+            print(
+                f"[{mode_name} {processed}/{len(targets)}] verified={len(preview_rows)} rejected={len(rejected_rows)} writes={firestore_writes}",
+                file=sys.stderr,
+                flush=True,
+            )
 
     if not only_normalize_mislabeled and target_indic:
         call_fn = transliterate_fn or (
             lambda items: call_gemini_transliterate_batch(items, model=model)
         )
-        for i in range(0, len(target_indic), max(1, batch_size)):
-            chunk = target_indic[i : i + max(1, batch_size)]
-            batch_payload = [
-                {
-                    "id": str(doc["id"]),
-                    "title": str(doc.get("title") or doc["id"]),
-                    "language": str(doc.get("language") or "Sanskrit / Hindi"),
-                    "lines": lines,
-                }
-                for doc, lines in chunk
-            ]
-            ai_results = call_fn(batch_payload)
-            for doc, roman_lines in chunk:
-                bid = str(doc["id"])
-                deva_lines = ai_results.get(bid)
-                if not deva_lines:
-                    rejected_rows.append({"id": bid, "mode": "sanskrit_hindi", "reason": "missing_in_model_response", "sim": 0.0})
-                    continue
-                ok, sim, reason = verify_devanagari_transliteration(
-                    roman_lines, deva_lines, min_sim=min_sim
-                )
-                if ok:
-                    base_doc = patches_by_id.get(bid, doc)
-                    updated_doc, changed = apply_devanagari_to_bhajan_doc(base_doc, deva_lines)
-                    if changed:
-                        patches_by_id[bid] = updated_doc
-                    preview_rows.append(
-                        {
-                            "id": bid,
-                            "mode": "sanskrit_hindi",
-                            "title": str(doc.get("title") or bid),
-                            "sim": round(sim, 3),
-                            "romanLines": roman_lines,
-                            "devanagariLines": deva_lines,
-                        }
-                    )
-                else:
-                    rejected_rows.append(
-                        {
-                            "id": bid,
-                            "mode": "sanskrit_hindi",
-                            "title": str(doc.get("title") or bid),
-                            "reason": reason,
-                            "sim": round(sim, 3),
-                            "romanLines": roman_lines,
-                            "devanagariLines": deva_lines,
-                        }
-                    )
+        _run_mode_chunks(
+            target_indic,
+            mode_name="sanskrit_hindi",
+            default_lang="Sanskrit / Hindi",
+            output_key="devanagariLines",
+            call_fn=call_fn,
+            verify_fn=lambda roman_lines, deva_lines: verify_devanagari_transliteration(
+                roman_lines, deva_lines, min_sim=min_sim
+            ),
+            apply_fn=apply_devanagari_to_bhajan_doc,
+        )
 
     if not only_normalize_mislabeled and target_jp:
         jp_call_fn = japanese_transliterate_fn or (
             lambda items: call_gemini_japanese_batch(items, model=model)
         )
-        for i in range(0, len(target_jp), max(1, batch_size)):
-            chunk = target_jp[i : i + max(1, batch_size)]
-            batch_payload = [
-                {
-                    "id": str(doc["id"]),
-                    "title": str(doc.get("title") or doc["id"]),
-                    "language": str(doc.get("language") or "Japanese"),
-                    "lines": lines,
-                }
-                for doc, lines in chunk
-            ]
-            ai_results = jp_call_fn(batch_payload)
-            for doc, romaji_lines in chunk:
-                bid = str(doc["id"])
-                jp_lines = ai_results.get(bid)
-                if not jp_lines:
-                    rejected_rows.append({"id": bid, "mode": "japanese", "reason": "missing_in_model_response", "sim": 0.0})
-                    continue
-                ok, ratio, reason = verify_japanese_transliteration(romaji_lines, jp_lines)
-                if ok:
-                    base_doc = patches_by_id.get(bid, doc)
-                    updated_doc, changed = apply_japanese_to_bhajan_doc(base_doc, jp_lines)
-                    if changed:
-                        patches_by_id[bid] = updated_doc
-                    preview_rows.append(
-                        {
-                            "id": bid,
-                            "mode": "japanese",
-                            "title": str(doc.get("title") or bid),
-                            "sim": round(ratio, 3),
-                            "romanLines": romaji_lines,
-                            "japaneseLines": jp_lines,
-                        }
-                    )
-                else:
-                    rejected_rows.append(
-                        {
-                            "id": bid,
-                            "mode": "japanese",
-                            "title": str(doc.get("title") or bid),
-                            "reason": reason,
-                            "sim": round(ratio, 3),
-                            "romanLines": romaji_lines,
-                            "japaneseLines": jp_lines,
-                        }
-                    )
+        _run_mode_chunks(
+            target_jp,
+            mode_name="japanese",
+            default_lang="Japanese",
+            output_key="japaneseLines",
+            call_fn=jp_call_fn,
+            verify_fn=verify_japanese_transliteration,
+            apply_fn=apply_japanese_to_bhajan_doc,
+        )
 
     patches = list(patches_by_id.items())
-    firestore_writes = 0
     if apply and publish_firestore:
-        if db is None:
-            raise RuntimeError("--publish-firestore requires --source firestore")
-        firestore_writes = _publish_patches_firestore(db, patches, max_writes=max_writes)
+        maybe_flush_firestore(force=True)
+        db.collection("syncState").document("transliteration").set(
+            {
+                "source": "transliteration",
+                "lastRunAt": index_builder.utc_now_iso(),
+                "mode": mode,
+                "firestoreWrites": firestore_writes,
+                "verifiedCount": len(preview_rows),
+                "rejectedCount": len(rejected_rows),
+            },
+            merge=True,
+        )
         if firestore_writes > 0 and not skip_index_rebuild:
-            index_builder.build_and_publish(source="firestore", publish_firestore=True)
+            index_builder.build_index(
+                source="firestore",
+                publish_firestore=True,
+                out_path=Path(tempfile.gettempdir()) / "bhajami-catalog-index.v1.json",
+            )
 
     return {
         "totalScanned": len(docs),
@@ -982,7 +1266,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--project-id", default=DEFAULT_FIRESTORE_PROJECT_ID)
     parser.add_argument("--mode", choices=("sanskrit_hindi", "japanese", "all"), default="sanskrit_hindi")
     parser.add_argument("--limit", type=int, default=25, help="Max eligible bhajans per mode (-1 for all)")
+    parser.add_argument("--jp-limit", type=int, default=None, help="Optional max Japanese bhajans (-1 for all; defaults to --limit)")
+    parser.add_argument("--bhajan-ids", default="", help="Optional comma-separated bhajan IDs to prioritize first")
     parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE)
+    parser.add_argument("--workers", type=int, default=DEFAULT_WORKERS, help="Concurrent Gemini batch workers")
+    parser.add_argument("--flush-every", type=int, default=DEFAULT_FLUSH_EVERY, help="Incremental Firestore flush cadence")
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--min-sim", type=float, default=DEFAULT_MIN_SIM)
     parser.add_argument("--include-untagged", action="store_true")
@@ -996,18 +1284,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     apply_flag = bool(args.apply) and not bool(args.dry_run)
-    limit = None if args.limit < 0 else args.limit
+    limit = -1 if args.limit < 0 else args.limit
+    jp_limit = None if args.jp_limit is None else (-1 if args.jp_limit < 0 else args.jp_limit)
+    pinned_ids = [bid.strip() for bid in str(args.bhajan_ids or "").split(",") if bid.strip()]
 
     result = run_transliteration_pipeline(
         source=args.source,
         project_id=args.project_id,
         mode=args.mode,
         limit=limit,
+        jp_limit=jp_limit,
         batch_size=args.batch_size,
+        workers=max(1, args.workers),
+        flush_every=max(1, args.flush_every),
         model=args.model,
         min_sim=args.min_sim,
         include_untagged=bool(args.include_untagged),
         only_normalize_mislabeled=bool(args.only_normalize_mislabeled),
+        pinned_ids=pinned_ids,
         apply=apply_flag,
         publish_firestore=bool(args.publish_firestore),
         skip_index_rebuild=bool(args.skip_index_rebuild),

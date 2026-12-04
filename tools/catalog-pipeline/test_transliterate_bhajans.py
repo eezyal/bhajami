@@ -142,6 +142,223 @@ class TestTransliterateBhajans(unittest.TestCase):
         self.assertEqual(updated["missingFields"], [])
         self.assertEqual(updated["lyricsSets"][2]["script"], "japanese")
         self.assertEqual(updated["lyricsSets"][2]["source"], "ai_transliterated")
+        self.assertTrue(updated["lyricsSets"][2]["sourceHash"])
+
+    def test_source_hash_triggers_retransliteration_when_roman_changes_and_replaces_in_place(self) -> None:
+        initial_roman = ["Ganadhi Pathayey Paahi Maam"]
+        old_hash = tb.compute_source_lyrics_hash(initial_roman)
+        doc = {
+            "id": "b-stale",
+            "language": "Sanskrit / Hindi",
+            "trackType": "bhajan",
+            "lyricsSets": [
+                {"language": "Sanskrit / Hindi", "script": "roman", "lines": initial_roman},
+                {
+                    "language": "Sanskrit / Hindi (Devanagari)",
+                    "script": "devanagari",
+                    "lines": ["गणाधिपतये पाहि माम्"],
+                    "source": "ai_transliterated",
+                    "sourceHash": old_hash,
+                },
+            ],
+        }
+        # Matching hash is skipped
+        self.assertFalse(tb.is_eligible_for_devanagari_transliteration(doc))
+
+        # Editing Roman lyrics invalidates sourceHash and replaces the AI set in place
+        doc["lyricsSets"][0]["lines"] = ["Ganadhi Pathayey Paahi Maam", "Girija Sutha Raksha Maam"]
+        self.assertTrue(tb.is_eligible_for_devanagari_transliteration(doc))
+
+        updated, changed = tb.apply_devanagari_to_bhajan_doc(
+            doc, ["गणाधिपतये पाहि माम्", "गिरिजा सुत रक्ष माम्"]
+        )
+        self.assertTrue(changed)
+        self.assertEqual(len(updated["lyricsSets"]), 2)
+        self.assertEqual(updated["lyricsSets"][1]["lines"][1], "गिरिजा सुत रक्ष माम्")
+        self.assertEqual(
+            updated["lyricsSets"][1]["sourceHash"],
+            tb.compute_source_lyrics_hash(doc["lyricsSets"][0]["lines"]),
+        )
+
+    def test_curated_native_script_is_never_overwritten_when_roman_changes(self) -> None:
+        curated_deva_doc = {
+            "id": "b-curated-deva",
+            "language": "Sanskrit / Hindi",
+            "trackType": "bhajan",
+            "lyricsSets": [
+                {"language": "Sanskrit / Hindi", "script": "roman", "lines": ["Sai Ram Edited"]},
+                {
+                    "language": "Sanskrit / Hindi (Devanagari)",
+                    "script": "devanagari",
+                    "lines": ["साईं राम"],
+                    "source": "curated",
+                },
+            ],
+        }
+        self.assertFalse(tb.is_eligible_for_devanagari_transliteration(curated_deva_doc))
+        updated, changed = tb.apply_devanagari_to_bhajan_doc(curated_deva_doc, ["साईं राम एडिटेड"])
+        self.assertFalse(changed)
+        self.assertEqual(len(updated["lyricsSets"]), 2)
+        self.assertEqual(updated["lyricsSets"][1]["lines"], ["साईं राम"])
+
+        curated_jp_doc = {
+            "id": "b-curated-jp",
+            "language": "Japanese",
+            "trackType": "bhajan",
+            "lyricsSets": [
+                {"language": "Japanese", "script": "roman", "lines": ["Ai no Hikari Edited"]},
+                {
+                    "language": "Japanese (日本語)",
+                    "script": "japanese",
+                    "lines": ["愛の光"],
+                    "source": "curated",
+                },
+            ],
+        }
+        self.assertFalse(tb.is_eligible_for_japanese_transliteration(curated_jp_doc))
+        updated_jp, changed_jp = tb.apply_japanese_to_bhajan_doc(curated_jp_doc, ["愛の光 編集"])
+        self.assertFalse(changed_jp)
+        self.assertEqual(updated_jp["lyricsSets"][1]["lines"], ["愛の光"])
+
+    def test_pipeline_jp_limit_and_pinned_ids_order(self) -> None:
+        fake_docs = [
+            {
+                "id": "a-hindi",
+                "title": "A Hindi",
+                "language": "Sanskrit / Hindi",
+                "trackType": "bhajan",
+                "lyricsSets": [{"language": "Original", "script": "roman", "lines": ["Om Sai Ram"]}],
+            },
+            {
+                "id": "jagadodharini-mata-durga-jagadodharini-ma",
+                "title": "Jagadodharini Mata Durga",
+                "language": "Sanskrit / Hindi",
+                "trackType": "bhajan",
+                "lyricsSets": [{"language": "Original", "script": "roman", "lines": ["Jagadodharini Mata Durga"]}],
+            },
+            {
+                "id": "jp-1",
+                "title": "JP 1",
+                "language": "Japanese",
+                "trackType": "bhajan",
+                "lyricsSets": [{"language": "Japanese", "script": "roman", "lines": ["Ai no Hikari"]}],
+            },
+            {
+                "id": "jp-2",
+                "title": "JP 2",
+                "language": "Japanese",
+                "trackType": "bhajan",
+                "lyricsSets": [{"language": "Japanese", "script": "roman", "lines": ["Kami no Ai"]}],
+            },
+        ]
+        orig_loader = tb._load_all_docs_rest
+        tb._load_all_docs_rest = lambda *args, **kwargs: list(fake_docs)
+        try:
+            res = tb.run_transliteration_pipeline(
+                source="rest",
+                mode="all",
+                limit=1,
+                jp_limit=1,
+                pinned_ids=["jagadodharini-mata-durga-jagadodharini-ma"],
+                transliterate_fn=lambda batch: {
+                    row["id"]: (
+                        ["जगदोद्धारिणी माता दुर्गा"]
+                        if row["id"].startswith("jagad")
+                        else ["ओम् साईं राम"]
+                    )
+                    for row in batch
+                },
+                japanese_transliterate_fn=lambda batch: {row["id"]: ["愛の光"] for row in batch},
+            )
+        finally:
+            tb._load_all_docs_rest = orig_loader
+
+        self.assertEqual(res["totalEligibleIndic"], 2)
+        self.assertEqual(res["totalEligibleJapanese"], 2)
+        self.assertEqual(res["processedEligible"], 2)
+        preview_ids = [row["id"] for row in res["preview"]]
+        self.assertEqual(preview_ids, ["jagadodharini-mata-durga-jagadodharini-ma", "jp-1"])
+        self.assertEqual(res["preview"][0]["reason"], "missing_script")
+
+    def test_verify_roundtrip_handles_devanagari_spelling_and_boilerplate_filter(self) -> None:
+        # Authentic Sai/Hindi/Sanskrit lines with anusvara, ng/ny clusters, vocalic ri, and E/I vowels
+        roman = [
+            "Aao Aao Ganapathi Deva",
+            "Aao Aao Sai Guru Deva",
+            "Eshwari Nandana Gajamukha Deva",
+            "Hrudaya Vihari Shankara Narayana",
+        ]
+        deva = [
+            "आओ आओ गणपति देव",
+            "आओ आओ साईं गुरु देव",
+            "ईश्वरी नन्दन गजमुख देव",
+            "हृदय विहारी शङ्कर नारायण",
+        ]
+        ok, sim, reason = tb.verify_devanagari_transliteration(roman, deva, min_sim=0.80)
+        self.assertTrue(ok, f"Expected pass with roundtrip normalization, got {reason} ({sim})")
+        self.assertGreaterEqual(sim, 0.85)
+
+        ma_ok, ma_sim, ma_reason = tb.verify_devanagari_transliteration(
+            ["Jagadodharini Mata Durga Jagadodharini Ma"],
+            ["जगदोद्धारिणी माता दुर्गा जगदोद्धारिणी माँ"],
+            min_sim=0.80,
+        )
+        self.assertTrue(ma_ok, f"Expected माँ to match Ma, got {ma_reason} ({ma_sim})")
+        self.assertGreaterEqual(ma_sim, 0.85)
+
+        wrong_ok, wrong_sim, _ = tb.verify_devanagari_transliteration(
+            roman, ["कमल नयन भगवान", "कृष्ण गोपाल", "जय राम जय", "हरि नाम बोलो"], min_sim=0.80
+        )
+        self.assertFalse(wrong_ok)
+        self.assertLess(wrong_sim, 0.50)
+
+        doc_with_cta = {
+            "id": "cta-bhajan",
+            "language": "Sanskrit / Hindi",
+            "lyricsSets": [
+                {
+                    "language": "Sanskrit / Hindi",
+                    "script": "roman",
+                    "lines": [
+                        "Amba Bhavani Tribhuvana Mohini",
+                        "To learn this bhajan line by line, click on the link  below:",
+                    ],
+                }
+            ],
+        }
+        extracted = tb.extract_primary_roman_lyrics(doc_with_cta)
+        self.assertEqual(extracted, ["Amba Bhavani Tribhuvana Mohini"])
+
+    def test_prompt_heuristics_and_retry_helper(self) -> None:
+        prompt = tb.build_transliteration_prompt(
+            [
+                {
+                    "id": "jagadodharini",
+                    "title": "Jagadodharini Mata",
+                    "lines": ["Jagadodharini Mata Durga Jagadodharini Ma"],
+                }
+            ]
+        )
+        self.assertIn("जगदोद्धारिणि", prompt)
+        self.assertIn("नारायण", prompt)
+        self.assertIn("Narayana", prompt)
+
+        attempts = {"n": 0}
+
+        def flaky_batch(items):
+            attempts["n"] += 1
+            if attempts["n"] == 1:
+                raise RuntimeError("transient 503")
+            return {items[0]["id"]: ["जगदोद्धारिणि माता दुर्गा जगदोद्धारिणि मा"]}
+
+        res = tb._call_batch_with_retry(
+            flaky_batch,
+            [{"id": "jagadodharini", "lines": ["Jagadodharini Mata Durga Jagadodharini Ma"]}],
+            retries=3,
+            sleep_fn=lambda _: None,
+        )
+        self.assertEqual(attempts["n"], 2)
+        self.assertEqual(res["jagadodharini"], ["जगदोद्धारिणि माता दुर्गा जगदोद्धारिणि मा"])
 
 
 if __name__ == "__main__":
