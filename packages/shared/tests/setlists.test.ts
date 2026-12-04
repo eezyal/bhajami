@@ -1,12 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildBhajanShareUrl,
+  buildCenterDeepLinkUrl,
+  buildInlinePlaylistShareUrl,
   buildRuleCompliantSetlistDoc,
+  buildSessionShareUrl,
+  buildSharedPlaylistUrl,
   buildSlideshowSlide,
   computeAutoProjectorFontSize,
+  formatSlideshowNextCueText,
   generateSetlistId,
   MAX_SETLIST_ITEMS,
   reorderSetlistItems,
+  resolveMobileProjectorViewport,
+  resolveProjectorStageDimensions,
   resolveSecondaryScriptIndex,
   resolveSlideshowLayout,
   sanitizeUserSetlist,
@@ -161,4 +169,204 @@ test('resolveSlideshowLayout switches between portrait stacked and 1/3 + 2/3 lan
     },
   );
   assert.ok(landscapeLyricsSize >= 26 && landscapeLyricsSize <= 48);
+});
+
+test('supports custom/unlisted session lyrics slides, Next cue formatting, and share URL builders', () => {
+  const customSlide = buildSlideshowSlide({
+    bhajanId: 'custom:slot-unlisted',
+    item: {
+      bhajanId: 'custom:slot-unlisted',
+      slotId: 'slot-unlisted',
+      titleFallback: 'Center Special Ganesha',
+      singerLabel: 'Priya R.',
+      customPitch: '5.5 Pancham / G# / Ab',
+      hasThirdSpeed: true,
+      customLyrics: ['Line 1 custom verse', 'Line 2 3rd speed'],
+      customLyricsScript: 'English',
+    },
+  });
+  assert.equal(customSlide.loaded, true);
+  assert.equal(customSlide.lyricsSets[0].script, 'roman');
+  assert.equal(customSlide.lyricsSets[0].language, 'English');
+  assert.deepEqual(customSlide.lyricsSets[0].lines, [
+    'Line 1 custom verse',
+    'Line 2 3rd speed',
+  ]);
+  assert.equal(customSlide.hasThirdSpeed, true);
+
+  assert.equal(
+    formatSlideshowNextCueText({
+      bhajanId: 'govinda-bolo',
+      title: 'Govinda Bolo',
+      singerLabel: 'Arjun K.',
+      customPitch: '2 Pancham / D',
+    }),
+    'Next: Govinda Bolo · Arjun K. · 2 Pancham / D',
+  );
+  assert.equal(formatSlideshowNextCueText(null, 'Fallback Title'), 'Next: Fallback Title');
+  assert.equal(formatSlideshowNextCueText(null, null), null);
+
+  assert.equal(
+    buildBhajanShareUrl('https://bhajami.org/', {
+      bhajanId: 'ganesha-sharanam',
+      mode: 'projector',
+      script: 'devanagari',
+    }),
+    'https://bhajami.org/?bhajan=ganesha-sharanam&mode=projector&script=devanagari&play=1',
+  );
+  assert.equal(
+    buildInlinePlaylistShareUrl('https://bhajami.org', {
+      title: 'Thursday Bhajans',
+      bhajanIds: ['a', 'b'],
+      mode: 'projector',
+    }),
+    'https://bhajami.org/?playlist=a%2Cb&title=Thursday+Bhajans&mode=projector',
+  );
+  assert.equal(
+    buildSharedPlaylistUrl('https://bhajami.org', { shareId: 'sh-123', mode: 'stream' }),
+    'https://bhajami.org/?sharedList=sh-123',
+  );
+  assert.equal(
+    buildSessionShareUrl('https://bhajami.org', { shareToken: 'tok-999' }),
+    'https://bhajami.org/?sessionShare=tok-999',
+  );
+  assert.equal(
+    buildCenterDeepLinkUrl('https://bhajami.org', {
+      centerId: 'c1',
+      sessionId: 's1',
+      teamInviteCode: 'INV9',
+    }),
+    'https://bhajami.org/?center=c1&session=s1&teamInvite=INV9',
+  );
+});
+
+test('resolveProjectorStageDimensions frames 16:9 / 6:4 stages and balances borderless picture vs lyrics dynamically', () => {
+  const shortVerse = [
+    "Take me away, won't You carry me",
+    'Let me rest in Your arms for a while',
+    "Take me away, won't You carry me",
+    'Let me bathe in the sweetness of Your smile',
+    'Sai Baba (O Swami) take me away',
+  ];
+  const denseVerse = Array.from(
+    { length: 16 },
+    (_, i) => `Govardhana Giridhari Gopala Krishna Murari Brindavana Sanchari (${i + 1})`,
+  );
+
+  const wide16x9 = resolveProjectorStageDimensions({
+    viewportWidth: 1440,
+    viewportHeight: 900,
+    aspectRatio: '16:9',
+    lines: shortVerse,
+  });
+  assert.ok(Math.abs(wide16x9.frameWidthPx / wide16x9.frameHeightPx - 16 / 9) < 0.02);
+  assert.equal(wide16x9.useSideBySideArtwork, true);
+  assert.ok(wide16x9.artworkSizePx > 0 && wide16x9.artworkSizePx <= wide16x9.artworkColPx);
+
+  const dense16x9 = resolveProjectorStageDimensions({
+    viewportWidth: 1440,
+    viewportHeight: 900,
+    aspectRatio: '16:9',
+    lines: denseVerse,
+  });
+  assert.ok(wide16x9.artworkColPx > dense16x9.artworkColPx);
+  assert.ok(dense16x9.lyricsWidthPx > wide16x9.lyricsWidthPx);
+
+  const dual16x9 = resolveProjectorStageDimensions({
+    viewportWidth: 1440,
+    viewportHeight: 900,
+    aspectRatio: '16:9',
+    dualScript: true,
+    lines: shortVerse,
+  });
+  assert.ok(wide16x9.artworkColPx > dual16x9.artworkColPx);
+
+  const withMeaning = resolveProjectorStageDimensions({
+    viewportWidth: 1440,
+    viewportHeight: 900,
+    aspectRatio: '16:9',
+    hasMeaning: true,
+    lines: shortVerse,
+  });
+  assert.ok(withMeaning.lyricsHeightPx < wide16x9.lyricsHeightPx);
+
+  const ratio6x4 = resolveProjectorStageDimensions({
+    viewportWidth: 1440,
+    viewportHeight: 900,
+    aspectRatio: '6:4',
+    lines: shortVerse,
+  });
+  assert.ok(Math.abs(ratio6x4.frameWidthPx / ratio6x4.frameHeightPx - 1.5) < 0.02);
+  assert.equal(ratio6x4.useSideBySideArtwork, true);
+  assert.ok(ratio6x4.lyricsWidthPx < wide16x9.lyricsWidthPx);
+
+  const portraitAuto = resolveProjectorStageDimensions({
+    viewportWidth: 390,
+    viewportHeight: 844,
+    aspectRatio: 'auto',
+  });
+  assert.equal(portraitAuto.useSideBySideArtwork, false);
+  assert.equal(portraitAuto.artworkColPx, 0);
+
+  const fs16x9 = computeAutoProjectorFontSize(shortVerse, {
+    viewportWidth: 1440,
+    viewportHeight: 900,
+    stageWidth: wide16x9.lyricsWidthPx,
+    stageHeight: wide16x9.lyricsHeightPx,
+  });
+  const fs6x4 = computeAutoProjectorFontSize(shortVerse, {
+    viewportWidth: 1440,
+    viewportHeight: 900,
+    stageWidth: ratio6x4.lyricsWidthPx,
+    stageHeight: ratio6x4.lyricsHeightPx,
+  });
+  assert.ok(fs16x9 >= 16 && fs16x9 <= 54);
+  assert.ok(fs6x4 >= 16 && fs6x4 <= 54);
+  assert.ok(fs16x9 >= fs6x4);
+
+  // resolveMobileProjectorViewport locks phones into effective landscape dimensions regardless of orientation
+  const mobPortrait = resolveMobileProjectorViewport(390, 844);
+  assert.deepEqual(mobPortrait, {
+    isCompactMobile: true,
+    isForcedLandscape: true,
+    effectiveWidth: 844,
+    effectiveHeight: 390,
+  });
+
+  const mobHardwareLandscape = resolveMobileProjectorViewport(844, 390);
+  assert.deepEqual(mobHardwareLandscape, {
+    isCompactMobile: true,
+    isForcedLandscape: false,
+    effectiveWidth: 844,
+    effectiveHeight: 390,
+  });
+
+  const desktopViewport = resolveMobileProjectorViewport(1440, 900);
+  assert.deepEqual(desktopViewport, {
+    isCompactMobile: false,
+    isForcedLandscape: false,
+    effectiveWidth: 1440,
+    effectiveHeight: 900,
+  });
+
+  // Mobile landscape viewports always use side-by-side artwork + lyrics even from portrait phone dimensions
+  for (const [vw, vh] of [
+    [390, 844],
+    [667, 375],
+    [844, 390],
+  ] as const) {
+    const vp = resolveMobileProjectorViewport(vw, vh);
+    const mobLand = resolveProjectorStageDimensions({
+      viewportWidth: vp.effectiveWidth,
+      viewportHeight: vp.effectiveHeight,
+      aspectRatio: 'auto',
+      chromeHeightPx: 48,
+      hasMeaning: true,
+      lines: shortVerse,
+    });
+    assert.equal(mobLand.useSideBySideArtwork, true);
+    assert.ok(mobLand.artworkColPx >= 120);
+    assert.ok(mobLand.artworkSizePx > 0);
+    assert.ok(mobLand.lyricsWidthPx >= 220);
+  }
 });

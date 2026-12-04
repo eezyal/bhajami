@@ -1,5 +1,14 @@
-import type { DevotionalSketchId } from '@bhajami/shared';
+import type { BrandIconVariant, DevotionalSketchId } from '@bhajami/shared';
 import type { ImageSourcePropType } from 'react-native';
+
+/* eslint-disable @typescript-eslint/no-require-imports */
+export const BRAND_ICON_ASSETS: Record<BrandIconVariant, ImageSourcePropType> = {
+  blue: require('../../assets/brand/icon-blue.png'),
+  plum: require('../../assets/brand/icon-plum.png'),
+  gold: require('../../assets/brand/icon-gold.png'),
+  green: require('../../assets/brand/icon-green.png'),
+  terracotta: require('../../assets/brand/icon-terracotta.png'),
+};
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 export const SKETCH_MASK_ASSETS: Record<DevotionalSketchId, ImageSourcePropType> = {

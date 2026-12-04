@@ -5,7 +5,24 @@ import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { NextRequest } from 'next/server';
 import { projectSelectedSessionSlotsToSlideshowItems } from '@bhajami/shared';
-import { GET as getCentersRoute, POST as postCentersRoute } from '../src/app/api/centers/route';
+import {
+  GET as getCentersRoute,
+  POST as postCentersRoute,
+} from '../src/app/api/centers/route';
+import {
+  GET as getCenterRequestsRoute,
+  POST as postCenterRequestsRoute,
+} from '../src/app/api/centers/requests/route';
+import { PATCH as patchCenterRequestRoute } from '../src/app/api/centers/requests/[requestId]/route';
+import {
+  GET as getInboxRoute,
+  POST as postInboxRoute,
+} from '../src/app/api/centers/inbox/route';
+import { POST as postInviteRespondRoute } from '../src/app/api/centers/invites/respond/route';
+import {
+  GET as getTeamInvitesRoute,
+  POST as postTeamInvitesRoute,
+} from '../src/app/api/centers/[centerId]/team-invites/route';
 import { POST as postJoinRoute } from '../src/app/api/centers/[centerId]/join/route';
 import {
   GET as getMembersRoute,
@@ -20,6 +37,17 @@ import {
   PATCH as patchSessionByIdRoute,
 } from '../src/app/api/centers/[centerId]/sessions/[sessionId]/route';
 import { POST as postSignupRoute } from '../src/app/api/centers/[centerId]/sessions/[sessionId]/signup/route';
+import {
+  GET as getSlotThreadRoute,
+  POST as postSlotThreadRoute,
+} from '../src/app/api/centers/[centerId]/sessions/[sessionId]/slots/[slotId]/thread/route';
+import { POST as postSubmitSlotCatalogRoute } from '../src/app/api/centers/[centerId]/sessions/[sessionId]/slots/[slotId]/submit-to-catalog/route';
+import {
+  GET as getSharedSessionRoute,
+  POST as postSharedSessionRoute,
+} from '../src/app/api/centers/shared/[shareToken]/route';
+import { POST as postSharedPlaylistRoute } from '../src/app/api/share/playlists/route';
+import { GET as getSharedPlaylistRoute } from '../src/app/api/share/playlists/[shareId]/route';
 
 const ENV_KEYS = [
   'FIREBASE_SERVICE_ACCOUNT_JSON',
@@ -56,7 +84,7 @@ function makeJsonReq(
   url: string,
   method: string,
   body?: unknown,
-  actorHeaders: { uid?: string; name?: string; isAdmin?: boolean } = {},
+  actorHeaders: { uid?: string; name?: string; email?: string; isAdmin?: boolean } = {},
 ): NextRequest {
   const headers: Record<string, string> = {};
   if (body !== undefined) {
@@ -64,6 +92,7 @@ function makeJsonReq(
   }
   if (actorHeaders.uid) headers['x-bhajami-local-uid'] = actorHeaders.uid;
   if (actorHeaders.name) headers['x-bhajami-local-name'] = actorHeaders.name;
+  if (actorHeaders.email) headers['x-bhajami-local-email'] = actorHeaders.email;
   if (actorHeaders.isAdmin !== undefined) {
     headers['x-bhajami-local-admin'] = String(actorHeaders.isAdmin);
   }
@@ -528,6 +557,430 @@ describe('Phase 3 Sai Centers & Candidate-Pool Sign-Ups API contracts', () => {
     assert.equal(slideshowItems.length, 1);
     assert.equal(slideshowItems[0].bhajanId, 'govinda-bolo');
     assert.equal(slideshowItems[0].singerLabel, 'Ravi M.');
-    assert.equal(slideshowItems[0].customPitch, '2');
+    assert.equal(slideshowItems[0].customPitch, '2 Pancham / D');
+  });
+
+  it('supports center registration requests -> Admin approval, coordinator self-handover, Bhajan Team invites & removal notifications, 1-on-1 private threads, shared sessions (view/comment/auto-edit), catalog promotion, and shared playlists', async () => {
+    setLocalStoreEnv(makeTempDir());
+
+    const reqActor = {
+      uid: 'coord-new',
+      name: 'Suresh Nair',
+      email: 'suresh@example.com',
+      isAdmin: false,
+    };
+    const adminActor = {
+      uid: 'web-admin',
+      name: 'Website Admin',
+      email: 'pschax@gmail.com',
+      isAdmin: true,
+    };
+    const teamActor = {
+      uid: 'team-1',
+      name: 'Anita Rao',
+      email: 'anita@example.com',
+      isAdmin: false,
+    };
+    const singerActor = {
+      uid: 'singer-x',
+      name: 'Deepak Verma',
+      email: 'deepak@example.com',
+      isAdmin: false,
+    };
+    const otherMemberActor = {
+      uid: 'singer-y',
+      name: 'Lakshmi Menon',
+      email: 'lakshmi@example.com',
+      isAdmin: false,
+    };
+
+    // 1. Center registration request -> non-admin cannot review -> Website Admin approves
+    const submitReq = await postCenterRequestsRoute(
+      makeJsonReq(
+        'http://localhost/api/centers/requests',
+        'POST',
+        {
+          requesterName: 'Suresh Nair',
+          centerName: 'Bethesda Sai Center',
+          address: '100 Main St',
+          city: 'Bethesda',
+          region: 'MD',
+          phoneNumber: '301-555-0199',
+        },
+        reqActor,
+      ),
+    );
+    assert.equal(submitReq.status, 201);
+    const submitJson = (await submitReq.json()) as { request: { id: string } };
+
+    // Another non-admin user cannot see reqActor's PII registration request, nor can non-admin approve
+    const otherList = await getCenterRequestsRoute(
+      makeJsonReq('http://localhost/api/centers/requests', 'GET', undefined, otherMemberActor),
+    );
+    assert.equal(otherList.status, 200);
+    const otherListJson = (await otherList.json()) as { requests: unknown[] };
+    assert.equal(otherListJson.requests.length, 0);
+
+    const forbiddenApprove = await patchCenterRequestRoute(
+      makeJsonReq(
+        `http://localhost/api/centers/requests/${submitJson.request.id}`,
+        'PATCH',
+        { action: 'approve' },
+        reqActor,
+      ),
+      { params: Promise.resolve({ requestId: submitJson.request.id }) },
+    );
+    assert.equal(forbiddenApprove.status, 403);
+
+    const approveReq = await patchCenterRequestRoute(
+      makeJsonReq(
+        `http://localhost/api/centers/requests/${submitJson.request.id}`,
+        'PATCH',
+        { action: 'approve', reviewNote: 'Verified offline' },
+        adminActor,
+      ),
+      { params: Promise.resolve({ requestId: submitJson.request.id }) },
+    );
+    assert.equal(approveReq.status, 200);
+    const approvedJson = (await approveReq.json()) as {
+      center: { id: string; coordinatorUids: string[] };
+      initialInviteCode: string;
+    };
+    assert.equal(approvedJson.center.coordinatorUids.includes('coord-new'), true);
+    const centerId = approvedJson.center.id;
+    const memberCode = approvedJson.initialInviteCode;
+
+    // 2. Members join with code; Coordinator invites Bhajan Team Admin by email -> inbox accept -> removal notification
+    for (const actor of [teamActor, singerActor, otherMemberActor]) {
+      const joined = await postJoinRoute(
+        makeJsonReq(
+          `http://localhost/api/centers/${centerId}/join`,
+          'POST',
+          { action: 'join', inviteCode: memberCode },
+          actor,
+        ),
+        { params: Promise.resolve({ centerId }) },
+      );
+      assert.equal(joined.status, 200);
+    }
+
+    const createTeamInvite = await postTeamInvitesRoute(
+      makeJsonReq(
+        `http://localhost/api/centers/${centerId}/team-invites`,
+        'POST',
+        { targetEmail: 'anita@example.com' },
+        reqActor,
+      ),
+      { params: Promise.resolve({ centerId }) },
+    );
+    assert.equal(createTeamInvite.status, 201);
+
+    const teamInboxBefore = await getInboxRoute(
+      makeJsonReq('http://localhost/api/centers/inbox', 'GET', undefined, teamActor),
+    );
+    const teamInboxJson = (await teamInboxBefore.json()) as {
+      pendingTeamInvites: Array<{ id: string }>;
+    };
+    assert.equal(teamInboxJson.pendingTeamInvites.length, 1);
+
+    const acceptTeamInvite = await postInviteRespondRoute(
+      makeJsonReq(
+        'http://localhost/api/centers/invites/respond',
+        'POST',
+        { inviteId: teamInboxJson.pendingTeamInvites[0].id, action: 'accept' },
+        teamActor,
+      ),
+    );
+    assert.equal(acceptTeamInvite.status, 200);
+    const acceptedTeamJson = (await acceptTeamInvite.json()) as {
+      membership: { role: string };
+    };
+    assert.equal(acceptedTeamJson.membership.role, 'bhajan_team');
+
+    // Bhajan Team Admin CANNOT hand over coordinator or remove members
+    const teamForbiddenRemove = await postMembersRoute(
+      makeJsonReq(
+        `http://localhost/api/centers/${centerId}/members`,
+        'POST',
+        { action: 'remove', targetUid: singerActor.uid },
+        teamActor,
+      ),
+      { params: Promise.resolve({ centerId }) },
+    );
+    assert.equal(teamForbiddenRemove.status, 403);
+
+    // 3. Bhajan Team Admin CAN create session, add manual slot, share session & submit unlisted lyrics to catalog
+    const createSess = await postSessionsRoute(
+      makeJsonReq(
+        `http://localhost/api/centers/${centerId}/sessions`,
+        'POST',
+        {
+          title: 'Shivarathri Bhajans',
+          sessionDate: '2026-12-20',
+          sessionType: 'festival',
+          requestedMix: 'one_slow_one_fast',
+          shareAccess: 'off',
+        },
+        teamActor,
+      ),
+      { params: Promise.resolve({ centerId }) },
+    );
+    assert.equal(createSess.status, 201);
+    const { session: sess } = (await createSess.json()) as {
+      session: { id: string; shareToken?: string };
+    };
+
+    // Unlisted bhajan signup with pitchUnsure + custom lyrics + 3rd speed
+    const claimUnlisted = await postSignupRoute(
+      makeJsonReq(
+        `http://localhost/api/centers/${centerId}/sessions/${sess.id}/signup`,
+        'POST',
+        {
+          action: 'claim',
+          bhajanId: null,
+          bhajanTitle: 'Center Special Devi Bhajan',
+          deity: 'Devi',
+          tempo: 'Slow',
+          speedSlotKind: 'slow_medium',
+          voice: 'gents',
+          pitchUnsure: true,
+          hasThirdSpeed: true,
+          customLyrics: 'Line 1 Devi\nLine 2 3rd speed',
+        },
+        singerActor,
+      ),
+      { params: Promise.resolve({ centerId, sessionId: sess.id }) },
+    );
+    assert.equal(claimUnlisted.status, 200);
+    const claimJson = (await claimUnlisted.json()) as { slot: { slotId: string } };
+    const slotId = claimJson.slot.slotId;
+
+    // 4. Private 1-on-1 Slot Thread isolation + suggest key + accept_key
+    const nonOwnerRead = await getSlotThreadRoute(
+      makeJsonReq(
+        `http://localhost/api/centers/${centerId}/sessions/${sess.id}/slots/${slotId}/thread`,
+        'GET',
+        undefined,
+        otherMemberActor,
+      ),
+      { params: Promise.resolve({ centerId, sessionId: sess.id, slotId }) },
+    );
+    assert.equal(nonOwnerRead.status, 403);
+
+    const teamMsg = await postSlotThreadRoute(
+      makeJsonReq(
+        `http://localhost/api/centers/${centerId}/sessions/${sess.id}/slots/${slotId}/thread`,
+        'POST',
+        {
+          body: 'Let us try 2 Pancham / D for you.',
+          suggestedPitchRaw: '2 Pancham / D',
+          coordinationStatus: 'needs_key',
+        },
+        teamActor,
+      ),
+      { params: Promise.resolve({ centerId, sessionId: sess.id, slotId }) },
+    );
+    assert.equal(teamMsg.status, 201);
+
+    const singerAcceptKey = await postSignupRoute(
+      makeJsonReq(
+        `http://localhost/api/centers/${centerId}/sessions/${sess.id}/signup`,
+        'POST',
+        { action: 'accept_key', slotId },
+        singerActor,
+      ),
+      { params: Promise.resolve({ centerId, sessionId: sess.id }) },
+    );
+    assert.equal(singerAcceptKey.status, 200);
+    const acceptKeyJson = (await singerAcceptKey.json()) as {
+      slot: { pitchRaw?: string; pitchUnsure?: boolean; coordinationStatus?: string };
+    };
+    assert.equal(acceptKeyJson.slot.pitchRaw, '2 Pancham / D');
+    assert.equal(acceptKeyJson.slot.pitchUnsure, false);
+    assert.equal(acceptKeyJson.slot.coordinationStatus, 'confirmed');
+
+    // Submit unlisted lyrics to catalog moderation
+    const promoteRes = await postSubmitSlotCatalogRoute(
+      makeJsonReq(
+        `http://localhost/api/centers/${centerId}/sessions/${sess.id}/slots/${slotId}/submit-to-catalog`,
+        'POST',
+        {},
+        teamActor,
+      ),
+      { params: Promise.resolve({ centerId, sessionId: sess.id, slotId }) },
+    );
+    assert.equal(promoteRes.status, 201);
+
+    // 5. Shareable session: off -> 404, comment -> comments + auto canEdit for same-center team
+    const shareRes = await patchSessionByIdRoute(
+      makeJsonReq(
+        `http://localhost/api/centers/${centerId}/sessions/${sess.id}`,
+        'PATCH',
+        { action: 'set_share_access', shareAccess: 'comment' },
+        teamActor,
+      ),
+      { params: Promise.resolve({ centerId, sessionId: sess.id }) },
+    );
+    const sharedSess = (await shareRes.json()) as { session: { shareToken: string } };
+    const shareToken = sharedSess.session.shareToken;
+
+    const anonShareGet = await getSharedSessionRoute(
+      makeJsonReq(`http://localhost/api/centers/shared/${shareToken}`, 'GET'),
+      { params: Promise.resolve({ shareToken }) },
+    );
+    assert.equal(anonShareGet.status, 200);
+    const anonPayload = (await anonShareGet.json()) as {
+      shareAccess: string;
+      canEdit: boolean;
+      canComment: boolean;
+    };
+    assert.equal(anonPayload.shareAccess, 'comment');
+    assert.equal(anonPayload.canEdit, false);
+    assert.equal(anonPayload.canComment, false);
+
+    const memberShareGet = await getSharedSessionRoute(
+      makeJsonReq(
+        `http://localhost/api/centers/shared/${shareToken}`,
+        'GET',
+        undefined,
+        otherMemberActor,
+      ),
+      { params: Promise.resolve({ shareToken }) },
+    );
+    const memberPayload = (await memberShareGet.json()) as {
+      canEdit: boolean;
+      canComment: boolean;
+    };
+    assert.equal(memberPayload.canEdit, false);
+    assert.equal(memberPayload.canComment, true);
+
+    const teamShareGet = await getSharedSessionRoute(
+      makeJsonReq(
+        `http://localhost/api/centers/shared/${shareToken}`,
+        'GET',
+        undefined,
+        teamActor,
+      ),
+      { params: Promise.resolve({ shareToken }) },
+    );
+    const teamPayload = (await teamShareGet.json()) as { canEdit: boolean };
+    assert.equal(teamPayload.canEdit, true);
+
+    const commentRes = await postSharedSessionRoute(
+      makeJsonReq(
+        `http://localhost/api/centers/shared/${shareToken}`,
+        'POST',
+        { body: 'Great flow!' },
+        otherMemberActor,
+      ),
+      { params: Promise.resolve({ shareToken }) },
+    );
+    assert.equal(commentRes.status, 201);
+
+    // Mark session in_progress + set_live_slot
+    const livePatch = await patchSessionByIdRoute(
+      makeJsonReq(
+        `http://localhost/api/centers/${centerId}/sessions/${sess.id}`,
+        'PATCH',
+        { action: 'decide_slot', slotId, nextStatus: 'selected' },
+        teamActor,
+      ),
+      { params: Promise.resolve({ centerId, sessionId: sess.id }) },
+    );
+    assert.equal(livePatch.status, 200);
+
+    const liveSet = await patchSessionByIdRoute(
+      makeJsonReq(
+        `http://localhost/api/centers/${centerId}/sessions/${sess.id}`,
+        'PATCH',
+        { action: 'set_live_slot', liveSlotId: slotId, markInProgress: true },
+        teamActor,
+      ),
+      { params: Promise.resolve({ centerId, sessionId: sess.id }) },
+    );
+    assert.equal(liveSet.status, 200);
+    const liveJson = (await liveSet.json()) as { session: { status: string; liveSlotId: string } };
+    assert.equal(liveJson.session.status, 'in_progress');
+    assert.equal(liveJson.session.liveSlotId, slotId);
+
+    // 6. Coordinator removes Bhajan Team Admin -> notification delivered -> dismissed -> handover coordinator
+    const remTeam = await postMembersRoute(
+      makeJsonReq(
+        `http://localhost/api/centers/${centerId}/members`,
+        'POST',
+        { action: 'remove_bhajan_team', targetUid: teamActor.uid },
+        reqActor,
+      ),
+      { params: Promise.resolve({ centerId }) },
+    );
+    assert.equal(remTeam.status, 200);
+
+    const teamInboxAfter = await getInboxRoute(
+      makeJsonReq('http://localhost/api/centers/inbox', 'GET', undefined, teamActor),
+    );
+    const afterJson = (await teamInboxAfter.json()) as {
+      notifications: Array<{ id: string; kind: string }>;
+    };
+    assert.equal(afterJson.notifications.some((n) => n.kind === 'bhajan_team_removed'), true);
+
+    const dismissRes = await postInboxRoute(
+      makeJsonReq(
+        'http://localhost/api/centers/inbox',
+        'POST',
+        { action: 'dismiss', notificationId: afterJson.notifications[0].id },
+        teamActor,
+      ),
+    );
+    assert.equal(dismissRes.status, 200);
+
+    const handover = await postMembersRoute(
+      makeJsonReq(
+        `http://localhost/api/centers/${centerId}/members`,
+        'POST',
+        {
+          action: 'handover_coordinator',
+          targetUid: singerActor.uid,
+          stepDownRole: 'member',
+        },
+        reqActor,
+      ),
+      { params: Promise.resolve({ centerId }) },
+    );
+    assert.equal(handover.status, 200);
+    const handoverJson = (await handover.json()) as {
+      center: { coordinatorUids: string[] };
+    };
+    assert.equal(handoverJson.center.coordinatorUids.includes(singerActor.uid), true);
+    assert.equal(handoverJson.center.coordinatorUids.includes(reqActor.uid), false);
+
+    // 7. Universal Shared Playlist create + fetch
+    const createPlaylist = await postSharedPlaylistRoute(
+      makeJsonReq(
+        'http://localhost/api/share/playlists',
+        'POST',
+        {
+          title: 'Shivarathri Mix',
+          items: [{ bhajanId: 'shiva-shambo', titleFallback: 'Shiva Shambo' }],
+        },
+        singerActor,
+      ),
+    );
+    assert.equal(createPlaylist.status, 201);
+    const createdPlaylistJson = (await createPlaylist.json()) as {
+      playlist: { id: string; title: string };
+    };
+    const getPlaylist = await getSharedPlaylistRoute(
+      makeJsonReq(
+        `http://localhost/api/share/playlists/${createdPlaylistJson.playlist.id}`,
+        'GET',
+      ),
+      { params: Promise.resolve({ shareId: createdPlaylistJson.playlist.id }) },
+    );
+    assert.equal(getPlaylist.status, 200);
+    const gotPlaylistJson = (await getPlaylist.json()) as {
+      playlist: { title: string; items: unknown[] };
+    };
+    assert.equal(gotPlaylistJson.playlist.title, 'Shivarathri Mix');
+    assert.equal(gotPlaylistJson.playlist.items.length, 1);
   });
 });

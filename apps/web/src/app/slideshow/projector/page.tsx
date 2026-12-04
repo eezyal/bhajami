@@ -1,15 +1,34 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  computeAutoProjectorFontSize,
+  DEFAULT_SKETCH_ID,
+  formatDualPitchLabel,
+  formatSlideshowNextCueText,
+  isSafeSketchMaskUrl,
+  isValidCustomSketchId,
   isValidDevotionalSketchId,
+  resolveProjectorStageDimensions,
   SLIDESHOW_BROADCAST_CHANNEL,
+  type ProjectorAspectRatio,
   type SlideshowBroadcastMessage,
   type SlideshowBroadcastPayload,
 } from '@bhajami/shared';
 
 export default function ProjectorPage() {
   const [state, setState] = useState<SlideshowBroadcastPayload | null>(null);
+  const [viewport, setViewport] = useState({ width: 1280, height: 800 });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const updateSize = () => {
+      setViewport({ width: window.innerWidth, height: window.innerHeight });
+    };
+    updateSize();
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
+  }, []);
 
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
@@ -20,16 +39,19 @@ export default function ProjectorPage() {
       if (data.themeId && typeof document !== 'undefined') {
         document.documentElement.dataset.theme = data.themeId;
       }
-      if (isValidDevotionalSketchId(data.sketchId) && typeof document !== 'undefined') {
+      if (
+        (isValidDevotionalSketchId(data.sketchId) || isValidCustomSketchId(data.sketchId)) &&
+        typeof document !== 'undefined'
+      ) {
+        const nextLightUrl = isSafeSketchMaskUrl(data.sketchLightUrl)
+          ? data.sketchLightUrl
+          : `/images/sketch/mask-${data.sketchId}.png`;
+        const nextDarkUrl = isSafeSketchMaskUrl(data.sketchDarkUrl)
+          ? data.sketchDarkUrl
+          : `/images/sketch/mask-dark-${data.sketchId}.png`;
         document.documentElement.dataset.sketch = data.sketchId;
-        document.documentElement.style.setProperty(
-          '--sketch-bg-mask',
-          `url("/images/sketch/mask-${data.sketchId}.png")`,
-        );
-        document.documentElement.style.setProperty(
-          '--sketch-bg-mask-dark',
-          `url("/images/sketch/mask-dark-${data.sketchId}.png")`,
-        );
+        document.documentElement.style.setProperty('--sketch-bg-mask', `url("${nextLightUrl}")`);
+        document.documentElement.style.setProperty('--sketch-bg-mask-dark', `url("${nextDarkUrl}")`);
       }
       if (data.type === 'CLOSED') {
         setState(null);
@@ -71,16 +93,70 @@ export default function ProjectorPage() {
     };
   }, []);
 
-  if (!state || !state.slide) {
+  const activeSlide = state?.slide ?? null;
+  const sets = activeSlide?.lyricsSets ?? [];
+  const primary = state ? sets[state.activeScriptIdx] ?? sets[0] ?? null : null;
+  const secondary =
+    state && state.dualScript && state.secondScriptIdx !== null
+      ? sets[state.secondScriptIdx] ?? null
+      : null;
+
+  const aspectRatio: ProjectorAspectRatio = state?.aspectRatio ?? 'auto';
+  const stageDims = useMemo(
+    () =>
+      resolveProjectorStageDimensions({
+        viewportWidth: viewport.width,
+        viewportHeight: viewport.height,
+        aspectRatio,
+        chromeHeightPx: 64,
+        hasMeaning: Boolean(state?.showMeaning && activeSlide?.meaning),
+        dualScript: Boolean(secondary),
+        lines: primary?.lines,
+      }),
+    [
+      activeSlide?.meaning,
+      aspectRatio,
+      primary?.lines,
+      secondary,
+      state?.showMeaning,
+      viewport.height,
+      viewport.width,
+    ],
+  );
+
+  const effectiveFontSizePx = useMemo(() => {
+    if (!state) return 32;
+    if (aspectRatio === 'auto') {
+      return state.fontSizePx;
+    }
+    return computeAutoProjectorFontSize(primary?.lines ?? [], {
+      viewportWidth: viewport.width,
+      viewportHeight: viewport.height,
+      stageWidth: stageDims.lyricsWidthPx,
+      stageHeight: stageDims.lyricsHeightPx,
+      dualScript: Boolean(secondary),
+    });
+  }, [
+    aspectRatio,
+    primary?.lines,
+    secondary,
+    stageDims.lyricsHeightPx,
+    stageDims.lyricsWidthPx,
+    state,
+    viewport.height,
+    viewport.width,
+  ]);
+
+  if (!state || !activeSlide) {
     return (
       <main className="projector-viewport">
         <div className="projector-ready">
           <div className="slideshow-blackout-om">ॐ</div>
           <h1 style={{ margin: '0.6rem 0 0.25rem', fontSize: '1.5rem' }}>
-            bhaJami Projector Ready
+            bhaJamISai Projector Ready
           </h1>
           <p className="slideshow-blackout-sub">
-            Open any bhajan or setlist on your main bhaJami tab to project lyrics here automatically.
+            Open any bhajan or setlist on your main bhaJamISai tab to project lyrics here automatically.
           </p>
         </div>
       </main>
@@ -98,17 +174,31 @@ export default function ProjectorPage() {
     );
   }
 
-  const { slide } = state;
-  const sets = slide.lyricsSets ?? [];
-  const primary = sets[state.activeScriptIdx] ?? sets[0] ?? null;
-  const secondary =
-    state.dualScript && state.secondScriptIdx !== null
-      ? sets[state.secondScriptIdx] ?? null
-      : null;
+  const slide = activeSlide;
+  const sketchId =
+    isValidDevotionalSketchId(state.sketchId) || isValidCustomSketchId(state.sketchId)
+      ? state.sketchId
+      : DEFAULT_SKETCH_ID;
+  const sketchLightUrl = isSafeSketchMaskUrl(state.sketchLightUrl)
+    ? state.sketchLightUrl
+    : `/images/sketch/mask-${sketchId}.png`;
+  const sketchDarkUrl = isSafeSketchMaskUrl(state.sketchDarkUrl)
+    ? state.sketchDarkUrl
+    : `/images/sketch/mask-dark-${sketchId}.png`;
 
   return (
     <main className="projector-viewport">
-      <div className="slideshow-box slideshow-box-projector">
+      <div
+        className={`slideshow-box slideshow-box-projector${aspectRatio !== 'auto' ? ' slideshow-box-framed' : ''}`}
+        style={
+          aspectRatio !== 'auto'
+            ? {
+                width: `${stageDims.frameWidthPx}px`,
+                height: `${stageDims.frameHeightPx}px`,
+              }
+            : undefined
+        }
+      >
         <div className="slideshow-head">
           <h1 className="slideshow-title">{slide.title}</h1>
           <div className="slideshow-meta-row">
@@ -118,8 +208,12 @@ export default function ProjectorPage() {
             {slide.deity && <span className="badge">{slide.deity}</span>}
             {slide.ragaName && <span className="badge">Raga: {slide.ragaName}</span>}
             {slide.beat && <span className="badge">Beat: {slide.beat}</span>}
+            {slide.tempo && <span className="badge">{slide.tempo}</span>}
+            {slide.hasThirdSpeed && <span className="badge badge-pending">3rd Speed</span>}
             {slide.customPitch && (
-              <span className="badge badge-verified">Pitch: {slide.customPitch}</span>
+              <span className="badge badge-verified">
+                Pitch: {formatDualPitchLabel(slide.customPitch) || slide.customPitch}
+              </span>
             )}
             {!slide.customPitch && slide.gentsPitchRaw && (
               <span
@@ -138,40 +232,67 @@ export default function ProjectorPage() {
           </div>
         </div>
 
-        {primary && primary.lines.length > 0 ? (
-          <div
-            className={`slideshow-lyrics-grid${secondary ? ' slideshow-lyrics-dual' : ''}`}
-          >
-            <div className="slideshow-lyrics-col" style={{ fontSize: `${state.fontSizePx}px` }}>
-              {secondary && <div className="slideshow-col-label">{primary.script}</div>}
-              {primary.lines.map((line, i) =>
-                line.trim().length === 0 ? (
-                  <div key={`p-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
-                ) : (
-                  <div key={`p-${i}-${line}`} className="slideshow-lyric-line">
-                    {line}
-                  </div>
-                ),
-              )}
+        <div
+          className={`slideshow-split-layout${stageDims.useSideBySideArtwork ? '' : ' slideshow-split-stacked'}`}
+          style={
+            {
+              '--projector-art-col': `${stageDims.artworkColPx}px`,
+              '--projector-art-size': `${stageDims.artworkSizePx}px`,
+            } as React.CSSProperties
+          }
+        >
+          <div className="slideshow-artwork-pane">
+            <div className="slideshow-artwork-medallion slideshow-artwork-medallion-static">
+              <span
+                className="slideshow-artwork-portrait"
+                style={
+                  {
+                    '--projector-sketch-light': `url("${sketchLightUrl}")`,
+                    '--projector-sketch-dark': `url("${sketchDarkUrl}")`,
+                  } as React.CSSProperties
+                }
+                aria-hidden="true"
+              />
             </div>
-            {secondary && (
-              <div className="slideshow-lyrics-col" style={{ fontSize: `${state.fontSizePx}px` }}>
-                <div className="slideshow-col-label">{secondary.script}</div>
-                {secondary.lines.map((line, i) =>
-                  line.trim().length === 0 ? (
-                    <div key={`s-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
-                  ) : (
-                    <div key={`s-${i}-${line}`} className="slideshow-lyric-line">
-                      {line}
-                    </div>
-                  ),
+          </div>
+
+          <div className="slideshow-content-pane">
+            {primary && primary.lines.length > 0 ? (
+              <div
+                className={`slideshow-lyrics-grid${secondary ? ' slideshow-lyrics-dual' : ''}`}
+              >
+                <div className="slideshow-lyrics-col" style={{ fontSize: `${effectiveFontSizePx}px` }}>
+                  {secondary && <div className="slideshow-col-label">{primary.script}</div>}
+                  {primary.lines.map((line, i) =>
+                    line.trim().length === 0 ? (
+                      <div key={`p-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
+                    ) : (
+                      <div key={`p-${i}-${line}`} className="slideshow-lyric-line">
+                        {line}
+                      </div>
+                    ),
+                  )}
+                </div>
+                {secondary && (
+                  <div className="slideshow-lyrics-col" style={{ fontSize: `${effectiveFontSizePx}px` }}>
+                    <div className="slideshow-col-label">{secondary.script}</div>
+                    {secondary.lines.map((line, i) =>
+                      line.trim().length === 0 ? (
+                        <div key={`s-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
+                      ) : (
+                        <div key={`s-${i}-${line}`} className="slideshow-lyric-line">
+                          {line}
+                        </div>
+                      ),
+                    )}
+                  </div>
                 )}
               </div>
+            ) : (
+              <div className="slideshow-empty">Lyrics are not available for this bhajan yet.</div>
             )}
           </div>
-        ) : (
-          <div className="slideshow-empty">Lyrics are not available for this bhajan yet.</div>
-        )}
+        </div>
 
         {state.showMeaning && slide.meaning && (
           <p className="slideshow-meaning">
@@ -180,8 +301,10 @@ export default function ProjectorPage() {
         )}
       </div>
 
-      {state.nextTitle && (
-        <footer className="projector-next-footer">Next: {state.nextTitle}</footer>
+      {(state.nextCue || state.nextTitle) && (
+        <footer className="projector-next-footer">
+          {formatSlideshowNextCueText(state.nextCue, state.nextTitle)}
+        </footer>
       )}
     </main>
   );

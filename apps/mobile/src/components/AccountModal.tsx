@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -20,12 +20,14 @@ import {
   MAX_LYRICS_FONT_SIZE,
   MIN_LYRICS_FONT_SIZE,
   type DevotionalThemeDefinition,
+  type LyricCorrection,
   type PreferredScriptPreference,
   type SyncedUserPreferences,
   type UserPitchVoicePreference,
 } from '@bhajami/shared';
 import {
   deleteMobileAccount,
+  getMobileFirebaseIdToken,
   registerMobileWithEmail,
   resendMobileVerificationEmail,
   signInMobileWithEmail,
@@ -57,6 +59,7 @@ interface AccountModalProps {
   onClose: () => void;
   theme: DevotionalThemeDefinition;
   user: MobileSessionUser | null;
+  apiBaseUrl?: string;
   firebaseConfigured: boolean;
   syncStatus: 'device' | 'syncing' | 'synced';
   lastSyncedAt: string | null;
@@ -77,6 +80,7 @@ export function AccountModal({
   onClose,
   theme,
   user,
+  apiBaseUrl,
   firebaseConfigured,
   syncStatus,
   lastSyncedAt,
@@ -99,6 +103,42 @@ export function AccountModal({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [mySuggestions, setMySuggestions] = useState<LyricCorrection[]>([]);
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+
+  const loadMySuggestions = async () => {
+    if (!user || !apiBaseUrl) {
+      setMySuggestions([]);
+      return;
+    }
+    setLoadingSuggestions(true);
+    try {
+      const token = await getMobileFirebaseIdToken();
+      if (!token) return;
+      const base = apiBaseUrl.replace(/\/$/, '');
+      const res = await fetch(`${base}/api/corrections`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { corrections?: LyricCorrection[] };
+        const filtered = (json.corrections ?? []).filter((c) => c.submitterUid === user.uid);
+        setMySuggestions(filtered.slice(0, 15));
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      setLoadingSuggestions(false);
+    }
+  };
+
+  useEffect(() => {
+    if (visible && user && apiBaseUrl) {
+      void loadMySuggestions();
+    } else if (!user) {
+      setMySuggestions([]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, user?.uid, apiBaseUrl]);
 
   const activeScript = preferences.preferredScript ?? 'auto';
   const activePitchVoice = preferences.preferredPitchVoice ?? 'both';
@@ -198,7 +238,7 @@ export function AccountModal({
 
     try {
       await Share.share({
-        title: 'bhaJami Account Export',
+        title: 'bhaJamISai Account Export',
         message: payload,
       });
     } catch {
@@ -234,7 +274,7 @@ export function AccountModal({
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
               <Text style={[styles.title, { color: theme.text }]}>
-                {user ? formatDevotionalGreeting(user.name, user.email) : 'Sign in to bhaJami'}
+                {user ? formatDevotionalGreeting(user.name, user.email) : 'Sign in to bhaJamISai'}
               </Text>
               <Text style={[styles.subtitle, { color: theme.textMuted }]}>
                 {user
@@ -475,6 +515,72 @@ export function AccountModal({
                   </View>
                 </View>
 
+                {/* Signed-In User's Submitted Change Requests & Admin Responses */}
+                {apiBaseUrl ? (
+                  <View
+                    style={[
+                      styles.card,
+                      { backgroundColor: theme.surfaceRaised, borderColor: theme.border },
+                    ]}
+                  >
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <Text style={[styles.sectionLabel, { color: theme.text }]}>
+                        My Suggestions ({mySuggestions.length})
+                      </Text>
+                      <Pressable
+                        disabled={loadingSuggestions}
+                        onPress={() => void loadMySuggestions()}
+                        style={[
+                          styles.chip,
+                          { backgroundColor: theme.surface, borderColor: theme.border },
+                        ]}
+                      >
+                        <Text style={[styles.chipText, { color: theme.text }]}>
+                          {loadingSuggestions ? 'Loading…' : '↻ Refresh'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                    {mySuggestions.length === 0 ? (
+                      <Text style={[styles.subtitle, { color: theme.textMuted }]}>
+                        No change requests submitted yet. Tap “✎ Change” on any bhajan or “+ Add this bhajan” on empty searches.
+                      </Text>
+                    ) : (
+                      mySuggestions.map((corr) => {
+                        const adminReply = corr.reviewNote || corr.infoRequestNote;
+                        return (
+                          <View
+                            key={corr.id}
+                            style={{
+                              padding: 9,
+                              borderRadius: 10,
+                              borderWidth: 1,
+                              borderColor: theme.border,
+                              backgroundColor: theme.surface,
+                              gap: 3,
+                            }}
+                          >
+                            <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>
+                              {corr.bhajanTitle} ·{' '}
+                              {corr.status === 'info_requested'
+                                ? 'Info Requested'
+                                : corr.status === 'approved'
+                                  ? 'Approved'
+                                  : corr.status === 'rejected'
+                                    ? 'Rejected'
+                                    : 'Pending'}
+                            </Text>
+                            {adminReply ? (
+                              <Text style={{ color: theme.accent, fontSize: 12 }}>
+                                Admin response: {adminReply}
+                              </Text>
+                            ) : null}
+                          </View>
+                        );
+                      })
+                    )}
+                  </View>
+                ) : null}
+
                 {statusMessage ? (
                   <Text style={[styles.statusNotice, { color: theme.accent }]}>
                     {statusMessage}
@@ -660,7 +766,7 @@ export function AccountModal({
 
                 {Platform.OS !== 'web' && (
                   <Text style={[styles.subtitle, { color: theme.textMuted }]}>
-                    Sign in with the same email you use on bhaJami Web to sync Liked bhajans and practice preferences.
+                    Sign in with the same email you use on bhaJamISai Web to sync Liked bhajans and practice preferences.
                   </Text>
                 )}
               </>

@@ -878,4 +878,73 @@ describe('Unified Indic catalog search engine', () => {
     );
     assert.equal(formatSearchMatchBadge('tempo'), 'Matched Speed / Cadence');
   });
+
+  it('demotes scattered cross-line lyrics hits while matching middle-of-lyrics phrases in both space and pipe searchText', () => {
+    const LEGACY_MURUGA = makeEntry({
+      id: 'jaya-jaya-muruga-legacy',
+      title: 'Jaya Jaya Muruga',
+      deity: 'Subrahmanya',
+      ragaName: 'Vasanthi / Prateeksha',
+      searchText:
+        'Jaya Jaya Muruga Subrahmanya Vasanthi / Prateeksha Jaya Jaya Muruga Kanda Kumara Hara Hara Shambho Gowri Tanaya Ganapathi Anuja Karthikeya Palaya Palaya Shanmukha Vela',
+    });
+
+    const PIPE_MURUGA = makeEntry({
+      id: 'jaya-jaya-muruga-pipe',
+      title: 'Jaya Jaya Muruga',
+      deity: 'Subrahmanya',
+      ragaName: 'Vasanthi / Prateeksha',
+      searchText:
+        'Jaya Jaya Muruga Subrahmanya Vasanthi / Prateeksha | Jaya Jaya Muruga Kanda Kumara | Hara Hara Shambho Gowri Tanaya | Ganapathi Anuja Karthikeya | Palaya Palaya Shanmukha Vela',
+    });
+
+    for (const entry of [LEGACY_MURUGA, PIPE_MURUGA]) {
+      const scattered = searchBhajanIndexEntries([entry], 'ganapathi gowri kumara');
+      assert.equal(scattered.totalMatches, 0);
+      assert.equal(scattered.results.length, 0);
+      assert.equal(scattered.ragaProximityResults.length, 0);
+      assert.equal(scattered.closeEnoughResults.length, 1);
+      assert.equal(scattered.closeEnoughResults[0].entry.id, entry.id);
+      assert.equal(
+        scattered.closeEnoughResults[0].closeReason,
+        'Words appear separately in lyrics',
+      );
+
+      // Adjacent words inside line 2 still match cleanly in Lyrics
+      const adjacent = searchBhajanIndexEntries([entry], 'gowri tanaya');
+      assert.equal(adjacent.totalMatches, 1);
+      assert.equal(adjacent.results[0].matchedField, 'lyrics');
+    }
+
+    // Pipe line break blocks false cross-line adjacency ("Gowri | Ganapathi")
+    const crossLine = searchBhajanIndexEntries([PIPE_MURUGA], 'gowri ganapathi');
+    assert.equal(crossLine.totalMatches, 0);
+
+    // True middle-of-lyrics phrase hits & slight 1-word variant match normally
+    const MIDDLE_PHRASE = makeEntry({
+      id: 'mid-ganapati-gauri-kumara',
+      title: 'Gajanana Lambodara Sai',
+      deity: 'Ganesha',
+      searchText:
+        'Gajanana Lambodara Sai Ganesha | Gajanana Lambodara Hey Heramba | Vighna Vinashaka Sai Ganesha | Ganapati Gauri Kumara Pahimam',
+    });
+    const MIDDLE_VARIANT = makeEntry({
+      id: 'mid-ganapathi-sri-gowri-kumara',
+      title: 'Parvathi Tanaya Sai Ganesha',
+      deity: 'Ganesha',
+      searchText:
+        'Parvathi Tanaya Sai Ganesha | Mangala Dayaka Gananatha | Ganapathi Sri Gowri Kumara | Sharanam Sharanam Sai Ganesha',
+    });
+
+    const midHits = searchBhajanIndexEntries(
+      [LEGACY_MURUGA, MIDDLE_PHRASE, MIDDLE_VARIANT],
+      'ganapathi gowri kumara',
+    );
+    assert.deepEqual(
+      midHits.results.map((r) => r.entry.id),
+      ['mid-ganapati-gauri-kumara', 'mid-ganapathi-sri-gowri-kumara'],
+    );
+    assert.equal(midHits.results[0].matchedField, 'lyrics');
+    assert.equal(midHits.results[1].matchedField, 'lyrics');
+  });
 });

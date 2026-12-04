@@ -1,6 +1,34 @@
 import type { Bhajan, BhajanIndexEntry, RecordingSource, TrackType } from './types';
 
 export type StreamModeKind = 'discovery' | 'for_you' | 'liked_only';
+
+/**
+ * Generates a fresh positive 31-bit random integer seed for shuffles so every
+ * session, device, and user starts from a distinct random ordering.
+ */
+export function createRandomShuffleSeed(previousSeed?: number): number {
+  const pick = (): number => {
+    try {
+      const cryptoObj = globalThis.crypto;
+      if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+        const buf = new Uint32Array(1);
+        cryptoObj.getRandomValues(buf);
+        const n = (buf[0] & 0x7fffffff) || 1;
+        return n;
+      }
+    } catch {
+      // Fallback below
+    }
+    const mixed = ((Date.now() & 0x7fffffff) ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0;
+    return (mixed & 0x7fffffff) || 1;
+  };
+  let next = pick();
+  if (typeof previousSeed === 'number' && next === previousSeed) {
+    next = (next % 0x7ffffffe) + 1;
+    if (next === previousSeed) next = next + 1;
+  }
+  return next;
+}
 export type StreamMediaMode = 'audio' | 'video';
 export type StreamLanguageFilter =
   | 'sanskrit_hindi'
@@ -266,10 +294,11 @@ function shuffleWithRng<T>(items: readonly T[], rng: () => number): T[] {
 export function computeSimilarBhajans(
   likedIds: readonly string[],
   entries: readonly BhajanIndexEntry[],
-  options?: { limit?: number; onlyPlayable?: boolean },
+  options?: { limit?: number; onlyPlayable?: boolean; seed?: number },
 ): BhajanRecommendation[] {
   const limit = Math.max(1, options?.limit ?? 18);
   const onlyPlayable = options?.onlyPlayable ?? false;
+  const rng = typeof options?.seed === 'number' ? makeRng(options.seed) : null;
   const likedSet = resolveLikedSet(likedIds, entries);
 
   const ragaCounts = new Map<string, { count: number; display: string }>();
@@ -305,15 +334,26 @@ export function computeSimilarBhajans(
   });
 
   if (ragaCounts.size === 0 && deityCounts.size === 0 && beatCounts.size === 0) {
-    return candidates
-      .filter((e) => e.recordingCount > 0 || e.metadataSource === 'sairhythms_verified')
-      .sort((a, b) => {
+    const verifiedOrPlayable = candidates.filter(
+      (e) => e.recordingCount > 0 || e.metadataSource === 'sairhythms_verified',
+    );
+    let ordered: BhajanIndexEntry[];
+    if (rng) {
+      const playableVerified = verifiedOrPlayable.filter(
+        (e) => e.recordingCount > 0 && e.metadataSource === 'sairhythms_verified',
+      );
+      const pool = playableVerified.length >= limit ? playableVerified : verifiedOrPlayable;
+      ordered = shuffleWithRng(pool, rng);
+    } else {
+      ordered = [...verifiedOrPlayable].sort((a, b) => {
         const aVer = a.metadataSource === 'sairhythms_verified' ? 1 : 0;
         const bVer = b.metadataSource === 'sairhythms_verified' ? 1 : 0;
         if (bVer !== aVer) return bVer - aVer;
         if (b.recordingCount !== a.recordingCount) return b.recordingCount - a.recordingCount;
         return a.title.localeCompare(b.title);
-      })
+      });
+    }
+    return ordered
       .slice(0, limit)
       .map((entry) => ({
         entry,
@@ -325,7 +365,7 @@ export function computeSimilarBhajans(
       }));
   }
 
-  const scored: BhajanRecommendation[] = [];
+  const scored: Array<BhajanRecommendation & { jitter?: number }> = [];
   for (const entry of candidates) {
     let score = 0;
     const reasons: string[] = [];
@@ -371,19 +411,35 @@ export function computeSimilarBhajans(
         reasons,
         matchedRaga,
         matchedDeity,
+        ...(rng ? { jitter: rng() } : {}),
       });
     }
   }
 
   scored.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
+    if (rng && a.jitter !== undefined && b.jitter !== undefined && b.jitter !== a.jitter) {
+      return b.jitter - a.jitter;
+    }
     if (b.entry.recordingCount !== a.entry.recordingCount) {
       return b.entry.recordingCount - a.entry.recordingCount;
     }
     return a.entry.title.localeCompare(b.entry.title);
   });
 
-  return scored.slice(0, limit);
+  if (!rng) {
+    return scored.slice(0, limit);
+  }
+
+  const topPool = scored
+    .slice(0, Math.max(limit * 3, 54))
+    .map(({ jitter: _jitter, ...rec }) => rec);
+  const bandSize = 8;
+  const varied: BhajanRecommendation[] = [];
+  for (let i = 0; i < topPool.length; i += bandSize) {
+    varied.push(...shuffleWithRng(topPool.slice(i, i + bandSize), rng));
+  }
+  return varied.slice(0, limit);
 }
 
 /**

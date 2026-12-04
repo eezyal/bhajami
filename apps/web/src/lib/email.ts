@@ -2,6 +2,7 @@ import nodemailer from 'nodemailer';
 import {
   UNIVERSAL_SAIRAM_EMAIL,
   computeLyricsDiff,
+  type CenterRegistrationRequestDoc,
   type LyricCorrection,
   type OutboxEmailRecord,
   type SubmissionType,
@@ -10,6 +11,8 @@ import { getAdminFirestore } from './firebase-admin';
 import { logEvent } from './logger';
 
 export const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'pschax@gmail.com';
+export const DEFAULT_APPROVAL_MESSAGE =
+  'Sairam !! Thank you so much for your submission / suggestion — your change should be reflected shortly in the app and website.';
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
 
 export function formatSubmissionTypeLabel(submissionType?: SubmissionType): string {
@@ -42,7 +45,7 @@ export function buildCorrectionAdminEmail(correction: LyricCorrection): {
 } {
   const typeLabel = formatSubmissionTypeLabel(correction.submissionType);
   const diff = computeLyricsDiff(correction.originalLyrics, correction.proposedLyrics);
-  const subject = `[bhaJami Moderation] ${typeLabel}: ${correction.bhajanTitle}`;
+  const subject = `[bhaJamISai Moderation] ${typeLabel}: ${correction.bhajanTitle}`;
   const reviewUrl = `${APP_URL}/admin/corrections?selected=${encodeURIComponent(correction.id)}`;
 
   const textDiffLines =
@@ -84,7 +87,7 @@ export function buildCorrectionAdminEmail(correction: LyricCorrection): {
   const textBody = [
     `Om Sai Ram,`,
     ``,
-    `A community submission (${typeLabel}) is waiting for your review in bhaJami.`,
+    `A community submission (${typeLabel}) is waiting for your review in bhaJamISai.`,
     ``,
     `Type: ${typeLabel}`,
     `Bhajan: ${correction.bhajanTitle} (${correction.bhajanId})`,
@@ -144,7 +147,7 @@ export function buildCorrectionAdminEmail(correction: LyricCorrection): {
   const htmlBody = `
   <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:680px;margin:0 auto;background:#FDF8F0;color:#241710;border:1px solid #E6D5BD;border-radius:12px;overflow:hidden;">
     <div style="background:linear-gradient(135deg,#C84B0F,#8C2F05);color:#FFFDF9;padding:18px 22px;">
-      <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;">bhaJami Admin Moderation Queue</div>
+      <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;">bhaJamISai Admin Moderation Queue</div>
       <h2 style="margin:4px 0 0 0;font-size:20px;">${escapeHtml(typeLabel)} Waiting for Review</h2>
     </div>
     <div style="padding:20px 22px;">
@@ -195,7 +198,7 @@ async function deliverEmail(options: {
 
   const transportsUsed: string[] = [];
 
-  // 1. Optional direct Resend email delivery if API key is configured
+  // 1. Optional direct Resend email delivery if API key is configured (strict precedence)
   const resendKey = process.env.RESEND_API_KEY;
   if (resendKey) {
     try {
@@ -206,8 +209,9 @@ async function deliverEmail(options: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          from: process.env.RESEND_FROM || 'bhaJami Moderation <onboarding@resend.dev>',
+          from: process.env.RESEND_FROM || 'bhaJamISai Moderation <onboarding@resend.dev>',
           to: [options.to],
+          ...(options.replyTo ? { reply_to: options.replyTo } : {}),
           subject: options.subject,
           text: options.textBody,
           html: options.htmlBody,
@@ -234,10 +238,10 @@ async function deliverEmail(options: {
     }
   }
 
-  // 2. Optional direct Gmail SMTP delivery using a 16-character Google App Password
+  // 2. Fallback: Optional direct Gmail SMTP delivery using a 16-character Google App Password
   const gmailPass = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, '');
   const gmailUser = process.env.GMAIL_USER || ADMIN_EMAIL;
-  if (gmailPass && gmailUser) {
+  if (transportsUsed.length === 0 && gmailPass && gmailUser) {
     try {
       const transporter = nodemailer.createTransport({
         host: 'smtp.gmail.com',
@@ -249,7 +253,7 @@ async function deliverEmail(options: {
         },
       });
       await transporter.sendMail({
-        from: `"bhaJami Moderation" <${gmailUser}>`,
+        from: `"bhaJamISai Moderation" <${gmailUser}>`,
         to: options.to,
         replyTo: options.replyTo,
         subject: options.subject,
@@ -267,28 +271,30 @@ async function deliverEmail(options: {
     }
   }
 
-  // 3. Firebase Trigger Email extension collection (`mail`) when Admin SDK is configured
-  const db = getAdminFirestore();
-  if (db) {
-    try {
-      await db.collection('mail').add({
-        to: [options.to],
-        message: {
-          subject: options.subject,
-          text: options.textBody,
-          html: options.htmlBody,
-        },
-        correctionId: options.correctionId,
-        createdAt: new Date().toISOString(),
-      });
-      transportsUsed.push('firestore_mail_queue');
-    } catch (err) {
-      logEvent('warn', {
-        route: 'email.deliverEmail',
-        errCode: 'firestore_mail_queue_failed',
-        docPath: `lyricCorrections/${options.correctionId}`,
-        message: err instanceof Error ? err.message : 'Failed writing Firestore mail document',
-      });
+  // 3. Fallback: Firebase Trigger Email extension collection (`mail`) when Admin SDK is configured
+  if (transportsUsed.length === 0) {
+    const db = getAdminFirestore();
+    if (db) {
+      try {
+        await db.collection('mail').add({
+          to: [options.to],
+          message: {
+            subject: options.subject,
+            text: options.textBody,
+            html: options.htmlBody,
+          },
+          correctionId: options.correctionId,
+          createdAt: new Date().toISOString(),
+        });
+        transportsUsed.push('firestore_mail_queue');
+      } catch (err) {
+        logEvent('warn', {
+          route: 'email.deliverEmail',
+          errCode: 'firestore_mail_queue_failed',
+          docPath: `lyricCorrections/${options.correctionId}`,
+          message: err instanceof Error ? err.message : 'Failed writing Firestore mail document',
+        });
+      }
     }
   }
 
@@ -328,37 +334,37 @@ export async function dispatchAdminCorrectionEmail(
 export async function dispatchContributorFollowupEmail(params: {
   correction: LyricCorrection;
   questionNote: string;
-  reviewerEmail: string;
+  reviewerEmail?: string;
 }): Promise<OutboxEmailRecord> {
-  const { correction, questionNote, reviewerEmail } = params;
+  const { correction, questionNote } = params;
   const respondUrl = `${APP_URL}/?respondTo=${encodeURIComponent(correction.id)}`;
   const typeLabel = formatSubmissionTypeLabel(correction.submissionType);
-  const subject = `[bhaJami] Clarification requested for "${correction.bhajanTitle}"`;
+  const subject = `[bhaJamISai] Clarification requested for "${correction.bhajanTitle}"`;
 
   const textBody = [
     `Om Sai Ram ${correction.submitterName},`,
     ``,
-    `A bhaJami moderator (${reviewerEmail}) reviewed your ${typeLabel} for "${correction.bhajanTitle}" and requested a little more information before publishing:`,
+    `The bhaJamISai moderation team reviewed your ${typeLabel} for "${correction.bhajanTitle}" and requested a little more information before publishing:`,
     ``,
     `Moderator Question:`,
     questionNote,
     ``,
-    `Reply directly in bhaJami Jam Studio:`,
+    `Reply directly in bhaJamISai Jam Studio:`,
     respondUrl,
   ].join('\n');
 
   const htmlBody = `
   <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:640px;margin:0 auto;background:#FDF8F0;color:#241710;border:1px solid #E6D5BD;border-radius:12px;overflow:hidden;">
     <div style="background:linear-gradient(135deg,#9A5B13,#7C2D12);color:#FFFDF9;padding:18px 22px;">
-      <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;">bhaJami Contributor Follow-Up</div>
+      <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;">bhaJamISai Contributor Follow-Up</div>
       <h2 style="margin:4px 0 0 0;font-size:20px;">More Information Requested</h2>
     </div>
     <div style="padding:20px 22px;">
       <p style="margin:0 0 12px 0;">Om Sai Ram ${escapeHtml(correction.submitterName)},</p>
-      <p style="margin:0 0 12px 0;">Moderator <strong>${escapeHtml(reviewerEmail)}</strong> reviewed your <strong>${escapeHtml(typeLabel)}</strong> for <strong>${escapeHtml(correction.bhajanTitle)}</strong> and asked:</p>
+      <p style="margin:0 0 12px 0;">The <strong>bhaJamISai moderation team</strong> reviewed your <strong>${escapeHtml(typeLabel)}</strong> for <strong>${escapeHtml(correction.bhajanTitle)}</strong> and asked:</p>
       <div style="margin:12px 0;padding:12px 14px;background:#FFF7E8;border-left:4px solid #C84B0F;border-radius:6px;white-space:pre-wrap;">${escapeHtml(questionNote)}</div>
       <div style="margin-top:18px;">
-        <a href="${escapeHtml(respondUrl)}" style="display:inline-block;background:#C84B0F;color:#FFFFFF;text-decoration:none;font-weight:600;padding:11px 18px;border-radius:8px;">Provide Follow-Up Details in bhaJami</a>
+        <a href="${escapeHtml(respondUrl)}" style="display:inline-block;background:#C84B0F;color:#FFFFFF;text-decoration:none;font-weight:600;padding:11px 18px;border-radius:8px;">Provide Follow-Up Details in bhaJamISai</a>
       </div>
     </div>
   </div>`;
@@ -369,24 +375,73 @@ export async function dispatchContributorFollowupEmail(params: {
     textBody,
     htmlBody,
     correctionId: correction.id,
-    replyTo: reviewerEmail,
+  });
+}
+
+export async function dispatchContributorResponseEmail(params: {
+  correction: LyricCorrection;
+  responseNote: string;
+  reviewerEmail?: string;
+}): Promise<OutboxEmailRecord> {
+  const { correction, responseNote } = params;
+  const canReplyInApp =
+    correction.status === 'info_requested' || correction.status === 'rejected';
+  const actionUrl = canReplyInApp
+    ? `${APP_URL}/?respondTo=${encodeURIComponent(correction.id)}`
+    : APP_URL;
+  const actionLabel = canReplyInApp ? 'Reply in bhaJamISai Studio' : 'Open bhaJamISai Studio';
+  const typeLabel = formatSubmissionTypeLabel(correction.submissionType);
+  const subject = `[bhaJamISai] Note on your submission for "${correction.bhajanTitle}"`;
+
+  const textBody = [
+    `Om Sai Ram ${correction.submitterName},`,
+    ``,
+    `The bhaJamISai moderation team shared a note regarding your ${typeLabel} for "${correction.bhajanTitle}":`,
+    ``,
+    responseNote,
+    ``,
+    `${actionLabel}: ${actionUrl}`,
+  ].join('\n');
+
+  const htmlBody = `
+  <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:640px;margin:0 auto;background:#FDF8F0;color:#241710;border:1px solid #E6D5BD;border-radius:12px;overflow:hidden;">
+    <div style="background:linear-gradient(135deg,#7C4A1D,#5C3310);color:#FFFDF9;padding:18px 22px;">
+      <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;">bhaJamISai Moderation Update</div>
+      <h2 style="margin:4px 0 0 0;font-size:20px;">Note from the bhaJamISai Team</h2>
+    </div>
+    <div style="padding:20px 22px;">
+      <p style="margin:0 0 12px 0;">Om Sai Ram ${escapeHtml(correction.submitterName)},</p>
+      <p style="margin:0 0 12px 0;">The <strong>bhaJamISai moderation team</strong> shared a note regarding your <strong>${escapeHtml(typeLabel)}</strong> for <strong>${escapeHtml(correction.bhajanTitle)}</strong>:</p>
+      <div style="margin:12px 0;padding:12px 14px;background:#FFF7E8;border-left:4px solid #C84B0F;border-radius:6px;white-space:pre-wrap;">${escapeHtml(responseNote)}</div>
+      <div style="margin-top:18px;">
+        <a href="${escapeHtml(actionUrl)}" style="display:inline-block;background:#C84B0F;color:#FFFFFF;text-decoration:none;font-weight:600;padding:11px 18px;border-radius:8px;">${escapeHtml(actionLabel)}</a>
+      </div>
+    </div>
+  </div>`;
+
+  return deliverEmail({
+    to: correction.submitterEmail,
+    subject,
+    textBody,
+    htmlBody,
+    correctionId: correction.id,
   });
 }
 
 export async function dispatchContributorRejectionEmail(params: {
   correction: LyricCorrection;
   rejectionReason: string;
-  reviewerEmail: string;
+  reviewerEmail?: string;
 }): Promise<OutboxEmailRecord> {
-  const { correction, rejectionReason, reviewerEmail } = params;
+  const { correction, rejectionReason } = params;
   const respondUrl = `${APP_URL}/?respondTo=${encodeURIComponent(correction.id)}`;
   const typeLabel = formatSubmissionTypeLabel(correction.submissionType);
-  const subject = `[bhaJami] Update on your submission for "${correction.bhajanTitle}"`;
+  const subject = `[bhaJamISai] Update on your submission for "${correction.bhajanTitle}"`;
 
   const textBody = [
     `Om Sai Ram ${correction.submitterName},`,
     ``,
-    `Thank you for contributing to bhaJami. Moderator ${reviewerEmail} could not approve your ${typeLabel} for "${correction.bhajanTitle}" for the following reason:`,
+    `Thank you for contributing to bhaJamISai. The bhaJamISai moderation team could not approve your ${typeLabel} for "${correction.bhajanTitle}" for the following reason:`,
     ``,
     `Reason:`,
     rejectionReason,
@@ -398,14 +453,14 @@ export async function dispatchContributorRejectionEmail(params: {
   const htmlBody = `
   <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:640px;margin:0 auto;background:#FDF8F0;color:#241710;border:1px solid #E6D5BD;border-radius:12px;overflow:hidden;">
     <div style="background:linear-gradient(135deg,#991B1B,#7F1D1D);color:#FFFDF9;padding:18px 22px;">
-      <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;">bhaJami Moderation Update</div>
+      <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;">bhaJamISai Moderation Update</div>
       <h2 style="margin:4px 0 0 0;font-size:20px;">Submission Not Published (Feedback Included)</h2>
     </div>
     <div style="padding:20px 22px;">
       <p style="margin:0 0 12px 0;">Om Sai Ram ${escapeHtml(correction.submitterName)},</p>
-      <p style="margin:0 0 12px 0;">Thank you for contributing to bhaJami. Moderator <strong>${escapeHtml(reviewerEmail)}</strong> declined to publish your <strong>${escapeHtml(typeLabel)}</strong> for <strong>${escapeHtml(correction.bhajanTitle)}</strong> with this reason:</p>
+      <p style="margin:0 0 12px 0;">Thank you for contributing to bhaJamISai. The <strong>bhaJamISai moderation team</strong> declined to publish your <strong>${escapeHtml(typeLabel)}</strong> for <strong>${escapeHtml(correction.bhajanTitle)}</strong> with this reason:</p>
       <div style="margin:12px 0;padding:12px 14px;background:#FEF2F2;border-left:4px solid #DC2626;border-radius:6px;white-space:pre-wrap;">${escapeHtml(rejectionReason)}</div>
-      <p style="margin:12px 0 0 0;font-size:14px;color:#574030;">Have a clarified source, recording link, or follow-up comment? Reply directly below to reopen the discussion with the moderator.</p>
+      <p style="margin:12px 0 0 0;font-size:14px;color:#574030;">Have a clarified source, recording link, or follow-up comment? Reply directly below to reopen the discussion with the moderation team.</p>
       <div style="margin-top:18px;">
         <a href="${escapeHtml(respondUrl)}" style="display:inline-block;background:#C84B0F;color:#FFFFFF;text-decoration:none;font-weight:600;padding:11px 18px;border-radius:8px;">Reply or Share Follow-Up Details</a>
       </div>
@@ -418,23 +473,29 @@ export async function dispatchContributorRejectionEmail(params: {
     textBody,
     htmlBody,
     correctionId: correction.id,
-    replyTo: reviewerEmail,
   });
 }
 
 export async function dispatchContributorApprovalEmail(params: {
   correction: LyricCorrection;
-  reviewerEmail: string;
+  reviewerEmail?: string;
 }): Promise<OutboxEmailRecord> {
-  const { correction, reviewerEmail } = params;
+  const { correction } = params;
   const typeLabel = formatSubmissionTypeLabel(correction.submissionType);
-  const subject = `[bhaJami] Your ${typeLabel} for "${correction.bhajanTitle}" was approved!`;
+  const customNote =
+    correction.reviewNote && correction.reviewNote.trim() !== DEFAULT_APPROVAL_MESSAGE
+      ? correction.reviewNote.trim()
+      : '';
+  const subject = `[bhaJamISai] Approved: "${correction.bhajanTitle}"`;
   const textBody = [
     `Om Sai Ram ${correction.submitterName},`,
     ``,
-    `Thank you! Your ${typeLabel} for "${correction.bhajanTitle}" was approved by ${reviewerEmail} and is now live in bhaJami.`,
-    correction.reviewNote ? `\nModerator Note: ${correction.reviewNote}` : '',
-    `\nOpen bhaJami: ${APP_URL}`,
+    DEFAULT_APPROVAL_MESSAGE,
+    ``,
+    `Approved Submission: ${typeLabel} for "${correction.bhajanTitle}"`,
+    customNote ? `Moderator Note: ${customNote}` : '',
+    ``,
+    `Open bhaJamISai: ${APP_URL}`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -442,19 +503,20 @@ export async function dispatchContributorApprovalEmail(params: {
   const htmlBody = `
   <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:640px;margin:0 auto;background:#FDF8F0;color:#241710;border:1px solid #E6D5BD;border-radius:12px;overflow:hidden;">
     <div style="background:linear-gradient(135deg,#15803D,#166534);color:#FFFDF9;padding:18px 22px;">
-      <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;">bhaJami Contribution Published</div>
-      <h2 style="margin:4px 0 0 0;font-size:20px;">Approved &amp; Live in Jam Studio</h2>
+      <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;">bhaJamISai Contribution Published</div>
+      <h2 style="margin:4px 0 0 0;font-size:20px;">Approved &amp; Published</h2>
     </div>
     <div style="padding:20px 22px;">
       <p style="margin:0 0 12px 0;">Om Sai Ram ${escapeHtml(correction.submitterName)},</p>
-      <p style="margin:0 0 12px 0;">Thank you! Your <strong>${escapeHtml(typeLabel)}</strong> for <strong>${escapeHtml(correction.bhajanTitle)}</strong> was approved by <strong>${escapeHtml(reviewerEmail)}</strong> and is now live in bhaJami.</p>
+      <div style="margin:12px 0;padding:12px 14px;background:#ECFDF5;border-left:4px solid #16A34A;border-radius:6px;white-space:pre-wrap;">${escapeHtml(DEFAULT_APPROVAL_MESSAGE)}</div>
+      <p style="margin:0 0 12px 0;"><strong>Submission:</strong> ${escapeHtml(typeLabel)} for <strong>${escapeHtml(correction.bhajanTitle)}</strong></p>
       ${
-        correction.reviewNote
-          ? `<div style="margin:12px 0;padding:12px 14px;background:#ECFDF5;border-left:4px solid #16A34A;border-radius:6px;white-space:pre-wrap;">${escapeHtml(correction.reviewNote)}</div>`
+        customNote
+          ? `<div style="margin:12px 0;padding:12px 14px;background:#FFF7E8;border-left:4px solid #C84B0F;border-radius:6px;white-space:pre-wrap;">${escapeHtml(customNote)}</div>`
           : ''
       }
       <div style="margin-top:18px;">
-        <a href="${escapeHtml(APP_URL)}" style="display:inline-block;background:#C84B0F;color:#FFFFFF;text-decoration:none;font-weight:600;padding:11px 18px;border-radius:8px;">Open bhaJami Studio</a>
+        <a href="${escapeHtml(APP_URL)}" style="display:inline-block;background:#C84B0F;color:#FFFFFF;text-decoration:none;font-weight:600;padding:11px 18px;border-radius:8px;">Open bhaJamISai Studio</a>
       </div>
     </div>
   </div>`;
@@ -465,6 +527,114 @@ export async function dispatchContributorApprovalEmail(params: {
     textBody,
     htmlBody,
     correctionId: correction.id,
-    replyTo: reviewerEmail,
+  });
+}
+
+export async function dispatchCenterRegistrationAdminEmail(
+  req: CenterRegistrationRequestDoc,
+): Promise<OutboxEmailRecord> {
+  const adminUrl = `${APP_URL}/admin/corrections`;
+  const subject = `[bhaJamISai Sai Centers] Registration Request: ${req.centerName} (${req.city})`;
+  const textBody = [
+    `Om Sai Ram,`,
+    ``,
+    `A devotee has requested to register a Sai Center and be onboarded as its Devotional Coordinator:`,
+    ``,
+    `Center Name: ${req.centerName}`,
+    `Address: ${req.address}`,
+    `City / Region: ${req.city}${req.region ? `, ${req.region}` : ''}${req.country ? ` (${req.country})` : ''}`,
+    `Requester: ${req.requesterName}${req.requesterEmail ? ` <${req.requesterEmail}>` : ''}`,
+    `Phone Number (offline verification): ${req.phoneNumber}`,
+    `Preferred Join Mode: ${req.joinMode}`,
+    req.notes ? `Notes: ${req.notes}` : '',
+    ``,
+    `Review & approve in Studio Admin: ${adminUrl}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const htmlBody = `
+  <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:640px;margin:0 auto;background:#FDF8F0;color:#241710;border:1px solid #E6D5BD;border-radius:12px;overflow:hidden;">
+    <div style="background:linear-gradient(135deg,#C84B0F,#8C2F05);color:#FFFDF9;padding:18px 22px;">
+      <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;">bhaJamISai Sai Center Onboarding</div>
+      <h2 style="margin:4px 0 0 0;font-size:20px;">New Center Registration Request</h2>
+    </div>
+    <div style="padding:20px 22px;">
+      <p style="margin:0 0 12px 0;">Om Sai Ram,</p>
+      <table style="width:100%;border-collapse:collapse;font-size:14px;margin-bottom:14px;">
+        <tr><td style="padding:4px 0;color:#6E5340;width:140px;"><strong>Center:</strong></td><td>${escapeHtml(req.centerName)}</td></tr>
+        <tr><td style="padding:4px 0;color:#6E5340;"><strong>Address:</strong></td><td>${escapeHtml(req.address)}</td></tr>
+        <tr><td style="padding:4px 0;color:#6E5340;"><strong>Location:</strong></td><td>${escapeHtml(req.city)}${req.region ? `, ${escapeHtml(req.region)}` : ''}</td></tr>
+        <tr><td style="padding:4px 0;color:#6E5340;"><strong>Coordinator:</strong></td><td>${escapeHtml(req.requesterName)}${req.requesterEmail ? ` &lt;${escapeHtml(req.requesterEmail)}&gt;` : ''}</td></tr>
+        <tr><td style="padding:4px 0;color:#6E5340;"><strong>Phone:</strong></td><td>${escapeHtml(req.phoneNumber)}</td></tr>
+      </table>
+      ${req.notes ? `<div style="margin:12px 0;padding:10px 12px;background:#FFF7E8;border-left:3px solid #C84B0F;border-radius:6px;">${escapeHtml(req.notes)}</div>` : ''}
+      <div style="margin-top:18px;">
+        <a href="${escapeHtml(adminUrl)}" style="display:inline-block;background:#C84B0F;color:#FFFFFF;text-decoration:none;font-weight:600;padding:11px 18px;border-radius:8px;">Review in Admin Workbench</a>
+      </div>
+    </div>
+  </div>`;
+
+  return deliverEmail({
+    to: ADMIN_EMAIL,
+    subject,
+    textBody,
+    htmlBody,
+    correctionId: `center_req_${req.id}`,
+    replyTo: req.requesterEmail || undefined,
+  });
+}
+
+export async function dispatchCenterSlotCoordinationEmail(params: {
+  recipientEmail: string;
+  singerLabel: string;
+  centerName: string;
+  sessionTitle: string;
+  bhajanTitle: string;
+  teamSenderLabel: string;
+  messageBody: string;
+  suggestedPitchRaw?: string | null;
+  replyToEmail?: string | null;
+  sessionUrl: string;
+}): Promise<OutboxEmailRecord> {
+  const subject = `[${params.centerName}] Bhajan coordination note: "${params.bhajanTitle}"`;
+  const textBody = [
+    `Om Sai Ram ${params.singerLabel},`,
+    ``,
+    `${params.teamSenderLabel} from the ${params.centerName} Bhajan Team sent a note about your sign-up for "${params.bhajanTitle}" (${params.sessionTitle}):`,
+    ``,
+    params.messageBody,
+    params.suggestedPitchRaw ? `\nSuggested Key / Shruti: ${params.suggestedPitchRaw}` : '',
+    ``,
+    `Open session in bhaJamISai to reply or confirm your key:`,
+    params.sessionUrl,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const htmlBody = `
+  <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:640px;margin:0 auto;background:#FDF8F0;color:#241710;border:1px solid #E6D5BD;border-radius:12px;overflow:hidden;">
+    <div style="background:linear-gradient(135deg,#C84B0F,#8C2F05);color:#FFFDF9;padding:18px 22px;">
+      <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;">${escapeHtml(params.centerName)} · Bhajan Session</div>
+      <h2 style="margin:4px 0 0 0;font-size:20px;">${escapeHtml(params.bhajanTitle)}</h2>
+    </div>
+    <div style="padding:20px 22px;">
+      <p style="margin:0 0 12px 0;">Om Sai Ram ${escapeHtml(params.singerLabel)},</p>
+      <p style="margin:0 0 12px 0;"><strong>${escapeHtml(params.teamSenderLabel)}</strong> sent a note for <strong>${escapeHtml(params.sessionTitle)}</strong>:</p>
+      <div style="margin:12px 0;padding:12px 14px;background:#FFF7E8;border-left:4px solid #C84B0F;border-radius:6px;white-space:pre-wrap;">${escapeHtml(params.messageBody)}</div>
+      ${params.suggestedPitchRaw ? `<p style="margin:8px 0;"><strong>Suggested Key:</strong> ${escapeHtml(params.suggestedPitchRaw)}</p>` : ''}
+      <div style="margin-top:18px;">
+        <a href="${escapeHtml(params.sessionUrl)}" style="display:inline-block;background:#C84B0F;color:#FFFFFF;text-decoration:none;font-weight:600;padding:11px 18px;border-radius:8px;">Open Session in bhaJamISai</a>
+      </div>
+    </div>
+  </div>`;
+
+  return deliverEmail({
+    to: params.recipientEmail,
+    subject,
+    textBody,
+    htmlBody,
+    correctionId: `slot_msg_${Date.now()}`,
+    replyTo: params.replyToEmail || undefined,
   });
 }

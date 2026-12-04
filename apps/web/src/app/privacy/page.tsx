@@ -1,0 +1,83 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
+
+export const metadata: Metadata = {
+  title: 'Privacy Policy — bhaJamISai',
+  description: 'Privacy Policy for bhaJamISai (bhajamisai.app) — Sathya Sai Bhajans companion.',
+};
+
+export default function PrivacyPage() {
+  return (
+    <main
+      style={{
+        minHeight: '100vh',
+        background: 'var(--bg)',
+        color: 'var(--ink)',
+        padding: '32px 20px 64px',
+      }}
+    >
+      <div
+        style={{
+          maxWidth: '720px',
+          margin: '0 auto',
+          background: 'var(--surface)',
+          border: '1px solid var(--border)',
+          borderRadius: '16px',
+          padding: '28px 24px',
+          lineHeight: 1.65,
+        }}
+      >
+        <p style={{ margin: '0 0 12px', fontSize: '0.9rem' }}>
+          <Link href="/" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>
+            &larr; Back to bhaJamISai
+          </Link>
+        </p>
+
+        <h1 style={{ margin: '0 0 6px', fontSize: '1.75rem' }}>Privacy Policy</h1>
+        <p style={{ margin: '0 0 24px', color: 'var(--muted)', fontSize: '0.92rem' }}>
+          bhaJamISai (<strong>bhajamisai.app</strong>) &middot; Last updated December 2026
+        </p>
+
+        <section style={{ marginBottom: '20px' }}>
+          <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>1. Information We Collect</h2>
+          <p style={{ margin: 0 }}>
+            You can browse bhajan lyrics, stream audio, and use Projector mode without signing in. If
+            you choose to sign in with Google or Email/Password via Firebase Authentication, we
+            receive your display name, email address, and (when provided by Google) profile photo URL
+            to identify your account across devices.
+          </p>
+        </section>
+
+        <section style={{ marginBottom: '20px' }}>
+          <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>2. How We Use Your Data</h2>
+          <p style={{ margin: 0 }}>
+            Your account data is stored in Google Firebase (Authentication and Cloud Firestore)
+            solely to sync your liked bhajans, recently played history, custom setlists, theme
+            preferences, Sai Center sign-ups, and optional lyric or metadata suggestions. We do not
+            sell, rent, or share your personal information for advertising.
+          </p>
+        </section>
+
+        <section style={{ marginBottom: '20px' }}>
+          <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>3. Third-Party Services</h2>
+          <p style={{ margin: 0 }}>
+            Embedded YouTube bhajan videos and Google Sign-In are subject to Google&rsquo;s privacy
+            policies. Transactional moderation or Sai Center notifications are sent strictly when
+            requested by your submissions.
+          </p>
+        </section>
+
+        <section>
+          <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>4. Data Deletion &amp; Contact</h2>
+          <p style={{ margin: 0 }}>
+            You can request removal of your synced account data at any time by emailing{' '}
+            <a href="mailto:pschax@gmail.com" style={{ color: 'var(--accent)' }}>
+              pschax@gmail.com
+            </a>
+            .
+          </p>
+        </section>
+      </div>
+    </main>
+  );
+}

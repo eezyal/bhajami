@@ -19,7 +19,11 @@ import {
 } from '@/lib/catalog-store';
 import { dispatchAdminCorrectionEmail } from '@/lib/email';
 import { extractBearerToken, verifyUserBearerToken } from '@/lib/firebase-admin';
-import { hasCloudConfig } from '@/lib/firestore-rest';
+import {
+  hasCloudConfig,
+  normalizeHttpOrUploadedUrl,
+  sanitizeProposedMetadata,
+} from '@/lib/firestore-rest';
 import { logEvent } from '@/lib/logger';
 
 export const runtime = 'nodejs';
@@ -79,18 +83,21 @@ function sanitizeAudioSubmission(
   raw: AudioSubmissionInfo | null | undefined,
 ): AudioSubmissionInfo | null {
   if (!raw || typeof raw.url !== 'string' || !raw.url.trim()) return null;
+  const normalizedUrl = normalizeHttpOrUploadedUrl(raw.url, true);
+  if (!normalizedUrl) return null;
   const info: AudioSubmissionInfo = {
-    url: raw.url.trim(),
-    label: (raw.label || 'Community Audio Recording').trim(),
+    url: normalizedUrl,
+    label: (raw.label || 'Community Audio Recording').trim().slice(0, 200),
     sourceKind: raw.sourceKind === 'uploaded_file' ? 'uploaded_file' : 'external_url',
   };
   if (typeof raw.mimeType === 'string' && raw.mimeType.trim()) {
-    info.mimeType = raw.mimeType.trim();
+    info.mimeType = raw.mimeType.trim().slice(0, 80);
   }
   if (
     typeof raw.durationSec === 'number' &&
     Number.isFinite(raw.durationSec) &&
-    raw.durationSec >= 0
+    raw.durationSec >= 0 &&
+    raw.durationSec <= 7200
   ) {
     info.durationSec = raw.durationSec;
   }
@@ -180,39 +187,33 @@ export async function POST(request: NextRequest) {
         : 'lyric_correction';
 
     const audioSubmission = sanitizeAudioSubmission(body.audioSubmission);
+    if (typeof body.audioSubmission?.url === 'string' && body.audioSubmission.url.trim() && !audioSubmission) {
+      return NextResponse.json(
+        { error: 'Please enter a valid http(s):// audio or YouTube URL (e.g., https://youtu.be/...).' },
+        { status: 400 },
+      );
+    }
+    const sanitizedMetadata = sanitizeProposedMetadata(body.proposedMetadata) ?? undefined;
     if (isAnonymousUniversal) {
-      if (submissionType !== 'lyric_correction' && submissionType !== 'alternate_lyrics') {
-        return NextResponse.json(
-          {
-            error:
-              'Anonymous Universal Sairam contributions support lyric suggestions and alternate scripts. Please sign in to submit new bhajans or audio uploads.',
-          },
-          { status: 403 },
-        );
-      }
-      if (audioSubmission) {
-        return NextResponse.json(
-          { error: 'Please sign in before attaching audio recordings to a submission.' },
-          { status: 403 },
-        );
-      }
       if (!checkAndRecordUniversalSairamRate(getClientIpKey(request))) {
         return NextResponse.json(
-          { error: 'Too many anonymous lyric suggestions from this device. Please try again later or sign in.' },
+          { error: 'Too many anonymous change suggestions from this device. Please try again later or sign in.' },
           { status: 429 },
         );
       }
     }
 
-    const submitterName = isAnonymousUniversal
-      ? UNIVERSAL_SAIRAM_NAME
-      : (body.submitterName || '').trim();
-    const submitterEmail = isAnonymousUniversal
-      ? UNIVERSAL_SAIRAM_EMAIL
-      : (body.submitterEmail || '').trim();
-    const reasonOrSource = isAnonymousUniversal
-      ? (body.reasonOrSource || '').trim() || 'Suggested via Universal Sairam community lyrics'
-      : (body.reasonOrSource || '').trim();
+    const submitterName = (
+      isAnonymousUniversal ? UNIVERSAL_SAIRAM_NAME : (body.submitterName || '').trim()
+    ).slice(0, 120);
+    const submitterEmail = (
+      isAnonymousUniversal ? UNIVERSAL_SAIRAM_EMAIL : (body.submitterEmail || '').trim()
+    ).slice(0, 254);
+    const reasonOrSource = (
+      isAnonymousUniversal
+        ? (body.reasonOrSource || '').trim() || 'Suggested via Universal Sairam community lyrics'
+        : (body.reasonOrSource || '').trim()
+    ).slice(0, 1000);
     const alternateScriptKind =
       (body.alternateScriptKind || '').trim().slice(0, 40) || undefined;
 
@@ -223,24 +224,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const lines = Array.isArray(body.proposedLyrics)
-      ? body.proposedLyrics.map((l) => l.trim()).filter(Boolean)
-      : String(body.proposedLyrics || '')
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter(Boolean);
+    const lines = (
+      Array.isArray(body.proposedLyrics)
+        ? body.proposedLyrics.map((l) => l.trim()).filter(Boolean)
+        : String(body.proposedLyrics || '')
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean)
+    ).slice(0, 200);
 
-    const hasMetaChanges = Boolean(
-      body.proposedMetadata &&
-        Object.values(body.proposedMetadata).some(
-          (v) =>
-            (typeof v === 'string' && v.trim() !== '') ||
-            (typeof v === 'number' && Number.isFinite(v)),
-        ),
-    );
+    const hasMetaChanges = Boolean(sanitizedMetadata && Object.keys(sanitizedMetadata).length > 0);
 
-    let resolvedBhajanId = (body.bhajanId || '').trim();
-    let resolvedTitle = (body.bhajanTitle || body.proposedMetadata?.title || '').trim();
+    let resolvedBhajanId = (body.bhajanId || '').trim().slice(0, 120);
+    let resolvedTitle = (body.bhajanTitle || body.proposedMetadata?.title || '').trim().slice(0, 200);
     let scriptLabel = (body.script || '').trim();
     let originalLines: string[] = [];
 
@@ -282,9 +278,9 @@ export async function POST(request: NextRequest) {
 
       const diff = computeLyricsDiff(originalLines, lines);
       if (submissionType === 'lyric_correction') {
-        if (lines.length === 0) {
+        if (lines.length === 0 && !hasMetaChanges && !audioSubmission) {
           return NextResponse.json(
-            { error: 'Proposed lyrics must include at least one non-empty line.' },
+            { error: 'Please suggest at least one lyrics edit, metadata change, or audio recording.' },
             { status: 400 },
           );
         }
@@ -323,9 +319,9 @@ export async function POST(request: NextRequest) {
       submissionType,
       script: safeScriptLabel,
       alternateScriptKind,
-      originalLyrics: originalLines,
+      originalLyrics: originalLines.slice(0, 200),
       proposedLyrics: lines,
-      proposedMetadata: body.proposedMetadata,
+      proposedMetadata: sanitizedMetadata,
       audioSubmission,
       reasonOrSource,
       submitterName,

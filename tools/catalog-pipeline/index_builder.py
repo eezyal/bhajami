@@ -189,7 +189,9 @@ def project_bhajan_to_index_entry(
         if "hanuman" in deity.lower() and "anjaneya" not in title.lower()
         else deity
     )
-    raw_search = " ".join(part for part in (title, deity_search, raga_name, " ".join(unique_lyric_lines)) if part)
+    header_raw = " ".join(part for part in (title, deity_search, raga_name) if part)
+    lyrics_raw = " | ".join(unique_lyric_lines)
+    raw_search = " | ".join(part for part in (header_raw, lyrics_raw) if part)
     search_text = _clean_search_snippet(raw_search, max_len=800)
 
     token_set: list[str] = []

@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal,
+  Platform,
   Pressable,
   SafeAreaView,
   ScrollView,
@@ -10,11 +11,14 @@ import {
   View,
 } from 'react-native';
 import {
+  CANONICAL_TEMPO_OPTIONS,
   UNIVERSAL_SAIRAM_EMAIL,
   UNIVERSAL_SAIRAM_NAME,
   hasAuthenticBhajanLyrics,
+  type AudioSubmissionInfo,
   type Bhajan,
   type DevotionalThemeDefinition,
+  type ProposedMetadataPatch,
   type SubmissionType,
 } from '@bhajami/shared';
 import { DevotionalButton } from './DevotionalButton';
@@ -36,6 +40,8 @@ interface SuggestLyricsModalProps {
   theme: DevotionalThemeDefinition;
   bhajan: Bhajan | null;
   activeScriptIndex?: number;
+  initialMode?: SubmissionType;
+  initialNewTitle?: string;
   user: MobileSessionUser | null;
   apiBaseUrl: string;
   onSubmitted?: () => void;
@@ -47,6 +53,8 @@ export function SuggestLyricsModal({
   theme,
   bhajan,
   activeScriptIndex = 0,
+  initialMode = 'lyric_correction',
+  initialNewTitle = '',
   user,
   apiBaseUrl,
   onSubmitted,
@@ -54,62 +62,217 @@ export function SuggestLyricsModal({
   const hasExisting = useMemo(() => hasAuthenticBhajanLyrics(bhajan), [bhajan]);
   const activeSet = bhajan?.lyricsSets?.[activeScriptIndex] ?? bhajan?.lyricsSets?.[0] ?? null;
 
-  const [mode, setMode] = useState<'lyric_correction' | 'alternate_lyrics'>('lyric_correction');
+  const [step, setStep] = useState<'edit' | 'summary'>('edit');
+  const [mode, setMode] = useState<SubmissionType>(initialMode);
+  const [titleField, setTitleField] = useState('');
   const [script, setScript] = useState<string>('Sanskrit / Hindi (Roman)');
   const [lyricsText, setLyricsText] = useState('');
+  const [deity, setDeity] = useState('');
+  const [language, setLanguage] = useState('');
+  const [ragaName, setRagaName] = useState('');
+  const [beat, setBeat] = useState('');
+  const [tempo, setTempo] = useState('');
+  const [gentsPitchRaw, setGentsPitchRaw] = useState('');
+  const [ladiesPitchRaw, setLadiesPitchRaw] = useState('');
   const [meaning, setMeaning] = useState('');
+  const [audioUrl, setAudioUrl] = useState('');
+  const [audioLabel, setAudioLabel] = useState('');
+  const [audioMimeType, setAudioMimeType] = useState<string | undefined>(undefined);
+  const [audioSourceKind, setAudioSourceKind] = useState<'uploaded_file' | 'external_url'>(
+    'external_url',
+  );
+  const [uploadingAudio, setUploadingAudio] = useState(false);
   const [reasonOrSource, setReasonOrSource] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submittedId, setSubmittedId] = useState<string | null>(null);
+  const webFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!visible) return;
+    setStep('edit');
     setErrorMsg(null);
     setSubmittedId(null);
-    setMode('lyric_correction');
+    const resolvedMode: SubmissionType = !bhajan ? 'new_bhajan' : initialMode;
+    setMode(resolvedMode);
+    setTitleField(resolvedMode === 'new_bhajan' ? initialNewTitle.trim() : '');
     setScript(
       hasExisting
-        ? activeSet?.language || 'Devanagari (Hindi / Sanskrit)'
+        ? activeSet?.language || 'Sanskrit / Hindi (Roman)'
         : 'Sanskrit / Hindi (Roman)',
     );
-    setLyricsText(hasExisting && activeSet?.lines?.length ? activeSet.lines.join('\n') : '');
+    setLyricsText(
+      resolvedMode === 'lyric_correction' && hasExisting && activeSet?.lines?.length
+        ? activeSet.lines.join('\n')
+        : '',
+    );
+    setDeity('');
+    setLanguage('');
+    setRagaName('');
+    setBeat('');
+    setTempo('');
+    setGentsPitchRaw('');
+    setLadiesPitchRaw('');
     setMeaning('');
+    setAudioUrl('');
+    setAudioLabel('');
+    setAudioMimeType(undefined);
+    setAudioSourceKind('external_url');
     setReasonOrSource('');
-  }, [activeSet, bhajan?.id, hasExisting, visible]);
+  }, [activeSet, bhajan, hasExisting, initialMode, initialNewTitle, visible]);
 
-  const handleModeChange = (nextMode: 'lyric_correction' | 'alternate_lyrics') => {
+  const handleModeChange = (nextMode: SubmissionType) => {
     setMode(nextMode);
     setErrorMsg(null);
     if (nextMode === 'lyric_correction') {
       setScript(hasExisting ? activeSet?.language || 'Sanskrit / Hindi (Roman)' : 'Sanskrit / Hindi (Roman)');
       setLyricsText(hasExisting && activeSet?.lines?.length ? activeSet.lines.join('\n') : '');
-    } else {
+    } else if (nextMode === 'alternate_lyrics' || nextMode === 'new_bhajan') {
       setScript('Devanagari (Hindi / Sanskrit)');
       setLyricsText('');
     }
   };
 
-  const handleSubmit = async () => {
-    if (!bhajan || submitting) return;
-    const lines = lyricsText
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    if (lines.length === 0) {
-      setErrorMsg('Please enter at least one non-empty line of lyrics.');
-      return;
+  const lines = useMemo(
+    () =>
+      lyricsText
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean),
+    [lyricsText],
+  );
+
+  const buildProposedMetadata = (): ProposedMetadataPatch | undefined => {
+    const patch: ProposedMetadataPatch = {};
+    if (titleField.trim()) patch.title = titleField.trim();
+    if (deity.trim()) patch.deity = deity.trim();
+    if (language.trim()) patch.language = language.trim();
+    if (ragaName.trim()) patch.ragaName = ragaName.trim();
+    if (beat.trim()) patch.beat = beat.trim();
+    if (tempo.trim()) patch.tempo = tempo.trim();
+    if (gentsPitchRaw.trim()) patch.gentsPitchRaw = gentsPitchRaw.trim();
+    if (ladiesPitchRaw.trim()) patch.ladiesPitchRaw = ladiesPitchRaw.trim();
+    if (meaning.trim()) patch.meaning = meaning.trim();
+    return Object.keys(patch).length > 0 ? patch : undefined;
+  };
+
+  const buildAudioSubmission = (): AudioSubmissionInfo | null => {
+    const trimmedUrl = audioUrl.trim();
+    if (!trimmedUrl) return null;
+    return {
+      url: trimmedUrl,
+      label:
+        audioLabel.trim() ||
+        (mode === 'new_bhajan'
+          ? `${titleField.trim() || 'New Bhajan'} Recording`
+          : `${bhajan?.title || 'Bhajan'} Audio`),
+      mimeType: audioMimeType,
+      sourceKind: audioSourceKind,
+    };
+  };
+
+  const handleWebAudioFileChange = async (fileList: FileList | null) => {
+    const file = fileList?.[0];
+    if (!file) return;
+    setUploadingAudio(true);
+    setErrorMsg(null);
+    try {
+      const idToken = user ? await getMobileFirebaseIdToken() : null;
+      const formData = new FormData();
+      formData.append('file', file);
+      const headers: Record<string, string> = {};
+      if (idToken) {
+        headers.Authorization = `Bearer ${idToken}`;
+      } else {
+        headers['x-bhajami-universal-sairam'] = '1';
+      }
+      const base = apiBaseUrl.replace(/\/$/, '');
+      const res = await fetch(`${base}/api/uploaded-audio`, {
+        method: 'POST',
+        headers,
+        body: formData,
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        url?: string;
+        mimeType?: string;
+      };
+      if (!res.ok || !json.url) {
+        setErrorMsg(json.error || `Audio upload failed (HTTP ${res.status}).`);
+        return;
+      }
+      setAudioUrl(json.url);
+      setAudioMimeType(json.mimeType);
+      setAudioSourceKind('uploaded_file');
+      if (!audioLabel.trim()) {
+        setAudioLabel(file.name.replace(/\.[^.]+$/, ''));
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to upload audio file.');
+    } finally {
+      setUploadingAudio(false);
     }
+  };
+
+  const handleReviewSummary = () => {
+    setErrorMsg(null);
+    const meta = buildProposedMetadata();
+    const audio = buildAudioSubmission();
+
+    if (mode === 'new_bhajan') {
+      if (!titleField.trim()) {
+        setErrorMsg('Please enter the bhajan title.');
+        return;
+      }
+      if (lines.length === 0) {
+        setErrorMsg('Please enter at least one line of bhajan lyrics (mandatory for adding a new bhajan).');
+        return;
+      }
+    } else if (mode === 'alternate_lyrics') {
+      if (lines.length === 0) {
+        setErrorMsg('Please enter at least one line of alternate lyrics.');
+        return;
+      }
+    } else if (mode === 'metadata_addition') {
+      if (!meta && !audio) {
+        setErrorMsg('Please fill in at least one metadata field or attach an audio/video link.');
+        return;
+      }
+    } else {
+      const origLines = activeSet?.lines ?? [];
+      const lyricsChanged =
+        lines.length !== origLines.length ||
+        lines.some((line, i) => line !== (origLines[i] || '').trim());
+      if (!lyricsChanged && !meta && !audio) {
+        setErrorMsg('No lyrics, metadata, or audio changes detected yet.');
+        return;
+      }
+    }
+
+    setStep('summary');
+  };
+
+  const handleConfirmSubmit = async () => {
+    if (submitting) return;
+    const meta = buildProposedMetadata();
+    const audio = buildAudioSubmission();
+    const origLines = activeSet?.lines ?? [];
+    const lyricsChanged =
+      lines.length !== origLines.length ||
+      lines.some((line, i) => line !== (origLines[i] || '').trim());
+    const effectiveMode: SubmissionType =
+      mode === 'lyric_correction' && !lyricsChanged && (meta || audio)
+        ? 'metadata_addition'
+        : mode;
 
     setSubmitting(true);
     setErrorMsg(null);
     try {
       const idToken = user ? await getMobileFirebaseIdToken() : null;
       const useUniversalSairam = !user || !idToken;
-      const submissionType: SubmissionType = mode;
       const submitterName = useUniversalSairam
         ? UNIVERSAL_SAIRAM_NAME
-        : user?.name?.trim() || user?.email?.split('@')[0] || 'bhaJami Member';
+        : user?.name?.trim() || user?.email?.split('@')[0] || 'bhaJamISai Member';
       const submitterEmail = useUniversalSairam
         ? UNIVERSAL_SAIRAM_EMAIL
         : user?.email?.trim() || UNIVERSAL_SAIRAM_EMAIL;
@@ -122,17 +285,19 @@ export function SuggestLyricsModal({
           ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
         },
         body: JSON.stringify({
-          bhajanId: bhajan.id,
-          bhajanTitle: bhajan.title,
-          submissionType,
-          script,
-          proposedLyrics: lines,
-          proposedMetadata: meaning.trim() ? { meaning: meaning.trim() } : undefined,
+          bhajanId: effectiveMode === 'new_bhajan' ? undefined : bhajan?.id,
+          bhajanTitle:
+            effectiveMode === 'new_bhajan' ? titleField.trim() : bhajan?.title,
+          submissionType: effectiveMode,
+          script: effectiveMode === 'new_bhajan' ? language.trim() || script : script,
+          proposedLyrics: effectiveMode === 'metadata_addition' ? [] : lines,
+          proposedMetadata: meta,
+          audioSubmission: audio,
           reasonOrSource:
             reasonOrSource.trim() ||
             (useUniversalSairam
-              ? 'Suggested via Universal Sairam community lyrics'
-              : 'Submitted from bhaJami Mobile'),
+              ? 'Suggested via Universal Sairam community change request'
+              : 'Submitted from bhaJamISai Mobile'),
           submitterName,
           submitterEmail,
           submitterUid: !useUniversalSairam && idToken ? user?.uid ?? null : null,
@@ -144,21 +309,24 @@ export function SuggestLyricsModal({
         correction?: { id: string };
       };
       if (!res.ok) {
-        setErrorMsg(json.error || `Could not submit lyrics (HTTP ${res.status}).`);
+        setErrorMsg(json.error || `Could not submit change request (HTTP ${res.status}).`);
         return;
       }
       setSubmittedId(json.correction?.id || 'pending');
       onSubmitted?.();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Network error submitting lyrics.');
+      setErrorMsg(err instanceof Error ? err.message : 'Network error submitting change request.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  if (!visible || !bhajan) return null;
+  if (!visible || (!bhajan && mode !== 'new_bhajan')) return null;
 
   const isAnonymous = !user;
+  const metaRows = Object.entries(buildProposedMetadata() ?? {}).filter(
+    ([, val]) => val !== undefined && String(val).trim() !== '',
+  );
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -171,7 +339,11 @@ export function SuggestLyricsModal({
         >
           <View style={{ flex: 1 }}>
             <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>
-              Suggest Lyrics · {bhajan.title}
+              {step === 'summary'
+                ? 'Review Summary'
+                : mode === 'new_bhajan'
+                  ? 'Add New Bhajan'
+                  : `Suggest Change · ${bhajan?.title || 'Bhajan'}`}
             </Text>
             <Text style={[styles.subtitle, { color: theme.textMuted }]} numberOfLines={1}>
               {isAnonymous
@@ -193,19 +365,96 @@ export function SuggestLyricsModal({
               ]}
             >
               <Text style={[styles.sectionTitle, { color: theme.badgeSuccessText }]}>
-                Sairam! Submitted to Admin Queue ({submittedId})
+                Sairam! Queued as Change Request ({submittedId})
               </Text>
               <Text style={[styles.copy, { color: theme.text }]}>
                 {isAnonymous
-                  ? 'Submitted anonymously as Universal Sairam for moderator review before publishing live.'
-                  : 'Submitted for moderator review before publishing live.'}
+                  ? 'Submitted anonymously as Universal Sairam for admin review before publishing live.'
+                  : 'Submitted to Admin Queue. Track status and admin responses in Account -> My Suggestions.'}
               </Text>
               <DevotionalButton theme={theme} variant="primary" size="sm" onPress={onClose}>
                 <Text style={{ color: theme.accentText, fontWeight: '700', fontSize: 13 }}>
-                  Back to Bhajan
+                  Done
                 </Text>
               </DevotionalButton>
             </View>
+          ) : step === 'summary' ? (
+            <>
+              <View
+                style={[
+                  styles.card,
+                  { backgroundColor: theme.surface, borderColor: theme.accent },
+                ]}
+              >
+                <Text style={[styles.sectionTitle, { color: theme.accent }]}>
+                  {mode === 'new_bhajan' ? 'New Bhajan Summary' : 'Change Request Summary'}
+                </Text>
+                <Text style={[styles.copy, { color: theme.text }]}>
+                  Title: {mode === 'new_bhajan' ? titleField.trim() : titleField.trim() || bhajan?.title}
+                </Text>
+                <Text style={[styles.copy, { color: theme.textMuted }]}>
+                  Submitter: {isAnonymous ? `${UNIVERSAL_SAIRAM_NAME} (Anonymous)` : user?.name || user?.email}
+                </Text>
+                {lines.length > 0 && mode !== 'metadata_addition' ? (
+                  <View style={styles.fieldGroup}>
+                    <Text style={[styles.label, { color: theme.text }]}>
+                      Lyrics ({lines.length} lines)
+                    </Text>
+                    <Text style={[styles.copy, { color: theme.text }]}>{lines.join('\n')}</Text>
+                  </View>
+                ) : null}
+                {metaRows.length > 0 ? (
+                  <View style={styles.fieldGroup}>
+                    <Text style={[styles.label, { color: theme.text }]}>Metadata</Text>
+                    {metaRows.map(([k, v]) => (
+                      <Text key={k} style={[styles.copy, { color: theme.text }]}>
+                        • {k}: {String(v)}
+                      </Text>
+                    ))}
+                  </View>
+                ) : null}
+                {audioUrl.trim() ? (
+                  <Text style={[styles.copy, { color: theme.text }]}>
+                    Audio / Video: {audioLabel.trim() || 'Recording'} ({audioUrl.trim()})
+                  </Text>
+                ) : null}
+                {reasonOrSource.trim() ? (
+                  <Text style={[styles.copy, { color: theme.textMuted }]}>
+                    Note / Source: {reasonOrSource.trim()}
+                  </Text>
+                ) : null}
+              </View>
+
+              {errorMsg ? (
+                <Text style={[styles.errorText, { color: theme.danger }]}>{errorMsg}</Text>
+              ) : null}
+
+              <View style={styles.chipRow}>
+                <DevotionalButton
+                  theme={theme}
+                  variant="secondary"
+                  disabled={submitting}
+                  onPress={() => {
+                    setErrorMsg(null);
+                    setStep('edit');
+                  }}
+                >
+                  <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>
+                    ← Back &amp; Modify
+                  </Text>
+                </DevotionalButton>
+                <DevotionalButton
+                  theme={theme}
+                  variant="primary"
+                  disabled={submitting}
+                  onPress={() => void handleConfirmSubmit()}
+                >
+                  <Text style={{ color: theme.accentText, fontWeight: '700', fontSize: 13 }}>
+                    {submitting ? 'Submitting…' : 'Confirm & Submit'}
+                  </Text>
+                </DevotionalButton>
+              </View>
+            </>
           ) : (
             <>
               <View
@@ -217,50 +466,69 @@ export function SuggestLyricsModal({
                 <Text style={[styles.sectionTitle, { color: theme.accent }]}>
                   {isAnonymous
                     ? 'Universal Sairam (No Login Needed)'
-                    : 'Signed-In Community Contribution'}
+                    : 'Signed-In Change Request'}
                 </Text>
                 <Text style={[styles.copy, { color: theme.textMuted }]}>
-                  {hasExisting
-                    ? 'Propose refined lines or contribute an alternate script. All submissions enter the Admin Queue for review.'
-                    : 'This bhajan does not have lyrics yet. Enter the verses below to send them to the Admin Queue for approval.'}
+                  {mode === 'new_bhajan'
+                    ? 'Title and Lyrics are required to add a new bhajan. All other metadata & audio/video links are optional.'
+                    : 'Propose changes to lyrics, any metadata field, or attach an alternate MP3 / YouTube link. Review summary before submitting.'}
                 </Text>
               </View>
 
-              <View style={styles.chipRow}>
-                {(
-                  [
-                    ['lyric_correction', hasExisting ? 'Correct Lyrics' : 'Add Missing Lyrics'],
-                    ['alternate_lyrics', 'Alternate Script'],
-                  ] as const
-                ).map(([key, label]) => {
-                  const selected = mode === key;
-                  return (
-                    <Pressable
-                      key={key}
-                      onPress={() => handleModeChange(key)}
-                      style={[
-                        styles.chip,
-                        {
-                          backgroundColor: selected ? theme.accent : theme.surfaceRaised,
-                          borderColor: selected ? theme.accent : theme.border,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={{
-                          color: selected ? theme.accentText : theme.text,
-                          fontSize: 12,
-                          fontWeight: '700',
-                        }}
+              {bhajan ? (
+                <View style={styles.chipRow}>
+                  {(
+                    [
+                      ['lyric_correction', 'Lyrics & Any Field'],
+                      ['alternate_lyrics', 'Alternate Script'],
+                      ['metadata_addition', 'Metadata / Audio Only'],
+                    ] as const
+                  ).map(([key, label]) => {
+                    const selected = mode === key;
+                    return (
+                      <Pressable
+                        key={key}
+                        onPress={() => handleModeChange(key)}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: selected ? theme.accent : theme.surfaceRaised,
+                            borderColor: selected ? theme.accent : theme.border,
+                          },
+                        ]}
                       >
-                        {label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
+                        <Text
+                          style={{
+                            color: selected ? theme.accentText : theme.text,
+                            fontSize: 12,
+                            fontWeight: '700',
+                          }}
+                        >
+                          {label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : null}
+
+              <View style={styles.fieldGroup}>
+                <Text style={[styles.label, { color: theme.text }]}>
+                  {mode === 'new_bhajan' ? 'Bhajan Title (required)' : 'Suggested Title Override (optional)'}
+                </Text>
+                <TextInput
+                  value={titleField}
+                  onChangeText={setTitleField}
+                  placeholder={bhajan?.title || 'e.g., Sai Prem Devara'}
+                  placeholderTextColor={theme.textMuted}
+                  style={[
+                    styles.input,
+                    { backgroundColor: theme.surface, borderColor: theme.border, color: theme.text },
+                  ]}
+                />
               </View>
 
-              {(mode === 'alternate_lyrics' || !hasExisting) && (
+              {(mode === 'alternate_lyrics' || (!hasExisting && mode !== 'metadata_addition')) && (
                 <View style={styles.fieldGroup}>
                   <Text style={[styles.label, { color: theme.text }]}>Lyrics Script</Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false}>
@@ -296,43 +564,173 @@ export function SuggestLyricsModal({
                 </View>
               )}
 
+              {mode !== 'metadata_addition' && (
+                <View style={styles.fieldGroup}>
+                  <Text style={[styles.label, { color: theme.text }]}>
+                    {mode === 'new_bhajan'
+                      ? 'Bhajan Lyrics (required — one line per verse)'
+                      : 'Proposed Lyrics (optional if updating metadata/audio only)'}
+                  </Text>
+                  <TextInput
+                    multiline
+                    textAlignVertical="top"
+                    value={lyricsText}
+                    onChangeText={setLyricsText}
+                    placeholder="Enter bhajan lines, one verse per line..."
+                    placeholderTextColor={theme.textMuted}
+                    style={[
+                      styles.textArea,
+                      {
+                        backgroundColor: theme.surface,
+                        borderColor: theme.border,
+                        color: theme.text,
+                      },
+                    ]}
+                  />
+                </View>
+              )}
+
+              {/* Audio / Video Attachment */}
               <View style={styles.fieldGroup}>
                 <Text style={[styles.label, { color: theme.text }]}>
-                  Proposed Lyrics (one line per verse)
+                  Alternate Audio MP3 / Video URL (optional)
                 </Text>
+                {Platform.OS === 'web' ? (
+                  <View style={styles.chipRow}>
+                    <input
+                      ref={(el) => {
+                        webFileInputRef.current = el;
+                      }}
+                      type="file"
+                      accept=".mp3,.m4a,.mp4,.aac,.wav,.ogg,.opus,.webm,audio/*"
+                      style={{ display: 'none' }}
+                      onChange={(e) => void handleWebAudioFileChange(e.target.files)}
+                    />
+                    <Pressable
+                      disabled={uploadingAudio}
+                      onPress={() => webFileInputRef.current?.click()}
+                      style={[
+                        styles.chip,
+                        { backgroundColor: theme.surfaceRaised, borderColor: theme.accent },
+                      ]}
+                    >
+                      <Text style={{ color: theme.accent, fontSize: 12, fontWeight: '700' }}>
+                        {uploadingAudio ? 'Uploading Audio…' : '↑ Upload MP3 / Audio File'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
                 <TextInput
-                  multiline
-                  textAlignVertical="top"
-                  value={lyricsText}
-                  onChangeText={setLyricsText}
-                  placeholder="Enter bhajan lines, one verse per line..."
+                  value={audioUrl}
+                  onChangeText={(val) => {
+                    setAudioUrl(val);
+                    setAudioSourceKind(
+                      val.startsWith('/api/uploaded-audio') ? 'uploaded_file' : 'external_url',
+                    );
+                  }}
+                  placeholder="https://... (MP3 URL or YouTube link)"
+                  placeholderTextColor={theme.textMuted}
+                  autoCapitalize="none"
+                  style={[
+                    styles.input,
+                    { backgroundColor: theme.surface, borderColor: theme.border, color: theme.text },
+                  ]}
+                />
+                <TextInput
+                  value={audioLabel}
+                  onChangeText={setAudioLabel}
+                  placeholder="Recording label (optional, e.g., Prasanthi Choir)"
                   placeholderTextColor={theme.textMuted}
                   style={[
-                    styles.textArea,
-                    {
-                      backgroundColor: theme.surface,
-                      borderColor: theme.border,
-                      color: theme.text,
-                    },
+                    styles.input,
+                    { backgroundColor: theme.surface, borderColor: theme.border, color: theme.text },
                   ]}
                 />
               </View>
 
+              {/* Optional Metadata Fields */}
               <View style={styles.fieldGroup}>
-                <Text style={[styles.label, { color: theme.text }]}>Meaning (optional)</Text>
+                <Text style={[styles.label, { color: theme.text }]}>
+                  Metadata Suggestions (all optional)
+                </Text>
+                <TextInput
+                  value={deity}
+                  onChangeText={setDeity}
+                  placeholder={`Deity (${bhajan?.deity || 'e.g., Sai, Ganesha, Devi'})`}
+                  placeholderTextColor={theme.textMuted}
+                  style={[styles.input, { backgroundColor: theme.surface, borderColor: theme.border, color: theme.text }]}
+                />
+                <TextInput
+                  value={language}
+                  onChangeText={setLanguage}
+                  placeholder={`Language (${bhajan?.language || 'e.g., Sanskrit / Hindi'})`}
+                  placeholderTextColor={theme.textMuted}
+                  style={[styles.input, { backgroundColor: theme.surface, borderColor: theme.border, color: theme.text }]}
+                />
+                <TextInput
+                  value={ragaName}
+                  onChangeText={setRagaName}
+                  placeholder={`Raga (${bhajan?.raga?.name || 'e.g., Mohanam / Bhoop'})`}
+                  placeholderTextColor={theme.textMuted}
+                  style={[styles.input, { backgroundColor: theme.surface, borderColor: theme.border, color: theme.text }]}
+                />
+                <TextInput
+                  value={beat}
+                  onChangeText={setBeat}
+                  placeholder={`Beat / Tala (${bhajan?.beat || 'e.g., 8 Beat / Kaharwa'})`}
+                  placeholderTextColor={theme.textMuted}
+                  style={[styles.input, { backgroundColor: theme.surface, borderColor: theme.border, color: theme.text }]}
+                />
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <View style={styles.chipRow}>
+                    {CANONICAL_TEMPO_OPTIONS.map((opt) => {
+                      const selected = tempo === opt.value;
+                      return (
+                        <Pressable
+                          key={opt.value}
+                          onPress={() => setTempo((prev) => (prev === opt.value ? '' : opt.value))}
+                          style={[
+                            styles.chip,
+                            {
+                              backgroundColor: selected ? theme.accent : theme.surface,
+                              borderColor: selected ? theme.accent : theme.border,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={{
+                              color: selected ? theme.accentText : theme.text,
+                              fontSize: 11,
+                              fontWeight: '600',
+                            }}
+                          >
+                            Tempo: {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
+                <TextInput
+                  value={gentsPitchRaw}
+                  onChangeText={setGentsPitchRaw}
+                  placeholder={`Gents Pitch (${bhajan?.gentsPitch?.raw || 'e.g., 2 Pancham / D'})`}
+                  placeholderTextColor={theme.textMuted}
+                  style={[styles.input, { backgroundColor: theme.surface, borderColor: theme.border, color: theme.text }]}
+                />
+                <TextInput
+                  value={ladiesPitchRaw}
+                  onChangeText={setLadiesPitchRaw}
+                  placeholder={`Ladies Pitch (${bhajan?.ladiesPitch?.raw || 'e.g., 5.5 Pancham / G#'})`}
+                  placeholderTextColor={theme.textMuted}
+                  style={[styles.input, { backgroundColor: theme.surface, borderColor: theme.border, color: theme.text }]}
+                />
                 <TextInput
                   value={meaning}
                   onChangeText={setMeaning}
-                  placeholder="Brief translation or devotional meaning..."
+                  placeholder="Meaning / Translation (optional)"
                   placeholderTextColor={theme.textMuted}
-                  style={[
-                    styles.input,
-                    {
-                      backgroundColor: theme.surface,
-                      borderColor: theme.border,
-                      color: theme.text,
-                    },
-                  ]}
+                  style={[styles.input, { backgroundColor: theme.surface, borderColor: theme.border, color: theme.text }]}
                 />
               </View>
 
@@ -363,15 +761,11 @@ export function SuggestLyricsModal({
               <DevotionalButton
                 theme={theme}
                 variant="primary"
-                disabled={submitting}
-                onPress={() => void handleSubmit()}
+                disabled={submitting || uploadingAudio}
+                onPress={handleReviewSummary}
               >
                 <Text style={{ color: theme.accentText, fontWeight: '700', fontSize: 14 }}>
-                  {submitting
-                    ? 'Submitting…'
-                    : isAnonymous
-                      ? 'Submit as Universal Sairam'
-                      : 'Submit for Admin Approval'}
+                  Review Summary →
                 </Text>
               </DevotionalButton>
             </>

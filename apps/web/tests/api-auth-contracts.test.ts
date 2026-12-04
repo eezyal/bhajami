@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { NextRequest } from 'next/server';
-import type { Bhajan } from '@bhajami/shared';
+import { isSafeSketchMaskUrl, type Bhajan } from '@bhajami/shared';
 import {
   isAdminIdentity,
   verifyAdminBearerToken,
@@ -18,7 +18,11 @@ import {
   hasCloudConfig,
   sanitizeProposedMetadata,
 } from '../src/lib/firestore-rest';
-import { inferScriptKind } from '../src/lib/catalog-store';
+import {
+  inferScriptKind,
+  listOutboxEmails,
+} from '../src/lib/catalog-store';
+import { DEFAULT_APPROVAL_MESSAGE } from '../src/lib/email';
 import { GET as getBhajansRoute } from '../src/app/api/bhajans/route';
 import { GET as getBhajanByIdRoute } from '../src/app/api/bhajans/[id]/route';
 import { GET as getHealthRoute } from '../src/app/api/health/route';
@@ -31,7 +35,21 @@ import {
   PATCH as patchCorrectionByIdRoute,
 } from '../src/app/api/corrections/[id]/route';
 import { GET as getLocalAudioRoute } from '../src/app/api/local-audio/route';
-import { POST as postUploadedAudioRoute } from '../src/app/api/uploaded-audio/route';
+import {
+  GET as getUploadedAudioRoute,
+  POST as postUploadedAudioRoute,
+} from '../src/app/api/uploaded-audio/route';
+import {
+  computeSketchAlphaMaps,
+  DEFAULT_SKETCH_CONVERSION_OPTIONS,
+} from '../src/lib/sketch-converter';
+import { invalidateSketchStoreCache } from '../src/lib/sketch-store';
+import { GET as getPublicSketchesRoute } from '../src/app/api/sketches/route';
+import { GET as getSketchAssetRoute } from '../src/app/api/sketches/asset/route';
+import {
+  DELETE as deleteAdminSketchRoute,
+  POST as postAdminSketchRoute,
+} from '../src/app/api/admin/sketches/route';
 
 const ENV_KEYS = [
   'FIREBASE_SERVICE_ACCOUNT_JSON',
@@ -214,7 +232,7 @@ describe('Phase 1 cloud config & server auth verification', () => {
     assert.equal(uploadPost.status, 401);
   });
 
-  it('permits anonymous Universal Sairam lyric suggestions in both local & cloud API modes while blocking disallowed types/audio', async () => {
+  it('permits anonymous Universal Sairam change requests & new bhajans (lyrics required) with optional audio in local & cloud modes', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bhajami-univ-sairam-'));
     try {
       setLocalTestEnv(tmpDir);
@@ -245,35 +263,38 @@ describe('Phase 1 cloud config & server auth verification', () => {
       assert.equal(okJson.correction.submitterUid, null);
       assert.equal(okJson.correction.status, 'pending');
 
-      setCloudTestEnv();
-      const blockedTypeRes = await postCorrectionsRoute(
+      const missingLyricsNewRes = await postCorrectionsRoute(
         new NextRequest('http://localhost:3000/api/corrections', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             submissionType: 'new_bhajan',
-            bhajanTitle: 'Disallowed Guest New Bhajan',
-            proposedLyrics: ['Line 1'],
+            bhajanTitle: 'Missing Lyrics Guest Bhajan',
+            proposedLyrics: [],
             universalSairam: true,
           }),
         }),
       );
-      assert.equal(blockedTypeRes.status, 403);
+      assert.equal(missingLyricsNewRes.status, 400);
 
-      const blockedAudioRes = await postCorrectionsRoute(
+      // Verify Universal Sairam can also submit lyric_correction with metadata + audioSubmission.
+      const changeWithAudioRes = await postCorrectionsRoute(
         new NextRequest('http://localhost:3000/api/corrections', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             bhajanId: 'aao-aao-nandalala',
             submissionType: 'lyric_correction',
-            proposedLyrics: ['Line 1'],
-            audioSubmission: { url: 'https://example.org/a.mp3', label: 'Audio' },
+            proposedMetadata: { ragaName: 'Bhimpalasi' },
+            audioSubmission: {
+              url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+              label: 'YouTube recording',
+            },
             universalSairam: true,
           }),
         }),
       );
-      assert.equal(blockedAudioRes.status, 403);
+      assert.equal(changeWithAudioRes.status, 201);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -357,16 +378,26 @@ describe('Phase 1 Firestore schema unification & sanitizers', () => {
     assert.ok(Array.isArray(fields.missingFields));
   });
 
-  it('omits disallowed id and emailNotification fields from rule-compliant correction docs', () => {
+  it('omits disallowed id and emailNotification fields and clamps oversized strings to firestore.rules bounds', () => {
     const fields = buildRuleCompliantCorrectionFields(
       {
         id: 'corr_test_1',
         bhajanId: 'aao-aao-nandalala',
-        bhajanTitle: 'Aao Aao Nandalala',
+        bhajanTitle: 'A'.repeat(250),
         submissionType: 'metadata_addition',
-        script: 'Roman',
+        script: 'Roman'.repeat(15),
         originalLyrics: [],
-        proposedLyrics: [],
+        proposedLyrics: Array.from({ length: 220 }, (_, i) => `Line ${i + 1}`),
+        proposedMetadata: {
+          beat: 'B'.repeat(90),
+          meaning: 'M'.repeat(2400),
+          sheetMusicUrl: 'sairhythms.sathyasai.org/sheet/1',
+        },
+        audioSubmission: {
+          url: 'youtu.be/dQw4w9WgXcQ',
+          label: 'L'.repeat(250),
+          sourceKind: 'external_url',
+        },
         reasonOrSource: 'Verified notebook',
         submitterName: 'Devotee',
         submitterEmail: 'devotee@example.org',
@@ -386,6 +417,17 @@ describe('Phase 1 Firestore schema unification & sanitizers', () => {
     assert.equal('id' in fields, false);
     assert.equal('emailNotification' in fields, false);
     assert.equal(fields.submitterUid, 'uid_123');
+    assert.equal(Object.keys(fields).length, 22);
+    assert.equal((fields.bhajanTitle as string).length, 200);
+    assert.equal((fields.script as string).length, 40);
+    assert.equal((fields.proposedLyrics as string[]).length, 200);
+    const meta = fields.proposedMetadata as Record<string, string>;
+    assert.equal(meta.beat.length, 60);
+    assert.equal(meta.meaning.length, 2000);
+    assert.equal(meta.sheetMusicUrl, 'https://sairhythms.sathyasai.org/sheet/1');
+    const audio = fields.audioSubmission as Record<string, string>;
+    assert.equal(audio.url, 'https://youtu.be/dQw4w9WgXcQ');
+    assert.equal(audio.label.length, 200);
   });
 });
 
@@ -481,6 +523,442 @@ describe('Phase 1 public catalog APIs, script inference & reject validation', ()
       );
       assert.equal(res.status, 400);
     } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('validates uploaded audio magic bytes, streams HTTP 206 byte ranges, and supports admin respond + YouTube approval', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bhajami-upload-respond-'));
+    try {
+      setLocalTestEnv(tmpDir);
+
+      // 1) Reject spoofed .mp3 without audio magic bytes
+      const badForm = new FormData();
+      badForm.set('file', new File([Buffer.from('not-an-mp3-payload-1234')], 'fake.mp3', { type: 'audio/mpeg' }));
+      const badUploadRes = await postUploadedAudioRoute(
+        new Request('http://localhost:3000/api/uploaded-audio', {
+          method: 'POST',
+          headers: { 'x-bhajami-universal-sairam': '1' },
+          body: badForm,
+        }),
+      );
+      assert.equal(badUploadRes.status, 400);
+
+      // 2) Accept real ID3 MP3 signature and stream 206 Partial Content byte range
+      const mp3Bytes = Buffer.concat([Buffer.from('ID3\x03\x00\x00\x00\x00\x00\x00'), Buffer.alloc(64, 0xaa)]);
+      const goodForm = new FormData();
+      goodForm.set('file', new File([mp3Bytes], 'test-recording.mp3', { type: 'audio/mpeg' }));
+      const goodUploadRes = await postUploadedAudioRoute(
+        new Request('http://localhost:3000/api/uploaded-audio', {
+          method: 'POST',
+          headers: { 'x-bhajami-universal-sairam': '1' },
+          body: goodForm,
+        }),
+      );
+      assert.equal(goodUploadRes.status, 201);
+      const uploadedJson = (await goodUploadRes.json()) as { fileName: string; url: string };
+      assert.ok(uploadedJson.url.startsWith('/api/uploaded-audio?file='));
+
+      const rangeRes = await getUploadedAudioRoute(
+        new Request(`http://localhost:3000${uploadedJson.url}`, {
+          headers: { Range: 'bytes=0-15' },
+        }),
+      );
+      assert.equal(rangeRes.status, 206);
+      assert.equal(rangeRes.headers.get('Accept-Ranges'), 'bytes');
+      assert.equal(rangeRes.headers.get('Content-Range'), `bytes 0-15/${mp3Bytes.length}`);
+      const sliceBuf = Buffer.from(await rangeRes.arrayBuffer());
+      assert.equal(sliceBuf.length, 16);
+
+      // 3) Create a correction with a YouTube audioSubmission, respond to user, and approve
+      const createdRes = await postCorrectionsRoute(
+        new NextRequest('http://localhost:3000/api/corrections', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            bhajanId: 'aao-aao-nandalala',
+            submissionType: 'metadata_addition',
+            proposedMetadata: { composer: 'Community Contributor' },
+            audioSubmission: {
+              url: 'https://youtu.be/dQw4w9WgXcQ',
+              label: 'YouTube live recording',
+            },
+            universalSairam: true,
+          }),
+        }),
+      );
+      assert.equal(createdRes.status, 201);
+      const createdJson = (await createdRes.json()) as { correction: { id: string } };
+      const corrId = createdJson.correction.id;
+
+      // Blank message returns 400
+      const emptyRespondRes = await patchCorrectionByIdRoute(
+        new NextRequest(`http://localhost:3000/api/corrections/${corrId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'respond', reviewNote: '  ' }),
+        }),
+        { params: Promise.resolve({ id: corrId }) },
+      );
+      assert.equal(emptyRespondRes.status, 400);
+
+      // Valid response updates reviewNote while keeping pending status
+      const respondRes = await patchCorrectionByIdRoute(
+        new NextRequest(`http://localhost:3000/api/corrections/${corrId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'respond',
+            reviewNote: 'Thank you! Checking recording quality before publishing.',
+          }),
+        }),
+        { params: Promise.resolve({ id: corrId }) },
+      );
+      assert.equal(respondRes.status, 200);
+      const respondedJson = (await respondRes.json()) as {
+        correction: { status: string; reviewNote?: string };
+      };
+      assert.equal(respondedJson.correction.status, 'pending');
+      assert.equal(
+        respondedJson.correction.reviewNote,
+        'Thank you! Checking recording quality before publishing.',
+      );
+
+      // Approving attaches YouTube recording with extracted youtubeVideoId + embeddable=true
+      const approveRes = await patchCorrectionByIdRoute(
+        new NextRequest(`http://localhost:3000/api/corrections/${corrId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'approve', reviewNote: 'Added to catalog.' }),
+        }),
+        { params: Promise.resolve({ id: corrId }) },
+      );
+      assert.equal(approveRes.status, 200);
+      const approvedJson = (await approveRes.json()) as {
+        correction: { status: string };
+      };
+      assert.equal(approvedJson.correction.status, 'approved');
+
+      const updatedBhajanRes = await getBhajanByIdRoute(
+        new NextRequest('http://localhost:3000/api/bhajans/aao-aao-nandalala'),
+        { params: Promise.resolve({ id: 'aao-aao-nandalala' }) },
+      );
+      assert.equal(updatedBhajanRes.status, 200);
+      const updatedDetail = (await updatedBhajanRes.json()) as { bhajan: Bhajan };
+      assert.ok(
+        updatedDetail.bhajan.recordings.some(
+          (rec) => rec.youtubeVideoId === 'dQw4w9WgXcQ' && rec.embeddable === true,
+        ),
+      );
+
+      // 4) Bare YouTube domain normalizes to https:// (201) while malformed URL returns 400
+      const bareUrlRes = await postCorrectionsRoute(
+        new NextRequest('http://localhost:3000/api/corrections', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            submissionType: 'new_bhajan',
+            bhajanTitle: 'Bare Domain YouTube Song',
+            proposedLyrics: ['Om Sai Ram', 'Jaya Sai Ram'],
+            audioSubmission: {
+              url: 'youtu.be/dQw4w9WgXcQ',
+              label: 'YouTube recording',
+            },
+            universalSairam: true,
+          }),
+        }),
+      );
+      assert.equal(bareUrlRes.status, 201);
+      const bareJson = (await bareUrlRes.json()) as {
+        correction: { audioSubmission?: { url: string } };
+      };
+      assert.equal(bareJson.correction.audioSubmission?.url, 'https://youtu.be/dQw4w9WgXcQ');
+
+      const badUrlRes = await postCorrectionsRoute(
+        new NextRequest('http://localhost:3000/api/corrections', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            submissionType: 'new_bhajan',
+            bhajanTitle: 'Bad Audio URL Song',
+            proposedLyrics: ['Om Sai Ram'],
+            audioSubmission: {
+              url: 'not a url',
+              label: 'Invalid URL',
+            },
+            universalSairam: true,
+          }),
+        }),
+      );
+      assert.equal(badUrlRes.status, 400);
+
+      // 5) Approval with blank reviewNote sets canned Sairam message & hides approver email; respond sends neutral note email
+      const signedSubRes = await postCorrectionsRoute(
+        new NextRequest('http://localhost:3000/api/corrections', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            submissionType: 'new_bhajan',
+            bhajanTitle: 'Radha Nache Gopi Nache',
+            proposedLyrics: ['Radha Nache Gopi Nache'],
+            submitterName: 'Devotee',
+            submitterEmail: 'devotee@example.org',
+            submitterUid: 'uid_devotee_1',
+            reasonOrSource: 'Submitted via bhaJamISai',
+          }),
+        }),
+      );
+      assert.equal(signedSubRes.status, 201);
+      const signedSubJson = (await signedSubRes.json()) as { correction: { id: string } };
+      const signedId = signedSubJson.correction.id;
+
+      const neutralRespondRes = await patchCorrectionByIdRoute(
+        new NextRequest(`http://localhost:3000/api/corrections/${signedId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'respond',
+            reviewNote: 'Thank you for sharing this recording.',
+            reviewerEmail: 'pschax@gmail.com',
+          }),
+        }),
+        { params: Promise.resolve({ id: signedId }) },
+      );
+      assert.equal(neutralRespondRes.status, 200);
+
+      const blankApproveRes = await patchCorrectionByIdRoute(
+        new NextRequest(`http://localhost:3000/api/corrections/${signedId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'approve',
+            reviewNote: '   ',
+            reviewerEmail: 'pschax@gmail.com',
+          }),
+        }),
+        { params: Promise.resolve({ id: signedId }) },
+      );
+      assert.equal(blankApproveRes.status, 200);
+      const blankApproveJson = (await blankApproveRes.json()) as {
+        correction: { status: string; reviewNote?: string };
+      };
+      assert.equal(blankApproveJson.correction.status, 'approved');
+      assert.equal(blankApproveJson.correction.reviewNote, DEFAULT_APPROVAL_MESSAGE);
+
+      const outbox = listOutboxEmails().filter((m) => m.correctionId === signedId);
+      const respondEmail = outbox.find((m) => m.subject.includes('Note on your submission'));
+      assert.ok(respondEmail);
+      assert.equal(respondEmail.htmlBody.includes('More Information Requested'), false);
+      assert.equal(respondEmail.htmlBody.includes('Note from the bhaJamISai Team'), true);
+      assert.equal(respondEmail.textBody.includes('pschax@gmail.com'), false);
+      assert.equal(respondEmail.htmlBody.includes('pschax@gmail.com'), false);
+
+      const approvalEmail = outbox.find((m) => m.subject.includes('Approved:'));
+      assert.ok(approvalEmail);
+      assert.equal(approvalEmail.textBody.includes(DEFAULT_APPROVAL_MESSAGE), true);
+      assert.equal(approvalEmail.htmlBody.includes(DEFAULT_APPROVAL_MESSAGE), true);
+      assert.equal(approvalEmail.textBody.includes('pschax@gmail.com'), false);
+      assert.equal(approvalEmail.htmlBody.includes('pschax@gmail.com'), false);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('converts photos into light/dark theme alpha masks and enforces admin auth on custom sketch upload/delete', async () => {
+    // 1) Pure pixel conversion smoke check (both photo and line_sketch modes)
+    const size = 64;
+    const rgba = new Uint8ClampedArray(size * size * 4);
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const i = (y * size + x) * 4;
+        const inSubject = x >= 20 && x <= 44 && y >= 14 && y <= 50;
+        const v = inSubject ? 36 : 248;
+        rgba[i] = v;
+        rgba[i + 1] = v;
+        rgba[i + 2] = v;
+        rgba[i + 3] = 255;
+      }
+    }
+    const photoMasks = computeSketchAlphaMaps(rgba, size, DEFAULT_SKETCH_CONVERSION_OPTIONS);
+    const lineMasks = computeSketchAlphaMaps(rgba, size, {
+      ...DEFAULT_SKETCH_CONVERSION_OPTIONS,
+      inputMode: 'line_sketch',
+    });
+    assert.equal(photoMasks.lightAlpha.length, size * size);
+    assert.equal(photoMasks.darkAlpha.length, size * size);
+    assert.ok(photoMasks.lightAlpha.some((v) => v > 20));
+    assert.ok(lineMasks.lightAlpha.some((v) => v > 50));
+    assert.ok(lineMasks.darkAlpha.some((v) => v > 20));
+
+    // 1b) Non-square letterboxed contentRect melts all 4 edges + corners cleanly to 0 in light & dark masks
+    const boxedRgba = new Uint8ClampedArray(size * size * 4);
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const i = (y * size + x) * 4;
+        const onBoxBorder =
+          x >= 12 &&
+          x < 52 &&
+          y >= 12 &&
+          y < 52 &&
+          (x === 12 || x === 51 || y === 12 || y === 51);
+        const inCore = x >= 24 && x <= 40 && y >= 24 && y <= 40;
+        const v = onBoxBorder || inCore ? 24 : 245;
+        boxedRgba[i] = v;
+        boxedRgba[i + 1] = v;
+        boxedRgba[i + 2] = v;
+        boxedRgba[i + 3] = 255;
+      }
+    }
+    const meltedMasks = computeSketchAlphaMaps(boxedRgba, size, {
+      ...DEFAULT_SKETCH_CONVERSION_OPTIONS,
+      inputMode: 'line_sketch',
+      contentRect: { x: 12, y: 12, width: 40, height: 40 },
+    });
+    for (let p = 12; p < 52; p += 1) {
+      assert.equal(meltedMasks.lightAlpha[12 * size + p], 0);
+      assert.equal(meltedMasks.lightAlpha[51 * size + p], 0);
+      assert.equal(meltedMasks.lightAlpha[p * size + 12], 0);
+      assert.equal(meltedMasks.lightAlpha[p * size + 51], 0);
+      assert.equal(meltedMasks.darkAlpha[12 * size + p], 0);
+      assert.equal(meltedMasks.darkAlpha[51 * size + p], 0);
+      assert.equal(meltedMasks.darkAlpha[p * size + 12], 0);
+      assert.equal(meltedMasks.darkAlpha[p * size + 51], 0);
+    }
+    const coreInteriorInk = meltedMasks.lightAlpha[32 * size + 32];
+    assert.ok(coreInteriorInk > 60, `Expected interior ink > 60, got ${coreInteriorInk}`);
+
+    // Minimal valid 1x1 PNG buffer
+    const tinyPng = Buffer.from(
+      '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+      'hex',
+    );
+
+    // 2) Rejects unauthenticated POST / DELETE when cloud config is active
+    delete process.env.DISABLE_CLOUD_FIRESTORE_SYNC;
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON = JSON.stringify({
+      project_id: 'saibhajanverse',
+      client_email: 'test@saibhajanverse.iam.gserviceaccount.com',
+      private_key: 'fake-key',
+    });
+    const unauthFd = new FormData();
+    unauthFd.set('label', 'Test Portrait');
+    unauthFd.set('lightMask', new File([tinyPng], 'light.png', { type: 'image/png' }));
+    unauthFd.set('darkMask', new File([tinyPng], 'dark.png', { type: 'image/png' }));
+
+    const unauthPost = await postAdminSketchRoute(
+      new NextRequest('http://localhost:3000/api/admin/sketches', {
+        method: 'POST',
+        body: unauthFd,
+      }),
+    );
+    assert.equal(unauthPost.status, 401);
+
+    const unauthDelete = await deleteAdminSketchRoute(
+      new NextRequest('http://localhost:3000/api/admin/sketches?id=custom-test-123abc', {
+        method: 'DELETE',
+      }),
+    );
+    assert.equal(unauthDelete.status, 401);
+
+    // 3) Local zero-credential roundtrip under isolated BHAJAMI_DATA_DIR
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bhajami-sketch-test-'));
+    try {
+      delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+      delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
+      process.env.DISABLE_CLOUD_FIRESTORE_SYNC = '1';
+      process.env.BHAJAMI_DATA_DIR = tmpDir;
+      invalidateSketchStoreCache();
+
+      const fd = new FormData();
+      fd.set('label', 'Darshan Blessing Portrait');
+      fd.set('lightMask', new File([tinyPng], 'light.png', { type: 'image/png' }));
+      fd.set('darkMask', new File([tinyPng], 'dark.png', { type: 'image/png' }));
+
+      const createRes = await postAdminSketchRoute(
+        new NextRequest('http://localhost:3000/api/admin/sketches', {
+          method: 'POST',
+          body: fd,
+        }),
+      );
+      assert.equal(createRes.status, 201);
+      const createJson = (await createRes.json()) as {
+        sketch: { id: string; label: string; lightUrl: string; darkUrl: string; source: string };
+        total: number;
+      };
+      assert.equal(createJson.sketch.source, 'custom');
+      assert.equal(createJson.sketch.label, 'Darshan Blessing Portrait');
+      assert.equal(createJson.total, 15);
+
+      const listRes = await getPublicSketchesRoute();
+      assert.equal(listRes.status, 200);
+      const listJson = (await listRes.json()) as {
+        total: number;
+        builtinCount: number;
+        customCount: number;
+        sketches: Array<{ id: string }>;
+      };
+      assert.equal(listJson.builtinCount, 14);
+      assert.equal(listJson.customCount, 1);
+      assert.equal(listJson.total, 15);
+      assert.ok(listJson.sketches.some((s) => s.id === createJson.sketch.id));
+
+      // Verify manifest rev cache-buster support (&v=2)
+      const manifestPath = path.join(tmpDir, 'custom-sketches.json');
+      const manifestData = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as {
+        version: number;
+        updatedAt: string;
+        items: Array<{ id: string; rev?: number; lightUrl: string; darkUrl: string }>;
+      };
+      manifestData.items = manifestData.items.map((item) => ({ ...item, rev: 2 }));
+      fs.writeFileSync(manifestPath, `${JSON.stringify(manifestData, null, 2)}\n`, 'utf-8');
+      invalidateSketchStoreCache();
+
+      const revListRes = await getPublicSketchesRoute();
+      assert.equal(revListRes.status, 200);
+      const revListJson = (await revListRes.json()) as {
+        sketches: Array<{ id: string; rev?: number; lightUrl: string; darkUrl: string }>;
+      };
+      const revItem = revListJson.sketches.find((s) => s.id === createJson.sketch.id);
+      assert.ok(revItem);
+      assert.equal(revItem.rev, 2);
+      assert.equal(revItem.lightUrl.endsWith('&v=2'), true);
+      assert.equal(revItem.darkUrl.endsWith('&v=2'), true);
+      assert.equal(isSafeSketchMaskUrl(revItem.lightUrl), true);
+      assert.equal(isSafeSketchMaskUrl(revItem.darkUrl), true);
+
+      for (const variant of ['light', 'dark'] as const) {
+        const assetRes = await getSketchAssetRoute(
+          new NextRequest(
+            `http://localhost:3000/api/sketches/asset?id=${encodeURIComponent(createJson.sketch.id)}&variant=${variant}`,
+          ),
+        );
+        assert.equal(assetRes.status, 200);
+        assert.equal(assetRes.headers.get('content-type'), 'image/png');
+        const assetBuf = Buffer.from(await assetRes.arrayBuffer());
+        assert.deepEqual(assetBuf, tinyPng);
+      }
+
+      // Cannot delete built-in sketch
+      const deleteBuiltinRes = await deleteAdminSketchRoute(
+        new NextRequest('http://localhost:3000/api/admin/sketches?id=01-krishna-idol', {
+          method: 'DELETE',
+        }),
+      );
+      assert.equal(deleteBuiltinRes.status, 400);
+
+      // Can delete uploaded custom sketch
+      const deleteRes = await deleteAdminSketchRoute(
+        new NextRequest(
+          `http://localhost:3000/api/admin/sketches?id=${encodeURIComponent(createJson.sketch.id)}`,
+          { method: 'DELETE' },
+        ),
+      );
+      assert.equal(deleteRes.status, 200);
+      const deleteJson = (await deleteRes.json()) as { ok: boolean; total: number };
+      assert.equal(deleteJson.ok, true);
+      assert.equal(deleteJson.total, 14);
+    } finally {
+      invalidateSketchStoreCache();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

@@ -4,10 +4,12 @@ import type { BhajanIndexEntry } from '../src/types';
 import {
   advancePlaybackQueue,
   appendToUserQueue,
+  findBhajanIndexEntryByParam,
   getUpcomingPrefetchEntries,
   insertPlayNext,
   mergeRecentlyPlayedIds,
   normalizeRecentlyPlayedIds,
+  pinEntryAtQueueFront,
   recordRecentlyPlayed,
   removeFromUserQueue,
   resolveRecentlyPlayedEntries,
@@ -215,6 +217,45 @@ describe('Shared queue, prefetch, and recently-played helpers', () => {
         localDirty: false,
       }),
       ['b1'],
+    );
+  });
+
+  it('resolves shared deep-link params via id, slug, slugAliases, and case-insensitive fallback', () => {
+    const englishTrack: BhajanIndexEntry = {
+      ...makeEntry('take-me-away-won-t-you-carry-me', 'Take Me Away Wont You Carry Me'),
+      language: 'English',
+      slug: 'take-me-away-won-t-you-carry-me',
+      slugAliases: ['take-me-away-wont-you-carry-me'],
+    };
+    const entries = [b1, englishTrack, b2];
+
+    assert.equal(findBhajanIndexEntryByParam(entries, 'take-me-away-won-t-you-carry-me')?.id, englishTrack.id);
+    assert.equal(findBhajanIndexEntryByParam(entries, '  take-me-away-wont-you-carry-me  ')?.id, englishTrack.id);
+    assert.equal(findBhajanIndexEntryByParam(entries, 'TAKE-ME-AWAY-WON-T-YOU-CARRY-ME')?.id, englishTrack.id);
+    assert.equal(findBhajanIndexEntryByParam(entries, 'missing-bhajan'), null);
+    assert.equal(findBhajanIndexEntryByParam(entries, '   '), null);
+  });
+
+  it('pins a shared bhajan at queue index 0 across language filters without duplicates', () => {
+    const englishTrack: BhajanIndexEntry = {
+      ...makeEntry('take-me-away-won-t-you-carry-me', 'Take Me Away'),
+      language: 'English',
+    };
+
+    // Language-filtered Sanskrit/Hindi radio queue excludes the English track: pinning adds it at index 0
+    const hindiQueue = [b1, b2, b3];
+    const pinnedNew = pinEntryAtQueueFront(hindiQueue, englishTrack);
+    assert.deepEqual(
+      pinnedNew.map((e) => e.id),
+      ['take-me-away-won-t-you-carry-me', 'b1', 'b2', 'b3'],
+    );
+
+    // If already present later in the shuffled queue, pinning moves it to index 0 cleanly without duplicating
+    const shuffledWithTarget = [b1, englishTrack, b2, b3];
+    const pinnedMoved = pinEntryAtQueueFront(shuffledWithTarget, englishTrack);
+    assert.deepEqual(
+      pinnedMoved.map((e) => e.id),
+      ['take-me-away-won-t-you-carry-me', 'b1', 'b2', 'b3'],
     );
   });
 });

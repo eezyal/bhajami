@@ -226,11 +226,14 @@ rules_version = '2';
 // Collection: centers (Sai Centers, Phase 3+ Admin SDK managed; all client writes denied)
 // Document ID: {centerId}
 // Access: Non-anonymous signed-in read; all writes Admin SDK only.
+// Roles: coordinatorUids (isCenterCoordinator) and bhajanTeamUids (isCenterBhajanTeam).
 // Subcollections:
 //   - centers/{centerId}/private/{docId}: docId == 'coordinator' read by admin or center coordinator.
 //   - centers/{centerId}/members/{memberUid}: read by owner, active member, coordinator, or admin.
-//   - centers/{centerId}/sessions/{sessionId}: read by active member, coordinator, or admin.
+//   - centers/{centerId}/sessions/{sessionId}: read by active member, coordinator, bhajan team admin (isCenterBhajanTeam), or admin.
 //   - centers/{centerId}/sessions/{sessionId}/private/{docId}: docId == 'coordinator' read by admin or coordinator.
+//   - centers/{centerId}/sessions/{sessionId}/slotThreads/{slotId}: private 1-on-1 slot threads; read by admin, coordinator, bhajan team admin (isCenterBhajanTeam), or active member matching resource.data.singerUid.
+//   - centers/{centerId}/sessions/{sessionId}/comments/{commentId}: session comments; read by active member, coordinator, bhajan team admin (isCenterBhajanTeam), or admin.
 //   - centers/{centerId}/outreachLogs/{logId}: read by admin or center coordinator.
 //
 // Collection: mail
@@ -287,6 +290,14 @@ service cloud.firestore {
       return isNonAnonymousAuth() &&
         exists(/databases/$(database)/documents/centers/$(centerId)) &&
         request.auth.uid in get(/databases/$(database)/documents/centers/$(centerId)).data.coordinatorUids;
+    }
+
+    // Check if the user is a Bhajan Team Admin of the given Sai Center
+    function isCenterBhajanTeam(centerId) {
+      return isNonAnonymousAuth() &&
+        exists(/databases/$(database)/documents/centers/$(centerId)) &&
+        'bhajanTeamUids' in get(/databases/$(database)/documents/centers/$(centerId)).data &&
+        request.auth.uid in get(/databases/$(database)/documents/centers/$(centerId)).data.bhajanTeamUids;
     }
 
     // Validate required fields exist
@@ -406,6 +417,52 @@ service cloud.firestore {
         (!('createdAt' in data) || isValidTimestampOrIso(data.createdAt));
     }
 
+    function isValidProposedMetaPartA(meta) {
+      let title = meta.get('title', null);
+      let deity = meta.get('deity', null);
+      let raga = meta.get('raga', null);
+      let ragaName = meta.get('ragaName', null);
+      let arohanam = meta.get('arohanam', null);
+      let avarohanam = meta.get('avarohanam', null);
+      let tala = meta.get('tala', null);
+      let beat = meta.get('beat', null);
+      let tempo = meta.get('tempo', null);
+      let gentsPitchRaw = meta.get('gentsPitchRaw', null);
+      return ((title is string && title.size() >= 1 && title.size() <= 200) || title == null) &&
+        ((deity is string && deity.size() <= 120) || deity == null) &&
+        ((raga is string && raga.size() <= 120) || raga == null) &&
+        ((ragaName is string && ragaName.size() <= 120) || ragaName == null) &&
+        ((arohanam is string && arohanam.size() <= 200) || arohanam == null) &&
+        ((avarohanam is string && avarohanam.size() <= 200) || avarohanam == null) &&
+        ((tala is string && tala.size() <= 120) || tala == null) &&
+        ((beat is string && beat.size() <= 60) || beat == null) &&
+        ((tempo is string && tempo.size() <= 60) || (tempo is number && tempo >= 0 && tempo <= 500) || tempo == null) &&
+        ((gentsPitchRaw is string && gentsPitchRaw.size() <= 60) || gentsPitchRaw == null);
+    }
+
+    function isValidProposedMetaPartB(meta) {
+      let ladiesPitchRaw = meta.get('ladiesPitchRaw', null);
+      let pitch = meta.get('pitch', null);
+      let firstLineSargam = meta.get('firstLineSargam', null);
+      let firstLineWestern = meta.get('firstLineWestern', null);
+      let notesRange = meta.get('notesRange', null);
+      let sheetMusicUrl = meta.get('sheetMusicUrl', null);
+      let language = meta.get('language', null);
+      let category = meta.get('category', null);
+      let meaning = meta.get('meaning', null);
+      let notes = meta.get('notes', null);
+      return ((ladiesPitchRaw is string && ladiesPitchRaw.size() <= 60) || ladiesPitchRaw == null) &&
+        ((pitch is string && pitch.size() <= 60) || pitch == null) &&
+        ((firstLineSargam is string && firstLineSargam.size() <= 500) || firstLineSargam == null) &&
+        ((firstLineWestern is string && firstLineWestern.size() <= 500) || firstLineWestern == null) &&
+        ((notesRange is string && notesRange.size() <= 120) || notesRange == null) &&
+        ((sheetMusicUrl is string && (sheetMusicUrl == '' || (sheetMusicUrl.size() <= 500 && sheetMusicUrl.matches('^https?://.*')))) || sheetMusicUrl == null) &&
+        ((language is string && language.size() <= 60) || language == null) &&
+        ((category is string && category.size() <= 120) || category == null) &&
+        ((meaning is string && meaning.size() <= 2000) || meaning == null) &&
+        ((notes is string && notes.size() <= 2000) || notes == null);
+    }
+
     function isValidProposedMetadata(meta) {
       return meta is map &&
         meta.size() <= 20 &&
@@ -415,137 +472,249 @@ service cloud.firestore {
           'firstLineSargam', 'firstLineWestern', 'notesRange', 'sheetMusicUrl',
           'language', 'category', 'meaning', 'notes'
         ]) &&
-        (!('title' in meta) || meta.title == null || (meta.title is string && meta.title.size() >= 1 && meta.title.size() <= 200)) &&
-        (!('deity' in meta) || meta.deity == null || (meta.deity is string && meta.deity.size() <= 120)) &&
-        (!('raga' in meta) || meta.raga == null || (meta.raga is string && meta.raga.size() <= 120)) &&
-        (!('ragaName' in meta) || meta.ragaName == null || (meta.ragaName is string && meta.ragaName.size() <= 120)) &&
-        (!('arohanam' in meta) || meta.arohanam == null || (meta.arohanam is string && meta.arohanam.size() <= 200)) &&
-        (!('avarohanam' in meta) || meta.avarohanam == null || (meta.avarohanam is string && meta.avarohanam.size() <= 200)) &&
-        (!('tala' in meta) || meta.tala == null || (meta.tala is string && meta.tala.size() <= 120)) &&
-        (!('beat' in meta) || meta.beat == null || (meta.beat is string && meta.beat.size() <= 60)) &&
-        (!('tempo' in meta) || meta.tempo == null ||
-          (meta.tempo is string && meta.tempo.size() <= 60) ||
-          (meta.tempo is number && meta.tempo >= 0 && meta.tempo <= 500)) &&
-        (!('gentsPitchRaw' in meta) || meta.gentsPitchRaw == null || (meta.gentsPitchRaw is string && meta.gentsPitchRaw.size() <= 60)) &&
-        (!('ladiesPitchRaw' in meta) || meta.ladiesPitchRaw == null || (meta.ladiesPitchRaw is string && meta.ladiesPitchRaw.size() <= 60)) &&
-        (!('pitch' in meta) || meta.pitch == null || (meta.pitch is string && meta.pitch.size() <= 60)) &&
-        (!('firstLineSargam' in meta) || meta.firstLineSargam == null || (meta.firstLineSargam is string && meta.firstLineSargam.size() <= 500)) &&
-        (!('firstLineWestern' in meta) || meta.firstLineWestern == null || (meta.firstLineWestern is string && meta.firstLineWestern.size() <= 500)) &&
-        (!('notesRange' in meta) || meta.notesRange == null || (meta.notesRange is string && meta.notesRange.size() <= 120)) &&
-        (!('sheetMusicUrl' in meta) || meta.sheetMusicUrl == null || meta.sheetMusicUrl == '' ||
-          (meta.sheetMusicUrl is string && meta.sheetMusicUrl.size() <= 500 && meta.sheetMusicUrl.matches('^https?://.*'))) &&
-        (!('language' in meta) || meta.language == null || (meta.language is string && meta.language.size() <= 60)) &&
-        (!('category' in meta) || meta.category == null || (meta.category is string && meta.category.size() <= 120)) &&
-        (!('meaning' in meta) || meta.meaning == null || (meta.meaning is string && meta.meaning.size() <= 2000)) &&
-        (!('notes' in meta) || meta.notes == null || (meta.notes is string && meta.notes.size() <= 2000));
+        isValidProposedMetaPartA(meta) &&
+        isValidProposedMetaPartB(meta);
+    }
+
+    function isValidAudioSubmissionFields(audio) {
+      let url = audio.get('url', null);
+      let label = audio.get('label', null);
+      let mime = audio.get('mimeType', null);
+      let dur = audio.get('durationSec', null);
+      let src = audio.get('sourceKind', null);
+      return url is string &&
+        url.size() >= 1 &&
+        url.size() <= 1000 &&
+        url.matches('^https?://.*|^/api/uploaded-audio\\?file=.*') &&
+        label is string &&
+        label.size() <= 200 &&
+        ((mime is string && mime.size() <= 80) || mime == null) &&
+        ((dur is number && dur >= 0 && dur <= 7200) || dur == null) &&
+        (src in ['uploaded_file', 'external_url'] || src == null);
     }
 
     function isValidAudioSubmission(audio) {
       return audio is map &&
         audio.keys().hasOnly(['url', 'label', 'mimeType', 'durationSec', 'sourceKind']) &&
-        'url' in audio &&
-        audio.url is string &&
-        audio.url.size() >= 1 &&
-        audio.url.size() <= 1000 &&
-        audio.url.matches('^https?://.*|^/api/uploaded-audio\\?file=.*') &&
-        'label' in audio &&
-        audio.label is string &&
-        audio.label.size() <= 200 &&
-        (!('mimeType' in audio) || audio.mimeType == null || (audio.mimeType is string && audio.mimeType.size() <= 80)) &&
-        (!('durationSec' in audio) || audio.durationSec == null ||
-          (audio.durationSec is number && audio.durationSec >= 0 && audio.durationSec <= 7200)) &&
-        (!('sourceKind' in audio) || audio.sourceKind == null ||
-          audio.sourceKind in ['uploaded_file', 'external_url']);
+        isValidAudioSubmissionFields(audio);
     }
 
-    function isValidLyricCorrection(data) {
-      let allowedKeys = [
-        'bhajanId',
-        'bhajanTitle',
-        'script',
-        'submissionType',
-        'alternateScriptKind',
-        'originalLyrics',
-        'proposedLyrics',
-        'proposedMetadata',
-        'audioSubmission',
-        'reasonOrSource',
-        'submitterUid',
-        'submitterName',
-        'submitterEmail',
-        'status',
-        'createdAt',
-        'reviewedAt',
-        'reviewedBy',
-        'reviewNote',
-        'infoRequestedAt',
-        'infoRequestNote',
-        'contributorReply',
-        'contributorRepliedAt'
-      ];
-      let requiredKeys = [
-        'bhajanId',
-        'bhajanTitle',
-        'script',
-        'originalLyrics',
-        'proposedLyrics',
-        'reasonOrSource',
-        'submitterName',
-        'submitterEmail',
-        'status',
-        'createdAt'
-      ];
+    function areModerationFieldsUnset(data) {
+      return data.get('reviewedAt', null) == null &&
+        data.get('reviewedBy', null) == null &&
+        data.get('reviewNote', null) == null &&
+        data.get('infoRequestedAt', null) == null &&
+        data.get('infoRequestNote', null) == null &&
+        data.get('contributorReply', null) == null &&
+        data.get('contributorRepliedAt', null) == null;
+    }
 
-      return hasOnlyAllowedFields(allowedKeys) &&
-        hasRequiredFields(requiredKeys) &&
-        data.bhajanId is string && data.bhajanId.size() >= 1 && data.bhajanId.size() <= 120 &&
-        data.bhajanTitle is string && data.bhajanTitle.size() >= 1 && data.bhajanTitle.size() <= 200 &&
-        data.script is string && data.script.size() >= 1 && data.script.size() <= 40 &&
-        (!('submissionType' in data) || data.submissionType == null ||
-          data.submissionType in ['lyric_correction', 'alternate_lyrics', 'new_bhajan', 'metadata_addition']) &&
-        (!('alternateScriptKind' in data) || data.alternateScriptKind == null || (data.alternateScriptKind is string && data.alternateScriptKind.size() <= 40)) &&
+    function isValidCorrectionModFields(data) {
+      let rAt = data.get('reviewedAt', null);
+      let rBy = data.get('reviewedBy', null);
+      let rNote = data.get('reviewNote', null);
+      let iAt = data.get('infoRequestedAt', null);
+      let iNote = data.get('infoRequestNote', null);
+      let cReply = data.get('contributorReply', null);
+      let cAt = data.get('contributorRepliedAt', null);
+      return (rAt == null || isValidTimestampOrIso(rAt)) &&
+        ((rBy is string && rBy.size() >= 1 && rBy.size() <= 254) || rBy == null) &&
+        ((rNote is string && rNote.size() <= 1000) || rNote == null) &&
+        (iAt == null || isValidTimestampOrIso(iAt)) &&
+        ((iNote is string && iNote.size() <= 2000) || iNote == null) &&
+        ((cReply is string && cReply.size() <= 4000) || cReply == null) &&
+        (cAt == null || isValidTimestampOrIso(cAt));
+    }
+
+    function isValidLyricCorrectionFields(data) {
+      let bhajanId = data.bhajanId;
+      let bhajanTitle = data.bhajanTitle;
+      let script = data.script;
+      let subType = data.get('submissionType', null);
+      let altKind = data.get('alternateScriptKind', null);
+      let propMeta = data.get('proposedMetadata', null);
+      let audio = data.get('audioSubmission', null);
+      let uid = data.get('submitterUid', null);
+      let name = data.submitterName;
+      let email = data.submitterEmail;
+      return bhajanId is string && bhajanId.size() >= 1 && bhajanId.size() <= 120 &&
+        bhajanTitle is string && bhajanTitle.size() >= 1 && bhajanTitle.size() <= 200 &&
+        script is string && script.size() >= 1 && script.size() <= 40 &&
+        (subType in ['lyric_correction', 'alternate_lyrics', 'new_bhajan', 'metadata_addition'] || subType == null) &&
+        ((altKind is string && altKind.size() <= 40) || altKind == null) &&
         data.originalLyrics is list && data.originalLyrics.size() <= 200 &&
         data.proposedLyrics is list && data.proposedLyrics.size() <= 200 &&
-        (!('proposedMetadata' in data) || data.proposedMetadata == null || isValidProposedMetadata(data.proposedMetadata)) &&
-        (!('audioSubmission' in data) || data.audioSubmission == null || isValidAudioSubmission(data.audioSubmission)) &&
+        (propMeta == null || isValidProposedMetadata(propMeta)) &&
+        (audio == null || isValidAudioSubmission(audio)) &&
         data.reasonOrSource is string && data.reasonOrSource.size() <= 1000 &&
-        (!('submitterUid' in data) || data.submitterUid == null || (data.submitterUid is string && data.submitterUid.size() >= 1 && data.submitterUid.size() <= 128)) &&
-        data.submitterName is string && data.submitterName.size() >= 1 && data.submitterName.size() <= 120 &&
-        data.submitterEmail is string && data.submitterEmail.size() >= 3 && data.submitterEmail.size() <= 254 &&
+        ((uid is string && uid.size() >= 1 && uid.size() <= 128) || uid == null) &&
+        name is string && name.size() >= 1 && name.size() <= 120 &&
+        email is string && email.size() >= 3 && email.size() <= 254 &&
         data.status in ['pending', 'info_requested', 'approved', 'rejected'] &&
-        isValidTimestampOrIso(data.createdAt) &&
-        (!('reviewedAt' in data) || data.reviewedAt == null || isValidTimestampOrIso(data.reviewedAt)) &&
-        (!('reviewedBy' in data) || data.reviewedBy == null || (data.reviewedBy is string && data.reviewedBy.size() >= 1 && data.reviewedBy.size() <= 254)) &&
-        (!('reviewNote' in data) || data.reviewNote == null || (data.reviewNote is string && data.reviewNote.size() <= 1000)) &&
-        (!('infoRequestedAt' in data) || data.infoRequestedAt == null || isValidTimestampOrIso(data.infoRequestedAt)) &&
-        (!('infoRequestNote' in data) || data.infoRequestNote == null || (data.infoRequestNote is string && data.infoRequestNote.size() <= 2000)) &&
-        (!('contributorReply' in data) || data.contributorReply == null || (data.contributorReply is string && data.contributorReply.size() <= 4000)) &&
-        (!('contributorRepliedAt' in data) || data.contributorRepliedAt == null || isValidTimestampOrIso(data.contributorRepliedAt));
+        isValidTimestampOrIso(data.createdAt);
     }
 
-    function isValidUniversalSairamCreate(data, correctionId) {
+    function isValidLyricCorrectionBase(data) {
+      let keys = data.keys();
+      return keys.hasOnly([
+          'bhajanId',
+          'bhajanTitle',
+          'script',
+          'submissionType',
+          'alternateScriptKind',
+          'originalLyrics',
+          'proposedLyrics',
+          'proposedMetadata',
+          'audioSubmission',
+          'reasonOrSource',
+          'submitterUid',
+          'submitterName',
+          'submitterEmail',
+          'status',
+          'createdAt',
+          'reviewedAt',
+          'reviewedBy',
+          'reviewNote',
+          'infoRequestedAt',
+          'infoRequestNote',
+          'contributorReply',
+          'contributorRepliedAt'
+        ]) &&
+        keys.hasAll([
+          'bhajanId',
+          'bhajanTitle',
+          'script',
+          'originalLyrics',
+          'proposedLyrics',
+          'reasonOrSource',
+          'submitterName',
+          'submitterEmail',
+          'status',
+          'createdAt'
+        ]) &&
+        isValidLyricCorrectionFields(data);
+    }
+
+    function isValidUniversalSairamFields(data, correctionId) {
+      let subType = data.get('submissionType', null);
+      let proposed = data.get('proposedLyrics', null);
       return request.auth == null &&
         correctionId.size() >= 10 &&
         correctionId.size() <= 120 &&
-        isValidLyricCorrection(data) &&
-        'status' in data &&
-        data.status == 'pending' &&
-        (!('submitterUid' in data) || data.submitterUid == null) &&
-        data.submitterName == 'Universal Sairam' &&
-        data.submitterEmail == 'universal-sairam@bhajami.app' &&
-        'submissionType' in data &&
-        data.submissionType in ['lyric_correction', 'alternate_lyrics'] &&
-        data.proposedLyrics is list &&
-        data.proposedLyrics.size() >= 1 &&
-        data.proposedLyrics.size() <= 200 &&
-        (!('audioSubmission' in data) || data.audioSubmission == null) &&
-        (!('reviewedAt' in data) || data.reviewedAt == null) &&
-        (!('reviewedBy' in data) || data.reviewedBy == null) &&
-        (!('reviewNote' in data) || data.reviewNote == null) &&
-        (!('infoRequestedAt' in data) || data.infoRequestedAt == null) &&
-        (!('infoRequestNote' in data) || data.infoRequestNote == null) &&
-        (!('contributorReply' in data) || data.contributorReply == null) &&
-        (!('contributorRepliedAt' in data) || data.contributorRepliedAt == null);
+        data.get('submitterUid', null) == null &&
+        data.get('submitterName', null) == 'Universal Sairam' &&
+        data.get('submitterEmail', null) == 'universal-sairam@bhajami.app' &&
+        subType in ['lyric_correction', 'alternate_lyrics', 'new_bhajan', 'metadata_addition'] &&
+        (subType != 'new_bhajan' || (proposed is list && proposed.size() >= 1));
+    }
+
+    function isValidAdminCorrectionCoreEdits(data) {
+      let bhajanTitle = data.bhajanTitle;
+      let script = data.script;
+      let subType = data.get('submissionType', null);
+      let altKind = data.get('alternateScriptKind', null);
+      return bhajanTitle is string && bhajanTitle.size() >= 1 && bhajanTitle.size() <= 200 &&
+        script is string && script.size() >= 1 && script.size() <= 40 &&
+        (subType in ['lyric_correction', 'alternate_lyrics', 'new_bhajan', 'metadata_addition'] || subType == null) &&
+        ((altKind is string && altKind.size() <= 40) || altKind == null) &&
+        data.originalLyrics is list && data.originalLyrics.size() <= 200 &&
+        data.reasonOrSource is string && data.reasonOrSource.size() <= 1000;
+    }
+
+    function isValidAdminCorrectionUpdate(newData, diffKeys) {
+      let propMeta = newData.get('proposedMetadata', null);
+      let audio = newData.get('audioSubmission', null);
+      return newData.status in ['pending', 'info_requested', 'approved', 'rejected'] &&
+        isValidCorrectionModFields(newData) &&
+        (!diffKeys.hasAny(['proposedLyrics']) ||
+          (newData.proposedLyrics is list && newData.proposedLyrics.size() <= 200)) &&
+        (!diffKeys.hasAny(['proposedMetadata']) ||
+          propMeta == null || isValidProposedMetadata(propMeta)) &&
+        (!diffKeys.hasAny(['audioSubmission']) ||
+          audio == null || isValidAudioSubmission(audio)) &&
+        (!diffKeys.hasAny([
+            'bhajanTitle', 'script', 'submissionType',
+            'alternateScriptKind', 'originalLyrics', 'reasonOrSource'
+          ]) ||
+          isValidAdminCorrectionCoreEdits(newData));
+    }
+
+    function isValidContributorCorrectionFollowup(newData, oldData, diffKeys) {
+      let reply = newData.get('contributorReply', null);
+      let replyAt = newData.get('contributorRepliedAt', null);
+      let audio = newData.get('audioSubmission', null);
+      return isNonAnonymousAuth() &&
+        oldData.get('submitterUid', null) == request.auth.uid &&
+        oldData.get('status', null) in ['info_requested', 'rejected'] &&
+        newData.status in ['info_requested', 'rejected', 'pending'] &&
+        diffKeys.hasOnly([
+          'contributorReply',
+          'contributorRepliedAt',
+          'status',
+          'proposedLyrics',
+          'audioSubmission'
+        ]) &&
+        reply is string &&
+        reply.size() >= 1 &&
+        reply.size() <= 4000 &&
+        replyAt != null &&
+        isValidTimestampOrIso(replyAt) &&
+        (!diffKeys.hasAny(['proposedLyrics']) ||
+          (newData.proposedLyrics is list && newData.proposedLyrics.size() <= 200)) &&
+        (!diffKeys.hasAny(['audioSubmission']) ||
+          audio == null || isValidAudioSubmission(audio));
+    }
+
+    function isValidCorrectionUpdate(newData, oldData) {
+      let keys = newData.keys();
+      let diffKeys = newData.diff(oldData).affectedKeys();
+      return !diffKeys.hasAny([
+          'bhajanId',
+          'submitterName',
+          'submitterEmail',
+          'createdAt',
+          'submitterUid'
+        ]) &&
+        keys.hasOnly([
+          'bhajanId',
+          'bhajanTitle',
+          'script',
+          'submissionType',
+          'alternateScriptKind',
+          'originalLyrics',
+          'proposedLyrics',
+          'proposedMetadata',
+          'audioSubmission',
+          'reasonOrSource',
+          'submitterUid',
+          'submitterName',
+          'submitterEmail',
+          'status',
+          'createdAt',
+          'reviewedAt',
+          'reviewedBy',
+          'reviewNote',
+          'infoRequestedAt',
+          'infoRequestNote',
+          'contributorReply',
+          'contributorRepliedAt'
+        ]) &&
+        keys.hasAll([
+          'bhajanId',
+          'bhajanTitle',
+          'script',
+          'originalLyrics',
+          'proposedLyrics',
+          'reasonOrSource',
+          'submitterName',
+          'submitterEmail',
+          'status',
+          'createdAt'
+        ]) &&
+        (
+          (isAdmin() && isValidAdminCorrectionUpdate(newData, diffKeys)) ||
+          isValidContributorCorrectionFollowup(newData, oldData, diffKeys)
+        );
     }
 
     function isValidYouTubeVideoDoc(data, videoId) {
@@ -939,63 +1108,16 @@ service cloud.firestore {
          'submitterUid' in resource.data &&
          resource.data.submitterUid == request.auth.uid);
 
-      allow create: if (
-          isNonAnonymousAuth() &&
-          'status' in request.resource.data &&
-          request.resource.data.status == 'pending' &&
-          'submitterUid' in request.resource.data &&
-          request.resource.data.submitterUid == request.auth.uid &&
-          isValidLyricCorrection(request.resource.data) &&
-          (!('reviewedAt' in request.resource.data) || request.resource.data.reviewedAt == null) &&
-          (!('reviewedBy' in request.resource.data) || request.resource.data.reviewedBy == null) &&
-          (!('reviewNote' in request.resource.data) || request.resource.data.reviewNote == null) &&
-          (!('infoRequestedAt' in request.resource.data) || request.resource.data.infoRequestedAt == null) &&
-          (!('infoRequestNote' in request.resource.data) || request.resource.data.infoRequestNote == null) &&
-          (!('contributorReply' in request.resource.data) || request.resource.data.contributorReply == null) &&
-          (!('contributorRepliedAt' in request.resource.data) || request.resource.data.contributorRepliedAt == null)
-        ) ||
-        isValidUniversalSairamCreate(request.resource.data, correctionId);
-
-      allow update: if isValidLyricCorrection(request.resource.data) &&
-        areImmutableFieldsUnchanged([
-          'bhajanId',
-          'submitterName',
-          'submitterEmail',
-          'createdAt'
-        ]) &&
-        ((!('submitterUid' in resource.data) && !('submitterUid' in request.resource.data)) ||
-         (('submitterUid' in resource.data) && ('submitterUid' in request.resource.data) &&
-          resource.data.submitterUid == request.resource.data.submitterUid)) &&
+      allow create: if request.resource.data.get('status', null) == 'pending' &&
         (
-          (isAdmin() &&
-           request.resource.data.status in ['pending', 'info_requested', 'approved', 'rejected']) ||
           (isNonAnonymousAuth() &&
-           'submitterUid' in resource.data &&
-           resource.data.submitterUid == request.auth.uid &&
-           'status' in resource.data &&
-           resource.data.status in ['info_requested', 'rejected'] &&
-           request.resource.data.status in ['info_requested', 'rejected', 'pending'] &&
-           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-             'contributorReply',
-             'contributorRepliedAt',
-             'status',
-             'proposedLyrics',
-             'audioSubmission'
-           ]) &&
-           areImmutableFieldsUnchanged([
-             'reviewedAt',
-             'reviewedBy',
-             'reviewNote',
-             'infoRequestedAt',
-             'infoRequestNote'
-           ]) &&
-           'contributorReply' in request.resource.data &&
-           request.resource.data.contributorReply is string &&
-           request.resource.data.contributorReply.size() >= 1 &&
-           request.resource.data.contributorReply.size() <= 4000 &&
-           'contributorRepliedAt' in request.resource.data &&
-           request.resource.data.contributorRepliedAt != null)
-        );
+           request.resource.data.get('submitterUid', null) == request.auth.uid) ||
+          isValidUniversalSairamFields(request.resource.data, correctionId)
+        ) &&
+        areModerationFieldsUnset(request.resource.data) &&
+        isValidLyricCorrectionBase(request.resource.data);
+
+      allow update: if isValidCorrectionUpdate(request.resource.data, resource.data);
 
       allow delete: if isAdmin();
     }
@@ -1041,11 +1163,21 @@ service cloud.firestore {
       }
 
       match /sessions/{sessionId} {
-        allow read: if isActiveCenterMember(centerId) || isCenterCoordinator(centerId) || isAdmin();
+        allow read: if isActiveCenterMember(centerId) || isCenterCoordinator(centerId) || isCenterBhajanTeam(centerId) || isAdmin();
         allow write: if false;
 
         match /private/{docId} {
           allow read: if docId == 'coordinator' && (isAdmin() || isCenterCoordinator(centerId));
+          allow write: if false;
+        }
+
+        match /slotThreads/{slotId} {
+          allow read: if isAdmin() || isCenterCoordinator(centerId) || isCenterBhajanTeam(centerId) || (isActiveCenterMember(centerId) && resource.data.singerUid == request.auth.uid);
+          allow write: if false;
+        }
+
+        match /comments/{commentId} {
+          allow read: if isActiveCenterMember(centerId) || isCenterCoordinator(centerId) || isCenterBhajanTeam(centerId) || isAdmin();
           allow write: if false;
         }
       }

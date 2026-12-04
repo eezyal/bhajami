@@ -1,17 +1,26 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  analyzeSessionFlow,
   applyCoordinatorSlotDecision,
   buildSlideshowSlide,
   computeSessionBalanceSummary,
   DEFAULT_MAX_SLOTS_PER_SINGER,
   DEFAULT_PREVENT_DUPLICATE_BHAJAN,
   deriveChoirDisplayLabel,
+  formatCenterRoleLabel,
+  formatDualPitchLabel,
+  formatSessionLineupSummary,
   generateInviteCode,
   groupCandidatePoolByBhajan,
+  isCenterBhajanTeamRole,
+  isCenterCoordinatorRole,
+  isCenterCuratorRole,
   normalizeInviteCode,
+  projectAlternateSessionSlotsToSlideshowItems,
   projectSelectedSessionSlotsToSlideshowItems,
   reorderFinalizedOrder,
+  suggestDevotionalOrder,
   validateSlotClaim,
   type CenterSessionDoc,
   type CenterSessionSlot,
@@ -211,14 +220,14 @@ describe('Phase 3 shared centers & candidate-pool engine', () => {
     assert.equal(slideshowItems[0].singerLabel, 'Meera S.');
     assert.equal(slideshowItems[1].bhajanId, 'govinda-bolo');
     assert.equal(slideshowItems[1].singerLabel, 'Arjun K.');
-    assert.equal(slideshowItems[1].customPitch, '2');
+    assert.equal(slideshowItems[1].customPitch, '2 Pancham / D');
 
     const slide = buildSlideshowSlide({
       bhajanId: slideshowItems[1].bhajanId,
       item: slideshowItems[1],
     });
     assert.equal(slide.singerLabel, 'Arjun K.');
-    assert.equal(slide.customPitch, '2');
+    assert.equal(slide.customPitch, '2 Pancham / D');
 
     const balance = computeSessionBalanceSummary(reordered);
     assert.equal(balance.selectedCount, 2);
@@ -227,5 +236,131 @@ describe('Phase 3 shared centers & candidate-pool engine', () => {
     assert.equal(balance.gentsSelected, 1);
     assert.equal(balance.ladiesSelected, 1);
     assert.equal(balance.multiCandidateBhajanCount, 1);
+  });
+
+  it('supports 3-tier center role helpers and dual Pancham / Western pitch labels', () => {
+    const sampleCenter = {
+      coordinatorUids: ['coord-1'],
+      bhajanTeamUids: ['team-1'],
+    };
+    assert.equal(isCenterCoordinatorRole(sampleCenter, 'coord-1'), true);
+    assert.equal(isCenterCoordinatorRole(sampleCenter, 'team-1'), false);
+    assert.equal(isCenterCoordinatorRole(sampleCenter, 'member-1', true), true);
+    assert.equal(isCenterBhajanTeamRole(sampleCenter, 'team-1'), true);
+    assert.equal(isCenterBhajanTeamRole(sampleCenter, 'member-1'), false);
+    assert.equal(isCenterCuratorRole(sampleCenter, 'coord-1'), true);
+    assert.equal(isCenterCuratorRole(sampleCenter, 'team-1'), true);
+    assert.equal(isCenterCuratorRole(sampleCenter, 'member-1'), false);
+    assert.equal(formatCenterRoleLabel('coordinator'), 'Devotional Coordinator');
+    assert.equal(formatCenterRoleLabel('bhajan_team'), 'Bhajan Team Admin');
+    assert.equal(formatCenterRoleLabel('member'), 'Member');
+
+    assert.equal(formatDualPitchLabel('2'), '2 Pancham / D');
+    assert.equal(formatDualPitchLabel('5.5'), '5.5 Pancham / G# / Ab');
+    assert.equal(formatDualPitchLabel('2.5 Pancham'), '2.5 Pancham / D# / Eb');
+  });
+
+  it('validates unlisted bhajans, analyzes flow, arranges devotional arc, projects alternates & formats WhatsApp summary', () => {
+    const unlistedCheck = validateSlotClaim({
+      session: makeSession(),
+      bhajanId: null,
+      bhajanTitle: 'Custom Sai Aarti Song',
+      singerUid: 'singer-z',
+      voice: 'ladies',
+    });
+    assert.equal(unlistedCheck.ok, true);
+
+    const emptyTitleCheck = validateSlotClaim({
+      session: makeSession(),
+      bhajanId: null,
+      bhajanTitle: '   ',
+      singerUid: 'singer-z',
+      voice: 'ladies',
+    });
+    assert.equal(emptyTitleCheck.ok, false);
+
+    const fastNonGanesh = makeSlot({
+      slotId: 'slot-fast',
+      bhajanId: 'shiva-shambo',
+      bhajanTitle: 'Shiva Shambo',
+      deity: 'Shiva',
+      tempo: 'Fast',
+      voice: 'gents',
+      pitchRaw: '2',
+      slotStatus: 'selected',
+      singerLabel: 'Arjun K.',
+      singerUid: 'singer-1',
+    });
+    const slowDevi = makeSlot({
+      slotId: 'slot-slow',
+      bhajanId: 'amba-bhavani',
+      bhajanTitle: 'Amba Bhavani',
+      deity: 'Devi',
+      tempo: 'Slow',
+      voice: 'ladies',
+      pitchRaw: undefined,
+      pitchUnsure: true,
+      slotStatus: 'selected',
+      singerLabel: 'Priya R.',
+      singerUid: 'singer-2',
+    });
+    const mediumGanesh = makeSlot({
+      slotId: 'slot-ganesh',
+      bhajanId: null,
+      bhajanTitle: 'Ganesha Pahimam',
+      deity: 'Ganesha',
+      tempo: 'Medium',
+      voice: 'gents',
+      pitchRaw: '1.5',
+      hasThirdSpeed: true,
+      customLyrics: ['Ganesha Pahimam Line 1', 'Ganesha Pahimam Line 2'],
+      slotStatus: 'selected',
+      singerLabel: 'Karthik V.',
+      singerUid: 'singer-3',
+    });
+    const standbyAlt = makeSlot({
+      slotId: 'slot-alt',
+      bhajanId: 'sai-hamara',
+      bhajanTitle: 'Sai Hamara',
+      slotStatus: 'alternate',
+      singerLabel: 'Meera S.',
+      singerUid: 'singer-4',
+    });
+
+    const badlyOrdered = makeSession({
+      slots: [fastNonGanesh, slowDevi, mediumGanesh, standbyAlt],
+      finalizedOrder: ['slot-fast', 'slot-slow', 'slot-ganesh'],
+    });
+
+    const badFlow = analyzeSessionFlow(badlyOrdered);
+    assert.equal(badFlow.startsWithGanesh, false);
+    assert.equal(badFlow.tempoArcOk, false);
+    assert.equal(badFlow.missingKeyCount, 1);
+
+    const suggestedOrder = suggestDevotionalOrder(badlyOrdered);
+    assert.equal(suggestedOrder[0], 'slot-ganesh');
+    assert.equal(suggestedOrder[suggestedOrder.length - 1], 'slot-fast');
+
+    const arranged = { ...badlyOrdered, finalizedOrder: suggestedOrder };
+    const goodFlow = analyzeSessionFlow(arranged);
+    assert.equal(goodFlow.startsWithGanesh, true);
+    assert.equal(goodFlow.tempoArcOk, true);
+
+    const selectedItems = projectSelectedSessionSlotsToSlideshowItems(arranged);
+    assert.equal(selectedItems[0].bhajanId, 'custom:slot-ganesh');
+    assert.deepEqual(selectedItems[0].customLyrics, [
+      'Ganesha Pahimam Line 1',
+      'Ganesha Pahimam Line 2',
+    ]);
+    assert.equal(selectedItems[0].hasThirdSpeed, true);
+
+    const altItems = projectAlternateSessionSlotsToSlideshowItems(arranged);
+    assert.equal(altItems.length, 1);
+    assert.equal(altItems[0].bhajanId, 'sai-hamara');
+
+    const summary = formatSessionLineupSummary('Bethesda Sai Center', arranged);
+    assert.ok(summary.includes('Om Sai Ram — Bethesda Sai Center'));
+    assert.ok(summary.includes('Ganesha Pahimam — Karthik V. · 1.5 Pancham / C# / Db'));
+    assert.ok(summary.includes('Key TBD'));
   });
 });

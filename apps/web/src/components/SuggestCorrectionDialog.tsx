@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
+  CANONICAL_TEMPO_OPTIONS,
   UNIVERSAL_SAIRAM_EMAIL,
   UNIVERSAL_SAIRAM_NAME,
   computeLyricsDiff,
@@ -22,9 +23,10 @@ const ADMIN_EMAIL = process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'pschax@gmail.com';
 interface SuggestCorrectionDialogProps {
   open: boolean;
   onClose: () => void;
-  bhajan: Bhajan;
+  bhajan?: Bhajan | null;
   activeScriptIndex: number;
   initialMode?: SubmissionType;
+  initialNewTitle?: string;
   focusFields?: MissingFieldKey[];
   respondToCorrection?: LyricCorrection | null;
   user: SessionUser | null;
@@ -38,23 +40,23 @@ const SUBMISSION_OPTIONS: Array<{
 }> = [
   {
     value: 'lyric_correction',
-    title: '1) Correction to Bhajan',
-    description: 'Fix typos, missing lines, or wording in existing lyrics with reason',
+    title: '1) Suggest Change (Lyrics, Metadata & Audio)',
+    description: 'Update lyrics, raga, pitch, beat, tempo, deity, meaning, or audio/video link',
   },
   {
     value: 'alternate_lyrics',
-    title: '2) Alternate Bhajan Lyrics',
+    title: '2) Alternate Bhajan Script / Variant',
     description: 'Add Devanagari, Telugu, Tamil, or an alternate choir stanza',
   },
   {
-    value: 'new_bhajan',
-    title: '3) New Bhajan Submission',
-    description: 'Propose a brand-new bhajan with lyrics, metadata & audio recording',
+    value: 'metadata_addition',
+    title: '3) Metadata / Audio Recording Only',
+    description: 'Add raga, Gents/Ladies pitch, beat, tempo, MP3 upload, or YouTube link',
   },
   {
-    value: 'metadata_addition',
-    title: '4) Metadata / Audio Update',
-    description: 'Add audio recording, raga, Gents/Ladies pitch, beat, or tempo',
+    value: 'new_bhajan',
+    title: '4) Add New Bhajan',
+    description: 'Submit a new bhajan (Title & Lyrics required; metadata and audio optional)',
   },
 ];
 
@@ -90,25 +92,34 @@ const SCRIPT_CHOICES = [
   'Alternate Choir Variant',
 ];
 
-function hasAuthenticLyrics(bhajan: Bhajan, lines?: string[]): boolean {
-  if (bhajan.lyricsMissing === true) return false;
+function hasAuthenticLyrics(bhajan?: Bhajan | null, lines?: string[]): boolean {
+  if (!bhajan || bhajan.lyricsMissing === true) return false;
   if (!lines || lines.length === 0) return false;
   return !isPlaceholderLyricsSet({ language: undefined, lines });
+}
+
+function isValidAudioOrSheetUrl(raw: string, allowUploaded: boolean): boolean {
+  const cleaned = raw.trim();
+  if (!cleaned) return true;
+  if (allowUploaded && cleaned.startsWith('/api/uploaded-audio?file=')) return true;
+  if (/^https?:\/\/\S+/i.test(cleaned)) return true;
+  return /^[a-z0-9.-]+\.[a-z]{2,}(?:[/:?#]\S*)?$/i.test(cleaned);
 }
 
 export function SuggestCorrectionDialog({
   open,
   onClose,
-  bhajan,
+  bhajan = null,
   activeScriptIndex,
   initialMode = 'lyric_correction',
+  initialNewTitle = '',
   focusFields = [],
   respondToCorrection = null,
   user,
   onSubmitted,
 }: SuggestCorrectionDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const activeSet = bhajan.lyricsSets[activeScriptIndex] || bhajan.lyricsSets[0];
+  const activeSet = bhajan ? bhajan.lyricsSets[activeScriptIndex] || bhajan.lyricsSets[0] : undefined;
   const isAnonymousGuest = !user || user.provider === 'guest';
   const isAdminUser = Boolean(
     user &&
@@ -116,22 +127,14 @@ export function SuggestCorrectionDialog({
       user.email &&
       user.email.trim().toLowerCase() === ADMIN_EMAIL.trim().toLowerCase(),
   );
-  const availableOptions = useMemo(
-    () =>
-      isAnonymousGuest
-        ? SUBMISSION_OPTIONS.filter(
-            (opt) => opt.value === 'lyric_correction' || opt.value === 'alternate_lyrics',
-          )
-        : SUBMISSION_OPTIONS,
-    [isAnonymousGuest],
-  );
 
+  const [step, setStep] = useState<'edit' | 'summary'>('edit');
   const [mode, setMode] = useState<SubmissionType>(initialMode);
   const [lyricsText, setLyricsText] = useState('');
   const [altScript, setAltScript] = useState('Devanagari (Hindi / Sanskrit)');
   const [altScriptKind, setAltScriptKind] = useState('');
 
-  // Metadata fields (used by new_bhajan, metadata_addition, and optional overrides)
+  // Metadata fields (all optional on Change Request / Add Bhajan)
   const [newTitle, setNewTitle] = useState('');
   const [deity, setDeity] = useState('');
   const [language, setLanguage] = useState('');
@@ -148,7 +151,7 @@ export function SuggestCorrectionDialog({
   const [ladiesPitchRaw, setLadiesPitchRaw] = useState('');
   const [meaning, setMeaning] = useState('');
 
-  // Audio upload / URL state
+  // Audio upload / external audio or video URL state
   const [audioLabel, setAudioLabel] = useState('');
   const [audioUrl, setAudioUrl] = useState('');
   const [audioMimeType, setAudioMimeType] = useState<string | undefined>(undefined);
@@ -173,9 +176,10 @@ export function SuggestCorrectionDialog({
     message?: string;
   } | null>(null);
 
-  // Sync initial fields when opening or changing bhajan/mode/respondToCorrection
+  // Sync initial fields when opening
   useEffect(() => {
     if (!open) return;
+    setStep('edit');
     setErrorMsg(null);
     setSubmittedInfo(null);
     setFollowupReply('');
@@ -190,12 +194,9 @@ export function SuggestCorrectionDialog({
       return;
     }
 
-    const resolvedMode: SubmissionType =
-      isAnonymousGuest && initialMode !== 'alternate_lyrics'
-        ? 'lyric_correction'
-        : initialMode;
+    const resolvedMode: SubmissionType = !bhajan ? 'new_bhajan' : initialMode;
     setMode(resolvedMode);
-    if (resolvedMode === 'lyric_correction') {
+    if (resolvedMode === 'lyric_correction' && bhajan) {
       setLyricsText(
         hasAuthenticLyrics(bhajan, activeSet?.lines) ? (activeSet?.lines || []).join('\n') : '',
       );
@@ -208,7 +209,7 @@ export function SuggestCorrectionDialog({
         : 'Devanagari (Hindi / Sanskrit)',
     );
     setAltScriptKind('');
-    setNewTitle('');
+    setNewTitle(resolvedMode === 'new_bhajan' ? initialNewTitle.trim() : '');
     setDeity('');
     setLanguage('');
     setRagaName('');
@@ -228,13 +229,20 @@ export function SuggestCorrectionDialog({
     setAudioMimeType(undefined);
     setAudioSourceKind('external_url');
     setReasonOrSource('');
-  }, [open, bhajan, activeSet, activeScriptIndex, initialMode, isAnonymousGuest, respondToCorrection]);
+  }, [
+    open,
+    bhajan,
+    activeSet,
+    activeScriptIndex,
+    initialMode,
+    initialNewTitle,
+    respondToCorrection,
+  ]);
 
-  // Adjust lyrics pre-fill when user switches between the 4 radio modes interactively
   const handleModeChange = (nextMode: SubmissionType) => {
     setMode(nextMode);
     setErrorMsg(null);
-    if (nextMode === 'lyric_correction') {
+    if (nextMode === 'lyric_correction' && bhajan) {
       setLyricsText(
         hasAuthenticLyrics(bhajan, activeSet?.lines) ? (activeSet?.lines || []).join('\n') : '',
       );
@@ -322,12 +330,18 @@ export function SuggestCorrectionDialog({
     setErrorMsg(null);
 
     try {
-      const idToken = await getCurrentFirebaseIdToken();
+      const idToken = isAnonymousGuest ? null : await getCurrentFirebaseIdToken();
       const formData = new FormData();
       formData.append('file', file);
+      const headers: Record<string, string> = {};
+      if (idToken) {
+        headers.Authorization = `Bearer ${idToken}`;
+      } else {
+        headers['x-bhajami-universal-sairam'] = '1';
+      }
       const res = await fetch('/api/uploaded-audio', {
         method: 'POST',
-        headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
+        headers,
         body: formData,
       });
       const json = await res.json();
@@ -357,7 +371,9 @@ export function SuggestCorrectionDialog({
       url: trimmedUrl,
       label:
         audioLabel.trim() ||
-        (mode === 'new_bhajan' ? `${newTitle.trim() || 'New Bhajan'} Recording` : `${bhajan.title} Audio`),
+        (mode === 'new_bhajan'
+          ? `${newTitle.trim() || 'New Bhajan'} Recording`
+          : `${bhajan?.title || 'Bhajan'} Audio`),
       mimeType: audioMimeType,
       sourceKind: audioSourceKind,
     };
@@ -365,7 +381,7 @@ export function SuggestCorrectionDialog({
 
   const buildProposedMetadata = (): ProposedMetadataPatch | undefined => {
     const patch: ProposedMetadataPatch = {};
-    if (mode === 'new_bhajan' && newTitle.trim()) patch.title = newTitle.trim();
+    if (newTitle.trim()) patch.title = newTitle.trim();
     if (deity.trim()) patch.deity = deity.trim();
     if (language.trim()) patch.language = language.trim();
     if (ragaName.trim()) patch.ragaName = ragaName.trim();
@@ -382,6 +398,45 @@ export function SuggestCorrectionDialog({
     if (meaning.trim()) patch.meaning = meaning.trim();
     return Object.keys(patch).length > 0 ? patch : undefined;
   };
+
+  const metadataSummaryRows = useMemo(() => {
+    const patch = buildProposedMetadata();
+    if (!patch) return [] as Array<[string, string]>;
+    const pairs: Array<[string, string | undefined]> = [
+      ['Title', patch.title],
+      ['Deity / Theme', patch.deity],
+      ['Language', patch.language],
+      ['Raga', patch.ragaName],
+      ['Arohanam', patch.arohanam],
+      ['Avarohanam', patch.avarohanam],
+      ['First Line Sargam', patch.firstLineSargam],
+      ['First Line Western', patch.firstLineWestern],
+      ['Notes Range', patch.notesRange],
+      ['Sheet Music URL', patch.sheetMusicUrl],
+      ['Beat / Tala', patch.beat],
+      ['Tempo', patch.tempo !== undefined ? String(patch.tempo) : undefined],
+      ['Gents Pitch', patch.gentsPitchRaw],
+      ['Ladies Pitch', patch.ladiesPitchRaw],
+      ['Meaning', patch.meaning],
+    ];
+    return pairs.filter((row): row is [string, string] => Boolean(row[1] && row[1].trim()));
+  }, [
+    newTitle,
+    deity,
+    language,
+    ragaName,
+    arohanam,
+    avarohanam,
+    firstLineSargam,
+    firstLineWestern,
+    notesRange,
+    sheetMusicUrl,
+    beat,
+    tempo,
+    gentsPitchRaw,
+    ladiesPitchRaw,
+    meaning,
+  ]);
 
   const handleFollowupSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -430,36 +485,97 @@ export function SuggestCorrectionDialog({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+  const handleReviewSummary = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!e.currentTarget.reportValidity()) return;
 
     const proposedMetadata = buildProposedMetadata();
     const audioSubmission = buildAudioSubmission();
 
-    if (mode === 'metadata_addition' && !proposedMetadata && !audioSubmission) {
-      setErrorMsg(
-        'Please enter at least one metadata update (pitch, raga, beat, tempo, deity, meaning) or upload/link an audio recording.',
-      );
+    if (!isValidAudioOrSheetUrl(audioUrl, true)) {
+      setErrorMsg('Please enter a valid http(s):// audio/YouTube URL or upload an MP3 file.');
       return;
     }
+    if (!isValidAudioOrSheetUrl(sheetMusicUrl, false)) {
+      setErrorMsg('Please enter a valid http(s):// Sheet Music URL.');
+      return;
+    }
+
+    if (mode === 'new_bhajan') {
+      if (!newTitle.trim()) {
+        setErrorMsg('Please enter the bhajan title.');
+        return;
+      }
+      if (proposedLines.length === 0) {
+        setErrorMsg('Please enter the bhajan lyrics (mandatory when adding a new bhajan).');
+        return;
+      }
+    } else if (mode === 'alternate_lyrics') {
+      if (proposedLines.length === 0) {
+        setErrorMsg('Please enter at least one line of alternate lyrics.');
+        return;
+      }
+    } else if (mode === 'metadata_addition') {
+      if (!proposedMetadata && !audioSubmission) {
+        setErrorMsg('Please add at least one metadata update or upload/link an audio recording.');
+        return;
+      }
+    } else {
+      const lyricsChanged = diffPreview.hasChanges;
+      if (!lyricsChanged && !proposedMetadata && !audioSubmission) {
+        setErrorMsg(
+          'No lyrics, metadata, or audio changes detected yet. Edit any field above before reviewing.',
+        );
+        return;
+      }
+    }
+
+    setErrorMsg(null);
+    setStep('summary');
+  };
+
+  const handleConfirmSubmit = async () => {
+    if (submitting) return;
+    const proposedMetadata = buildProposedMetadata();
+    const audioSubmission = buildAudioSubmission();
+
+    if (!isValidAudioOrSheetUrl(audioUrl, true)) {
+      setErrorMsg('Please enter a valid http(s):// audio/YouTube URL or upload an MP3 file.');
+      return;
+    }
+    if (!isValidAudioOrSheetUrl(sheetMusicUrl, false)) {
+      setErrorMsg('Please enter a valid http(s):// Sheet Music URL.');
+      return;
+    }
+    const submitMode: SubmissionType =
+      mode === 'lyric_correction' && !diffPreview.hasChanges && (proposedMetadata || audioSubmission)
+        ? 'metadata_addition'
+        : mode;
 
     setSubmitting(true);
     setErrorMsg(null);
 
     try {
-      const idToken = isAnonymousGuest ? null : await getCurrentFirebaseIdToken();
+      const idToken = isAnonymousGuest ? null : await getCurrentFirebaseIdToken(true);
+      if (!isAnonymousGuest && !idToken) {
+        setErrorMsg(
+          'Your sign-in session could not be verified. Please sign in again, or sign out to submit anonymously.',
+        );
+        setSubmitting(false);
+        return;
+      }
       const useUniversalSairam = isAnonymousGuest || !idToken;
       const effectiveScript =
-        mode === 'alternate_lyrics' ||
-        (mode === 'lyric_correction' && !hasAuthenticLyrics(bhajan, activeSet?.lines))
+        submitMode === 'alternate_lyrics' ||
+        (submitMode === 'lyric_correction' && !hasAuthenticLyrics(bhajan, activeSet?.lines))
           ? altScript
-          : mode === 'new_bhajan'
+          : submitMode === 'new_bhajan'
             ? language.trim() || 'Sanskrit / Hindi'
             : activeSet?.language || 'Roman';
       const effectiveReason = useUniversalSairam
-        ? reasonOrSource.trim() || 'Suggested via Universal Sairam community lyrics'
-        : reasonOrSource.trim();
+        ? reasonOrSource.trim() || 'Suggested via Universal Sairam community change request'
+        : reasonOrSource.trim() || 'Submitted via bhaJamISai';
+
       const res = await fetch('/api/corrections', {
         method: 'POST',
         headers: {
@@ -467,15 +583,17 @@ export function SuggestCorrectionDialog({
           ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
         },
         body: JSON.stringify({
-          bhajanId: mode === 'new_bhajan' ? undefined : bhajan.id,
-          bhajanTitle: mode === 'new_bhajan' ? newTitle.trim() : bhajan.title,
-          submissionType: mode,
+          bhajanId: submitMode === 'new_bhajan' ? undefined : bhajan?.id,
+          bhajanTitle: submitMode === 'new_bhajan' ? newTitle.trim() : bhajan?.title,
+          submissionType: submitMode,
           script: effectiveScript,
           alternateScriptKind:
-            mode === 'alternate_lyrics' && altScriptKind.trim() ? altScriptKind.trim() : undefined,
-          proposedLyrics: proposedLines,
+            submitMode === 'alternate_lyrics' && altScriptKind.trim()
+              ? altScriptKind.trim()
+              : undefined,
+          proposedLyrics: submitMode === 'metadata_addition' ? [] : proposedLines,
           proposedMetadata,
-          audioSubmission: useUniversalSairam ? undefined : audioSubmission,
+          audioSubmission,
           reasonOrSource: effectiveReason,
           submitterName: useUniversalSairam ? UNIVERSAL_SAIRAM_NAME : submitterName,
           submitterEmail: useUniversalSairam ? UNIVERSAL_SAIRAM_EMAIL : submitterEmail,
@@ -485,7 +603,7 @@ export function SuggestCorrectionDialog({
       });
       const json = await res.json();
       if (!res.ok) {
-        setErrorMsg(json.error || 'Could not submit contribution.');
+        setErrorMsg(json.error || 'Could not submit change request.');
         setSubmitting(false);
         return;
       }
@@ -498,7 +616,7 @@ export function SuggestCorrectionDialog({
       setSubmitting(false);
       onSubmitted();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Network error submitting contribution.');
+      setErrorMsg(err instanceof Error ? err.message : 'Network error submitting change request.');
       setSubmitting(false);
     }
   };
@@ -510,7 +628,7 @@ export function SuggestCorrectionDialog({
       </div>
       <div className="pitch-grid" style={{ marginBottom: '0.5rem' }}>
         <div className="form-field" style={{ marginBottom: 0 }}>
-          <label htmlFor="corr-audio-file">Upload Recording (.mp3, .m4a, .wav, .ogg)</label>
+          <label htmlFor="corr-audio-file">Upload MP3 / Audio (.mp3, .m4a, .wav, .ogg)</label>
           <input
             id="corr-audio-file"
             type="file"
@@ -520,18 +638,19 @@ export function SuggestCorrectionDialog({
             onChange={handleAudioFileUpload}
           />
           {uploadingAudio && (
-            <span className="field-hint">Uploading recording to bhaJami audio store…</span>
+            <span className="field-hint">Uploading recording to hosted bhaJamISai audio store…</span>
           )}
         </div>
         <div className="form-field" style={{ marginBottom: 0 }}>
-          <label htmlFor="corr-audio-url">Or Paste Audio URL</label>
+          <label htmlFor="corr-audio-url">Or Paste Audio MP3 / YouTube URL</label>
           <input
             id="corr-audio-url"
-            type="url"
+            type="text"
+            inputMode="url"
             autoCorrect="off"
             autoCapitalize="none"
             spellCheck={false}
-            placeholder="https://... or auto-filled on upload"
+            placeholder="https://... (MP3, Audio, or YouTube link)"
             className="input-control"
             value={audioUrl}
             onChange={(e) => {
@@ -543,11 +662,11 @@ export function SuggestCorrectionDialog({
           />
         </div>
         <div className="form-field" style={{ marginBottom: 0 }}>
-          <label htmlFor="corr-audio-label">Recording Label</label>
+          <label htmlFor="corr-audio-label">Recording Label (optional)</label>
           <input
             id="corr-audio-label"
             type="text"
-            placeholder="e.g., Sai Bhajan Choir / Solo Take"
+            placeholder="e.g., Sai Bhajan Choir / Alternate Solo"
             className="input-control"
             value={audioLabel}
             onChange={(e) => setAudioLabel(e.target.value)}
@@ -556,11 +675,22 @@ export function SuggestCorrectionDialog({
       </div>
       {audioUrl && (
         <div style={{ marginTop: '0.5rem' }}>
-          <audio controls preload="metadata" src={audioUrl} style={{ width: '100%' }} />
+          {/(?:youtube\.com|youtu\.be)/i.test(audioUrl) ? (
+            <span className="field-hint">
+              Video link attached:{' '}
+              <a href={audioUrl} target="_blank" rel="noopener noreferrer">
+                {audioUrl}
+              </a>
+            </span>
+          ) : (
+            <audio controls preload="metadata" src={audioUrl} style={{ width: '100%' }} />
+          )}
         </div>
       )}
     </div>
   );
+
+  const audioSubmissionSummary = buildAudioSubmission();
 
   return (
     <dialog
@@ -577,9 +707,11 @@ export function SuggestCorrectionDialog({
                 ? respondToCorrection.status === 'rejected'
                   ? 'Respond to Moderator Decision'
                   : 'Respond to Moderator Question'
-                : mode === 'new_bhajan'
-                  ? 'Submit a New Bhajan'
-                  : 'Contribute to Bhajan Catalog'}
+                : step === 'summary'
+                  ? 'Review Change Request Summary'
+                  : mode === 'new_bhajan'
+                    ? 'Add New Bhajan'
+                    : 'Suggest Change'}
             </h2>
             <span className="field-hint">
               {respondToCorrection ? (
@@ -588,10 +720,10 @@ export function SuggestCorrectionDialog({
                   <code>{respondToCorrection.id}</code>
                 </>
               ) : mode === 'new_bhajan' ? (
-                'Creating a brand-new bhajan entry for moderator review'
+                'Fill in bhajan title & lyrics (required); metadata & audio/video links are optional'
               ) : (
                 <>
-                  Bhajan: <strong>{bhajan.title}</strong> ({activeSet?.language || 'Roman'})
+                  Bhajan: <strong>{bhajan?.title || 'Catalog Entry'}</strong> ({activeSet?.language || 'Roman'})
                 </>
               )}
             </span>
@@ -609,11 +741,15 @@ export function SuggestCorrectionDialog({
         {submittedInfo ? (
           <div className="control-box">
             <div className="badge badge-pending" style={{ marginBottom: '0.6rem' }}>
-              Waiting for Admin Approval · ID {submittedInfo.id}
+              Change Request Queued · ID {submittedInfo.id}
             </div>
             <p style={{ margin: '0 0 0.75rem 0' }}>
               {submittedInfo.message ||
-                `Your submission was saved in the moderation queue and an email notification was prepared for admin review at ${submittedInfo.to} (${submittedInfo.transport}).`}
+                `Your change request was submitted to the Admin Queue for review (${submittedInfo.to}).${
+                  !isAnonymousGuest
+                    ? ' You can track its status and any admin response inside your Account menu -> My Suggestions.'
+                    : ''
+                }`}
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem' }}>
               {isAdminUser && (
@@ -626,7 +762,7 @@ export function SuggestCorrectionDialog({
                 className={isAdminUser ? 'btn' : 'btn btn-primary'}
                 onClick={() => dialogRef.current?.close()}
               >
-                Back to bhaJami
+                Back to bhaJamISai
               </button>
             </div>
           </div>
@@ -659,7 +795,7 @@ export function SuggestCorrectionDialog({
                 }}
               >
                 <div style={{ fontWeight: 700, marginBottom: '0.25rem' }}>
-                  Moderator Question ({respondToCorrection.reviewedBy || ADMIN_EMAIL}):
+                  Moderator Note ({respondToCorrection.reviewedBy || ADMIN_EMAIL}):
                 </div>
                 <div style={{ whiteSpace: 'pre-wrap' }}>{respondToCorrection.infoRequestNote}</div>
               </div>
@@ -673,17 +809,10 @@ export function SuggestCorrectionDialog({
                 required
                 autoFocus
                 className="textarea-control"
-                data-error="followup-reply-error"
                 placeholder="Share the source reference, recording context, or clarified lyrics..."
                 value={followupReply}
                 onChange={(e) => setFollowupReply(e.target.value)}
               />
-              <div id="followup-reply-error" className="error-msg">
-                <span role="img" aria-label="Error">
-                  ❌
-                </span>{' '}
-                Please enter your follow-up answer for the moderator.
-              </div>
             </div>
 
             {respondToCorrection.submissionType !== 'metadata_addition' && (
@@ -720,8 +849,130 @@ export function SuggestCorrectionDialog({
               </button>
             </div>
           </form>
+        ) : step === 'summary' ? (
+          <div>
+            <div className="control-box" style={{ marginBottom: '0.9rem', display: 'grid', gap: '0.65rem' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', alignItems: 'center' }}>
+                <span className="badge badge-verified">
+                  {mode === 'new_bhajan' ? 'New Bhajan' : 'Change Request'}
+                </span>
+                <span className="badge">
+                  Submitter: {isAnonymousGuest ? `${UNIVERSAL_SAIRAM_NAME} (Anonymous)` : submitterName}
+                </span>
+              </div>
+              <div>
+                <strong>Bhajan Title:</strong>{' '}
+                {mode === 'new_bhajan' ? newTitle.trim() : newTitle.trim() || bhajan?.title}
+              </div>
+
+              {mode !== 'metadata_addition' && proposedLines.length > 0 && (
+                <div>
+                  <strong>
+                    {mode === 'new_bhajan'
+                      ? `Lyrics (${proposedLines.length} lines):`
+                      : diffPreview.hasChanges
+                        ? `Lyrics Diff (+${diffPreview.addedCount} / −${diffPreview.removedCount}):`
+                        : 'Lyrics (unchanged):'}
+                  </strong>
+                  <div className="diff-box" style={{ maxHeight: '180px', overflowY: 'auto', marginTop: '0.35rem' }}>
+                    {mode === 'lyric_correction' && diffPreview.hasChanges ? (
+                      diffPreview.lines.map((d, i) => (
+                        <div
+                          key={`${i}-${d.type}`}
+                          className={`diff-line ${
+                            d.type === 'removed'
+                              ? 'diff-line-removed'
+                              : d.type === 'added'
+                                ? 'diff-line-added'
+                                : ''
+                          }`}
+                        >
+                          {d.type === 'removed' ? '− ' : d.type === 'added' ? '+ ' : '  '}
+                          {d.line}
+                        </div>
+                      ))
+                    ) : (
+                      proposedLines.map((line, i) => (
+                        <div key={`${i}-${line}`} className="diff-line">
+                          {line}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {metadataSummaryRows.length > 0 && (
+                <div>
+                  <strong>Metadata Suggestions:</strong>
+                  <div className="meta-summary-grid" style={{ marginTop: '0.35rem' }}>
+                    {metadataSummaryRows.map(([k, v]) => (
+                      <div key={k} className="meta-summary-row">
+                        <span className="field-hint" style={{ margin: 0 }}>{k}:</span>{' '}
+                        <strong>{v}</strong>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {audioSubmissionSummary && (
+                <div>
+                  <strong>Attached Audio / Video Recording:</strong>{' '}
+                  <span>{audioSubmissionSummary.label}</span>
+                  <div style={{ marginTop: '0.3rem' }}>
+                    {/(?:youtube\.com|youtu\.be)/i.test(audioSubmissionSummary.url) ? (
+                      <a
+                        href={audioSubmissionSummary.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {audioSubmissionSummary.url}
+                      </a>
+                    ) : (
+                      <audio controls preload="metadata" src={audioSubmissionSummary.url} style={{ width: '100%' }} />
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {reasonOrSource.trim() && (
+                <div>
+                  <strong>Source / Note:</strong> {reasonOrSource.trim()}
+                </div>
+              )}
+            </div>
+
+            {errorMsg && (
+              <p style={{ color: 'var(--danger)', fontSize: '0.88rem', marginBottom: '0.8rem' }}>
+                {errorMsg}
+              </p>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.6rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn"
+                disabled={submitting}
+                onClick={() => {
+                  setErrorMsg(null);
+                  setStep('edit');
+                }}
+              >
+                ← Back &amp; Modify
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={submitting}
+                onClick={() => void handleConfirmSubmit()}
+              >
+                {submitting ? 'Submitting to Admin Queue…' : 'Confirm & Submit Change Request'}
+              </button>
+            </div>
+          </div>
         ) : (
-          <form onSubmit={handleSubmit}>
+          <form onSubmit={handleReviewSummary}>
             {focusFields.length > 0 && (
               <div
                 className="control-box"
@@ -747,78 +998,75 @@ export function SuggestCorrectionDialog({
                   fontSize: '0.86rem',
                 }}
               >
-                <strong>Universal Sairam (Anonymous)</strong> — No sign-in needed. Your lyrics suggestion enters the Admin Queue for review before publishing live.
+                <strong>Universal Sairam (Anonymous)</strong> — No login needed. You can suggest any
+                lyric, metadata, or audio change and review a summary before submitting. Sign in if
+                you want to track your submission status in My Suggestions.
               </div>
             )}
 
-            <fieldset style={{ border: 0, padding: 0, margin: '0 0 1rem 0' }}>
-              <legend className="control-label" style={{ marginBottom: '0.45rem' }}>
-                Choose Contribution Type
-              </legend>
-              <div className="mode-selector-grid">
-                {availableOptions.map((opt) => (
-                  <label key={opt.value} className="mode-option-card">
-                    <input
-                      type="radio"
-                      name="submissionType"
-                      value={opt.value}
-                      checked={mode === opt.value}
-                      onChange={() => handleModeChange(opt.value)}
-                    />
-                    <span>
-                      <span className="mode-option-title">{opt.title}</span>
-                      <span className="mode-option-desc">{opt.description}</span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-
-            {mode === 'new_bhajan' && (
-              <div className="pitch-grid" style={{ marginBottom: '0.6rem' }}>
-                <div className="form-field">
-                  <label htmlFor="corr-new-title">New Bhajan Title</label>
-                  <input
-                    id="corr-new-title"
-                    type="text"
-                    required
-                    placeholder="e.g., Sai Prem Devara"
-                    className="input-control"
-                    data-error="corr-new-title-error"
-                    value={newTitle}
-                    onChange={(e) => setNewTitle(e.target.value)}
-                  />
-                  <div id="corr-new-title-error" className="error-msg">
-                    <span role="img" aria-label="Error">
-                      ❌
-                    </span>{' '}
-                    Please enter the bhajan title.
-                  </div>
+            {bhajan && (
+              <fieldset style={{ border: 0, padding: 0, margin: '0 0 1rem 0' }}>
+                <legend className="control-label" style={{ marginBottom: '0.45rem' }}>
+                  Choose Request Type
+                </legend>
+                <div className="mode-selector-grid">
+                  {SUBMISSION_OPTIONS.map((opt) => (
+                    <label key={opt.value} className="mode-option-card">
+                      <input
+                        type="radio"
+                        name="submissionType"
+                        value={opt.value}
+                        checked={mode === opt.value}
+                        onChange={() => handleModeChange(opt.value)}
+                      />
+                      <span>
+                        <span className="mode-option-title">{opt.title}</span>
+                        <span className="mode-option-desc">{opt.description}</span>
+                      </span>
+                    </label>
+                  ))}
                 </div>
-                <div className="form-field">
-                  <label htmlFor="corr-new-deity">Deity / Theme</label>
-                  <input
-                    id="corr-new-deity"
-                    type="text"
-                    placeholder="e.g., Sai, Ganesha, Devi, Sarva Dharma"
-                    className="input-control"
-                    value={deity}
-                    onChange={(e) => setDeity(e.target.value)}
-                  />
-                </div>
-                <div className="form-field">
-                  <label htmlFor="corr-new-lang">Primary Language / Script</label>
-                  <input
-                    id="corr-new-lang"
-                    type="text"
-                    placeholder="Sanskrit / Hindi"
-                    className="input-control"
-                    value={language}
-                    onChange={(e) => setLanguage(e.target.value)}
-                  />
-                </div>
-              </div>
+              </fieldset>
             )}
+
+            <div className="pitch-grid" style={{ marginBottom: '0.6rem' }}>
+              <div className="form-field">
+                <label htmlFor="corr-new-title">
+                  {mode === 'new_bhajan' ? 'Bhajan Title (required)' : 'Suggested Title Override (optional)'}
+                </label>
+                <input
+                  id="corr-new-title"
+                  type="text"
+                  required={mode === 'new_bhajan'}
+                  placeholder={bhajan?.title || 'e.g., Sai Prem Devara'}
+                  className="input-control"
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="corr-meta-deity">Deity / Theme (optional)</label>
+                <input
+                  id="corr-meta-deity"
+                  type="text"
+                  placeholder={bhajan?.deity || 'e.g., Sai, Ganesha, Devi, Sarva Dharma'}
+                  className="input-control"
+                  value={deity}
+                  onChange={(e) => setDeity(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="corr-meta-lang">Primary Language (optional)</label>
+                <input
+                  id="corr-meta-lang"
+                  type="text"
+                  placeholder={bhajan?.language || 'Sanskrit / Hindi'}
+                  className="input-control"
+                  value={language}
+                  onChange={(e) => setLanguage(e.target.value)}
+                />
+              </div>
+            </div>
 
             {(mode === 'alternate_lyrics' ||
               (mode === 'lyric_correction' && !hasAuthenticLyrics(bhajan, activeSet?.lines))) && (
@@ -859,37 +1107,25 @@ export function SuggestCorrectionDialog({
             {mode !== 'metadata_addition' && (
               <div className="form-field">
                 <label htmlFor="corr-lyrics">
-                  {mode === 'lyric_correction'
-                    ? 'Proposed Lyrics (one line per verse)'
+                  {mode === 'new_bhajan'
+                    ? 'Bhajan Lyrics (required — one line per verse)'
                     : mode === 'alternate_lyrics'
                       ? `Alternate Lyrics in ${altScript}`
-                      : 'Complete Lyrics (one line per verse)'}
+                      : 'Lyrics (optional if only suggesting metadata or audio changes)'}
                 </label>
-                <span id="corr-lyrics-hint" className="field-hint">
-                  {mode === 'lyric_correction'
-                    ? 'Edit lines directly; live diff preview updates below'
-                    : 'Enter one line per verse for clear karaoke & projector display'}
-                </span>
                 <textarea
                   id="corr-lyrics"
                   rows={6}
-                  required
+                  required={mode === 'new_bhajan' || mode === 'alternate_lyrics'}
                   className="textarea-control"
-                  aria-describedby="corr-lyrics-hint"
-                  data-error="corr-lyrics-error"
+                  placeholder="Enter bhajan lyrics line by line..."
                   value={lyricsText}
                   onChange={(e) => setLyricsText(e.target.value)}
                 />
-                <div id="corr-lyrics-error" className="error-msg">
-                  <span role="img" aria-label="Error">
-                    ❌
-                  </span>{' '}
-                  Please enter at least one line of lyrics.
-                </div>
               </div>
             )}
 
-            {mode === 'lyric_correction' && (
+            {mode === 'lyric_correction' && bhajan && (
               <div style={{ marginBottom: '0.9rem' }}>
                 <div className="control-label">
                   Live Diff Preview (+{diffPreview.addedCount} / −{diffPreview.removedCount})
@@ -914,239 +1150,163 @@ export function SuggestCorrectionDialog({
               </div>
             )}
 
-            {!isAnonymousGuest &&
-              (mode === 'new_bhajan' || mode === 'metadata_addition') &&
-              renderAudioSection(
-                mode === 'new_bhajan'
-                  ? 'Optional Audio Recording (upload file or link URL)'
-                  : 'Audio Recording Addition (upload file or link URL)',
-              )}
+            {renderAudioSection(
+              mode === 'new_bhajan'
+                ? 'Optional Audio / Video Recording (upload MP3 or paste MP3 / YouTube URL)'
+                : 'Optional Alternate Audio / Video Recording (upload MP3 or paste MP3 / YouTube URL)',
+            )}
 
             <div className="pitch-grid" style={{ marginBottom: '0.6rem' }}>
               <div className="form-field">
-                <label htmlFor="corr-raga">
-                  {mode === 'metadata_addition' ? 'Raga' : 'Optional Raga'}
-                </label>
+                <label htmlFor="corr-raga">Raga (optional)</label>
                 <input
                   id="corr-raga"
                   type="text"
-                  placeholder={
-                    mode === 'new_bhajan'
-                      ? 'e.g., Hamsadhwani'
-                      : bhajan.raga?.name || 'e.g., Hamsadhwani'
-                  }
+                  placeholder={bhajan?.raga?.name || 'e.g., Hamsadhwani'}
                   className="input-control"
                   value={ragaName}
                   onChange={(e) => setRagaName(e.target.value)}
                 />
               </div>
               <div className="form-field">
-                <label htmlFor="corr-gents">
-                  {mode === 'metadata_addition' ? 'Gents Pitch' : 'Optional Gents Pitch'}
-                </label>
+                <label htmlFor="corr-gents">Gents Pitch (optional)</label>
                 <input
                   id="corr-gents"
                   type="text"
-                  placeholder={
-                    mode === 'new_bhajan'
-                      ? 'e.g., 1.5 Pancham / C#'
-                      : bhajan.gentsPitch?.raw || 'e.g., 1.5 Pancham / C#'
-                  }
+                  placeholder={bhajan?.gentsPitch?.raw || 'e.g., 1.5 Pancham / C#'}
                   className="input-control"
                   value={gentsPitchRaw}
                   onChange={(e) => setGentsPitchRaw(e.target.value)}
                 />
               </div>
               <div className="form-field">
-                <label htmlFor="corr-ladies">
-                  {mode === 'metadata_addition' ? 'Ladies Pitch' : 'Optional Ladies Pitch'}
-                </label>
+                <label htmlFor="corr-ladies">Ladies Pitch (optional)</label>
                 <input
                   id="corr-ladies"
                   type="text"
-                  placeholder={
-                    mode === 'new_bhajan'
-                      ? 'e.g., 6 Pancham / A'
-                      : bhajan.ladiesPitch?.raw || 'e.g., 6 Pancham / A'
-                  }
+                  placeholder={bhajan?.ladiesPitch?.raw || 'e.g., 6 Pancham / A'}
                   className="input-control"
                   value={ladiesPitchRaw}
                   onChange={(e) => setLadiesPitchRaw(e.target.value)}
                 />
               </div>
+              <div className="form-field">
+                <label htmlFor="corr-beat">Beat / Tala (optional)</label>
+                <input
+                  id="corr-beat"
+                  type="text"
+                  placeholder={bhajan?.beat || 'e.g., Kaharwa (8 beat)'}
+                  className="input-control"
+                  value={beat}
+                  onChange={(e) => setBeat(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="corr-tempo">Tempo / Speed (optional)</label>
+                <select
+                  id="corr-tempo"
+                  className="select-control"
+                  value={tempo}
+                  onChange={(e) => setTempo(e.target.value)}
+                >
+                  <option value="">Keep / Unchanged ({bhajan?.tempo || 'Auto'})</option>
+                  {CANONICAL_TEMPO_OPTIONS.map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-field">
+                <label htmlFor="corr-meaning">Meaning / Notes (optional)</label>
+                <input
+                  id="corr-meaning"
+                  type="text"
+                  placeholder="Concise devotional translation..."
+                  className="input-control"
+                  value={meaning}
+                  onChange={(e) => setMeaning(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="corr-arohanam">Arohanam (optional)</label>
+                <input
+                  id="corr-arohanam"
+                  type="text"
+                  placeholder={bhajan?.raga?.arohanam || 'e.g., S R2 G3 P D2 S'}
+                  className="input-control"
+                  value={arohanam}
+                  onChange={(e) => setArohanam(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="corr-avarohanam">Avarohanam (optional)</label>
+                <input
+                  id="corr-avarohanam"
+                  type="text"
+                  placeholder={bhajan?.raga?.avarohanam || 'e.g., S D2 P G3 R2 S'}
+                  className="input-control"
+                  value={avarohanam}
+                  onChange={(e) => setAvarohanam(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="corr-first-sargam">First Line Sargam (optional)</label>
+                <input
+                  id="corr-first-sargam"
+                  type="text"
+                  placeholder={bhajan?.firstLineNotes?.sargam || 'e.g., S R G P...'}
+                  className="input-control"
+                  value={firstLineSargam}
+                  onChange={(e) => setFirstLineSargam(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="corr-first-western">First Line Western in C (optional)</label>
+                <input
+                  id="corr-first-western"
+                  type="text"
+                  placeholder={bhajan?.firstLineNotes?.westernInC || 'e.g., C D E G...'}
+                  className="input-control"
+                  value={firstLineWestern}
+                  onChange={(e) => setFirstLineWestern(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="corr-notes-range">Notes Range (optional)</label>
+                <input
+                  id="corr-notes-range"
+                  type="text"
+                  placeholder={bhajan?.notesRange || 'e.g., Lowest S / C · Highest G2 / E'}
+                  className="input-control"
+                  value={notesRange}
+                  onChange={(e) => setNotesRange(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="corr-sheet-url">Sheet Music URL (optional)</label>
+                <input
+                  id="corr-sheet-url"
+                  type="text"
+                  inputMode="url"
+                  placeholder={bhajan?.sheetMusicUrl || 'https://...'}
+                  className="input-control"
+                  value={sheetMusicUrl}
+                  onChange={(e) => setSheetMusicUrl(e.target.value)}
+                />
+              </div>
             </div>
 
-            {(mode === 'new_bhajan' || mode === 'metadata_addition') && (
-              <>
-                <div className="pitch-grid" style={{ marginBottom: '0.6rem' }}>
-                  {mode === 'metadata_addition' && (
-                    <>
-                      <div className="form-field">
-                        <label htmlFor="corr-meta-deity">Deity / Theme</label>
-                        <input
-                          id="corr-meta-deity"
-                          type="text"
-                          placeholder={bhajan.deity || 'e.g., Sai, Ganesha, Shiva'}
-                          className="input-control"
-                          value={deity}
-                          onChange={(e) => setDeity(e.target.value)}
-                        />
-                      </div>
-                      <div className="form-field">
-                        <label htmlFor="corr-meta-lang">Primary Language / Script</label>
-                        <input
-                          id="corr-meta-lang"
-                          type="text"
-                          placeholder={bhajan.language || 'Sanskrit / Hindi'}
-                          className="input-control"
-                          value={language}
-                          onChange={(e) => setLanguage(e.target.value)}
-                        />
-                      </div>
-                    </>
-                  )}
-                  <div className="form-field">
-                    <label htmlFor="corr-beat">Beat / Tala</label>
-                    <input
-                      id="corr-beat"
-                      type="text"
-                      placeholder={
-                        mode === 'new_bhajan'
-                          ? 'e.g., Kaharwa (4/4)'
-                          : bhajan.beat || 'e.g., Kaharwa (4/4)'
-                      }
-                      className="input-control"
-                      value={beat}
-                      onChange={(e) => setBeat(e.target.value)}
-                    />
-                  </div>
-                  <div className="form-field">
-                    <label htmlFor="corr-tempo">Natural Tempo</label>
-                    <input
-                      id="corr-tempo"
-                      type="text"
-                      placeholder={
-                        mode === 'new_bhajan'
-                          ? 'e.g., Slow / Medium / Fast'
-                          : bhajan.tempo || 'e.g., Slow / Medium / Fast'
-                      }
-                      className="input-control"
-                      value={tempo}
-                      onChange={(e) => setTempo(e.target.value)}
-                    />
-                  </div>
-                  <div className="form-field">
-                    <label htmlFor="corr-meaning">Meaning / Notes</label>
-                    <input
-                      id="corr-meaning"
-                      type="text"
-                      placeholder="Concise devotional translation..."
-                      className="input-control"
-                      value={meaning}
-                      onChange={(e) => setMeaning(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div className="pitch-grid" style={{ marginBottom: '0.6rem' }}>
-                  <div className="form-field">
-                    <label htmlFor="corr-arohanam">Arohanam</label>
-                    <input
-                      id="corr-arohanam"
-                      type="text"
-                      placeholder={bhajan.raga?.arohanam || 'e.g., S R2 G3 P D2 S'}
-                      className="input-control"
-                      value={arohanam}
-                      onChange={(e) => setArohanam(e.target.value)}
-                    />
-                  </div>
-                  <div className="form-field">
-                    <label htmlFor="corr-avarohanam">Avarohanam</label>
-                    <input
-                      id="corr-avarohanam"
-                      type="text"
-                      placeholder={bhajan.raga?.avarohanam || 'e.g., S D2 P G3 R2 S'}
-                      className="input-control"
-                      value={avarohanam}
-                      onChange={(e) => setAvarohanam(e.target.value)}
-                    />
-                  </div>
-                  <div className="form-field">
-                    <label htmlFor="corr-first-sargam">First Line Sargam</label>
-                    <input
-                      id="corr-first-sargam"
-                      type="text"
-                      placeholder={bhajan.firstLineNotes?.sargam || 'e.g., S R G P...'}
-                      className="input-control"
-                      value={firstLineSargam}
-                      onChange={(e) => setFirstLineSargam(e.target.value)}
-                    />
-                  </div>
-                  <div className="form-field">
-                    <label htmlFor="corr-first-western">First Line Western (Key of C)</label>
-                    <input
-                      id="corr-first-western"
-                      type="text"
-                      placeholder={bhajan.firstLineNotes?.westernInC || 'e.g., C D E G...'}
-                      className="input-control"
-                      value={firstLineWestern}
-                      onChange={(e) => setFirstLineWestern(e.target.value)}
-                    />
-                  </div>
-                  <div className="form-field">
-                    <label htmlFor="corr-notes-range">Notes Range</label>
-                    <input
-                      id="corr-notes-range"
-                      type="text"
-                      placeholder={bhajan.notesRange || 'e.g., Lowest S / C · Highest G2 / E'}
-                      className="input-control"
-                      value={notesRange}
-                      onChange={(e) => setNotesRange(e.target.value)}
-                    />
-                  </div>
-                  <div className="form-field">
-                    <label htmlFor="corr-sheet-url">Sheet Music URL</label>
-                    <input
-                      id="corr-sheet-url"
-                      type="url"
-                      placeholder={bhajan.sheetMusicUrl || 'https://...'}
-                      className="input-control"
-                      value={sheetMusicUrl}
-                      onChange={(e) => setSheetMusicUrl(e.target.value)}
-                    />
-                  </div>
-                </div>
-              </>
-            )}
-
             <div className="form-field">
-              <label htmlFor="corr-reason">
-                {isAnonymousGuest ? 'Reference Source / Note (optional)' : 'Reason or Reference Source'}
-              </label>
-              <span id="corr-reason-hint" className="field-hint">
-                Example: Sai Rhythms entry, Prasanthi Bhajanawali page, or A Bhajan A Day recording
-              </span>
+              <label htmlFor="corr-reason">Reference Source / Reason (optional)</label>
               <input
                 id="corr-reason"
                 type="text"
-                required={!isAnonymousGuest}
-                placeholder={
-                  isAnonymousGuest
-                    ? 'Optional (defaults to "Suggested via Universal Sairam community lyrics")'
-                    : undefined
-                }
+                placeholder="e.g., Sai Rhythms, Prasanthi Bhajanawali, or A Bhajan A Day"
                 className="input-control"
-                aria-describedby="corr-reason-hint"
-                data-error="corr-reason-error"
                 value={reasonOrSource}
                 onChange={(e) => setReasonOrSource(e.target.value)}
               />
-              <div id="corr-reason-error" className="error-msg">
-                <span role="img" aria-label="Error">
-                  ❌
-                </span>{' '}
-                Please explain the source or reason for this submission.
-              </div>
             </div>
 
             {!isAnonymousGuest && (
@@ -1159,19 +1319,12 @@ export function SuggestCorrectionDialog({
                     required
                     autoComplete="name"
                     className="input-control"
-                    data-error="corr-name-error"
                     value={submitterName}
                     onChange={(e) => setSubmitterName(e.target.value)}
                   />
-                  <div id="corr-name-error" className="error-msg">
-                    <span role="img" aria-label="Error">
-                      ❌
-                    </span>{' '}
-                    Please enter your name.
-                  </div>
                 </div>
                 <div className="form-field">
-                  <label htmlFor="corr-email">Your Email (for approval / follow-up updates)</label>
+                  <label htmlFor="corr-email">Your Email (for admin response updates)</label>
                   <input
                     id="corr-email"
                     type="email"
@@ -1179,16 +1332,9 @@ export function SuggestCorrectionDialog({
                     autoComplete="email"
                     spellCheck={false}
                     className="input-control"
-                    data-error="corr-email-error"
                     value={submitterEmail}
                     onChange={(e) => setSubmitterEmail(e.target.value)}
                   />
-                  <div id="corr-email-error" className="error-msg">
-                    <span role="img" aria-label="Error">
-                      ❌
-                    </span>{' '}
-                    Enter an email address in the format you@example.com.
-                  </div>
                 </div>
               </div>
             )}
@@ -1212,11 +1358,7 @@ export function SuggestCorrectionDialog({
                 className="btn btn-primary"
                 disabled={submitting || uploadingAudio}
               >
-                {submitting
-                  ? 'Submitting & Emailing Admin…'
-                  : mode === 'new_bhajan'
-                    ? 'Submit New Bhajan for Approval'
-                    : 'Submit for Admin Approval'}
+                Review Summary →
               </button>
             </div>
           </form>

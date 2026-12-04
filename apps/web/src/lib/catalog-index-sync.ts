@@ -115,11 +115,13 @@ export function buildBhajanSearchText(bhajan: Bhajan): string {
     deityStr.toLowerCase().includes('hanuman') && !bhajan.title.toLowerCase().includes('anjaneya')
       ? `${deityStr} Anjaneya`
       : deityStr;
-  const searchRaw = [bhajan.title, deitySearch, bhajan.raga?.name ?? '', uniqueLines.join(' ')]
+  const headerRaw = [bhajan.title, deitySearch, bhajan.raga?.name ?? '']
     .filter(Boolean)
     .join(' ')
     .replace(/\s+/g, ' ')
     .trim();
+  const lyricsRaw = uniqueLines.join(' | ').replace(/\s+/g, ' ').trim();
+  const searchRaw = [headerRaw, lyricsRaw].filter(Boolean).join(' | ');
   return searchRaw.slice(0, SEARCH_TEXT_MAX_CHARS).trim();
 }
 

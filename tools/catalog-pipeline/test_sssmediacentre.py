@@ -374,6 +374,71 @@ class SssMediaCentreSyncTests(unittest.TestCase):
         self.assertFalse(yt_patch["lyricsMissing"])
         self.assertEqual(len(yt_patch["recordings"]), 2)
 
+    def test_sitemap_discovery_and_non_bhajan_filtering(self) -> None:
+        sitemap_xml = """<?xml version="1.0" encoding="UTF-8"?>
+        <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+          <url><loc>https://www.sssmediacentre.org/listen</loc></url>
+          <url><loc>https://www.sssmediacentre.org/listen/sai-inspires-reading-december-04-2026-6b114970ff554a7d59449e44</loc></url>
+          <url><loc>https://www.sssmediacentre.org/listen/thursday-live-02-shravanam-mananam-nov-26-2026-6b091ad3ff554a2159449e32</loc></url>
+          <url><loc>https://www.sssmediacentre.org/listen/onam-divine-discourse-september-14-1997-6b100a01ff554a631b449e42</loc></url>
+          <url><loc>https://www.sssmediacentre.org/listen/bhola-nath-hare-jagadeesha-5f6d81e29e4c999cabb08a90</loc></url>
+          <url><loc>https://www.sssmediacentre.org/api/should-never-allow</loc></url>
+        </urlset>"""
+        urls = sssmc.parse_sssmc_sitemap_xml(sitemap_xml)
+        self.assertEqual(
+            urls,
+            ["https://www.sssmediacentre.org/listen/bhola-nath-hare-jagadeesha-5f6d81e29e4c999cabb08a90"],
+        )
+
+        # Bhajan album item passes is_sssmc_bhajan_item; discourse/reading is rejected
+        self.assertTrue(
+            sssmc.is_sssmc_bhajan_item(
+                {
+                    "title": "Bhola Nath Hare Jagadeesha",
+                    "rawTitle": "Bhola Nath Hare Jagadeesha - Bhajan Albums - Vandanam Daasyam",
+                    "ragaName": "Sindhu Bhairavi",
+                    "tala": "8 beat",
+                    "lyricLines": [],
+                }
+            )
+        )
+        self.assertFalse(
+            sssmc.is_sssmc_bhajan_item(
+                {
+                    "title": "Sai Inspires Reading - December 04, 2026",
+                    "rawTitle": "Sai Inspires Reading - December 04, 2026",
+                    "categories": ["Book Readings"],
+                    "ragaName": "",
+                    "tala": "",
+                    "lyricLines": [],
+                }
+            )
+        )
+        # clean_sssmc_title strips "- Bhajan Albums - ..." cleanly
+        self.assertEqual(
+            sssmc.clean_sssmc_title("Bhola Nath Hare Jagadeesha - Bhajan Albums - Vandanam Daasyam"),
+            "Bhola Nath Hare Jagadeesha",
+        )
+        # Cold-cache linked URL extraction finds both sourceUrl and recording externalUrl
+        linked = sssmc.collect_already_linked_sssmc_urls(
+            [
+                {
+                    "id": "b1",
+                    "sourceUrl": "https://www.sssmediacentre.org/listen/aao-aao-nandalala",
+                    "recordings": [
+                        {"externalUrl": "https://www.sssmediacentre.org/listen/bolo-jai-sai-ram-5f6d81e29e4c999cabb08aaa?ref=1"}
+                    ],
+                }
+            ]
+        )
+        self.assertEqual(
+            linked,
+            {
+                "https://www.sssmediacentre.org/listen/aao-aao-nandalala",
+                "https://www.sssmediacentre.org/listen/bolo-jai-sai-ram-5f6d81e29e4c999cabb08aaa",
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

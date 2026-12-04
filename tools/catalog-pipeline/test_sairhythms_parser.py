@@ -378,6 +378,157 @@ class IndexBuilderAndCleanupTests(unittest.TestCase):
         self.assertEqual(build_catalog.normalize_deity("Rama, Anjaneya"), "Rama, Hanuman")
         self.assertEqual(build_catalog.normalize_deity("Anjaneya, Hanuman"), "Hanuman")
 
+    def test_rolling_discovery_resets_oldest_completed_source_and_finds_new_slug(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = crawler.CrawlStateDB(Path(tmp) / "state.sqlite3")
+            try:
+                db.seed_discovery_sources(["/song/deity/sai", "/song/deity/shiva"])
+                db.conn.execute(
+                    "UPDATE discovery_sources SET completed = 1, next_page = 2, updated_at = '2026-11-01T00:00:00Z' WHERE source_path = '/song/deity/sai'"
+                )
+                db.conn.execute(
+                    "UPDATE discovery_sources SET completed = 1, next_page = 1, updated_at = '2026-12-01T00:00:00Z' WHERE source_path = '/song/deity/shiva'"
+                )
+                db.mark_existing_synced_slugs(["existing-bhajan"], synced_at="2026-11-01T00:00:00Z")
+
+                fetched_urls: list[str] = []
+
+                def fake_fetch(url: str, **_kwargs):
+                    fetched_urls.append(url)
+                    html = '<a href="/song/existing-bhajan">Old</a><a href="/song/brand-new-bhajan">New</a>'
+                    return 200, html, {}
+
+                unsynced, _, pages = crawler.discover_slugs_incrementally(
+                    db,
+                    needed_count=10,
+                    delay_sec=0.0,
+                    sources=["/song/deity/sai", "/song/deity/shiva"],
+                    fetch_fn=fake_fetch,
+                    max_discovery_pages=1,
+                    rescan_when_completed=True,
+                )
+                self.assertEqual(pages, 1)
+                self.assertEqual(fetched_urls, ["https://sairhythms.sathyasai.org/song/deity/sai"])
+                self.assertEqual(unsynced, ["brand-new-bhajan"])
+            finally:
+                db.close()
+
+    def test_stale_conditional_get_304_preserves_synced_status_with_zero_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            db_path = tmp_path / "state.sqlite3"
+            db = crawler.CrawlStateDB(db_path)
+            db.upsert_slug(
+                slug="old-synced-bhajan",
+                url="https://sairhythms.sathyasai.org/song/old-synced-bhajan",
+                status="synced",
+                etag='"abc-123"',
+                last_modified="Mon, 01 Sep 2025 00:00:00 GMT",
+                fetched_at="2025-09-01T00:00:00Z",
+                firestore_synced_at="2025-09-01T00:00:00Z",
+            )
+            db.seed_discovery_sources(crawler.DEFAULT_DISCOVERY_SOURCES)
+            db.conn.execute("UPDATE discovery_sources SET completed = 1, updated_at = '2026-12-01T00:00:00Z'")
+            db.conn.commit()
+            db.close()
+
+            seen_headers: list[tuple[str | None, str | None]] = []
+
+            def fake_fetch(url: str, *, etag=None, last_modified=None):
+                seen_headers.append((etag, last_modified))
+                return 304, None, {}
+
+            stats = crawler.run_crawler(
+                delta_only=True,
+                max_songs_per_run=10,
+                refresh_stale_limit=5,
+                stale_days=60,
+                publish_firestore=False,
+                cache_dir=tmp_path / "cache",
+                state_db_path=db_path,
+                audit_log_path=tmp_path / "audit.jsonl",
+                fetch_fn=fake_fetch,
+                sleep_fn=lambda _s: None,
+            )
+            self.assertEqual(stats["staleChecked"], 1)
+            self.assertEqual(stats["staleUpdated"], 0)
+            self.assertEqual(stats["bhajanWrites"], 0)
+            self.assertEqual(stats["skippedUnchanged"], 1)
+            self.assertEqual(seen_headers, [('"abc-123"', "Mon, 01 Sep 2025 00:00:00 GMT")])
+
+            check_db = crawler.CrawlStateDB(db_path)
+            try:
+                row = check_db.get_slug("old-synced-bhajan")
+                self.assertEqual(row["status"], "synced")
+                self.assertGreater(row["fetched_at"], "2025-09-01T00:00:00Z")
+            finally:
+                check_db.close()
+
+    def test_hydrate_known_slugs_from_firestore_shards(self) -> None:
+        class _FakeSnap:
+            def __init__(self, data):
+                self._data = data
+                self.exists = data is not None
+
+            def to_dict(self):
+                return self._data
+
+        class _FakeDoc:
+            def __init__(self, data):
+                self._data = data
+
+            def get(self):
+                return _FakeSnap(self._data)
+
+        class _FakeCol:
+            def __init__(self, docs):
+                self._docs = docs
+
+            def document(self, doc_id):
+                return _FakeDoc(self._docs.get(doc_id))
+
+        class _FakeFS:
+            def __init__(self):
+                self._cols = {
+                    "catalogMeta": {"latest": {"shardIds": ["shard_0"]}},
+                    "catalogIndexShards": {
+                        "shard_0": {
+                            "entries": [
+                                {"id": "aao-aao-nandalala"},
+                                {"id": "yt_abc123"},
+                                {"id": "sssmc_xyz"},
+                                {"id": "gajanana-hey-gajanana"},
+                            ]
+                        }
+                    },
+                    "syncState": {
+                        "sairhythms": {
+                            "completedSources": 30,
+                            "totalSources": 30,
+                            "lastSourcePath": "/song/deity/sai",
+                            "lastNextPage": 4,
+                        }
+                    },
+                }
+
+            def collection(self, name):
+                return _FakeCol(self._cols.get(name, {}))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = crawler.CrawlStateDB(Path(tmp) / "cold.sqlite3")
+            try:
+                added = crawler.hydrate_known_slugs_from_firestore(db, _FakeFS())
+                self.assertEqual(added, 2)
+                self.assertEqual(db.count_synced_slugs(), 2)
+                self.assertIsNotNone(db.get_slug("aao-aao-nandalala"))
+                self.assertIsNone(db.get_slug("yt_abc123"))
+                nxt = db.get_next_discovery_source()
+                self.assertIsNotNone(nxt)
+                self.assertEqual(nxt["source_path"], "/song/deity/sai")
+                self.assertEqual(nxt["next_page"], 4)
+            finally:
+                db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

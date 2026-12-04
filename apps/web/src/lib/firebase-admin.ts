@@ -9,6 +9,7 @@ import {
 } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { getStorage } from 'firebase-admin/storage';
 import { logEvent } from './logger';
 
 export const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'pschax@gmail.com').trim().toLowerCase();
@@ -124,6 +125,27 @@ export function getAdminFirestore(): Firestore | null {
       message: err instanceof Error ? err.message : 'Unable to obtain Admin Firestore instance',
     });
     cachedDb = null;
+    return null;
+  }
+}
+
+/**
+ * Returns the configured Firebase Cloud Storage bucket when Admin credentials exist,
+ * or null in local / zero-credential mode.
+ */
+export function getAdminStorageBucket() {
+  try {
+    const { app, hasCreds } = ensureDefaultAdminApp();
+    if (!hasCreds || !app) return null;
+    const bucketName =
+      process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET || `${FIREBASE_PROJECT_ID}.firebasestorage.app`;
+    return getStorage(app).bucket(bucketName);
+  } catch (err) {
+    logEvent('warn', {
+      route: 'firebase-admin',
+      errCode: 'storage_bucket_init_failed',
+      message: err instanceof Error ? err.message : 'Unable to obtain Admin Storage bucket',
+    });
     return null;
   }
 }

@@ -24,9 +24,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
@@ -35,7 +36,28 @@ DEFAULT_STATE_DB = SCRIPT_DIR / "crawl_state.sqlite3"
 DEFAULT_MAX_FIRESTORE_WRITES = 4000
 DEFAULT_FIRESTORE_PROJECT_ID = "saibhajanverse"
 SSSMC_ORIGIN = "https://www.sssmediacentre.org"
+DEFAULT_SSSMC_LISTEN_SITEMAP_URL = f"{SSSMC_ORIGIN}/listen/sitemap.xml"
 USER_AGENT = "bhaJami-CatalogBot/1.0 (+https://github.com/eezyal/bhajami)"
+
+SSSMC_NON_BHAJAN_SLUG_RE = re.compile(
+    r"(?:sai-inspires|discourse|thursday-live|shravanam-mananam|book-reading|reading-|"
+    r"radio-sai|vedam|conversation|interview|satsang|gita-vahini|ramayana|bhagavatha|"
+    r"chitra|lecture|podcast|commentary|morning-mantra|evening-vedam|"
+    r"(?:^|-)how-to-|(?:^|-)how-did-|(?:^|-)when-you-|(?:^|-)what-is-|(?:^|-)why-do-|"
+    r"(?:^|-)talk(?:s)?-|(?:^|-)story-|(?:^|-)stories-|(?:^|-)episode-\d+)",
+    re.I,
+)
+
+SSSMC_NON_BHAJAN_TEXT_RE = re.compile(
+    r"\b(?:sai\s+inspires|divine\s+discourse|discourse\s+clip|book\s+readings?|thursday\s+live|"
+    r"shravanam\s+mananam|interview|podcast|talk\s+by|satsang|lecture|commentary|vedam\s+chanting)\b",
+    re.I,
+)
+
+SSSMC_GENERIC_CONTENT_RE = re.compile(
+    r"^\s*(?:bhajans?\s+by|devotional\s+songs?\s+by|sung\s+by)\b",
+    re.I,
+)
 
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
@@ -195,10 +217,11 @@ def parse_sssmc_pitch(raw: str | None) -> dict[str, Any] | None:
 
 
 def clean_sssmc_title(raw_title: str | None) -> str:
-    """Clean SSS Media Centre title variants such as `<Title> - A Bhajan A Day`."""
+    """Clean SSS Media Centre title variants such as `<Title> - A Bhajan A Day` or `- Bhajan Albums`."""
     t = html_lib.unescape(str(raw_title or "")).replace("\xa0", " ").strip()
     t = re.sub(r"^\s*Listen\s*[-–—:]\s*", "", t, flags=re.I)
     t = re.sub(r"\s*[-–—]\s*(?:A\s+)?Bhajan\s+A\s+Day.*$", "", t, flags=re.I)
+    t = re.sub(r"\s*[-–—]\s*Bhajan\s+Albums?.*$", "", t, flags=re.I)
     t = yt_sync.clean_youtube_display_title(t) or t
     t = re.sub(r"\s+", " ", t).strip()
     return t
@@ -333,15 +356,31 @@ def parse_sssmc_listen_html(html: str, page_url: str) -> dict[str, Any] | None:
         custom = {}
 
     seo = item_obj.get("seo") if isinstance(item_obj.get("seo"), Mapping) else {}
-    raw_title = (
-        str(item_obj.get("content") or "").strip()
-        or str(item_obj.get("title") or "").strip()
-        or str((seo or {}).get("title") or "").strip()
-    )
+    content_title = str(item_obj.get("content") or "").strip()
+    item_title = str(item_obj.get("title") or "").strip()
+    seo_title = str((seo or {}).get("title") or "").strip()
+    if content_title and not SSSMC_GENERIC_CONTENT_RE.match(content_title):
+        raw_title = content_title
+    else:
+        raw_title = item_title or content_title or seo_title
     title = clean_sssmc_title(raw_title)
     if not title:
         stem = re.sub(r"-[a-f0-9]{24}$", "", slug)
         title = re.sub(r"[-_]+", " ", stem).strip().title()
+
+    category_labels: list[str] = []
+    raw_categories = item_obj.get("categories")
+    if isinstance(raw_categories, list):
+        for cat in raw_categories:
+            if isinstance(cat, Mapping):
+                for key in ("name", "title", "slug", "collectionName"):
+                    val = str(cat.get(key) or "").strip()
+                    if val:
+                        category_labels.append(val)
+            elif isinstance(cat, str) and cat.strip():
+                category_labels.append(cat.strip())
+    elif isinstance(item_obj.get("category"), str) and str(item_obj.get("category")).strip():
+        category_labels.append(str(item_obj.get("category")).strip())
 
     deity = crawler.normalize_deity(str(custom.get("deity") or "")) or crawler.infer_deity(title)
     raga_name = crawler.clean_text(str(custom.get("raga") or ""))
@@ -381,6 +420,8 @@ def parse_sssmc_listen_html(html: str, page_url: str) -> dict[str, Any] | None:
         "meaning": meaning,
         "albumArtiste": artiste,
         "fileName": crawler.clean_text(str(custom.get("file_name") or "")) or Path(urllib.parse.urlsplit(audio_url).path).name,
+        "rawTitle": item_title or content_title,
+        "categories": category_labels,
         "lyricLines": lyric_lines,
         "lyricsSets": (
             [{"language": "Roman", "script": "roman", "lines": lyric_lines}]
@@ -388,6 +429,83 @@ def parse_sssmc_listen_html(html: str, page_url: str) -> dict[str, Any] | None:
             else []
         ),
     }
+
+
+def is_sssmc_bhajan_item(parsed: Mapping[str, Any]) -> bool:
+    """Verify a sitemap-discovered SSSMC `/listen/` page is actually a bhajan (not a talk/reading)."""
+    title_blob = " ".join(
+        str(parsed.get(k) or "") for k in ("title", "rawTitle", "slug")
+    )
+    cats_blob = " ".join(str(c) for c in (parsed.get("categories") or []))
+    if SSSMC_NON_BHAJAN_TEXT_RE.search(title_blob) or SSSMC_NON_BHAJAN_TEXT_RE.search(cats_blob):
+        return False
+
+    has_musical_meta = any(
+        bool(parsed.get(k))
+        for k in ("ragaName", "tala", "beat", "gentsPitchRaw", "ladiesPitchRaw", "lyricLines")
+    )
+    mentions_bhajan = bool(re.search(r"\bbhajans?\b", f"{title_blob} {cats_blob}", re.I))
+    duration_sec = parsed.get("durationSec")
+    if isinstance(duration_sec, int) and duration_sec > 900 and not has_musical_meta:
+        return False
+    return has_musical_meta or mentions_bhajan
+
+
+def parse_sssmc_sitemap_xml(xml_text: str) -> list[str]:
+    """Extract allowed candidate `/listen/<slug>` bhajan URLs from SSSMC's `listen/sitemap.xml`."""
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return []
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for elem in root.iter():
+        if elem.tag.split("}")[-1].lower() != "loc" or not elem.text:
+            continue
+        url = elem.text.strip().split("#", 1)[0].split("?", 1)[0]
+        if not is_url_allowed_by_robots(url):
+            continue
+        path = urllib.parse.urlsplit(url).path.rstrip("/")
+        if not path.startswith("/listen/") or path.startswith("/listen/group/"):
+            continue
+        slug = path.split("/listen/", 1)[1].strip("/")
+        if not slug or "/" in slug:
+            continue
+        if SSSMC_NON_BHAJAN_SLUG_RE.search(slug):
+            continue
+        if url not in seen:
+            seen.add(url)
+            ordered.append(url)
+    return ordered
+
+
+def discover_sssmc_sitemap_urls(
+    sitemap_url: str = DEFAULT_SSSMC_LISTEN_SITEMAP_URL,
+    *,
+    fetch_fn: Callable[[str], str] | None = None,
+) -> list[str]:
+    """Politely fetch `robots.txt`-advertised `/listen/sitemap.xml` and return candidate bhajan URLs."""
+    if not is_url_allowed_by_robots(sitemap_url):
+        return []
+    fetcher = fetch_fn or fetch_html_polite
+    xml_text = fetcher(sitemap_url)
+    return parse_sssmc_sitemap_xml(xml_text)
+
+
+def collect_already_linked_sssmc_urls(docs: Sequence[Mapping[str, Any]]) -> set[str]:
+    """Collect SSSMC `/listen/<slug>` URLs already stored in Firestore bhajan docs (cold-cache guard)."""
+    linked: set[str] = set()
+    for doc in docs:
+        src_url = str(doc.get("sourceUrl") or "").strip().split("#", 1)[0].split("?", 1)[0]
+        if "sssmediacentre.org/listen/" in src_url.lower():
+            linked.add(src_url)
+        for rec in doc.get("recordings") or []:
+            if not isinstance(rec, Mapping):
+                continue
+            ext_url = str(rec.get("externalUrl") or "").strip().split("#", 1)[0].split("?", 1)[0]
+            if "sssmediacentre.org/listen/" in ext_url.lower():
+                linked.add(ext_url)
+    return linked
 
 
 def fetch_html_polite(
@@ -1212,8 +1330,12 @@ def run_sync(
     dry_run: bool = False,
     skip_head_check: bool = False,
     force: bool = False,
+    discover_sitemap: bool = False,
+    sitemap_url: str = DEFAULT_SSSMC_LISTEN_SITEMAP_URL,
+    fetch_fn: Callable[[str], str] | None = None,
 ) -> dict[str, Any]:
     effective_delay = max(1.0, float(delay_sec))
+    fetcher = fetch_fn or fetch_html_polite
     docs, entity_aliases, fs_client = load_catalog_docs(catalog_source)
     docs_by_id = {str(d.get("id") or d.get("slug")): d for d in docs if str(d.get("id") or d.get("slug"))}
     existing_ids = set(docs_by_id.keys())
@@ -1227,17 +1349,52 @@ def run_sync(
         if not force:
             processed = _load_processed_urls(conn)
 
-    pending_urls = [u for u in urls if u not in processed][:max_items_per_run]
+    hydrated_linked = 0
+    if not force:
+        linked_urls = collect_already_linked_sssmc_urls(docs)
+        if fs_client is not None:
+            try:
+                sync_snap = fs_client.collection("syncState").document("sssmediacentre").get()
+                if sync_snap.exists:
+                    for skipped_url in (sync_snap.to_dict() or {}).get("skippedNonBhajanUrls", []) or []:
+                        if isinstance(skipped_url, str) and skipped_url.strip():
+                            linked_urls.add(skipped_url.strip())
+            except Exception:
+                pass
+        new_from_fs = linked_urls - processed
+        hydrated_linked = len(new_from_fs)
+        processed |= linked_urls
+
+    sitemap_discovered_set: set[str] = set()
+    combined_urls: list[str] = list(urls)
+    seen_combined = set(combined_urls)
+    if discover_sitemap:
+        try:
+            sitemap_urls = discover_sssmc_sitemap_urls(sitemap_url, fetch_fn=fetcher)
+            for su in sitemap_urls:
+                sitemap_discovered_set.add(su)
+                if su not in seen_combined:
+                    seen_combined.add(su)
+                    combined_urls.append(su)
+        except Exception as err:
+            print(f"[SITEMAP ERROR] {sitemap_url}: {err}", file=sys.stderr)
+
+    pending_urls = [u for u in combined_urls if u not in processed][:max_items_per_run]
     stats = {
         "scanned": 0,
+        "sitemapDiscovered": len(sitemap_discovered_set),
+        "hydratedFromCatalog": hydrated_linked,
+        "skippedNonBhajan": 0,
         "matched": 0,
         "alreadyLinked": 0,
         "needsVerification": 0,
         "newBhajan": 0,
         "errors": 0,
+        "bhajanWrites": 0,
         "firestoreWrites": 0,
         "results": [],
     }
+    newly_skipped_non_bhajan: list[str] = []
 
     started_at = utc_now_iso()
     batch = fs_client.batch() if (publish_firestore and not dry_run and fs_client is not None) else None
@@ -1247,6 +1404,7 @@ def run_sync(
         nonlocal batch, batch_ops
         if batch is not None and batch_ops > 0:
             batch.commit()
+            stats["bhajanWrites"] += batch_ops
             stats["firestoreWrites"] += batch_ops
             batch = fs_client.batch()
             batch_ops = 0
@@ -1262,7 +1420,7 @@ def run_sync(
                 continue
 
             try:
-                html = fetch_html_polite(page_url)
+                html = fetcher(page_url)
                 parsed = parse_sssmc_listen_html(html, page_url)
                 if not parsed:
                     print(f"[PARSE ERROR] No audioUrl/metadata found at {page_url}", file=sys.stderr)
@@ -1271,6 +1429,22 @@ def run_sync(
             except Exception as err:
                 print(f"[FETCH ERROR] {page_url}: {err}", file=sys.stderr)
                 stats["errors"] += 1
+                continue
+
+            if page_url in sitemap_discovered_set and not is_sssmc_bhajan_item(parsed):
+                stats["skippedNonBhajan"] += 1
+                newly_skipped_non_bhajan.append(page_url)
+                if conn is not None:
+                    _record_url_state(
+                        conn,
+                        url=page_url,
+                        slug=str(parsed.get("slug") or ""),
+                        object_id=str(parsed.get("objectId") or ""),
+                        status="skipped_non_bhajan",
+                        matched_bhajan_id="",
+                        match_method="non_bhajan_filter",
+                        audio_url=str(parsed.get("audioUrl") or ""),
+                    )
                 continue
 
             stats["scanned"] += 1
@@ -1358,27 +1532,47 @@ def run_sync(
             stats["results"].append(summary)
 
         _flush_batch()
-        if publish_firestore and not dry_run and fs_client is not None:
+        if publish_firestore and not dry_run and fs_client is not None and (stats["scanned"] > 0 or newly_skipped_non_bhajan):
             finished_at = utc_now_iso()
-            run_id = f"sssmc_{started_at.replace(':', '').replace('-', '')}"
-            fs_client.collection("ingestionRuns").document(run_id).set(
-                {
-                    "runId": run_id,
-                    "source": "sssmediacentre_bhajan_a_day",
-                    "startedAt": started_at,
-                    "finishedAt": finished_at,
-                    "status": "partial" if stats["errors"] > 0 else "success",
-                    "itemsScanned": stats["scanned"],
-                    "matchedAuto": stats["matched"],
-                    "queuedDoubt": stats["needsVerification"],
-                    "createdNew": stats["newBhajan"],
-                    "skippedDuplicate": stats["alreadyLinked"],
-                    "parseErrors": stats["errors"],
-                    "youtubeQuotaUnitsUsed": 0,
-                    "firestoreWrites": stats["firestoreWrites"] + 1,
-                }
-            )
-            stats["firestoreWrites"] += 1
+            if newly_skipped_non_bhajan:
+                existing_skipped: list[str] = []
+                try:
+                    prev_sync = fs_client.collection("syncState").document("sssmediacentre").get()
+                    if prev_sync.exists:
+                        existing_skipped = list((prev_sync.to_dict() or {}).get("skippedNonBhajanUrls", []) or [])
+                except Exception:
+                    existing_skipped = []
+                merged_skipped = list(dict.fromkeys([*existing_skipped, *newly_skipped_non_bhajan]))[-2000:]
+                fs_client.collection("syncState").document("sssmediacentre").set(
+                    {
+                        "source": "sssmediacentre_bhajan_a_day",
+                        "lastRunAt": finished_at,
+                        "skippedNonBhajanUrls": merged_skipped,
+                    },
+                    merge=True,
+                )
+                stats["firestoreWrites"] += 1
+            if stats["scanned"] > 0:
+                run_id = f"sssmc_{started_at.replace(':', '').replace('-', '')}"
+                fs_client.collection("ingestionRuns").document(run_id).set(
+                    {
+                        "runId": run_id,
+                        "source": "sssmediacentre_bhajan_a_day",
+                        "startedAt": started_at,
+                        "finishedAt": finished_at,
+                        "status": "partial" if stats["errors"] > 0 else "success",
+                        "itemsScanned": stats["scanned"],
+                        "matchedAuto": stats["matched"],
+                        "queuedDoubt": stats["needsVerification"],
+                        "createdNew": stats["newBhajan"],
+                        "skippedDuplicate": stats["alreadyLinked"],
+                        "skippedNonBhajan": stats["skippedNonBhajan"],
+                        "parseErrors": stats["errors"],
+                        "youtubeQuotaUnitsUsed": 0,
+                        "firestoreWrites": stats["firestoreWrites"] + 1,
+                    }
+                )
+                stats["firestoreWrites"] += 1
     finally:
         if conn is not None:
             conn.close()
@@ -1390,6 +1584,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="SSS Media Centre Bhajan A Day MP3 enrichment sync")
     parser.add_argument("--url", action="append", default=[], help="Specific /listen/<slug> URL to process (repeatable)")
     parser.add_argument("--urls-file", type=Path, default=None, help="Newline-separated list of /listen/<slug> URLs")
+    parser.add_argument(
+        "--discover-sitemap",
+        action="store_true",
+        help="Also discover new candidate /listen/<slug> bhajan URLs from robots.txt-advertised /listen/sitemap.xml",
+    )
+    parser.add_argument(
+        "--sitemap-url",
+        type=str,
+        default=DEFAULT_SSSMC_LISTEN_SITEMAP_URL,
+        help="Sitemap URL used when --discover-sitemap is enabled",
+    )
     parser.add_argument(
         "--catalog-source",
         choices=("firestore", "firestore-rest", "local"),
@@ -1412,8 +1617,8 @@ def main() -> None:
         return
 
     urls = collect_input_urls(args.url, args.urls_file)
-    if not urls:
-        print("No input URLs provided (--url or --urls-file). Run with --print-browser-snippet to export the Bhajan A Day list.")
+    if not urls and not args.discover_sitemap:
+        print("No input URLs provided (--url, --urls-file, or --discover-sitemap). Run with --print-browser-snippet to export the Bhajan A Day list.")
         return
 
     catalog_source = args.catalog_source
@@ -1433,6 +1638,8 @@ def main() -> None:
         dry_run=args.dry_run,
         skip_head_check=args.skip_head_check,
         force=args.force,
+        discover_sitemap=args.discover_sitemap,
+        sitemap_url=args.sitemap_url,
     )
     print(json.dumps(res, indent=2, ensure_ascii=False))
 

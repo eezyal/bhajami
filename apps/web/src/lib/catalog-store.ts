@@ -7,6 +7,7 @@ import {
   normalizeCanonicalTempo,
   parsePitchString,
   parsePitchStringOptional,
+  UNIVERSAL_SAIRAM_EMAIL,
   type Bhajan,
   type BhajanIndexEntry,
   type BhajanRevision,
@@ -40,14 +41,17 @@ import {
   parseBhajanRecord,
   publishCloudDecision,
   type CloudApprovedOverride,
+  type CloudWriteResult,
 } from './firestore-rest';
 import {
   ADMIN_EMAIL,
+  DEFAULT_APPROVAL_MESSAGE,
   buildCorrectionAdminEmail,
   dispatchAdminCorrectionEmail,
   dispatchContributorApprovalEmail,
   dispatchContributorFollowupEmail,
   dispatchContributorRejectionEmail,
+  dispatchContributorResponseEmail,
 } from './email';
 import { logEvent } from './logger';
 
@@ -1146,9 +1150,13 @@ export async function saveNewCorrection(
       firestoreSynced = false;
     }
   } else if (hasCloudConfig()) {
-    firestoreSynced = await createCloudCorrection(correction, idToken);
-    if (!firestoreSynced) {
-      throw new Error('Failed persisting submission to Cloud Firestore.');
+    const cloudWrite = await createCloudCorrection(correction, idToken);
+    firestoreSynced = cloudWrite.ok;
+    if (!cloudWrite.ok) {
+      const suffix = cloudWrite.status
+        ? `HTTP ${cloudWrite.status}: ${cloudWrite.errorMessage || 'rejected'}`
+        : cloudWrite.errorMessage || 'unknown error';
+      throw new Error(`Failed persisting submission to Cloud Firestore (${suffix}).`);
     }
   }
 
@@ -1219,7 +1227,7 @@ async function syncCorrectionDecisionToCloud(params: {
   existingBhajan?: Bhajan | null;
   revision?: BhajanRevision;
   idToken?: string | null;
-}): Promise<boolean> {
+}): Promise<CloudWriteResult> {
   const { updated, override, existingBhajan, revision, idToken } = params;
   const db = getAdminFirestore();
   if (db) {
@@ -1244,15 +1252,16 @@ async function syncCorrectionDecisionToCloud(params: {
         invalidateCloudCatalogCaches();
         invalidateServerCatalogCaches();
       }
-      return true;
+      return { ok: true };
     } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : 'Admin SDK batch commit failed';
       logEvent('error', {
         route: 'catalog-store.syncCorrectionDecisionToCloud',
         errCode: 'admin_batch_commit_failed',
         docPath: `lyricCorrections/${updated.id}`,
-        message: err instanceof Error ? err.message : 'Admin SDK batch commit failed',
+        message: errorMessage,
       });
-      return false;
+      return { ok: false, errorMessage };
     }
   }
 
@@ -1266,7 +1275,8 @@ async function syncCorrectionDecisionToCloud(params: {
       idToken,
     });
   }
-  return !hasCloudConfig();
+  if (!hasCloudConfig()) return { ok: true };
+  return { ok: false, errorMessage: 'Missing Firebase Bearer auth token for Cloud Firestore sync.' };
 }
 
 function buildUpdatedLyricsSets(
@@ -1340,9 +1350,19 @@ function mergeMetadataPatch(
   return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
+export function extractYouTubeVideoIdFromUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  const m =
+    /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/.exec(
+      trimmed,
+    );
+  return m ? m[1] : null;
+}
+
 export async function reviewCorrection(params: {
   id: string;
-  action: 'approve' | 'request_info' | 'reject';
+  action: 'approve' | 'request_info' | 'reject' | 'respond';
   reviewNote?: string;
   editedLyrics?: string[];
   editedMetadata?: ProposedMetadataPatch;
@@ -1394,12 +1414,14 @@ export async function reviewCorrection(params: {
       writeJsonFile(getStorePath('corrections-store.json'), corrections);
     }
 
-    const synced = await syncCorrectionDecisionToCloud({
+    const syncRes = await syncCorrectionDecisionToCloud({
       updated,
       idToken: params.idToken,
     });
-    if (cloudMode && !synced) {
-      throw new Error('Failed updating submission status in Cloud Firestore.');
+    if (cloudMode && !syncRes.ok) {
+      throw new Error(
+        `Failed updating submission status in Cloud Firestore (${syncRes.errorMessage || 'unknown error'}).`,
+      );
     }
 
     const followupMail = await dispatchContributorFollowupEmail({
@@ -1411,6 +1433,51 @@ export async function reviewCorrection(params: {
       const outbox = readJsonFile<OutboxEmailRecord[]>(getStorePath('email-outbox.json'), []);
       outbox.unshift(followupMail);
       writeJsonFile(getStorePath('email-outbox.json'), outbox);
+    }
+
+    return updated;
+  }
+
+  if (params.action === 'respond') {
+    if (!trimmedNote) {
+      throw new Error('Please enter a response message for the contributor.');
+    }
+    const updated: LyricCorrection = {
+      ...current,
+      reviewNote: trimmedNote,
+      reviewedBy: current.reviewedBy || reviewer,
+      reviewedAt: current.reviewedAt || now,
+    };
+
+    if (!cloudMode) {
+      corrections[idx] = updated;
+      writeJsonFile(getStorePath('corrections-store.json'), corrections);
+    }
+
+    const syncRes = await syncCorrectionDecisionToCloud({
+      updated,
+      idToken: params.idToken,
+    });
+    if (cloudMode && !syncRes.ok) {
+      throw new Error(
+        `Failed saving response in Cloud Firestore (${syncRes.errorMessage || 'unknown error'}).`,
+      );
+    }
+
+    if (
+      updated.submitterEmail &&
+      updated.submitterEmail.trim().toLowerCase() !== UNIVERSAL_SAIRAM_EMAIL
+    ) {
+      const responseMail = await dispatchContributorResponseEmail({
+        correction: updated,
+        responseNote: trimmedNote,
+        reviewerEmail: reviewer,
+      });
+      if (!cloudMode) {
+        const outbox = readJsonFile<OutboxEmailRecord[]>(getStorePath('email-outbox.json'), []);
+        outbox.unshift(responseMail);
+        writeJsonFile(getStorePath('email-outbox.json'), outbox);
+      }
     }
 
     return updated;
@@ -1433,12 +1500,14 @@ export async function reviewCorrection(params: {
       writeJsonFile(getStorePath('corrections-store.json'), corrections);
     }
 
-    const synced = await syncCorrectionDecisionToCloud({
+    const syncRes = await syncCorrectionDecisionToCloud({
       updated,
       idToken: params.idToken,
     });
-    if (cloudMode && !synced) {
-      throw new Error('Failed rejecting submission in Cloud Firestore.');
+    if (cloudMode && !syncRes.ok) {
+      throw new Error(
+        `Failed rejecting submission in Cloud Firestore (${syncRes.errorMessage || 'unknown error'}).`,
+      );
     }
 
     const rejectionMail = await dispatchContributorRejectionEmail({
@@ -1469,7 +1538,7 @@ export async function reviewCorrection(params: {
     status: 'approved',
     reviewedAt: now,
     reviewedBy: reviewer,
-    reviewNote: trimmedNote || null,
+    reviewNote: trimmedNote || DEFAULT_APPROVAL_MESSAGE,
   };
 
   const existingBhajan = await getBhajanDetail(current.bhajanId);
@@ -1478,6 +1547,9 @@ export async function reviewCorrection(params: {
     : readJsonFile<Record<string, ApprovedOverride>>(getStorePath('approved-overrides.json'), {});
   const existingOv = localOverrides[current.bhajanId];
 
+  const ytId = current.audioSubmission?.url
+    ? extractYouTubeVideoIdFromUrl(current.audioSubmission.url)
+    : null;
   const submittedRecording: RecordingSource[] = current.audioSubmission?.url
     ? [
         {
@@ -1485,6 +1557,7 @@ export async function reviewCorrection(params: {
           collection: 'community_upload',
           label: current.audioSubmission.label || `${current.submitterName} Recording`,
           externalUrl: current.audioSubmission.url,
+          ...(ytId ? { youtubeVideoId: ytId, embeddable: true } : {}),
         },
       ]
     : [];
@@ -1643,18 +1716,20 @@ export async function reviewCorrection(params: {
     writeJsonFile(getStorePath('revisions-store.json'), revisions);
   }
 
-  const synced = await syncCorrectionDecisionToCloud({
+  const syncRes = await syncCorrectionDecisionToCloud({
     updated,
     override: nextOverride,
     existingBhajan,
     revision,
     idToken: params.idToken,
   });
-  if (cloudMode && !synced) {
-    throw new Error('Failed publishing approved bhajan changes to Cloud Firestore.');
+  if (cloudMode && !syncRes.ok) {
+    throw new Error(
+      `Failed publishing approved bhajan changes to Cloud Firestore (${syncRes.errorMessage || 'unknown error'}).`,
+    );
   }
 
-  if (cloudMode && synced) {
+  if (cloudMode && syncRes.ok) {
     await recordAdminCatalogMutation({
       upsertedIds: [current.bhajanId],
       idToken: params.idToken,
@@ -1731,12 +1806,14 @@ export async function submitContributorFollowup(params: {
     writeJsonFile(getStorePath('corrections-store.json'), corrections);
   }
 
-  const synced = await syncCorrectionDecisionToCloud({
+  const syncRes = await syncCorrectionDecisionToCloud({
     updated,
     idToken: params.idToken,
   });
-  if (cloudMode && !synced) {
-    throw new Error('Failed sending follow-up reply to Cloud Firestore.');
+  if (cloudMode && !syncRes.ok) {
+    throw new Error(
+      `Failed sending follow-up reply to Cloud Firestore (${syncRes.errorMessage || 'unknown error'}).`,
+    );
   }
 
   const adminMail = await dispatchAdminCorrectionEmail(updated);

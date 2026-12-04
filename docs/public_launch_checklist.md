@@ -1,69 +1,70 @@
-# bhaJami Public Launch & Production Deployment Checklist
+# bhaJamISai Beta Testing & Public Launch Checklist
 
-Reference checklist for taking `bhaJami` (`saibhajanverse`) from local LAN preview to public Web, Android, and iOS release.
+Reference checklist for taking **`bhaJamISai`** (`saibhajanverse`, live Web at **`https://bhajamisai.app`**) from live Web beta testing through crash/performance hardening to public **Android** & **iOS** store releases.
 
 ---
 
-## 1. Web Hosting (Firebase App Hosting — Next.js SSR)
+## 1. Web Hosting & Custom Auth Domain — LIVE ✅
 
-- **Configuration files added**:
-  - `apphosting.yaml` (Cloud Run sizing, build/runtime env vars, Secret Manager references)
-  - `firebase.json` (`apphosting.backendId: "bhajami-web"`, `rootDir: "/"`)
-- **Prerequisites**:
-  1. Ensure `saibhajanverse` is on the Firebase **Blaze** billing plan:
-     `https://console.firebase.google.com/project/saibhajanverse/overview?purchaseBillingPlan=metered`
-  2. Set required Secret Manager secrets via Firebase CLI before first deploy:
-     ```sh
-     npx -y firebase-tools@latest apphosting:secrets:set NEXT_PUBLIC_FIREBASE_API_KEY --project saibhajanverse
-     npx -y firebase-tools@latest apphosting:secrets:set NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID --project saibhajanverse
-     npx -y firebase-tools@latest apphosting:secrets:set NEXT_PUBLIC_FIREBASE_APP_ID --project saibhajanverse
-     npx -y firebase-tools@latest apphosting:secrets:set FIREBASE_SERVICE_ACCOUNT_JSON --project saibhajanverse
-     npx -y firebase-tools@latest apphosting:secrets:set RESEND_API_KEY --project saibhajanverse
-     ```
-  3. Create & connect the App Hosting backend (`bhajami-web` on `eezyal/bhajami` branch `main`) or run:
-     ```sh
-     npx -y firebase-tools@latest deploy --only apphosting --project saibhajanverse
-     ```
-  4. Once custom DNS is attached:
-     - Update `NEXT_PUBLIC_APP_URL` in `apphosting.yaml` to the canonical `https://...` domain.
-     - Add DNS `A` / `AAAA` / `TXT` verification records shown in Firebase Console → App Hosting → Custom Domains.
-
-## 2. Firebase Authentication & Domain Authorization
-
-- Open **Firebase Console → Authentication → Settings → Authorized domains** (`saibhajanverse`):
-  - Keep `saibhajanverse.firebaseapp.com`, `saibhajanverse.web.app`, `localhost`.
-  - Add the App Hosting backend domain (`*.hosted.app`) and your final custom domain (`bhajami.org` / `www.bhajami.org` or chosen domain).
-- Verify Google OAuth brand display name (`bhaJami`), support email (`pschax@gmail.com`), and authorized redirect URIs include `https://<custom-domain>/__/auth/handler`.
-
-## 3. Firestore Security Rules & Composite Indexes
-
-- **Security Rules (`firestore.rules`)**: Already deployed to `saibhajanverse` (`7d4a3b6`).
-- **Composite Indexes (`firestore.indexes.json`) Audit**:
-  - `lyricCorrections`: `(status ASC, createdAt DESC)` — used by moderation queues.
-  - `bhajans`: `(deity ASC, title ASC)` — used by browse/filter queries.
-  - `bhajans`: `(matchStatus ASC, updatedAt DESC)` — used by Admin Daily Curation `needs_verification` queue.
-  - `bhajans`: `(lyricsMissing ASC, updatedAt DESC)` — used by Admin Daily Curation `missing_lyrics` queue.
-  - `ingestionRuns`: `(source ASC, startedAt DESC)` — used by Pipeline Health runs query.
-  - Single-field queries (`bhajamiOverride == true` ordered by `__name__`, `entityAliases.source == 'admin_merge'`, `youtubeVideos.classification == 'ambiguous_long'`, `doNotMergePairs` ordered by `createdAt DESC`) are covered automatically by Firestore single-field indexes.
-- Deploy/re-verify indexes whenever `firestore.indexes.json` changes:
+- **Live Production URL**: `https://bhajamisai.app` (Firebase App Hosting backend `bhajami-web`, region `us-central1`, Cloud Run `1` vCPU / `1024 MiB`, `minInstances: 0`, `maxInstances: 20`).
+- **DNS & SSL (Cloudflare)**: `A` (`35.219.200.10`), `TXT` (`fah-claim=...`), and `_acme-challenge_...` `CNAME` set to **DNS only** (grey cloud); Google-managed SSL active (`HOST_ACTIVE`, `OWNERSHIP_ACTIVE`, `CERT_ACTIVE`).
+- **Custom Auth Domain & Legal Pages**:
+  - `authDomain` configured to `bhajamisai.app` across `apphosting.yaml`, `firebase-client.ts`, `mobile-firebase.ts`, and `firebase.json`.
+  - [next.config.ts](../apps/web/next.config.ts) proxies `/__/auth/:path*` to `saibhajanverse.firebaseapp.com/__/auth/:path*`.
+  - [privacy/page.tsx](../apps/web/src/app/privacy/page.tsx) (`/privacy`) and [terms/page.tsx](../apps/web/src/app/terms/page.tsx) (`/terms`) deployed live.
+  - Cloud Secret Manager secrets (`NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID`, `NEXT_PUBLIC_FIREBASE_APP_ID`, `FIREBASE_SERVICE_ACCOUNT_JSON`, `GMAIL_USER`, `GMAIL_APP_PASSWORD`) provisioned and granted to `bhajami-web`.
+- **Redeploy command**:
   ```sh
-  npx -y firebase-tools@latest deploy --only firestore:indexes --project saibhajanverse
+  npx -y firebase-tools@latest deploy --only apphosting --project saibhajanverse --non-interactive
   ```
 
-## 4. Android & iOS Mobile Production Builds (Expo EAS)
+---
 
-- **Configuration files**:
-  - `apps/mobile/app.json` (Bundle ID `com.saibhajanverse.bhajami`, `UIBackgroundModes: ["audio"]`, `expo-splash-screen` dark devotional background `#12101a`, versionCode `1` / buildNumber `1`).
-  - `apps/mobile/eas.json` (`development`, `preview` internal APK/TestFlight, `production` AAB/App Store).
-- **Pre-build store asset checklist (manual before `eas build --profile production`)**:
-  - Generate/add app icon PNG (`1024x1024` RGB no-alpha for iOS, `1024x1024` foreground + `#12101a` background for Android adaptive icon) and splash icon PNG under `apps/mobile/assets/`, referencing them in `apps/mobile/app.json`.
-  - Finalize splash screen color theme/photo backdrop once design deliberation concludes.
-  - Configure `EXPO_PUBLIC_API_BASE_URL` in EAS environment (`https://<production-web-domain>`).
-- **Build & submit commands**:
+## 2. Firebase Auth & Google Cloud Branding — CONFIGURED ✅
+
+- **Firebase Authentication (`saibhajanverse`)**: `bhajamisai.app` authorized alongside `saibhajanverse.firebaseapp.com` and `localhost`.
+- **Google Cloud OAuth Client & Branding**: `https://bhajamisai.app` JS origin, `https://bhajamisai.app/__/auth/handler` redirect URI, and `https://bhajamisai.app/privacy` + `/terms` configured.
+  - *Optional quick polish*: Update **App name** in Google Cloud Auth Platform → Branding from `bhaJami` to `bhaJamISai` if you want the exact new capitalization on Google's consent screen.
+
+---
+
+## 3. Firestore Security Rules & Composite Indexes — LIVE ✅
+
+- **Security Rules (`firestore.rules`)**: Deployed to `saibhajanverse` (covering Phase 1–3 Sai Centers, `users/{uid}`, `setlists`, and anonymous Universal Sairam `lyricCorrections`).
+- **Composite Indexes (`firestore.indexes.json`)**:
+  - `lyricCorrections`: `(status ASC, createdAt DESC)`
+  - `bhajans`: `(deity ASC, title ASC)`, `(matchStatus ASC, updatedAt DESC)`, `(lyricsMissing ASC, updatedAt DESC)`
+  - `ingestionRuns`: `(source ASC, startedAt DESC)`
+- Redeploy rules/indexes whenever changed:
+  ```sh
+  npx -y firebase-tools@latest deploy --only firestore:rules,firestore:indexes --project saibhajanverse
+  ```
+
+---
+
+## 4. Web Beta Testing + Crash / Perf / Security Audit + Android & iOS Publishing (Next)
+
+### A. Web Beta QA (`https://bhajamisai.app`)
+- [ ] Desktop Chrome/Safari & mobile iOS Safari / Android Chrome pass: Google Sign-In (`bhajamisai.app`), Email Sign-In, `Stillness & Minimalism` guest default, and signed-in gating for `Liked` & `Recently Played`.
+- [ ] Verify theme switcher across all 12 palettes renders the 5 theme-matched top-left icons and border-melted Swami portraits cleanly.
+- [ ] Verify fresh Home/Stream random shuffle across reloads and `🔀 Refresh Picks`, locked-landscape Mobile Projector, and `Auto` font/picture ratio edge cases.
+- [ ] Smoke-test Sai Centers workflows, share links, and `/admin/corrections` (incl. Sketches Studio).
+
+### B. Crash, Performance & Security Analysis
+- [ ] Profile Cloud Run cold-start & SSR `/` latency; decide whether `minInstances: 1` or SSR caching adjustments are warranted.
+- [ ] Audit client error boundaries (`error.tsx`, `global-error.tsx`), mobile unhandled promise/WebView crash logging, and Next.js security/CSP headers.
+- [ ] Security audit of all `/api/*` auth guards, rate limiters under multi-instance Cloud Run, and `firestore.rules`.
+
+### C. Android & iOS Store Readiness (Expo EAS)
+- [ ] Wire **native Google Sign-In** for iOS/Android builds and add **Sign in with Apple** (required by Apple App Store when third-party social login is present on iOS).
+- [ ] Verify end-to-end **in-app Account & Data Deletion** (mandatory for both Apple App Store & Google Play Store).
+- [ ] Export `1024 × 1024` RGB (no-alpha) iOS App Store icon + Android adaptive foreground icon + splash icon from the brightened `bhaJamISai` brand icon and configure `apps/mobile/app.json`.
+- [ ] Set `EXPO_PUBLIC_API_BASE_URL=https://bhajamisai.app` and `EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN=bhajamisai.app` in EAS environment config.
+- [ ] Build & submit:
   ```sh
   cd apps/mobile
   npx eas login
-  npx eas build --platform all --profile preview      # Internal APK + TestFlight verification
+  npx eas build --platform all --profile preview      # Internal APK + TestFlight QA
   npx eas build --platform all --profile production   # Play Store AAB + App Store IPA
   npx eas submit --platform all --profile production
   ```

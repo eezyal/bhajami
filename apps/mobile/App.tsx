@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Animated,
   AppState,
+  Image,
   InteractionManager,
   Modal,
   NativeModules,
@@ -11,6 +12,7 @@ import {
   Pressable,
   SafeAreaView,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -39,12 +41,17 @@ import { ThemePickerModal } from './src/components/ThemePickerModal';
 import {
   advancePlaybackQueue,
   appendToUserQueue,
+  buildBhajanShareUrl,
+  buildInlinePlaylistShareUrl,
+  buildSharedPlaylistUrl,
   buildStreamQueue,
   buildTemporaryPlaylistQueue,
   clampLyricsFontSize,
   computeSameRagaEntries,
   computeSimilarBhajans,
   createBhajanSearchIndex,
+  createRandomShuffleSeed,
+  DEFAULT_GUEST_THEME_ID,
   DEFAULT_MOBILE_LYRICS_FONT_SIZE,
   extractFirstName,
   filterAuthenticLyricsSets,
@@ -139,10 +146,15 @@ import {
   syncSaveMobileSetlist,
 } from './src/lib/mobile-setlists';
 import {
+  createMobileSharedPlaylist,
+  patchMobileCenterSession,
+} from './src/lib/mobile-centers';
+import {
   resolveDefaultApiBase,
   resolveMiniDockLayout,
   resolvePlaybackAction,
 } from './src/lib/search-and-playback';
+import { BRAND_ICON_ASSETS } from './src/lib/theme-sketch-assets';
 
 type AppTab = 'home' | 'stream' | 'liked';
 type MobileNowPlayingTab = 'lyrics' | 'up_next' | 'same_raga';
@@ -188,11 +200,17 @@ export default function App() {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const systemSchemeRaw = useColorScheme();
   const systemScheme: 'light' | 'dark' = systemSchemeRaw === 'dark' ? 'dark' : 'light';
-  const [themePreference, setThemePreference] = useState<ThemePreference>('system');
+  const [themePreference, setThemePreference] = useState<ThemePreference>(DEFAULT_GUEST_THEME_ID);
   const [themePickerOpen, setThemePickerOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [centersModalOpen, setCentersModalOpen] = useState(false);
   const [suggestLyricsBhajan, setSuggestLyricsBhajan] = useState<Bhajan | null>(null);
+  const [suggestModalOpen, setSuggestModalOpen] = useState(false);
+  const [suggestModalInitialMode, setSuggestModalInitialMode] =
+    useState<'lyric_correction' | 'alternate_lyrics' | 'metadata_addition' | 'new_bhajan'>(
+      'lyric_correction',
+    );
+  const [suggestModalPrefillTitle, setSuggestModalPrefillTitle] = useState('');
   const [authUser, setAuthUser] = useState<MobileSessionUser | null>(null);
   const [syncStatus, setSyncStatus] = useState<'device' | 'syncing' | 'synced'>('device');
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
@@ -211,6 +229,11 @@ export default function App() {
     items: SetlistItem[];
     initialIndex: number;
     followStream?: boolean;
+    sessionMode?: boolean;
+    alternates?: SetlistItem[];
+    centerId?: string;
+    sessionId?: string;
+    isLiveSession?: boolean;
   } | null>(null);
   const loadedSetlistUidRef = useRef<string | null>(null);
   const firebaseConfigured = isMobileFirebaseConfigured();
@@ -221,6 +244,27 @@ export default function App() {
   const theme = useMemo(
     () => ({ ...resolvedTheme, mode: resolvedTheme.scheme }),
     [resolvedTheme],
+  );
+  const miniCtrlBtnStyle = useMemo(
+    () => ({
+      backgroundColor: withHexAlpha(theme.accent, resolvedTheme.scheme === 'dark' ? 0.24 : 0.14),
+      borderColor: withHexAlpha(theme.accent, resolvedTheme.scheme === 'dark' ? 0.56 : 0.42),
+    }),
+    [resolvedTheme.scheme, theme.accent],
+  );
+  const miniCloseBtnStyle = useMemo(
+    () => ({
+      backgroundColor: withHexAlpha(theme.danger, resolvedTheme.scheme === 'dark' ? 0.22 : 0.11),
+      borderColor: withHexAlpha(theme.danger, resolvedTheme.scheme === 'dark' ? 0.55 : 0.36),
+    }),
+    [resolvedTheme.scheme, theme.danger],
+  );
+  const miniLikedBtnStyle = useMemo(
+    () => ({
+      backgroundColor: withHexAlpha(theme.accent, resolvedTheme.scheme === 'dark' ? 0.32 : 0.2),
+      borderColor: theme.accent,
+    }),
+    [resolvedTheme.scheme, theme.accent],
   );
   const activeSketchId = useMemo(() => {
     let previousId: string | null = null;
@@ -244,6 +288,9 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const apiBaseUrl = DEFAULT_API_BASE;
+  const publicShareBaseUrl = (
+    process.env.EXPO_PUBLIC_PUBLIC_WEB_URL || apiBaseUrl
+  ).replace(/\/+$/, '');
   const [showSplashOverlay, setShowSplashOverlay] = useState(true);
   const [bootHydrated, setBootHydrated] = useState(false);
   const [bootProgress, setBootProgress] = useState(0.2);
@@ -282,6 +329,7 @@ export default function App() {
   }, [catalogIndex.entries]);
 
   // Stream, Favorites, & Sticky Audio/Video state
+  const isSignedInAccount = Boolean(authUser?.uid);
   const [likedIds, setLikedIds] = useState<string[]>([]);
   const [likedRagaFilter, setLikedRagaFilter] = useState('');
   const [streamSessionActive, setStreamSessionActive] = useState(false);
@@ -293,7 +341,8 @@ export default function App() {
   const [streamRaga, setStreamRaga] = useState<string>('');
   const [streamBeat, setStreamBeat] = useState<string>('');
   const [streamTempo, setStreamTempo] = useState<string>('');
-  const [streamSeed, setStreamSeed] = useState(1);
+  const [homeDiscoverSeed, setHomeDiscoverSeed] = useState(() => createRandomShuffleSeed());
+  const [streamSeed, setStreamSeed] = useState(() => createRandomShuffleSeed());
   const [nowPlayingTab, setNowPlayingTab] = useState<MobileNowPlayingTab>('lyrics');
   const [pinnedStreamEntry, setPinnedStreamEntry] = useState<BhajanIndexEntry | null>(null);
   const [tempPlaylist, setTempPlaylist] = useState<{
@@ -580,16 +629,16 @@ export default function App() {
       try {
         setBootProgress(0.38);
         const [
-          storedLikes,
-          storedRecent,
+          _storedLikes,
+          _storedRecent,
           storedThemePref,
           storedLyricsSize,
           storedPracticePrefs,
           storedMediaMode,
           cachedIndex,
         ] = await Promise.all([
-          loadStoredLikedIds(),
-          loadStoredRecentlyPlayedIds(),
+          Promise.resolve([] as string[]),
+          Promise.resolve([] as string[]),
           loadStoredThemePreference(),
           loadStoredLyricsFontSize(),
           loadStoredPracticePrefs(),
@@ -597,11 +646,6 @@ export default function App() {
           loadCachedCatalogIndex(),
         ]);
         if (cancelled) return;
-        if (storedLikes.length > 0) setLikedIds(storedLikes);
-        if (storedRecent.length > 0) {
-          setRecentlyPlayedIds(storedRecent);
-          recentlyPlayedIdsRef.current = storedRecent;
-        }
         if (storedThemePref) setThemePreference(storedThemePref);
         if (storedLyricsSize) setLyricsFontSize(storedLyricsSize);
         if (Object.keys(storedPracticePrefs).length > 0) {
@@ -671,16 +715,10 @@ export default function App() {
       recentDirtyRef.current = false;
       setSyncStatus('device');
       setLastSyncedAt(null);
-      void Promise.all([
-        loadStoredLikedIds(null),
-        loadStoredRecentlyPlayedIds(null),
-      ]).then(([guestIds, guestRecent]) => {
-        if (!cancelled) {
-          setLikedIds(guestIds);
-          setRecentlyPlayedIds(guestRecent);
-          recentlyPlayedIdsRef.current = guestRecent;
-        }
-      });
+      setLikedIds([]);
+      likedIdsRef.current = [];
+      setRecentlyPlayedIds([]);
+      recentlyPlayedIdsRef.current = [];
       return;
     }
 
@@ -824,17 +862,30 @@ export default function App() {
     [catalogIndex.entries, likedSet],
   );
 
-  const canShowForYou = likedEntries.length >= MIN_LIKES_FOR_YOU;
+  const canShowForYou = isSignedInAccount && likedEntries.length >= MIN_LIKES_FOR_YOU;
 
   useEffect(() => {
+    if (!isSignedInAccount) {
+      if (activeTab === 'liked') {
+        setActiveTab('home');
+      }
+      if (streamMode === 'liked_only' || streamMode === 'for_you') {
+        setStreamMode('discovery');
+      }
+      return;
+    }
     if (streamMode === 'for_you' && !canShowForYou) {
       setStreamMode('discovery');
     }
-  }, [canShowForYou, streamMode]);
+  }, [activeTab, canShowForYou, isSignedInAccount, streamMode]);
 
   const similarRecs = useMemo(
-    () => computeSimilarBhajans(likedIds, catalogIndex.entries, { limit: 18 }),
-    [catalogIndex.entries, likedIds],
+    () =>
+      computeSimilarBhajans(likedIds, catalogIndex.entries, {
+        limit: 18,
+        seed: homeDiscoverSeed,
+      }),
+    [catalogIndex.entries, homeDiscoverSeed, likedIds],
   );
 
   const ragaShelves = useMemo(
@@ -997,7 +1048,7 @@ export default function App() {
     setStreamRaga('');
     setStreamBeat('');
     setStreamTempo('');
-    setStreamSeed((s) => s + 1);
+    setStreamSeed((s) => createRandomShuffleSeed(s));
   }, []);
 
   const streamQueueRef = useRef(streamQueue);
@@ -1177,23 +1228,22 @@ export default function App() {
     userQueue,
   ]);
 
-  // Record Recently Played history in AsyncStorage & sync across devices
+  // Record Recently Played history in AsyncStorage & sync across devices (signed-in accounts only)
   useEffect(() => {
+    const activeUid = authUserRef.current?.uid ?? null;
+    if (!activeUid) return;
     if ((activeTab !== 'stream' && !streamSessionActive) || !activeStreamEntry?.id) return;
     const entryId = activeStreamEntry.id;
     setRecentlyPlayedIds((prev) => {
       if (prev[0] === entryId) return prev;
       const next = recordRecentlyPlayed(prev, entryId);
       recentlyPlayedIdsRef.current = next;
-      const activeUid = authUserRef.current?.uid ?? null;
       void saveStoredRecentlyPlayedIds(next, activeUid);
-      if (activeUid) {
-        recentDirtyRef.current = true;
-        scheduleCloudSync();
-      }
+      recentDirtyRef.current = true;
+      scheduleCloudSync();
       return next;
     });
-  }, [activeStreamEntry?.id, activeTab, scheduleCloudSync, streamSessionActive]);
+  }, [activeStreamEntry?.id, activeTab, authUser?.uid, scheduleCloudSync, streamSessionActive]);
 
   const recentlyPlayedEntries = useMemo(
     () => resolveRecentlyPlayedEntries(recentlyPlayedIds, catalogIndex.entries, 6),
@@ -1220,18 +1270,17 @@ export default function App() {
 
   const handleToggleLike = useCallback(
     (bhajanId: string) => {
+      const activeUid = authUserRef.current?.uid ?? null;
+      if (!activeUid) return;
       setLikedIds((prev) => {
         const exists = prev.includes(bhajanId);
         const next = exists ? prev.filter((id) => id !== bhajanId) : [bhajanId, ...prev];
         likedIdsRef.current = next;
-        const activeUid = authUserRef.current?.uid ?? null;
         void saveStoredLikedIds(next, activeUid);
-        if (activeUid) {
-          void loadPendingFavoriteOps(activeUid).then((ops) => {
-            void savePendingFavoriteOps(activeUid, recordFavoriteDelta(ops, bhajanId, !exists));
-          });
-          scheduleCloudSync();
-        }
+        void loadPendingFavoriteOps(activeUid).then((ops) => {
+          void savePendingFavoriteOps(activeUid, recordFavoriteDelta(ops, bhajanId, !exists));
+        });
+        scheduleCloudSync();
         return next;
       });
     },
@@ -1653,13 +1702,13 @@ export default function App() {
     const artist =
       [activeStreamEntry.deity, activeStreamEntry.ragaName || activeStreamBhajan?.raga?.name]
         .filter(Boolean)
-        .join(' · ') || 'bhaJami';
+        .join(' · ') || 'bhaJamISai';
     try {
       if (typeof MediaMetadata !== 'undefined') {
         ms.metadata = new MediaMetadata({
           title: activeStreamEntry.title,
           artist,
-          album: 'bhaJami · Sathya Sai Bhajans',
+          album: 'bhaJamISai · Sathya Sai Bhajans',
         });
       }
       ms.playbackState = effectiveStreamPlaying ? 'playing' : 'paused';
@@ -1761,6 +1810,84 @@ export default function App() {
       });
     },
     [playEntryInStream],
+  );
+
+  const sharePublicUrl = useCallback(
+    async (url: string, title: string, message?: string) => {
+      try {
+        await Share.share({
+          title,
+          message: message ? `${message}\n${url}` : url,
+          url,
+        });
+      } catch {
+        showQueueNotice(`Link ready: ${url}`);
+      }
+    },
+    [showQueueNotice],
+  );
+
+  const shareCurrentMobileBhajan = useCallback(
+    async (mode: 'stream' | 'projector' = 'stream') => {
+      const active = activeStreamEntryRef.current;
+      if (!active) return;
+      const url = buildBhajanShareUrl(publicShareBaseUrl, {
+        bhajanId: active.id,
+        mode,
+        script: practicePrefsRef.current.preferredScript,
+      });
+      await sharePublicUrl(
+        url,
+        active.title,
+        `Listen & follow lyrics for "${active.title}" on bhaJamISai`,
+      );
+    },
+    [publicShareBaseUrl, sharePublicUrl],
+  );
+
+  const shareMobilePlaylistItems = useCallback(
+    async (
+      title: string,
+      items: readonly SetlistItem[],
+      mode: 'stream' | 'projector' = 'stream',
+    ) => {
+      if (items.length === 0) return;
+      const cleanTitle = title.trim() || 'Shared Bhajan Playlist';
+      const hasCustomItems = items.some(
+        (item) =>
+          item.bhajanId.startsWith('custom:') ||
+          (Array.isArray(item.customLyrics) && item.customLyrics.length > 0) ||
+          Boolean(item.singerLabel || item.customPitch),
+      );
+      if (!hasCustomItems && items.length <= 20) {
+        const url = buildInlinePlaylistShareUrl(publicShareBaseUrl, {
+          title: cleanTitle,
+          bhajanIds: items.map((i) => i.bhajanId),
+          mode,
+        });
+        await sharePublicUrl(url, cleanTitle, `${cleanTitle} (${items.length} bhajans)`);
+        return;
+      }
+      try {
+        const { playlist } = await createMobileSharedPlaylist(apiBaseUrl, {
+          title: cleanTitle,
+          items: items.slice(0, 200),
+        });
+        const url = buildSharedPlaylistUrl(publicShareBaseUrl, {
+          shareId: playlist.id,
+          mode,
+        });
+        await sharePublicUrl(url, cleanTitle, `${cleanTitle} (${items.length} bhajans)`);
+      } catch {
+        const fallbackUrl = buildInlinePlaylistShareUrl(publicShareBaseUrl, {
+          title: cleanTitle,
+          bhajanIds: items.filter((i) => !i.bhajanId.startsWith('custom:')).map((i) => i.bhajanId),
+          mode,
+        });
+        await sharePublicUrl(fallbackUrl, cleanTitle);
+      }
+    },
+    [apiBaseUrl, publicShareBaseUrl, sharePublicUrl],
   );
 
   const handleSaveSetlistSubmit = useCallback(async () => {
@@ -1896,6 +2023,20 @@ export default function App() {
         >
           <Text style={[styles.smallBtnText, { color: theme.text }]}>+ Queue</Text>
         </Pressable>
+        <Pressable
+          onPress={() => openSuggestChangeForEntry(entry)}
+          style={[
+            styles.smallBtn,
+            {
+              borderWidth: 1,
+              borderColor: theme.border,
+              backgroundColor: theme.surfaceRaised,
+            },
+          ]}
+          accessibilityLabel={`Suggest change for ${entry.title}`}
+        >
+          <Text style={[styles.smallBtnText, { color: theme.text }]}>✎ Suggest Change</Text>
+        </Pressable>
       </>
     );
   }
@@ -1979,22 +2120,24 @@ export default function App() {
         </Pressable>
         <View style={styles.trackRowActions}>
           {renderQueueButtons(entry)}
-          <Pressable
-            onPress={() => handleToggleLike(entry.id)}
-            style={[
-              styles.compactActionBtn,
-              {
-                borderWidth: 1,
-                borderColor: liked ? theme.accent : theme.border,
-                backgroundColor: theme.surfaceRaised,
-              },
-            ]}
-            accessibilityLabel={liked ? `Unlike ${entry.title}` : `Like ${entry.title}`}
-          >
-            <Text style={[styles.compactActionText, { color: liked ? theme.accent : theme.text }]}>
-              {liked ? '♥' : '♡'}
-            </Text>
-          </Pressable>
+          {isSignedInAccount && (
+            <Pressable
+              onPress={() => handleToggleLike(entry.id)}
+              style={[
+                styles.compactActionBtn,
+                {
+                  borderWidth: 1,
+                  borderColor: liked ? theme.accent : theme.border,
+                  backgroundColor: theme.surfaceRaised,
+                },
+              ]}
+              accessibilityLabel={liked ? `Unlike ${entry.title}` : `Like ${entry.title}`}
+            >
+              <Text style={[styles.compactActionText, { color: liked ? theme.accent : theme.text }]}>
+                {liked ? '♥' : '♡'}
+              </Text>
+            </Pressable>
+          )}
         </View>
       </View>
     );
@@ -2042,27 +2185,64 @@ export default function App() {
             </Text>
           </Pressable>
           {renderQueueButtons(rec.entry)}
-          <Pressable
-            onPress={() => handleToggleLike(rec.entry.id)}
-            style={[
-              styles.smallBtn,
-              {
-                borderWidth: 1,
-                borderColor: liked ? theme.accent : theme.border,
-                backgroundColor: theme.surfaceRaised,
-              },
-            ]}
-          >
-            <Text style={[styles.smallBtnText, { color: liked ? theme.accent : theme.text }]}>
-              {liked ? '♥ Liked' : '♡ Like'}
-            </Text>
-          </Pressable>
+          {isSignedInAccount && (
+            <Pressable
+              onPress={() => handleToggleLike(rec.entry.id)}
+              style={[
+                styles.smallBtn,
+                {
+                  borderWidth: 1,
+                  borderColor: liked ? theme.accent : theme.border,
+                  backgroundColor: theme.surfaceRaised,
+                },
+              ]}
+            >
+              <Text style={[styles.smallBtnText, { color: liked ? theme.accent : theme.text }]}>
+                {liked ? '♥ Liked' : '♡ Like'}
+              </Text>
+            </Pressable>
+          )}
         </View>
       </View>
     );
   }
   const activeStreamLiked = activeStreamEntry ? likedSet.has(activeStreamEntry.id) : false;
   const streamLyricsSets = filterAuthenticLyricsSets(activeStreamBhajan?.lyricsSets);
+  const openSuggestChangeForEntry = (entry: BhajanIndexEntry) => {
+    const cached = bhajanCache[entry.id];
+    const target: Bhajan = cached ?? {
+      id: entry.id,
+      slug: entry.slug,
+      title: entry.title,
+      deity: entry.deity ?? null,
+      language: entry.language ?? null,
+      raga: entry.ragaName ? { name: entry.ragaName } : null,
+      beat: entry.beat ?? null,
+      tempo: entry.tempo ?? null,
+      lyricsSets: [],
+      glossary: [],
+      recordings: [],
+      lyricsMissing: entry.lyricsMissing,
+      metadataSource: entry.metadataSource,
+    };
+    setSuggestModalInitialMode('lyric_correction');
+    setSuggestModalPrefillTitle('');
+    setSuggestLyricsBhajan(target);
+    setSuggestModalOpen(true);
+    if (!cached) {
+      void ensureDetailForSlideshow(entry.id).then((loaded) => {
+        if (loaded) setSuggestLyricsBhajan(loaded);
+      });
+    }
+  };
+
+  const openAddNewBhajanModal = (prefillTitle = '') => {
+    setSuggestModalInitialMode('new_bhajan');
+    setSuggestModalPrefillTitle(prefillTitle.trim());
+    setSuggestLyricsBhajan(null);
+    setSuggestModalOpen(true);
+  };
+
   const openSuggestLyricsForActive = () => {
     const target: Bhajan | null =
       activeStreamBhajan ??
@@ -2083,7 +2263,12 @@ export default function App() {
             metadataSource: activeStreamEntry.metadataSource,
           }
         : null);
-    if (target) setSuggestLyricsBhajan(target);
+    if (target) {
+      setSuggestModalInitialMode('lyric_correction');
+      setSuggestModalPrefillTitle('');
+      setSuggestLyricsBhajan(target);
+      setSuggestModalOpen(true);
+    }
   };
   const safeStreamLyricsIdx =
     streamLyricsSets.length > 0 ? Math.min(miniLyricsSetIdx, streamLyricsSets.length - 1) : 0;
@@ -2165,8 +2350,13 @@ export default function App() {
         ]}
       >
         <View style={styles.headerBrand}>
+          <Image
+            source={BRAND_ICON_ASSETS[theme.brandIcon]}
+            style={styles.brandIcon}
+            accessibilityIgnoresInvertColors
+          />
           <Text numberOfLines={1} style={[styles.brandTitle, { color: theme.text }]}>
-            bhaJami · भजामि
+            bhaJamISai · भजामि
           </Text>
         </View>
         <View style={styles.headerActions}>
@@ -2220,7 +2410,7 @@ export default function App() {
           <Pressable
             onPress={() => setAccountModalOpen(true)}
             accessibilityLabel={
-              authUser ? `Open account settings for ${authUser.name}` : 'Sign in to bhaJami'
+              authUser ? `Open account settings for ${authUser.name}` : 'Sign in to bhaJamISai'
             }
             style={[
               styles.modeButton,
@@ -2327,7 +2517,7 @@ export default function App() {
                           setStreamRaga('');
                           setStreamBeat('');
                           setStreamTempo('');
-                          setStreamSeed((s) => s + 1);
+                          setStreamSeed((s) => createRandomShuffleSeed(s));
                           setStreamSessionActive(true);
                           setActiveTab('stream');
                         }}
@@ -2346,7 +2536,7 @@ export default function App() {
                             setTempPlaylist(null);
                             setActiveUserEntry(null);
                             setStreamMode('for_you');
-                            setStreamSeed((s) => s + 1);
+                            setStreamSeed((s) => createRandomShuffleSeed(s));
                             setStreamSessionActive(true);
                             setActiveTab('stream');
                           }}
@@ -2355,17 +2545,19 @@ export default function App() {
                         </DevotionalButton>
                       )}
 
-                      <Pressable
-                        onPress={() => setActiveTab('liked')}
-                        style={[
-                          styles.secondaryBtn,
-                          { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
-                        ]}
-                      >
-                        <Text style={[styles.secondaryBtnText, { color: theme.text }]}>
-                          ♥ Liked ({likedEntries.length})
-                        </Text>
-                      </Pressable>
+                      {isSignedInAccount && (
+                        <Pressable
+                          onPress={() => setActiveTab('liked')}
+                          style={[
+                            styles.secondaryBtn,
+                            { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                          ]}
+                        >
+                          <Text style={[styles.secondaryBtnText, { color: theme.text }]}>
+                            ♥ Liked ({likedEntries.length})
+                          </Text>
+                        </Pressable>
+                      )}
                     </View>
 
                     <ScrollView
@@ -2385,7 +2577,7 @@ export default function App() {
                             setStreamRaga('');
                             setStreamBeat('');
                             setStreamTempo('');
-                            setStreamSeed((s) => s + 1);
+                            setStreamSeed((s) => createRandomShuffleSeed(s));
                             setStreamSessionActive(true);
                             setActiveTab('stream');
                           }}
@@ -2406,7 +2598,7 @@ export default function App() {
                           setStreamRaga('');
                           setStreamBeat('');
                           setStreamTempo('Slow');
-                          setStreamSeed((s) => s + 1);
+                          setStreamSeed((s) => createRandomShuffleSeed(s));
                           setStreamSessionActive(true);
                           setActiveTab('stream');
                         }}
@@ -2426,7 +2618,7 @@ export default function App() {
                           setStreamRaga('');
                           setStreamBeat('');
                           setStreamTempo('Fast');
-                          setStreamSeed((s) => s + 1);
+                          setStreamSeed((s) => createRandomShuffleSeed(s));
                           setStreamSessionActive(true);
                           setActiveTab('stream');
                         }}
@@ -2450,7 +2642,7 @@ export default function App() {
                               setStreamRaga('');
                               setStreamBeat('');
                               setStreamTempo('');
-                              setStreamSeed((s) => s + 1);
+                              setStreamSeed((s) => createRandomShuffleSeed(s));
                               setStreamSessionActive(true);
                               setActiveTab('stream');
                             }}
@@ -2478,6 +2670,17 @@ export default function App() {
                             : `No exact matches found for "${deferredHomeQuery.trim()}". Try another spelling, deity, raga, beat, or language.`}
                       </Text>
                       <View style={styles.searchActionWrap}>
+                        {homeSearchTotal === 0 && (
+                          <Pressable
+                            onPress={() => openAddNewBhajanModal(deferredHomeQuery.trim())}
+                            style={[styles.smallBtn, { backgroundColor: theme.accent }]}
+                            accessibilityLabel="Add this bhajan"
+                          >
+                            <Text style={[styles.smallBtnText, { color: theme.accentText }]}>
+                              + Add this bhajan
+                            </Text>
+                          </Pressable>
+                        )}
                         {mainPlaylistEntries.length > 0 && (
                           <>
                             <Pressable
@@ -2506,6 +2709,30 @@ export default function App() {
                             >
                               <Text style={[styles.smallBtnText, { color: theme.text }]}>
                                 Slideshow
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() =>
+                                void shareMobilePlaylistItems(
+                                  mainPlaylistLabel,
+                                  mainPlaylistEntries.slice(0, 200).map((e) => ({
+                                    bhajanId: e.id,
+                                    titleFallback: e.title,
+                                  })),
+                                )
+                              }
+                              style={[
+                                styles.smallBtn,
+                                {
+                                  borderWidth: 1,
+                                  borderColor: theme.border,
+                                  backgroundColor: theme.surfaceRaised,
+                                },
+                              ]}
+                              accessibilityLabel="Share search playlist"
+                            >
+                              <Text style={[styles.smallBtnText, { color: theme.text }]}>
+                                ↗ Share
                               </Text>
                             </Pressable>
                             <Pressable
@@ -2582,6 +2809,42 @@ export default function App() {
                         badge: formatSearchMatchBadge(match.matchedField),
                         keyPrefix: 'mob-search',
                       }),
+                    )}
+
+                    {homeSearchTotal > 0 && (
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          flexWrap: 'wrap',
+                          gap: 8,
+                          paddingTop: 8,
+                          marginTop: 4,
+                          borderTopWidth: 1,
+                          borderTopColor: theme.border,
+                        }}
+                      >
+                        <Text style={[styles.metaLine, { color: theme.textMuted }]}>
+                          Not finding “{deferredHomeQuery.trim()}”?
+                        </Text>
+                        <Pressable
+                          onPress={() => openAddNewBhajanModal(deferredHomeQuery.trim())}
+                          style={[
+                            styles.smallBtn,
+                            {
+                              borderWidth: 1,
+                              borderColor: theme.accent,
+                              backgroundColor: theme.surfaceRaised,
+                            },
+                          ]}
+                          accessibilityLabel="Add this bhajan"
+                        >
+                          <Text style={[styles.smallBtnText, { color: theme.accent }]}>
+                            + Add this bhajan
+                          </Text>
+                        </Pressable>
+                      </View>
                     )}
 
                     {homeSearchTotal > 0 && homeRagaResults.length > 0 && (
@@ -2668,24 +2931,26 @@ export default function App() {
                                       ▶
                                     </Text>
                                   </Pressable>
-                                  <Pressable
-                                    onPress={() => handleToggleLike(entry.id)}
-                                    style={[
-                                      styles.compactActionBtn,
-                                      {
-                                        borderWidth: 1,
-                                        borderColor: theme.border,
-                                        backgroundColor: theme.bg,
-                                      },
-                                    ]}
-                                    accessibilityLabel={
-                                      liked ? `Unlike ${entry.title}` : `Like ${entry.title}`
-                                    }
-                                  >
-                                    <Text style={[styles.compactActionText, { color: theme.text }]}>
-                                      {liked ? '♥' : '♡'}
-                                    </Text>
-                                  </Pressable>
+                                  {isSignedInAccount && (
+                                    <Pressable
+                                      onPress={() => handleToggleLike(entry.id)}
+                                      style={[
+                                        styles.compactActionBtn,
+                                        {
+                                          borderWidth: 1,
+                                          borderColor: theme.border,
+                                          backgroundColor: theme.bg,
+                                        },
+                                      ]}
+                                      accessibilityLabel={
+                                        liked ? `Unlike ${entry.title}` : `Like ${entry.title}`
+                                      }
+                                    >
+                                      <Text style={[styles.compactActionText, { color: theme.text }]}>
+                                        {liked ? '♥' : '♡'}
+                                      </Text>
+                                    </Pressable>
+                                  )}
                                 </View>
                               </Pressable>
                             );
@@ -2760,24 +3025,26 @@ export default function App() {
                                       ▶
                                     </Text>
                                   </Pressable>
-                                  <Pressable
-                                    onPress={() => handleToggleLike(entry.id)}
-                                    style={[
-                                      styles.compactActionBtn,
-                                      {
-                                        borderWidth: 1,
-                                        borderColor: theme.border,
-                                        backgroundColor: theme.bg,
-                                      },
-                                    ]}
-                                    accessibilityLabel={
-                                      liked ? `Unlike ${entry.title}` : `Like ${entry.title}`
-                                    }
-                                  >
-                                    <Text style={[styles.compactActionText, { color: theme.text }]}>
-                                      {liked ? '♥' : '♡'}
-                                    </Text>
-                                  </Pressable>
+                                  {isSignedInAccount && (
+                                    <Pressable
+                                      onPress={() => handleToggleLike(entry.id)}
+                                      style={[
+                                        styles.compactActionBtn,
+                                        {
+                                          borderWidth: 1,
+                                          borderColor: theme.border,
+                                          backgroundColor: theme.bg,
+                                        },
+                                      ]}
+                                      accessibilityLabel={
+                                        liked ? `Unlike ${entry.title}` : `Like ${entry.title}`
+                                      }
+                                    >
+                                      <Text style={[styles.compactActionText, { color: theme.text }]}>
+                                        {liked ? '♥' : '♡'}
+                                      </Text>
+                                    </Pressable>
+                                  )}
                                 </View>
                               </Pressable>
                             );
@@ -2789,7 +3056,7 @@ export default function App() {
                 )}
               </View>
 
-              {!deferredHomeQuery.trim() && recentlyPlayedEntries.length > 0 && (
+              {isSignedInAccount && !deferredHomeQuery.trim() && recentlyPlayedEntries.length > 0 && (
                 <View style={styles.sectionStack}>
                   <View style={styles.sectionHeaderRow}>
                     <Text style={[styles.sectionHeading, { color: theme.text }]}>
@@ -2846,7 +3113,7 @@ export default function App() {
                         setStreamBeat('');
                         setStreamTempo('');
                         setStreamMode('discovery');
-                        setStreamSeed((s) => s + 1);
+                        setStreamSeed((s) => createRandomShuffleSeed(s));
                         setStreamSessionActive(true);
                         setActiveTab('stream');
                       }}
@@ -2906,6 +3173,7 @@ export default function App() {
                     onPress={() => {
                       setTempPlaylist(null);
                       setStreamMode('discovery');
+                      setStreamSeed((s) => createRandomShuffleSeed(s));
                     }}
                   >
                     <Text
@@ -2931,6 +3199,7 @@ export default function App() {
                       onPress={() => {
                         setTempPlaylist(null);
                         setStreamMode('for_you');
+                        setStreamSeed((s) => createRandomShuffleSeed(s));
                       }}
                     >
                       <Text
@@ -2948,30 +3217,32 @@ export default function App() {
                       </Text>
                     </DevotionalButton>
                   )}
-                  <DevotionalButton
-                    theme={theme}
-                    variant="pill"
-                    size="sm"
-                    active={!tempPlaylist && streamMode === 'liked_only'}
-                    onPress={() => {
-                      setTempPlaylist(null);
-                      setStreamMode('liked_only');
-                    }}
-                  >
-                    <Text
-                      style={[
-                        styles.smallBtnText,
-                        {
-                          color:
-                            !tempPlaylist && streamMode === 'liked_only'
-                              ? theme.accentText
-                              : theme.text,
-                        },
-                      ]}
+                  {isSignedInAccount && (
+                    <DevotionalButton
+                      theme={theme}
+                      variant="pill"
+                      size="sm"
+                      active={!tempPlaylist && streamMode === 'liked_only'}
+                      onPress={() => {
+                        setTempPlaylist(null);
+                        setStreamMode('liked_only');
+                      }}
                     >
-                      Liked Radio ({likedSet.size})
-                    </Text>
-                  </DevotionalButton>
+                      <Text
+                        style={[
+                          styles.smallBtnText,
+                          {
+                            color:
+                              !tempPlaylist && streamMode === 'liked_only'
+                                ? theme.accentText
+                                : theme.text,
+                          },
+                        ]}
+                      >
+                        Liked Radio ({likedSet.size})
+                      </Text>
+                    </DevotionalButton>
+                  )}
                 </View>
 
                 <View style={styles.heroActions}>
@@ -2999,11 +3270,13 @@ export default function App() {
                     onPress={() => {
                       if (tempPlaylist) {
                         setTempPlaylist((prev) =>
-                          prev ? { ...prev, shuffleSeed: prev.shuffleSeed + 1 } : null,
+                          prev
+                            ? { ...prev, shuffleSeed: createRandomShuffleSeed(prev.shuffleSeed) }
+                            : null,
                         );
                         setStreamIdx(0);
                       } else {
-                        setStreamSeed((s) => s + 1);
+                        setStreamSeed((s) => createRandomShuffleSeed(s));
                       }
                     }}
                     style={[
@@ -3383,6 +3656,18 @@ export default function App() {
                                 </Text>
                               </Pressable>
                               <Pressable
+                                onPress={() => void shareCurrentMobileBhajan('stream')}
+                                style={[
+                                  styles.miniLyricsActionBtn,
+                                  { borderColor: theme.border, backgroundColor: theme.bg },
+                                ]}
+                                accessibilityLabel="Share current bhajan link"
+                              >
+                                <Text style={[styles.miniLyricsActionText, { color: theme.text }]}>
+                                  ↗ Share
+                                </Text>
+                              </Pressable>
+                              <Pressable
                                 onPress={openSuggestLyricsForActive}
                                 style={[
                                   styles.miniLyricsActionBtn,
@@ -3391,7 +3676,7 @@ export default function App() {
                                 accessibilityLabel="Suggest lyrics correction or addition"
                               >
                                 <Text style={[styles.miniLyricsActionText, { color: theme.text }]}>
-                                  ✎ Suggest
+                                  ✎ Suggest Change
                                 </Text>
                               </Pressable>
                             </View>
@@ -3445,7 +3730,7 @@ export default function App() {
                               onPress={openSuggestLyricsForActive}
                             >
                               <Text style={{ color: theme.accentText, fontWeight: '700', fontSize: 12 }}>
-                                + Suggest Lyrics
+                                + Suggest Change
                               </Text>
                             </DevotionalButton>
                             <Text style={[styles.metaLine, { color: theme.textMuted, flex: 1 }]}>
@@ -3556,7 +3841,7 @@ export default function App() {
           )}
 
           {/* LIKED TAB */}
-          {activeTab === 'liked' && (
+          {activeTab === 'liked' && isSignedInAccount && (
             <View style={styles.sectionStack}>
               <View
                 style={[
@@ -3587,7 +3872,7 @@ export default function App() {
                         setActiveUserEntry(null);
                         setStreamMode('liked_only');
                         setStreamRaga(likedRagaFilter);
-                        setStreamSeed((s) => s + 1);
+                        setStreamSeed((s) => createRandomShuffleSeed(s));
                         setStreamSessionActive(true);
                         setActiveTab('stream');
                       }}
@@ -3780,6 +4065,24 @@ export default function App() {
                           >
                             <Text style={[styles.smallBtnText, { color: theme.text }]}>
                               ▶ Play
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() =>
+                              void shareMobilePlaylistItems(setlist.title, setlist.items)
+                            }
+                            style={[
+                              styles.smallBtn,
+                              {
+                                borderWidth: 1,
+                                borderColor: theme.border,
+                                backgroundColor: theme.surfaceRaised,
+                              },
+                            ]}
+                            accessibilityLabel={`Share setlist ${setlist.title}`}
+                          >
+                            <Text style={[styles.smallBtnText, { color: theme.text }]}>
+                              ↗ Share
                             </Text>
                           </Pressable>
                           <Pressable
@@ -3988,7 +4291,7 @@ export default function App() {
                         onPress={() => setVersionsModalOpen(true)}
                         style={[
                           styles.miniLyricsActionBtn,
-                          { borderColor: theme.accent, backgroundColor: theme.surfaceRaised },
+                          miniCtrlBtnStyle,
                         ]}
                         accessibilityLabel={`Switch audio or video version (${activeStreamRecIdx + 1} of ${streamRecordings.length})`}
                       >
@@ -4004,7 +4307,7 @@ export default function App() {
                         }
                         style={[
                           styles.miniLyricsActionBtn,
-                          { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                          miniCtrlBtnStyle,
                         ]}
                         accessibilityLabel="Switch lyrics script"
                       >
@@ -4017,7 +4320,7 @@ export default function App() {
                       onPress={() => setShowMiniLyrics(false)}
                       style={[
                         styles.miniLyricsActionBtn,
-                        { borderColor: theme.accent, backgroundColor: theme.surface },
+                        miniCtrlBtnStyle,
                       ]}
                       accessibilityLabel="Hide lyrics"
                     >
@@ -4029,7 +4332,7 @@ export default function App() {
                       onPress={openLiveStreamSlideshow}
                       style={[
                         styles.miniLyricsActionBtn,
-                        { borderColor: theme.accent, backgroundColor: theme.surfaceRaised },
+                        miniCtrlBtnStyle,
                       ]}
                       accessibilityLabel="Expand lyrics to full-screen projector"
                     >
@@ -4049,7 +4352,7 @@ export default function App() {
                       onPress={() => advanceStream(-1)}
                       style={[
                         styles.miniIconBtnCompact,
-                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        miniCtrlBtnStyle,
                       ]}
                       accessibilityLabel="Previous bhajan"
                     >
@@ -4071,53 +4374,52 @@ export default function App() {
                       onPress={() => advanceStream(1)}
                       style={[
                         styles.miniIconBtnCompact,
-                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        miniCtrlBtnStyle,
                       ]}
                       accessibilityLabel="Next bhajan"
                     >
                       <Text style={[styles.smallBtnText, { color: theme.text }]}>▶▶</Text>
                     </Pressable>
-                    <Pressable
-                      onPress={() => handleToggleLike(activeStreamEntry.id)}
-                      style={[
-                        styles.miniIconBtnCompact,
-                        {
-                          borderColor: activeStreamLiked ? theme.accent : theme.border,
-                          backgroundColor: theme.surfaceRaised,
-                        },
-                      ]}
-                      accessibilityLabel={activeStreamLiked ? 'Unlike bhajan' : 'Like bhajan'}
-                    >
-                      <Text
+                    {isSignedInAccount && (
+                      <Pressable
+                        onPress={() => handleToggleLike(activeStreamEntry.id)}
                         style={[
-                          styles.smallBtnText,
-                          { color: activeStreamLiked ? theme.accent : theme.text },
+                          styles.miniIconBtnCompact,
+                          activeStreamLiked ? miniLikedBtnStyle : miniCtrlBtnStyle,
                         ]}
+                        accessibilityLabel={activeStreamLiked ? 'Unlike bhajan' : 'Like bhajan'}
                       >
-                        {activeStreamLiked ? '♥' : '♡'}
-                      </Text>
-                    </Pressable>
+                        <Text
+                          style={[
+                            styles.smallBtnText,
+                            { color: activeStreamLiked ? theme.accent : theme.text },
+                          ]}
+                        >
+                          {activeStreamLiked ? '♥' : '♡'}
+                        </Text>
+                      </Pressable>
+                    )}
                     {miniDockLayout.showVideoBox && (
                       <Pressable
                         onPress={handleCollapseMiniYt}
                         style={[
                           styles.miniIconBtnCompact,
-                          { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                          miniCtrlBtnStyle,
                         ]}
                         accessibilityLabel="Pause and collapse video"
                       >
-                        <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>▾</Text>
+                        <Text style={[styles.smallBtnText, { color: theme.text }]}>▾</Text>
                       </Pressable>
                     )}
                     <Pressable
                       onPress={handleDismissStream}
                       style={[
                         styles.miniIconBtnCompact,
-                        { borderColor: theme.border, backgroundColor: theme.bg },
+                        miniCloseBtnStyle,
                       ]}
                       accessibilityLabel="Close minimized stream"
                     >
-                      <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>✕</Text>
+                      <Text style={[styles.smallBtnText, { color: theme.danger }]}>✕</Text>
                     </Pressable>
                   </View>
 
@@ -4164,7 +4466,7 @@ export default function App() {
                           ]}
                         >
                           <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>
-                            + Suggest Lyrics
+                            + Suggest Change
                           </Text>
                         </Pressable>
                       </View>
@@ -4184,11 +4486,11 @@ export default function App() {
                       onPress={handleDismissStream}
                       style={[
                         styles.miniGridCloseBtn,
-                        { borderColor: theme.border, backgroundColor: theme.bg },
+                        miniCloseBtnStyle,
                       ]}
                       accessibilityLabel="Close minimized stream"
                     >
-                      <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>✕</Text>
+                      <Text style={[styles.smallBtnText, { color: theme.danger }]}>✕</Text>
                     </Pressable>
                   </View>
 
@@ -4203,7 +4505,7 @@ export default function App() {
                       onPress={() => advanceStream(-1)}
                       style={[
                         styles.miniGridBtn,
-                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        miniCtrlBtnStyle,
                       ]}
                       accessibilityLabel="Previous bhajan"
                     >
@@ -4225,7 +4527,7 @@ export default function App() {
                       onPress={() => advanceStream(1)}
                       style={[
                         styles.miniGridBtn,
-                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        miniCtrlBtnStyle,
                       ]}
                       accessibilityLabel="Next bhajan"
                     >
@@ -4234,31 +4536,30 @@ export default function App() {
                   </View>
 
                   <View style={styles.miniControlsGridRow}>
-                    <Pressable
-                      onPress={() => handleToggleLike(activeStreamEntry.id)}
-                      style={[
-                        styles.miniGridBtn,
-                        {
-                          borderColor: activeStreamLiked ? theme.accent : theme.border,
-                          backgroundColor: theme.surfaceRaised,
-                        },
-                      ]}
-                      accessibilityLabel={activeStreamLiked ? 'Unlike bhajan' : 'Like bhajan'}
-                    >
-                      <Text
+                    {isSignedInAccount && (
+                      <Pressable
+                        onPress={() => handleToggleLike(activeStreamEntry.id)}
                         style={[
-                          styles.smallBtnText,
-                          { color: activeStreamLiked ? theme.accent : theme.text },
+                          styles.miniGridBtn,
+                          activeStreamLiked ? miniLikedBtnStyle : miniCtrlBtnStyle,
                         ]}
+                        accessibilityLabel={activeStreamLiked ? 'Unlike bhajan' : 'Like bhajan'}
                       >
-                        {activeStreamLiked ? '♥' : '♡'}
-                      </Text>
-                    </Pressable>
+                        <Text
+                          style={[
+                            styles.smallBtnText,
+                            { color: activeStreamLiked ? theme.accent : theme.text },
+                          ]}
+                        >
+                          {activeStreamLiked ? '♥' : '♡'}
+                        </Text>
+                      </Pressable>
+                    )}
                     <Pressable
                       onPress={handleMiniLyricsPress}
                       style={[
                         styles.miniGridBtn,
-                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        miniCtrlBtnStyle,
                       ]}
                       accessibilityLabel="Open lyrics in Stream view"
                     >
@@ -4269,7 +4570,7 @@ export default function App() {
                         onPress={() => setVersionsModalOpen(true)}
                         style={[
                           styles.miniGridBtn,
-                          { borderColor: theme.accent, backgroundColor: theme.surfaceRaised },
+                          miniCtrlBtnStyle,
                         ]}
                         accessibilityLabel={`Switch version (${activeStreamRecIdx + 1} of ${streamRecordings.length})`}
                       >
@@ -4282,11 +4583,11 @@ export default function App() {
                       onPress={handleCollapseMiniYt}
                       style={[
                         styles.miniGridBtn,
-                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        miniCtrlBtnStyle,
                       ]}
                       accessibilityLabel="Pause and collapse video"
                     >
-                      <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>▾</Text>
+                      <Text style={[styles.smallBtnText, { color: theme.text }]}>▾</Text>
                     </Pressable>
                   </View>
                 </View>
@@ -4320,7 +4621,7 @@ export default function App() {
                       onPress={() => advanceStream(-1)}
                       style={[
                         styles.miniIconBtn,
-                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        miniCtrlBtnStyle,
                       ]}
                       accessibilityLabel="Previous bhajan"
                     >
@@ -4342,37 +4643,36 @@ export default function App() {
                       onPress={() => advanceStream(1)}
                       style={[
                         styles.miniIconBtn,
-                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        miniCtrlBtnStyle,
                       ]}
                       accessibilityLabel="Next bhajan"
                     >
                       <Text style={[styles.smallBtnText, { color: theme.text }]}>▶▶</Text>
                     </Pressable>
-                    <Pressable
-                      onPress={() => handleToggleLike(activeStreamEntry.id)}
-                      style={[
-                        styles.miniIconBtn,
-                        {
-                          borderColor: activeStreamLiked ? theme.accent : theme.border,
-                          backgroundColor: theme.surfaceRaised,
-                        },
-                      ]}
-                      accessibilityLabel={activeStreamLiked ? 'Unlike bhajan' : 'Like bhajan'}
-                    >
-                      <Text
+                    {isSignedInAccount && (
+                      <Pressable
+                        onPress={() => handleToggleLike(activeStreamEntry.id)}
                         style={[
-                          styles.smallBtnText,
-                          { color: activeStreamLiked ? theme.accent : theme.text },
+                          styles.miniIconBtn,
+                          activeStreamLiked ? miniLikedBtnStyle : miniCtrlBtnStyle,
                         ]}
+                        accessibilityLabel={activeStreamLiked ? 'Unlike bhajan' : 'Like bhajan'}
                       >
-                        {activeStreamLiked ? '♥' : '♡'}
-                      </Text>
-                    </Pressable>
+                        <Text
+                          style={[
+                            styles.smallBtnText,
+                            { color: activeStreamLiked ? theme.accent : theme.text },
+                          ]}
+                        >
+                          {activeStreamLiked ? '♥' : '♡'}
+                        </Text>
+                      </Pressable>
+                    )}
                     <Pressable
                       onPress={handleMiniLyricsPress}
                       style={[
                         styles.miniShowLyricsBtn,
-                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        miniCtrlBtnStyle,
                       ]}
                       accessibilityLabel="Show lyrics"
                     >
@@ -4385,7 +4685,7 @@ export default function App() {
                         onPress={() => setVersionsModalOpen(true)}
                         style={[
                           styles.miniShowLyricsBtn,
-                          { borderColor: theme.accent, backgroundColor: theme.surfaceRaised },
+                          miniCtrlBtnStyle,
                         ]}
                         accessibilityLabel={`Switch version (${activeStreamRecIdx + 1} of ${streamRecordings.length})`}
                       >
@@ -4398,21 +4698,21 @@ export default function App() {
                       onPress={handleCollapseMiniYt}
                       style={[
                         styles.miniIconBtn,
-                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        miniCtrlBtnStyle,
                       ]}
                       accessibilityLabel="Pause and collapse video"
                     >
-                      <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>▾</Text>
+                      <Text style={[styles.smallBtnText, { color: theme.text }]}>▾</Text>
                     </Pressable>
                     <Pressable
                       onPress={handleDismissStream}
                       style={[
                         styles.miniIconBtn,
-                        { borderColor: theme.border, backgroundColor: theme.bg },
+                        miniCloseBtnStyle,
                       ]}
                       accessibilityLabel="Close minimized stream"
                     >
-                      <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>✕</Text>
+                      <Text style={[styles.smallBtnText, { color: theme.danger }]}>✕</Text>
                     </Pressable>
                   </View>
                 </View>
@@ -4434,11 +4734,11 @@ export default function App() {
                       onPress={handleDismissStream}
                       style={[
                         styles.miniIconBtnCompact,
-                        { borderColor: theme.border, backgroundColor: theme.bg },
+                        miniCloseBtnStyle,
                       ]}
                       accessibilityLabel="Close minimized stream"
                     >
-                      <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>✕</Text>
+                      <Text style={[styles.smallBtnText, { color: theme.danger }]}>✕</Text>
                     </Pressable>
                   </View>
                   <View style={styles.miniControlsEvenRow}>
@@ -4446,7 +4746,7 @@ export default function App() {
                       onPress={() => advanceStream(-1)}
                       style={[
                         styles.miniGridBtn,
-                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        miniCtrlBtnStyle,
                       ]}
                       accessibilityLabel="Previous bhajan"
                     >
@@ -4468,7 +4768,7 @@ export default function App() {
                       onPress={() => advanceStream(1)}
                       style={[
                         styles.miniGridBtn,
-                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        miniCtrlBtnStyle,
                       ]}
                       accessibilityLabel="Next bhajan"
                     >
@@ -4478,7 +4778,7 @@ export default function App() {
                       onPress={handleMiniLyricsPress}
                       style={[
                         styles.miniGridBtn,
-                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        miniCtrlBtnStyle,
                       ]}
                       accessibilityLabel="Show lyrics"
                     >
@@ -4516,7 +4816,7 @@ export default function App() {
                       onPress={() => advanceStream(1)}
                       style={[
                         styles.miniIconBtnCompact,
-                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        miniCtrlBtnStyle,
                       ]}
                       accessibilityLabel="Next bhajan"
                     >
@@ -4526,7 +4826,7 @@ export default function App() {
                       onPress={handleMiniLyricsPress}
                       style={[
                         styles.miniIconBtnCompact,
-                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        miniCtrlBtnStyle,
                       ]}
                       accessibilityLabel="Show lyrics"
                     >
@@ -4537,9 +4837,8 @@ export default function App() {
                         onPress={() => setVersionsModalOpen(true)}
                         style={[
                           styles.miniShowLyricsBtn,
+                          miniCtrlBtnStyle,
                           {
-                            borderColor: theme.accent,
-                            backgroundColor: theme.surfaceRaised,
                             paddingHorizontal: 7,
                             minHeight: 30,
                           },
@@ -4555,11 +4854,11 @@ export default function App() {
                       onPress={handleDismissStream}
                       style={[
                         styles.miniIconBtnCompact,
-                        { borderColor: theme.border, backgroundColor: theme.bg },
+                        miniCloseBtnStyle,
                       ]}
                       accessibilityLabel="Close minimized stream"
                     >
-                      <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>✕</Text>
+                      <Text style={[styles.smallBtnText, { color: theme.danger }]}>✕</Text>
                     </Pressable>
                   </View>
                 </Animated.View>
@@ -4586,7 +4885,7 @@ export default function App() {
                       onPress={() => advanceStream(-1)}
                       style={[
                         styles.miniIconBtn,
-                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        miniCtrlBtnStyle,
                       ]}
                       accessibilityLabel="Previous bhajan"
                     >
@@ -4608,38 +4907,37 @@ export default function App() {
                       onPress={() => advanceStream(1)}
                       style={[
                         styles.miniIconBtn,
-                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                        miniCtrlBtnStyle,
                       ]}
                       accessibilityLabel="Next bhajan"
                     >
                       <Text style={[styles.smallBtnText, { color: theme.text }]}>▶▶</Text>
                     </Pressable>
-                    <Pressable
-                      onPress={() => handleToggleLike(activeStreamEntry.id)}
-                      style={[
-                        styles.miniIconBtn,
-                        {
-                          borderColor: activeStreamLiked ? theme.accent : theme.border,
-                          backgroundColor: theme.surfaceRaised,
-                        },
-                      ]}
-                      accessibilityLabel={activeStreamLiked ? 'Unlike bhajan' : 'Like bhajan'}
-                    >
-                      <Text
+                    {isSignedInAccount && (
+                      <Pressable
+                        onPress={() => handleToggleLike(activeStreamEntry.id)}
                         style={[
-                          styles.smallBtnText,
-                          { color: activeStreamLiked ? theme.accent : theme.text },
+                          styles.miniIconBtn,
+                          activeStreamLiked ? miniLikedBtnStyle : miniCtrlBtnStyle,
                         ]}
+                        accessibilityLabel={activeStreamLiked ? 'Unlike bhajan' : 'Like bhajan'}
                       >
-                        {activeStreamLiked ? '♥' : '♡'}
-                      </Text>
-                    </Pressable>
+                        <Text
+                          style={[
+                            styles.smallBtnText,
+                            { color: activeStreamLiked ? theme.accent : theme.text },
+                          ]}
+                        >
+                          {activeStreamLiked ? '♥' : '♡'}
+                        </Text>
+                      </Pressable>
+                    )}
                     {miniDockLayout.formFactor !== 'phone_landscape' && (
                       <Pressable
                         onPress={handleMiniLyricsPress}
                         style={[
                           styles.miniShowLyricsBtn,
-                          { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                          miniCtrlBtnStyle,
                         ]}
                         accessibilityLabel="Show lyrics"
                       >
@@ -4653,7 +4951,7 @@ export default function App() {
                         onPress={() => setVersionsModalOpen(true)}
                         style={[
                           styles.miniShowLyricsBtn,
-                          { borderColor: theme.accent, backgroundColor: theme.surfaceRaised },
+                          miniCtrlBtnStyle,
                         ]}
                         accessibilityLabel={`Switch version (${activeStreamRecIdx + 1} of ${streamRecordings.length})`}
                       >
@@ -4666,11 +4964,11 @@ export default function App() {
                       onPress={handleDismissStream}
                       style={[
                         styles.miniIconBtn,
-                        { borderColor: theme.border, backgroundColor: theme.bg },
+                        miniCloseBtnStyle,
                       ]}
                       accessibilityLabel="Close minimized stream"
                     >
-                      <Text style={[styles.smallBtnText, { color: theme.textMuted }]}>✕</Text>
+                      <Text style={[styles.smallBtnText, { color: theme.danger }]}>✕</Text>
                     </Pressable>
                   </View>
                 </Animated.View>
@@ -4842,26 +5140,28 @@ export default function App() {
                     >
                       <Text style={[styles.smallBtnText, { color: theme.text }]}>◀ Prev</Text>
                     </Pressable>
-                    <Pressable
-                      onPress={() => handleToggleLike(activeStreamEntry.id)}
-                      style={[
-                        styles.smallBtn,
-                        {
-                          borderWidth: 1,
-                          borderColor: activeStreamLiked ? theme.accent : theme.border,
-                          backgroundColor: theme.bg,
-                        },
-                      ]}
-                    >
-                      <Text
+                    {isSignedInAccount && (
+                      <Pressable
+                        onPress={() => handleToggleLike(activeStreamEntry.id)}
                         style={[
-                          styles.smallBtnText,
-                          { color: activeStreamLiked ? theme.accent : theme.text },
+                          styles.smallBtn,
+                          {
+                            borderWidth: 1,
+                            borderColor: activeStreamLiked ? theme.accent : theme.border,
+                            backgroundColor: theme.bg,
+                          },
                         ]}
                       >
-                        {activeStreamLiked ? '♥ Liked' : '♡ Like'}
-                      </Text>
-                    </Pressable>
+                        <Text
+                          style={[
+                            styles.smallBtnText,
+                            { color: activeStreamLiked ? theme.accent : theme.text },
+                          ]}
+                        >
+                          {activeStreamLiked ? '♥ Liked' : '♡ Like'}
+                        </Text>
+                      </Pressable>
+                    )}
                     <Pressable
                       onPress={() => advanceStream(1)}
                       style={[styles.smallBtn, { backgroundColor: theme.accent }]}
@@ -5058,8 +5358,10 @@ export default function App() {
               [
                 ['home', 'Home'],
                 ['stream', 'Stream'],
-                ['liked', `Liked (${likedEntries.length})`],
-              ] as const
+                ...(isSignedInAccount
+                  ? ([['liked', `Liked (${likedEntries.length})`]] as const)
+                  : []),
+              ] as Array<readonly [AppTab, string]>
             ).map(([tabKey, label]) => {
               const active = activeTab === tabKey;
               return (
@@ -5134,6 +5436,7 @@ export default function App() {
         onClose={() => setAccountModalOpen(false)}
         theme={theme}
         user={authUser}
+        apiBaseUrl={apiBaseUrl}
         firebaseConfigured={firebaseConfigured}
         syncStatus={syncStatus}
         lastSyncedAt={lastSyncedAt}
@@ -5145,7 +5448,12 @@ export default function App() {
         onOpenCenters={() => setCentersModalOpen(true)}
         onSyncNow={() => pullLatestMobileCloudProfile(true)}
         onBeforeSignOut={() => flushCloudSync()}
-        onSignedOut={() => setAuthUser(null)}
+        onSignedOut={() => {
+          setAuthUser(null);
+          setThemePreference(DEFAULT_GUEST_THEME_ID);
+          themePrefRef.current = DEFAULT_GUEST_THEME_ID;
+          void saveStoredThemePreference(DEFAULT_GUEST_THEME_ID);
+        }}
         onSignedIn={(signedUser) => setAuthUser(signedUser)}
       />
 
@@ -5155,15 +5463,21 @@ export default function App() {
         theme={theme}
         user={authUser}
         apiBaseUrl={apiBaseUrl}
+        publicShareBaseUrl={publicShareBaseUrl}
         catalogEntries={catalogIndex.entries}
         preferredVoice={practicePrefs.preferredPitchVoice ?? 'both'}
         onOpenAuth={() => setAccountModalOpen(true)}
-        onOpenSlideshow={(deckTitle, items, initialIndex = 0) =>
+        onOpenSlideshow={(deckTitle, items, initialIndex = 0, options) =>
           setSlideshowState({
             open: true,
             deckTitle,
             items,
             initialIndex,
+            sessionMode: options?.sessionMode,
+            alternates: options?.alternates,
+            centerId: options?.centerId,
+            sessionId: options?.sessionId,
+            isLiveSession: options?.isLiveSession,
           })
         }
       />
@@ -5258,6 +5572,39 @@ export default function App() {
         onTogglePlayPause={handleToggleStreamPlayPause}
         onPlaySlideEntry={(entry) => playEntryInStream(entry, { openPlayer: false })}
         followStream={Boolean(slideshowState?.followStream)}
+        sessionMode={Boolean(slideshowState?.sessionMode)}
+        alternates={slideshowState?.alternates}
+        onActiveSlotChange={(slotId) => {
+          if (slideshowState?.isLiveSession && slideshowState.centerId && slideshowState.sessionId) {
+            void patchMobileCenterSession(
+              apiBaseUrl,
+              slideshowState.centerId,
+              slideshowState.sessionId,
+              {
+                action: 'set_live_slot',
+                liveSlotId: slotId,
+              },
+            ).catch(() => {
+              // Live slot sync is best-effort for active curators
+            });
+          }
+        }}
+        onShareDeck={({ items, activeBhajanId }) => {
+          if (items.length <= 1 && activeBhajanId) {
+            const url = buildBhajanShareUrl(publicShareBaseUrl, {
+              bhajanId: activeBhajanId,
+              mode: 'projector',
+              script: practicePrefs.preferredScript,
+            });
+            void sharePublicUrl(url, slideshowState?.deckTitle ?? 'Bhajan Projector');
+            return;
+          }
+          void shareMobilePlaylistItems(
+            slideshowState?.deckTitle ?? 'Slideshow',
+            items,
+            'projector',
+          );
+        }}
         activeStreamEntry={activeStreamEntry}
         upcomingStreamEntries={getUpcomingPrefetchEntries({
           baseQueue: streamQueue,
@@ -5299,11 +5646,17 @@ export default function App() {
       />
 
       <SuggestLyricsModal
-        visible={Boolean(suggestLyricsBhajan)}
-        onClose={() => setSuggestLyricsBhajan(null)}
+        visible={suggestModalOpen}
+        onClose={() => {
+          setSuggestModalOpen(false);
+          setSuggestLyricsBhajan(null);
+          setSuggestModalPrefillTitle('');
+        }}
         theme={theme}
         bhajan={suggestLyricsBhajan}
         activeScriptIndex={safeStreamLyricsIdx}
+        initialMode={suggestModalInitialMode}
+        initialNewTitle={suggestModalPrefillTitle}
         user={authUser}
         apiBaseUrl={apiBaseUrl}
       />
@@ -5332,7 +5685,15 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
   },
   headerBrand: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     flexShrink: 0,
+  },
+  brandIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
   },
   headerActions: {
     flexDirection: 'row',

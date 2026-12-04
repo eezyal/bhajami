@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Image,
   Modal,
   Platform,
   Pressable,
@@ -7,30 +8,65 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
+  type ImageSourcePropType,
+  type ViewStyle,
 } from 'react-native';
 import {
   buildSlideshowSlide,
   computeAutoProjectorFontSize,
   DEFAULT_SKETCH_ID,
+  formatDualPitchLabel,
+  formatSlideshowNextCueText,
   pickPreferredLyricsSetIndex,
+  pickRandomSketchId,
   pickStreamRecording,
+  resolveMobileProjectorViewport,
+  resolveProjectorStageDimensions,
   resolveSecondaryScriptIndex,
-  resolveSlideshowLayout,
+  searchBhajanIndexEntries,
   withHexAlpha,
   type Bhajan,
   type BhajanIndexEntry,
   type DevotionalSketchId,
   type DevotionalThemeDefinition,
   type PreferredScriptPreference,
+  type ProjectorAspectRatio,
   type SetlistItem,
+  type SlideshowNextCue,
   type StreamMediaMode,
   type UserPitchVoicePreference,
 } from '@bhajami/shared';
+import { SKETCH_DARK_MASK_ASSETS, SKETCH_MASK_ASSETS } from '../lib/theme-sketch-assets';
 import { DevotionalButton } from './DevotionalButton';
 import { RecordingVersionsModal } from './RecordingVersionsModal';
-import { SketchBackdrop } from './SketchBackdrop';
+
+const PROJECTOR_RATIO_OPTIONS: ReadonlyArray<{ value: ProjectorAspectRatio; label: string }> = [
+  { value: 'auto', label: 'Auto' },
+  { value: '16:9', label: '16:9' },
+  { value: '6:4', label: '6:4' },
+];
+
+function resolveMaskAssetUri(source: ImageSourcePropType): string | null {
+  if (typeof source === 'string') {
+    return source;
+  }
+  if (source && typeof source === 'object' && !Array.isArray(source) && 'uri' in source) {
+    const uri = (source as { uri?: unknown }).uri;
+    if (typeof uri === 'string' && uri.length > 0) {
+      return uri;
+    }
+  }
+  if (typeof Image.resolveAssetSource === 'function') {
+    const resolved = Image.resolveAssetSource(source);
+    if (resolved?.uri) {
+      return resolved.uri;
+    }
+  }
+  return null;
+}
 
 interface SlideshowModalProps {
   visible: boolean;
@@ -50,6 +86,10 @@ interface SlideshowModalProps {
   onTogglePlayPause?: () => void;
   onPlaySlideEntry?: (entry: BhajanIndexEntry) => void;
   followStream?: boolean;
+  sessionMode?: boolean;
+  alternates?: readonly SetlistItem[];
+  onActiveSlotChange?: (slotId: string | null) => void;
+  onShareDeck?: (context: { items: readonly SetlistItem[]; activeBhajanId: string | null }) => void;
   activeStreamEntry?: BhajanIndexEntry | null;
   upcomingStreamEntries?: readonly BhajanIndexEntry[];
   streamPositionLabel?: string | null;
@@ -78,6 +118,10 @@ export function SlideshowModal({
   onTogglePlayPause,
   onPlaySlideEntry,
   followStream = false,
+  sessionMode = false,
+  alternates = [],
+  onActiveSlotChange,
+  onShareDeck,
   activeStreamEntry = null,
   upcomingStreamEntries = [],
   streamPositionLabel = null,
@@ -88,15 +132,24 @@ export function SlideshowModal({
   onSelectRecording,
 }: SlideshowModalProps) {
   const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
+  const [deckItems, setDeckItems] = useState<SetlistItem[]>(() => [...items]);
   const [slideIndex, setSlideIndex] = useState(0);
   const [scriptIdx, setScriptIdx] = useState(0);
   const [dualScript, setDualScript] = useState(false);
   const [showMeaning, setShowMeaning] = useState(showMeaningDefault);
   const [fontOffset, setFontOffset] = useState(0);
+  const [aspectRatio, setAspectRatio] = useState<ProjectorAspectRatio>('auto');
   const [blackout, setBlackout] = useState(false);
-  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
   const [versionsModalOpen, setVersionsModalOpen] = useState(false);
+  const [lineupDrawerOpen, setLineupDrawerOpen] = useState(false);
+  const [quickInsertQuery, setQuickInsertQuery] = useState('');
   const [cachedCount, setCachedCount] = useState(0);
+  const [activeSketchId, setActiveSketchId] = useState<DevotionalSketchId>(sketchId);
+
+  useEffect(() => {
+    setDeckItems([...items]);
+  }, [items]);
 
   const entryMap = useMemo(() => {
     const map = new Map<string, BhajanIndexEntry>();
@@ -112,9 +165,18 @@ export function SlideshowModal({
     setSlideIndex(Math.max(0, Math.min(items.length - 1, initialIndex)));
     setShowMeaning(showMeaningDefault);
     setBlackout(false);
-    setRailCollapsed(false);
+    setControlsOpen(false);
+    setLineupDrawerOpen(false);
+    setQuickInsertQuery('');
     setFontOffset(0);
   }, [initialIndex, items.length, showMeaningDefault, visible]);
+
+  const handleClose = useCallback(() => {
+    setControlsOpen(false);
+    setLineupDrawerOpen(false);
+    setVersionsModalOpen(false);
+    onClose();
+  }, [onClose]);
 
   const watchedIdsKey = useMemo(() => {
     if (followStream) {
@@ -125,8 +187,11 @@ export function SlideshowModal({
         .filter((id): id is string => Boolean(id))
         .join('|');
     }
-    return items.map((item) => item.bhajanId).join('|');
-  }, [activeStreamEntry?.id, followStream, items, upcomingStreamEntries]);
+    return deckItems
+      .map((item) => item.bhajanId)
+      .filter((id) => !id.startsWith('custom:'))
+      .join('|');
+  }, [activeStreamEntry?.id, deckItems, followStream, upcomingStreamEntries]);
 
   // Bounded pre-flight hydration (concurrency = 4)
   useEffect(() => {
@@ -173,7 +238,7 @@ export function SlideshowModal({
     };
   }, [bhajanCache, ensureDetail, visible, watchedIdsKey]);
 
-  // Screen wake lock when running on Expo Web
+  // Screen wake lock & orientation unlock cleanup on Expo Web
   useEffect(() => {
     if (!visible || Platform.OS !== 'web') return;
     const nav = globalThis.navigator as
@@ -181,41 +246,60 @@ export function SlideshowModal({
           wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
         })
       | undefined;
-    if (!nav || !('wakeLock' in nav)) return;
-
     let active = true;
     let sentinel: { release: () => Promise<void> } | null = null;
-    void nav.wakeLock
-      ?.request('screen')
-      .then((res) => {
-        if (!active) void res.release().catch(() => {});
-        else sentinel = res;
-      })
-      .catch(() => {});
+    if (nav && 'wakeLock' in nav) {
+      void nav.wakeLock
+        ?.request('screen')
+        .then((res) => {
+          if (!active) void res.release().catch(() => {});
+          else sentinel = res;
+        })
+        .catch(() => {});
+    }
 
     return () => {
       active = false;
       if (sentinel) void sentinel.release().catch(() => {});
+      try {
+        const orient = globalThis.screen?.orientation as
+          | (ScreenOrientation & { unlock?: () => void })
+          | undefined;
+        orient?.unlock?.();
+      } catch {
+        // Ignore unsupported orientation unlock
+      }
     };
   }, [visible]);
 
-  const safeIdx = items.length > 0 ? Math.max(0, Math.min(items.length - 1, slideIndex)) : 0;
-  const activeItem = !followStream ? items[safeIdx] ?? null : null;
+  const safeIdx = deckItems.length > 0 ? Math.max(0, Math.min(deckItems.length - 1, slideIndex)) : 0;
+  const activeItem = !followStream ? deckItems[safeIdx] ?? null : null;
   const liveEntry = followStream
     ? activeStreamEntry
     : activeItem
       ? entryMap.get(activeItem.bhajanId) ?? null
       : null;
   const liveBhajanId = followStream ? activeStreamEntry?.id ?? null : activeItem?.bhajanId ?? null;
-  const liveDetail = liveBhajanId ? bhajanCache[liveBhajanId] ?? null : null;
+  const liveDetail =
+    liveBhajanId && !liveBhajanId.startsWith('custom:') ? bhajanCache[liveBhajanId] ?? null : null;
 
   useEffect(() => {
-    if (!visible || followStream || !activeStreamEntry?.id || items.length <= 1) return;
-    const matchedIdx = items.findIndex((item) => item.bhajanId === activeStreamEntry.id);
+    if (!visible) return;
+    setActiveSketchId((prev) => pickRandomSketchId(prev || sketchId));
+  }, [liveBhajanId, sketchId, visible]);
+
+  useEffect(() => {
+    if (!visible || followStream || sessionMode || !activeStreamEntry?.id || deckItems.length <= 1) return;
+    const matchedIdx = deckItems.findIndex((item) => item.bhajanId === activeStreamEntry.id);
     if (matchedIdx >= 0 && matchedIdx !== safeIdx) {
       setSlideIndex(matchedIdx);
     }
-  }, [activeStreamEntry?.id, followStream, items, safeIdx, visible]);
+  }, [activeStreamEntry?.id, deckItems, followStream, safeIdx, sessionMode, visible]);
+
+  useEffect(() => {
+    if (!visible || !sessionMode || !onActiveSlotChange) return;
+    onActiveSlotChange(activeItem?.slotId ?? null);
+  }, [activeItem?.slotId, onActiveSlotChange, sessionMode, visible]);
 
   const slide = useMemo(() => {
     if (!liveBhajanId) return null;
@@ -269,56 +353,126 @@ export function SlideshowModal({
   const secondarySet =
     secondaryScriptIdx !== null ? lyricsSets[secondaryScriptIdx] ?? null : null;
 
-  const layout = useMemo(
-    () =>
-      resolveSlideshowLayout({
-        viewportWidth,
-        viewportHeight,
-        railCollapsed,
-      }),
-    [railCollapsed, viewportHeight, viewportWidth],
+  const { isCompactMobile, isForcedLandscape, effectiveWidth, effectiveHeight } = useMemo(
+    () => resolveMobileProjectorViewport(viewportWidth, viewportHeight),
+    [viewportHeight, viewportWidth],
   );
 
-  const isLandscapeSplit = layout.mode === 'landscape_split';
+  const stageDims = useMemo(
+    () =>
+      resolveProjectorStageDimensions({
+        viewportWidth: effectiveWidth,
+        viewportHeight: effectiveHeight,
+        aspectRatio,
+        chromeHeightPx: isCompactMobile ? 46 : 124,
+        hasMeaning: Boolean(showMeaning && slide?.meaning),
+        dualScript: Boolean(dualScript && secondarySet),
+        lines: primarySet?.lines,
+      }),
+    [
+      aspectRatio,
+      dualScript,
+      effectiveHeight,
+      effectiveWidth,
+      isCompactMobile,
+      primarySet?.lines,
+      secondarySet,
+      showMeaning,
+      slide?.meaning,
+    ],
+  );
 
   const autoFontSize = useMemo(
     () =>
       computeAutoProjectorFontSize(primarySet?.lines ?? [], {
-        viewportWidth,
-        viewportHeight,
-        stageWidth: layout.stageWidthPx,
-        stageHeight: layout.stageHeightPx,
-        landscapeSplit: isLandscapeSplit,
+        viewportWidth: effectiveWidth,
+        viewportHeight: effectiveHeight,
+        stageWidth: stageDims.lyricsWidthPx,
+        stageHeight: stageDims.lyricsHeightPx,
+        landscapeSplit: true,
         dualScript: Boolean(dualScript && secondarySet),
       }),
     [
       dualScript,
-      isLandscapeSplit,
-      layout.stageHeightPx,
-      layout.stageWidthPx,
+      effectiveHeight,
+      effectiveWidth,
       primarySet?.lines,
       secondarySet,
-      viewportHeight,
-      viewportWidth,
+      stageDims.lyricsHeightPx,
+      stageDims.lyricsWidthPx,
     ],
   );
-  const fontSizePx = Math.max(18, Math.min(58, autoFontSize + fontOffset));
+  const fontSizePx = Math.max(14, Math.min(58, autoFontSize + fontOffset));
+
+  const nextCue: SlideshowNextCue | null = useMemo(() => {
+    if (followStream) {
+      const nextEntry = upcomingStreamEntries[0];
+      return nextEntry ? { title: nextEntry.title } : null;
+    }
+    if (safeIdx + 1 >= deckItems.length) return null;
+    const nextItem = deckItems[safeIdx + 1];
+    const nextEntry = entryMap.get(nextItem.bhajanId);
+    const nextDetail = !nextItem.bhajanId.startsWith('custom:')
+      ? bhajanCache[nextItem.bhajanId]
+      : undefined;
+    const title = nextDetail?.title || nextEntry?.title || nextItem.titleFallback || '';
+    if (!title) return null;
+    const rawPitch =
+      nextItem.customPitch ||
+      (nextItem.voice === 'ladies'
+        ? nextDetail?.ladiesPitch?.raw || nextEntry?.ladiesPitchRaw
+        : nextItem.voice === 'gents'
+          ? nextDetail?.gentsPitch?.raw || nextEntry?.gentsPitchRaw
+          : undefined);
+    return {
+      title,
+      ...(nextItem.singerLabel ? { singerLabel: nextItem.singerLabel } : {}),
+      ...(rawPitch ? { customPitch: formatDualPitchLabel(rawPitch) || rawPitch } : {}),
+      ...(nextItem.voice ? { voice: nextItem.voice } : {}),
+    };
+  }, [bhajanCache, deckItems, entryMap, followStream, safeIdx, upcomingStreamEntries]);
+
+  const nextCueText = formatSlideshowNextCueText(nextCue);
 
   const goToSlide = useCallback(
     (nextIdx: number) => {
-      if (items.length <= 1) return;
-      const wrapped = ((nextIdx % items.length) + items.length) % items.length;
+      if (deckItems.length <= 1) return;
+      const wrapped = ((nextIdx % deckItems.length) + deckItems.length) % deckItems.length;
       setSlideIndex(wrapped);
-      const targetItem = items[wrapped];
+      const targetItem = deckItems[wrapped];
       const targetEntry = targetItem ? entryMap.get(targetItem.bhajanId) : undefined;
-      if (targetEntry && onPlaySlideEntry) {
+      if (!sessionMode && targetEntry && onPlaySlideEntry) {
         onPlaySlideEntry(targetEntry);
       }
     },
-    [entryMap, items, onPlaySlideEntry],
+    [deckItems, entryMap, onPlaySlideEntry, sessionMode],
   );
 
-  const canStepSlides = followStream ? Boolean(onPrevTrack && onNextTrack) : items.length > 1;
+  const insertNextInDeck = useCallback(
+    (newItem: SetlistItem, jumpImmediately = false) => {
+      setDeckItems((prev) => {
+        const next = [...prev];
+        const insertAt = Math.min(next.length, safeIdx + 1);
+        next.splice(insertAt, 0, newItem);
+        if (jumpImmediately) {
+          setSlideIndex(insertAt);
+        }
+        return next;
+      });
+      if (!newItem.bhajanId.startsWith('custom:')) {
+        void ensureDetail(newItem.bhajanId);
+      }
+    },
+    [ensureDetail, safeIdx],
+  );
+
+  const quickInsertResults = useMemo(() => {
+    const q = quickInsertQuery.trim();
+    if (!q) return [];
+    return searchBhajanIndexEntries(catalogEntries, q, { limit: 6 }).results.map((r) => r.entry);
+  }, [catalogEntries, quickInsertQuery]);
+
+  const canStepSlides = followStream ? Boolean(onPrevTrack && onNextTrack) : deckItems.length > 1;
 
   const handleStep = useCallback(
     (direction: -1 | 1) => {
@@ -332,22 +486,71 @@ export function SlideshowModal({
     [followStream, goToSlide, onNextTrack, onPrevTrack, safeIdx],
   );
 
+  const artworkSource =
+    theme.scheme === 'dark'
+      ? SKETCH_DARK_MASK_ASSETS[activeSketchId]
+      : SKETCH_MASK_ASSETS[activeSketchId];
+
+  const webArtworkMaskStyle = useMemo<ViewStyle | null>(() => {
+    if (Platform.OS !== 'web') return null;
+    const uri = resolveMaskAssetUri(artworkSource);
+    if (!uri) return null;
+    const safeUrl = `url("${uri.replace(/"/g, '\\"')}")`;
+    return {
+      backgroundColor: theme.sketchInk,
+      opacity: 0.9,
+      maskImage: safeUrl,
+      WebkitMaskImage: safeUrl,
+      maskSize: 'contain',
+      WebkitMaskSize: 'contain',
+      maskRepeat: 'no-repeat',
+      WebkitMaskRepeat: 'no-repeat',
+      maskPosition: 'center',
+      WebkitMaskPosition: 'center',
+    } as unknown as ViewStyle;
+  }, [artworkSource, theme.sketchInk]);
+
   if (!visible || !slide) return null;
 
   const uniqueCount = followStream
     ? Math.max(1, watchedIdsKey ? watchedIdsKey.split('|').filter(Boolean).length : 1)
-    : new Set(items.map((item) => item.bhajanId)).size;
+    : new Set(deckItems.map((item) => item.bhajanId)).size;
   const allReady = cachedCount >= uniqueCount && slide.loaded;
-  const isDeck = followStream || items.length > 1;
-  const sideBySide = Boolean(dualScript && secondarySet && layout.allowDualSideBySide);
+  const isDeck = followStream || deckItems.length > 1;
+  const showLineupBtn = !followStream && (deckItems.length > 1 || alternates.length > 0 || sessionMode);
+  const sideBySideDual = Boolean(dualScript && secondarySet && stageDims.lyricsWidthPx >= 520);
   const headerDeckLabel = followStream
     ? streamPositionLabel || deckTitle || 'Live Projector'
     : isDeck
-      ? `${deckTitle} · ${safeIdx + 1}/${items.length}`
+      ? `${deckTitle} · ${safeIdx + 1}/${deckItems.length}`
       : 'Big Lyrics View';
 
-  const renderToolChips = (compactWrap = false) => (
-    <View style={compactWrap ? styles.railChipsWrap : styles.toolbarScroll}>
+  const renderArtworkPortrait = (sizePx: number) => (
+    <Pressable
+      onPress={() => setActiveSketchId((prev) => pickRandomSketchId(prev))}
+      accessibilityLabel="Change devotional Swami picture"
+      style={[
+        styles.artworkButton,
+        {
+          width: sizePx,
+          height: sizePx,
+        },
+      ]}
+    >
+      {Platform.OS === 'web' && webArtworkMaskStyle ? (
+        <View style={[{ width: sizePx, height: sizePx }, webArtworkMaskStyle]} />
+      ) : (
+        <Image
+          source={artworkSource}
+          resizeMode="contain"
+          style={{ width: sizePx, height: sizePx, tintColor: theme.sketchInk, opacity: 0.9 }}
+        />
+      )}
+    </Pressable>
+  );
+
+  const renderToolChips = () => (
+    <View style={styles.railChipsWrap}>
       {lyricsSets.map((setItem, idx) => {
         const active = idx === safeScriptIdx;
         return (
@@ -356,9 +559,8 @@ export function SlideshowModal({
             onPress={() => setScriptIdx(idx)}
             style={[
               styles.toolChip,
-              compactWrap ? styles.toolChipCompact : undefined,
               {
-                backgroundColor: active ? theme.accent : theme.surface,
+                backgroundColor: active ? theme.accent : theme.surfaceRaised,
                 borderColor: active ? theme.accent : theme.border,
               },
             ]}
@@ -375,67 +577,72 @@ export function SlideshowModal({
         );
       })}
 
-      {lyricsSets.length > 1 && (
+      {lyricsSets.length > 1 ? (
         <Pressable
           onPress={() => setDualScript((v) => !v)}
           style={[
             styles.toolChip,
-            compactWrap ? styles.toolChipCompact : undefined,
             {
-              backgroundColor: dualScript ? theme.accent : theme.surface,
+              backgroundColor: dualScript ? theme.accent : theme.surfaceRaised,
               borderColor: dualScript ? theme.accent : theme.border,
             },
           ]}
         >
-          <Text
-            style={[
-              styles.toolChipText,
-              { color: dualScript ? theme.accentText : theme.text },
-            ]}
-          >
+          <Text style={[styles.toolChipText, { color: dualScript ? theme.accentText : theme.text }]}>
             Dual
           </Text>
         </Pressable>
-      )}
+      ) : null}
 
       <Pressable
         onPress={() => setFontOffset((v) => Math.max(-10, v - 3))}
-        style={[
-          styles.toolChip,
-          compactWrap ? styles.toolChipCompact : undefined,
-          { backgroundColor: theme.surface, borderColor: theme.border },
-        ]}
+        style={[styles.toolChip, { backgroundColor: theme.surfaceRaised, borderColor: theme.border }]}
       >
         <Text style={[styles.toolChipText, { color: theme.text }]}>A-</Text>
       </Pressable>
       <Pressable
         onPress={() => setFontOffset(0)}
-        style={[
-          styles.toolChip,
-          compactWrap ? styles.toolChipCompact : undefined,
-          { backgroundColor: theme.surface, borderColor: theme.border },
-        ]}
+        style={[styles.toolChip, { backgroundColor: theme.surfaceRaised, borderColor: theme.border }]}
       >
         <Text style={[styles.toolChipText, { color: theme.text }]}>Auto</Text>
       </Pressable>
       <Pressable
         onPress={() => setFontOffset((v) => Math.min(22, v + 3))}
-        style={[
-          styles.toolChip,
-          compactWrap ? styles.toolChipCompact : undefined,
-          { backgroundColor: theme.surface, borderColor: theme.border },
-        ]}
+        style={[styles.toolChip, { backgroundColor: theme.surfaceRaised, borderColor: theme.border }]}
       >
         <Text style={[styles.toolChipText, { color: theme.text }]}>A+</Text>
       </Pressable>
+
+      {PROJECTOR_RATIO_OPTIONS.map((opt) => {
+        const active = aspectRatio === opt.value;
+        return (
+          <Pressable
+            key={`mob-ratio-${opt.value}`}
+            onPress={() => {
+              setAspectRatio(opt.value);
+              setFontOffset(0);
+            }}
+            style={[
+              styles.toolChip,
+              {
+                backgroundColor: active ? theme.accent : theme.surfaceRaised,
+                borderColor: active ? theme.accent : theme.border,
+              },
+            ]}
+          >
+            <Text style={[styles.toolChipText, { color: active ? theme.accentText : theme.text }]}>
+              {opt.label}
+            </Text>
+          </Pressable>
+        );
+      })}
 
       <Pressable
         onPress={() => setShowMeaning((v) => !v)}
         style={[
           styles.toolChip,
-          compactWrap ? styles.toolChipCompact : undefined,
           {
-            backgroundColor: showMeaning ? theme.activeIndicatorBg : theme.surface,
+            backgroundColor: showMeaning ? theme.activeIndicatorBg : theme.surfaceRaised,
             borderColor: showMeaning ? theme.accent : theme.border,
           },
         ]}
@@ -447,34 +654,58 @@ export function SlideshowModal({
         onPress={() => setBlackout((v) => !v)}
         style={[
           styles.toolChip,
-          compactWrap ? styles.toolChipCompact : undefined,
           {
-            backgroundColor: blackout ? theme.accent : theme.surface,
+            backgroundColor: blackout ? theme.accent : theme.surfaceRaised,
             borderColor: blackout ? theme.accent : theme.border,
           },
         ]}
       >
-        <Text
-          style={[
-            styles.toolChipText,
-            { color: blackout ? theme.accentText : theme.text },
-          ]}
-        >
+        <Text style={[styles.toolChipText, { color: blackout ? theme.accentText : theme.text }]}>
           {blackout ? 'Show' : 'Blackout'}
         </Text>
       </Pressable>
 
-      {slideRecordings.length > 1 && onSelectRecording ? (
+      {showLineupBtn ? (
         <Pressable
-          onPress={() => setVersionsModalOpen(true)}
+          onPress={() => {
+            setControlsOpen(false);
+            setLineupDrawerOpen((v) => !v);
+          }}
           style={[
             styles.toolChip,
-            compactWrap ? styles.toolChipCompact : undefined,
             {
-              backgroundColor: theme.surfaceRaised,
-              borderColor: theme.accent,
+              backgroundColor: lineupDrawerOpen ? theme.accent : theme.surfaceRaised,
+              borderColor: lineupDrawerOpen ? theme.accent : theme.border,
             },
           ]}
+        >
+          <Text
+            style={[
+              styles.toolChipText,
+              { color: lineupDrawerOpen ? theme.accentText : theme.text },
+            ]}
+          >
+            ☰ Lineup
+          </Text>
+        </Pressable>
+      ) : null}
+
+      {onShareDeck ? (
+        <Pressable
+          onPress={() => onShareDeck({ items: deckItems, activeBhajanId: liveBhajanId })}
+          style={[styles.toolChip, { backgroundColor: theme.surfaceRaised, borderColor: theme.border }]}
+        >
+          <Text style={[styles.toolChipText, { color: theme.accent }]}>↗ Share</Text>
+        </Pressable>
+      ) : null}
+
+      {slideRecordings.length > 1 && onSelectRecording && !liveBhajanId?.startsWith('custom:') ? (
+        <Pressable
+          onPress={() => {
+            setControlsOpen(false);
+            setVersionsModalOpen(true);
+          }}
+          style={[styles.toolChip, { backgroundColor: theme.surfaceRaised, borderColor: theme.accent }]}
           accessibilityLabel={`Switch audio or video version (${slideActiveRecIdx + 1} of ${slideRecordings.length})`}
         >
           <Text style={[styles.toolChipText, { color: theme.accent }]}>
@@ -482,11 +713,19 @@ export function SlideshowModal({
           </Text>
         </Pressable>
       ) : null}
+
+      {nextCueText ? (
+        <View style={[styles.controlsNextCueRow, { borderTopColor: theme.border }]}>
+          <Text numberOfLines={1} style={[styles.controlsNextCueText, { color: theme.textMuted }]}>
+            {nextCueText}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 
-  const renderMetaChips = (alignLeft = false) => (
-    <View style={[styles.metaWrap, alignLeft ? styles.metaWrapLeft : undefined]}>
+  const renderMetaChips = () => (
+    <View style={styles.metaWrap}>
       {slide.singerLabel ? (
         <View style={[styles.metaChip, { backgroundColor: theme.badgeSuccessBg }]}>
           <Text style={[styles.metaChipText, { color: theme.badgeSuccessText }]}>
@@ -513,10 +752,20 @@ export function SlideshowModal({
           </Text>
         </View>
       ) : null}
+      {slide.tempo ? (
+        <View style={[styles.metaChip, { backgroundColor: theme.chipBg }]}>
+          <Text style={[styles.metaChipText, { color: theme.text }]}>{slide.tempo}</Text>
+        </View>
+      ) : null}
+      {slide.hasThirdSpeed ? (
+        <View style={[styles.metaChip, { backgroundColor: withHexAlpha(theme.accent, 0.18) }]}>
+          <Text style={[styles.metaChipText, { color: theme.accent }]}>3rd Speed</Text>
+        </View>
+      ) : null}
       {slide.customPitch ? (
         <View style={[styles.metaChip, { backgroundColor: theme.badgeSuccessBg }]}>
           <Text style={[styles.metaChipText, { color: theme.badgeSuccessText }]}>
-            Pitch: {slide.customPitch}
+            Pitch: {formatDualPitchLabel(slide.customPitch) || slide.customPitch}
           </Text>
         </View>
       ) : null}
@@ -571,8 +820,8 @@ export function SlideshowModal({
 
   const renderLyricsColumns = () =>
     primarySet && primarySet.lines.length > 0 ? (
-      <View style={[styles.lyricsGrid, sideBySide ? styles.lyricsGridDual : undefined]}>
-        <View style={sideBySide ? styles.lyricsColDual : undefined}>
+      <View style={[styles.lyricsGrid, sideBySideDual ? styles.lyricsGridDual : undefined]}>
+        <View style={sideBySideDual ? styles.lyricsColDual : undefined}>
           {dualScript && secondarySet ? (
             <Text style={[styles.colHeader, { color: theme.textMuted }]}>
               {primarySet.script.toUpperCase()}
@@ -586,7 +835,7 @@ export function SlideshowModal({
                 {
                   color: theme.text,
                   fontSize: fontSizePx,
-                  lineHeight: Math.round(fontSizePx * 1.4),
+                  lineHeight: Math.round(fontSizePx * 1.42),
                 },
               ]}
             >
@@ -598,8 +847,8 @@ export function SlideshowModal({
         {dualScript && secondarySet ? (
           <View
             style={[
-              sideBySide ? styles.lyricsColDual : styles.secondaryStackedCol,
-              !sideBySide ? { borderTopColor: theme.border } : undefined,
+              sideBySideDual ? styles.lyricsColDual : styles.secondaryStackedCol,
+              !sideBySideDual ? { borderTopColor: theme.border } : undefined,
             ]}
           >
             <Text style={[styles.colHeader, { color: theme.textMuted }]}>
@@ -613,7 +862,7 @@ export function SlideshowModal({
                   {
                     color: theme.text,
                     fontSize: fontSizePx,
-                    lineHeight: Math.round(fontSizePx * 1.4),
+                    lineHeight: Math.round(fontSizePx * 1.42),
                   },
                 ]}
               >
@@ -629,444 +878,677 @@ export function SlideshowModal({
       </Text>
     );
 
-  return (
-    <Modal visible={visible} animationType="fade" onRequestClose={onClose}>
-      <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg, position: 'relative' }]}>
-        {!isLandscapeSplit && !blackout ? (
-          <SketchBackdrop sketchId={sketchId} theme={theme} variant="projector" />
-        ) : null}
-        {isLandscapeSplit ? (
-          blackout ? (
-            <View style={styles.landscapeBlackoutStage}>
-              <Text style={[styles.blackoutOm, { color: theme.accent }]}>ॐ</Text>
-              <Text style={[styles.blackoutHint, { color: theme.textMuted }]}>
-                Om Sai Ram
-              </Text>
-              <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
-                <DevotionalButton
-                  theme={theme}
-                  variant="primary"
-                  size="sm"
-                  onPress={() => setBlackout(false)}
-                >
-                  <Text style={{ color: theme.accentText, fontWeight: '700' }}>
-                    Show Lyrics
-                  </Text>
-                </DevotionalButton>
-                <DevotionalButton theme={theme} variant="secondary" size="sm" onPress={onClose}>
-                  <Text style={{ color: theme.text, fontWeight: '700' }}>✕ Close</Text>
-                </DevotionalButton>
-              </View>
-            </View>
-          ) : (
-            <View style={styles.landscapeSplitRoot}>
-              {/* LEFT 1/3 RAIL: Header + Transport + Controls + Metadata + Meaning */}
-              {!railCollapsed ? (
-                <View
-                  style={[
-                    styles.landscapeLeftRail,
-                    {
-                      width: layout.railWidthPx,
-                      backgroundColor: withHexAlpha(theme.surface, 0.9),
-                      borderRightColor: theme.border,
-                    },
-                  ]}
-                >
-                  <View style={[styles.railTopBar, { borderBottomColor: theme.border }]}>
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text numberOfLines={1} style={[styles.railDeckLabel, { color: theme.text }]}>
-                        {headerDeckLabel}
-                      </Text>
-                      <Text numberOfLines={1} style={[styles.railStatusText, { color: theme.badgeSuccessText }]}>
-                        {allReady ? `Offline ${uniqueCount}/${uniqueCount}` : `Caching ${cachedCount}/${uniqueCount}…`}
-                      </Text>
-                    </View>
-                    <Pressable
-                      onPress={() => setRailCollapsed(true)}
-                      style={[styles.railIconBtn, { borderColor: theme.border, backgroundColor: theme.surfaceRaised }]}
-                      accessibilityLabel="Collapse controls rail for full-width lyrics"
-                    >
-                      <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>«</Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={onClose}
-                      style={[styles.railIconBtn, { borderColor: theme.border, backgroundColor: theme.surfaceRaised }]}
-                      accessibilityLabel="Close projector"
-                    >
-                      <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>✕</Text>
-                    </Pressable>
-                  </View>
-
-                  <View style={[styles.railTransportRow, { borderBottomColor: theme.border }]}>
-                    {canStepSlides ? (
-                      <Pressable
-                        onPress={() => handleStep(-1)}
-                        style={[styles.railTransportBtn, { borderColor: theme.border, backgroundColor: theme.surfaceRaised }]}
-                        accessibilityLabel="Previous bhajan"
-                      >
-                        <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>◀</Text>
-                      </Pressable>
-                    ) : null}
-                    {onTogglePlayPause ? (
-                      <Pressable
-                        onPress={onTogglePlayPause}
-                        style={[styles.railPlayBtn, { backgroundColor: theme.accent }]}
-                        accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
-                      >
-                        <Text style={{ color: theme.accentText, fontWeight: '700', fontSize: 13 }}>
-                          {isPlaying ? '⏸ Pause' : '▶ Play'}
-                        </Text>
-                      </Pressable>
-                    ) : null}
-                    {canStepSlides ? (
-                      <Pressable
-                        onPress={() => handleStep(1)}
-                        style={[styles.railTransportBtn, { borderColor: theme.border, backgroundColor: theme.surfaceRaised }]}
-                        accessibilityLabel="Next bhajan"
-                      >
-                        <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>▶▶</Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-
-                  <ScrollView
-                    style={{ flex: 1 }}
-                    contentContainerStyle={styles.railScrollBody}
-                    showsVerticalScrollIndicator={false}
-                  >
-                    {renderToolChips(true)}
-                    {renderMetaChips(true)}
-                    {showMeaning && slide.meaning ? (
-                      <View style={[styles.railMeaningBox, { borderColor: theme.border, backgroundColor: theme.surfaceRaised }]}>
-                        <Text style={[styles.railMeaningLabel, { color: theme.accent }]}>
-                          Meaning
-                        </Text>
-                        <Text style={[styles.railMeaningBody, { color: theme.textMuted }]}>
-                          {slide.meaning}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </ScrollView>
-                </View>
-              ) : null}
-
-              {/* RIGHT 2/3 STAGE: Dedicated Huge Lyrics Canvas */}
-              <View style={[styles.landscapeRightStage, { position: 'relative' }]}>
-                <SketchBackdrop sketchId={sketchId} theme={theme} variant="projector-direct" />
-                <View style={[styles.landscapeRightHead, { borderBottomColor: theme.border }]}>
-                  {railCollapsed ? (
-                    <Pressable
-                      onPress={() => setRailCollapsed(false)}
-                      style={[styles.railIconBtn, { borderColor: theme.border, backgroundColor: theme.surface }]}
-                      accessibilityLabel="Show controls panel"
-                    >
-                      <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>☰</Text>
-                    </Pressable>
-                  ) : null}
-                  <Text numberOfLines={1} style={[styles.landscapeStageTitle, { color: theme.text }]}>
-                    {slide.title}
-                  </Text>
-                  {railCollapsed ? (
-                    <Pressable
-                      onPress={onClose}
-                      style={[styles.railIconBtn, { borderColor: theme.border, backgroundColor: theme.surface }]}
-                      accessibilityLabel="Close projector"
-                    >
-                      <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>✕</Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-
-                <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.landscapeStageScroll}>
-                  <View style={{ flex: 1 }} />
-                  <View style={styles.landscapeLyricsCanvas}>{renderLyricsColumns()}</View>
-                  <View style={{ flex: 1 }} />
-                </ScrollView>
-              </View>
-            </View>
-          )
-        ) : (
-          <>
-            {/* PORTRAIT / NARROW STACKED LAYOUT */}
-            <View
-              style={[
-                styles.topBar,
-                { backgroundColor: theme.surface, borderBottomColor: theme.border },
-              ]}
+  const landscapeStageContent = (
+    <View
+      style={[
+        styles.innerContainer,
+        { backgroundColor: theme.bg },
+        isForcedLandscape
+          ? {
+              width: effectiveWidth,
+              height: effectiveHeight,
+              transform: [{ rotate: '90deg' }],
+            }
+          : styles.innerFullSize,
+      ]}
+    >
+      {/* Unified Compact Top Transport + Controls + Close Bar */}
+      <View
+        style={[
+          styles.topBar,
+          isCompactMobile ? styles.topBarCompact : undefined,
+          { backgroundColor: theme.surface, borderBottomColor: theme.border },
+        ]}
+      >
+        <View style={styles.topTransportRow}>
+          {canStepSlides ? (
+            <Pressable
+              onPress={() => handleStep(-1)}
+              style={[styles.topActionBtn, { borderColor: theme.border, backgroundColor: theme.surfaceRaised }]}
+              accessibilityLabel="Previous bhajan"
             >
-              <View style={styles.topLeft}>
-                <Text numberOfLines={1} style={[styles.deckTitle, { color: theme.text }]}>
-                  {headerDeckLabel}
-                </Text>
-                <View style={[styles.statusBadge, { backgroundColor: theme.badgeSuccessBg }]}>
-                  <Text style={[styles.statusBadgeText, { color: theme.badgeSuccessText }]}>
-                    {allReady
-                      ? `Offline Ready · ${uniqueCount}/${uniqueCount}`
-                      : `Caching ${cachedCount}/${uniqueCount}…`}
-                  </Text>
-                </View>
-              </View>
+              <Text style={[styles.topActionText, { color: theme.text }]}>◀</Text>
+            </Pressable>
+          ) : null}
 
-              <DevotionalButton theme={theme} variant="secondary" size="sm" onPress={onClose}>
-                <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>✕ Close</Text>
+          {sessionMode && liveEntry && onPlaySlideEntry ? (
+            <Pressable
+              onPress={() => {
+                if (isLiveStreamSlide && onTogglePlayPause) onTogglePlayPause();
+                else onPlaySlideEntry(liveEntry);
+              }}
+              style={[styles.topActionBtn, { borderColor: theme.accent, backgroundColor: theme.accent }]}
+              accessibilityLabel={isLiveStreamSlide && isPlaying ? 'Pause practice audio' : 'Play practice audio'}
+            >
+              <Text style={[styles.topActionText, { color: theme.accentText }]}>
+                {isLiveStreamSlide && isPlaying ? '⏸' : '▶'}
+              </Text>
+            </Pressable>
+          ) : onTogglePlayPause ? (
+            <Pressable
+              onPress={onTogglePlayPause}
+              style={[styles.topActionBtn, { borderColor: theme.accent, backgroundColor: theme.accent }]}
+              accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
+            >
+              <Text style={[styles.topActionText, { color: theme.accentText }]}>
+                {isPlaying ? '⏸' : '▶'}
+              </Text>
+            </Pressable>
+          ) : null}
+
+          {canStepSlides ? (
+            <Pressable
+              onPress={() => handleStep(1)}
+              style={[styles.topActionBtn, { borderColor: theme.accent, backgroundColor: theme.accent }]}
+              accessibilityLabel="Next bhajan"
+            >
+              <Text style={[styles.topActionText, { color: theme.accentText }]}>▶▶</Text>
+            </Pressable>
+          ) : null}
+
+          {lyricsSets.length > 1 ? (
+            <Pressable
+              onPress={() => setScriptIdx((idx) => (idx + 1) % lyricsSets.length)}
+              style={[styles.topActionBtn, { borderColor: theme.border, backgroundColor: theme.surfaceRaised }]}
+              accessibilityLabel="Switch lyrics script"
+            >
+              <Text style={[styles.topActionText, { color: theme.text }]}>
+                {primarySet?.script || 'Script'}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+
+        {!isCompactMobile ? (
+          <View style={styles.topCenterMeta}>
+            <Text numberOfLines={1} style={[styles.deckTitle, { color: theme.text }]}>
+              {headerDeckLabel}
+            </Text>
+            <View style={[styles.statusBadge, { backgroundColor: theme.badgeSuccessBg }]}>
+              <Text style={[styles.statusBadgeText, { color: theme.badgeSuccessText }]}>
+                {allReady
+                  ? `Offline · ${uniqueCount}/${uniqueCount}`
+                  : `Caching ${cachedCount}/${uniqueCount}…`}
+              </Text>
+            </View>
+          </View>
+        ) : null}
+
+        <View style={styles.topRightRow}>
+          <Pressable
+            onPress={() => setControlsOpen((v) => !v)}
+            style={[
+              styles.topActionBtn,
+              {
+                borderColor: controlsOpen ? theme.accent : theme.border,
+                backgroundColor: controlsOpen ? theme.accent : theme.surfaceRaised,
+              },
+            ]}
+            accessibilityLabel="Toggle projector controls"
+          >
+            <Text style={[styles.topActionText, { color: controlsOpen ? theme.accentText : theme.text }]}>
+              ⚙ Controls
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={handleClose}
+            style={[
+              styles.topActionBtn,
+              { borderColor: theme.danger, backgroundColor: theme.dangerBg },
+            ]}
+            accessibilityLabel="Close projector"
+          >
+            <Text style={[styles.topActionText, { color: theme.danger }]}>✕ Close</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {controlsOpen ? (
+        <View
+          style={[
+            styles.controlsPopover,
+            { backgroundColor: theme.surface, borderColor: theme.borderStrong },
+          ]}
+        >
+          {renderToolChips()}
+        </View>
+      ) : null}
+
+      {/* Main Projector Stage: Full-Width Top Title + Left Borderless Swami Portrait + Right Lyrics */}
+      <Pressable
+        style={[
+          styles.stageArea,
+          isCompactMobile ? styles.stageAreaCompact : undefined,
+        ]}
+        onPress={() => {
+          if (controlsOpen) setControlsOpen(false);
+        }}
+      >
+        {blackout ? (
+          <View style={styles.landscapeBlackoutStage}>
+            <Text style={[styles.blackoutOm, { color: theme.accent }]}>ॐ</Text>
+            <Text style={[styles.blackoutHint, { color: theme.textMuted }]}>Om Sai Ram</Text>
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
+              <DevotionalButton
+                theme={theme}
+                variant="primary"
+                size="sm"
+                onPress={() => setBlackout(false)}
+              >
+                <Text style={{ color: theme.accentText, fontWeight: '700' }}>Show Lyrics</Text>
+              </DevotionalButton>
+              <DevotionalButton theme={theme} variant="secondary" size="sm" onPress={handleClose}>
+                <Text style={{ color: theme.text, fontWeight: '700' }}>✕ Close</Text>
               </DevotionalButton>
             </View>
-
+          </View>
+        ) : (
+          <View
+            style={[
+              styles.stageCard,
+              isCompactMobile ? styles.stageCardCompact : undefined,
+              {
+                backgroundColor: theme.surface,
+                borderColor: theme.borderStrong,
+              },
+              aspectRatio !== 'auto'
+                ? {
+                    width: stageDims.frameWidthPx,
+                    height: stageDims.frameHeightPx,
+                    flex: 0,
+                  }
+                : styles.stageCardFluid,
+            ]}
+          >
             <View
               style={[
-                styles.toolbarRow,
-                { backgroundColor: theme.surfaceRaised, borderBottomColor: theme.border },
+                styles.stageHead,
+                isCompactMobile ? styles.stageHeadCompact : undefined,
+                { borderBottomColor: theme.border },
               ]}
             >
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.toolbarScroll}
+              <Text
+                numberOfLines={2}
+                style={[
+                  styles.stageTitle,
+                  isCompactMobile ? styles.stageTitleCompact : undefined,
+                  { color: theme.text },
+                ]}
               >
-                {renderToolChips(false)}
+                {slide.title}
+              </Text>
+              {renderMetaChips()}
+            </View>
+
+            <View style={styles.stageSplitBody}>
+              <View style={[styles.artworkCol, { width: stageDims.artworkColPx }]}>
+                {renderArtworkPortrait(stageDims.artworkSizePx)}
+              </View>
+
+              <ScrollView
+                style={styles.lyricsScrollCol}
+                contentContainerStyle={styles.lyricsScrollContent}
+                showsVerticalScrollIndicator={false}
+              >
+                <View style={{ flex: 1 }} />
+                {renderLyricsColumns()}
+                <View style={{ flex: 1 }} />
               </ScrollView>
             </View>
 
-            <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.stageScrollSafe}>
-              <View style={{ flex: 1 }} />
-              {blackout ? (
-                <View style={styles.blackoutWrap}>
-                  <Text style={[styles.blackoutOm, { color: theme.accent }]}>ॐ</Text>
-                  <Text style={[styles.blackoutHint, { color: theme.textMuted }]}>
-                    Om Sai Ram · Tap Show to resume
-                  </Text>
-                </View>
-              ) : (
-                <View
+            {showMeaning && slide.meaning ? (
+              <Text
+                numberOfLines={isCompactMobile ? 2 : 4}
+                style={[
+                  styles.meaningText,
+                  isCompactMobile ? styles.meaningTextCompact : undefined,
+                  { color: theme.textMuted, borderTopColor: theme.border },
+                ]}
+              >
+                Meaning: {slide.meaning}
+              </Text>
+            ) : null}
+          </View>
+        )}
+      </Pressable>
+
+      {!isCompactMobile ? (
+        <View
+          style={[
+            styles.bottomBar,
+            { backgroundColor: theme.surface, borderTopColor: theme.border },
+          ]}
+        >
+          <View style={styles.bottomLeftActions}>
+            {canStepSlides ? (
+              <DevotionalButton
+                theme={theme}
+                variant="secondary"
+                size="sm"
+                onPress={() => handleStep(-1)}
+              >
+                <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>◀ Prev</Text>
+              </DevotionalButton>
+            ) : null}
+            {sessionMode && liveEntry && onPlaySlideEntry ? (
+              <DevotionalButton
+                theme={theme}
+                variant="secondary"
+                size="sm"
+                onPress={() => {
+                  if (isLiveStreamSlide && onTogglePlayPause) onTogglePlayPause();
+                  else onPlaySlideEntry(liveEntry);
+                }}
+              >
+                <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>
+                  {isLiveStreamSlide && isPlaying ? '⏸ Practice' : '▶ Practice'}
+                </Text>
+              </DevotionalButton>
+            ) : onTogglePlayPause ? (
+              <DevotionalButton
+                theme={theme}
+                variant="primary"
+                size="sm"
+                onPress={onTogglePlayPause}
+              >
+                <Text style={{ color: theme.accentText, fontWeight: '700', fontSize: 13 }}>
+                  {isPlaying ? '⏸ Pause' : '▶ Play'}
+                </Text>
+              </DevotionalButton>
+            ) : null}
+            {canStepSlides ? (
+              <DevotionalButton
+                theme={theme}
+                variant="secondary"
+                size="sm"
+                onPress={() => handleStep(1)}
+              >
+                <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>Next ▶</Text>
+              </DevotionalButton>
+            ) : null}
+          </View>
+          {nextCueText ? (
+            <Text numberOfLines={1} style={[styles.nextCueText, { color: theme.text }]}>
+              {nextCueText}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+
+      {lineupDrawerOpen ? (
+        <View
+          style={[
+            styles.lineupOverlay,
+            { backgroundColor: withHexAlpha(theme.surface, 0.97), borderColor: theme.borderStrong },
+          ]}
+        >
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={{ color: theme.text, fontWeight: '700', fontSize: 15 }}>
+              Lineup &amp; Quick Jump ({deckItems.length})
+            </Text>
+            <DevotionalButton
+              theme={theme}
+              variant="secondary"
+              size="sm"
+              onPress={() => setLineupDrawerOpen(false)}
+            >
+              <Text style={{ color: theme.text, fontWeight: '700' }}>✕</Text>
+            </DevotionalButton>
+          </View>
+          <ScrollView style={{ maxHeight: 240 }} contentContainerStyle={{ gap: 6 }}>
+            {deckItems.map((it, idx) => {
+              const title = entryMap.get(it.bhajanId)?.title || it.titleFallback || it.bhajanId;
+              const active = idx === safeIdx;
+              return (
+                <Pressable
+                  key={`${it.slotId || it.bhajanId}-${idx}`}
+                  onPress={() => {
+                    setSlideIndex(idx);
+                    setLineupDrawerOpen(false);
+                  }}
                   style={[
-                    styles.stageCard,
+                    styles.lineupRow,
                     {
-                      backgroundColor: withHexAlpha(theme.surface, 0.4),
-                      borderColor: theme.borderStrong,
+                      backgroundColor: active ? theme.accent : theme.surfaceRaised,
+                      borderColor: active ? theme.accent : theme.border,
                     },
                   ]}
                 >
-                  <View style={[styles.stageHead, { borderBottomColor: theme.border }]}>
-                    <Text style={[styles.stageTitle, { color: theme.text }]}>{slide.title}</Text>
-                    {renderMetaChips(false)}
-                  </View>
-
-                  {renderLyricsColumns()}
-
-                  {showMeaning && slide.meaning ? (
-                    <Text
-                      style={[
-                        styles.meaningText,
-                        { color: theme.textMuted, borderTopColor: theme.border },
-                      ]}
-                    >
-                      Meaning: {slide.meaning}
+                  <Text style={{ color: active ? theme.accentText : theme.text, fontWeight: '700', fontSize: 13 }}>
+                    {idx + 1}. {title}
+                  </Text>
+                  {(it.singerLabel || it.customPitch) ? (
+                    <Text style={{ color: active ? theme.accentText : theme.textMuted, fontSize: 11.5 }}>
+                      {[it.singerLabel, it.customPitch].filter(Boolean).join(' · ')}
                     </Text>
                   ) : null}
-                </View>
-              )}
-              <View style={{ flex: 1 }} />
-            </ScrollView>
-
-            <View
-              style={[
-                styles.bottomBar,
-                { backgroundColor: theme.surface, borderTopColor: theme.border },
-              ]}
-            >
-              {canStepSlides && (
-                <DevotionalButton
-                  theme={theme}
-                  variant="secondary"
-                  size="sm"
-                  onPress={() => handleStep(-1)}
+                </Pressable>
+              );
+            })}
+            {alternates.length > 0 ? (
+              <View style={{ marginTop: 8, gap: 6 }}>
+                <Text style={{ color: theme.accent, fontWeight: '700', fontSize: 12.5 }}>
+                  Standby Alternates (Insert Next)
+                </Text>
+                {alternates.map((alt, i) => (
+                  <Pressable
+                    key={`malt-${alt.slotId || alt.bhajanId}-${i}`}
+                    onPress={() => {
+                      insertNextInDeck(alt, true);
+                      setLineupDrawerOpen(false);
+                    }}
+                    style={[styles.lineupRow, { backgroundColor: theme.bg, borderColor: theme.border }]}
+                  >
+                    <Text style={{ color: theme.text, fontWeight: '600', fontSize: 12.5 }}>
+                      + {alt.titleFallback || entryMap.get(alt.bhajanId)?.title || alt.bhajanId}
+                      {alt.singerLabel ? ` (${alt.singerLabel})` : ''}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+            <View style={{ marginTop: 8, gap: 6 }}>
+              <Text style={{ color: theme.accent, fontWeight: '700', fontSize: 12.5 }}>
+                + Quick-Insert Impromptu Bhajan
+              </Text>
+              <TextInput
+                value={quickInsertQuery}
+                onChangeText={setQuickInsertQuery}
+                placeholder="Search catalog to insert & project…"
+                placeholderTextColor={theme.textMuted}
+                style={[
+                  styles.quickInsertInput,
+                  { color: theme.text, borderColor: theme.border, backgroundColor: theme.bg },
+                ]}
+              />
+              {quickInsertResults.map((entry) => (
+                <Pressable
+                  key={`mqi-${entry.id}`}
+                  onPress={() => {
+                    insertNextInDeck(
+                      {
+                        bhajanId: entry.id,
+                        titleFallback: entry.title,
+                        deity: entry.deity,
+                        ragaName: entry.ragaName,
+                        beat: entry.beat,
+                        tempo: entry.tempo,
+                      },
+                      true,
+                    );
+                    setQuickInsertQuery('');
+                    setLineupDrawerOpen(false);
+                  }}
+                  style={[styles.lineupRow, { backgroundColor: theme.bg, borderColor: theme.border }]}
                 >
-                  <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>◀ Prev</Text>
-                </DevotionalButton>
-              )}
-
-              {onTogglePlayPause && (
-                <DevotionalButton
-                  theme={theme}
-                  variant="primary"
-                  size="sm"
-                  style={{ flex: 1, maxWidth: 220 }}
-                  onPress={onTogglePlayPause}
-                >
-                  <Text style={{ color: theme.accentText, fontWeight: '700', fontSize: 14 }}>
-                    {isPlaying ? '⏸ Pause' : '▶ Play'}
+                  <Text style={{ color: theme.text, fontWeight: '600', fontSize: 12.5 }}>
+                    + {entry.title}
                   </Text>
-                </DevotionalButton>
-              )}
-
-              {canStepSlides && (
-                <DevotionalButton
-                  theme={theme}
-                  variant="secondary"
-                  size="sm"
-                  onPress={() => handleStep(1)}
-                >
-                  <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>Next ▶</Text>
-                </DevotionalButton>
-              )}
+                </Pressable>
+              ))}
             </View>
-          </>
+          </ScrollView>
+        </View>
+      ) : null}
+
+      {liveBhajanId && !liveBhajanId.startsWith('custom:') && onSelectRecording ? (
+        <RecordingVersionsModal
+          mode="inline"
+          visible={versionsModalOpen}
+          onClose={() => setVersionsModalOpen(false)}
+          theme={theme}
+          bhajanTitle={slide.title}
+          recordings={slideRecordings}
+          activeRecordingId={slideActiveRecId}
+          defaultRecordingId={slideDefaultRecId}
+          onSelectRecording={(recId) => onSelectRecording(liveBhajanId, recId)}
+        />
+      ) : null}
+    </View>
+  );
+
+  return (
+    <Modal
+      visible={visible}
+      animationType="fade"
+      supportedOrientations={['landscape', 'portrait']}
+      onRequestClose={handleClose}
+    >
+      <View style={[styles.outerBackdrop, { backgroundColor: theme.bg }]}>
+        {isForcedLandscape ? (
+          landscapeStageContent
+        ) : (
+          <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg, width: '100%' }]}>
+            {landscapeStageContent}
+          </SafeAreaView>
         )}
-        {liveBhajanId && onSelectRecording ? (
-          <RecordingVersionsModal
-            mode="inline"
-            visible={versionsModalOpen}
-            onClose={() => setVersionsModalOpen(false)}
-            theme={theme}
-            bhajanTitle={slide.title}
-            recordings={slideRecordings}
-            activeRecordingId={slideActiveRecId}
-            defaultRecordingId={slideDefaultRecId}
-            onSelectRecording={(recId) => onSelectRecording(liveBhajanId, recId)}
-          />
-        ) : null}
-      </SafeAreaView>
+      </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  outerBackdrop: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
   safe: { flex: 1 },
+  innerContainer: {
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  innerFullSize: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
+  },
   topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+  },
+  topBarCompact: {
+    paddingHorizontal: 18,
+    paddingVertical: 5,
+  },
+  topTransportRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  topCenterMeta: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    minWidth: 0,
+  },
+  topRightRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  topActionBtn: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topActionText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  deckTitle: { fontSize: 13.5, fontWeight: '700' },
+  statusBadge: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 },
+  statusBadgeText: { fontSize: 11, fontWeight: '700' },
+  controlsPopover: {
+    position: 'absolute',
+    top: 44,
+    left: 14,
+    right: 14,
+    zIndex: 35,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 10,
+    maxHeight: 220,
+  },
+  railChipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  toolChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
+  toolChipText: { fontSize: 11.5, fontWeight: '600' },
+  controlsNextCueRow: {
+    width: '100%',
+    paddingTop: 6,
+    marginTop: 2,
+    borderTopWidth: 1,
+  },
+  controlsNextCueText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  stageArea: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 12,
+  },
+  stageAreaCompact: {
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+  },
+  stageCard: {
+    borderWidth: 1,
+    borderRadius: 18,
+    padding: 14,
+    gap: 8,
+  },
+  stageCardCompact: {
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 5,
+  },
+  stageCardFluid: {
+    flex: 1,
+    width: '100%',
+    maxWidth: 1240,
+  },
+  stageHead: {
+    paddingBottom: 6,
+    borderBottomWidth: 1,
+    alignItems: 'center',
+    gap: 5,
+  },
+  stageHeadCompact: {
+    paddingBottom: 4,
+    gap: 3,
+  },
+  stageTitle: { fontSize: 20, fontWeight: '700', textAlign: 'center' },
+  stageTitleCompact: { fontSize: 16 },
+  metaWrap: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 4 },
+  metaChip: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 },
+  metaChipText: { fontSize: 10.5, fontWeight: '600' },
+  stageSplitBody: {
+    flex: 1,
+    minHeight: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  artworkCol: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: '100%',
+  },
+  artworkButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lyricsScrollCol: {
+    flex: 1,
+    minWidth: 0,
+    height: '100%',
+  },
+  lyricsScrollContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingVertical: 2,
+  },
+  lyricsGrid: { gap: 10 },
+  lyricsGridDual: { flexDirection: 'row', alignItems: 'flex-start', gap: 16 },
+  lyricsColDual: { flex: 1 },
+  secondaryStackedCol: { paddingTop: 8, borderTopWidth: 1 },
+  colHeader: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    letterSpacing: 1,
+    textAlign: 'center',
+    marginBottom: 4,
+  },
+  lyricLine: { textAlign: 'center', fontWeight: '600', marginBottom: 3 },
+  emptyHint: { fontSize: 14, textAlign: 'center', paddingVertical: 16 },
+  meaningText: {
+    fontSize: 12.5,
+    lineHeight: 17,
+    textAlign: 'center',
+    paddingTop: 6,
+    borderTopWidth: 1,
+  },
+  meaningTextCompact: {
+    fontSize: 11,
+    lineHeight: 15,
+    paddingTop: 4,
+  },
+  landscapeBlackoutStage: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20 },
+  blackoutOm: { fontSize: 78, fontWeight: '700' },
+  blackoutHint: { fontSize: 14 },
+  bottomBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
     paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-  },
-  topLeft: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  deckTitle: { fontSize: 14.5, fontWeight: '700' },
-  statusBadge: { borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 },
-  statusBadgeText: { fontSize: 11, fontWeight: '700' },
-  toolbarRow: { borderBottomWidth: 1 },
-  toolbarScroll: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    paddingHorizontal: 14,
     paddingVertical: 8,
-  },
-  toolChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5 },
-  toolChipCompact: { paddingHorizontal: 9, paddingVertical: 4 },
-  toolChipText: { fontSize: 12, fontWeight: '600' },
-  stageScrollSafe: { flexGrow: 1, padding: 14 },
-  stageCard: { borderWidth: 1, borderRadius: 20, padding: 16, gap: 14 },
-  stageHead: { paddingBottom: 10, borderBottomWidth: 1, alignItems: 'center', gap: 8 },
-  stageTitle: { fontSize: 21, fontWeight: '700', textAlign: 'center' },
-  metaWrap: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 6 },
-  metaWrapLeft: { justifyContent: 'flex-start' },
-  metaChip: { borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 },
-  metaChipText: { fontSize: 11.5, fontWeight: '600' },
-  lyricsGrid: { gap: 14 },
-  lyricsGridDual: { flexDirection: 'row', alignItems: 'flex-start', gap: 18 },
-  lyricsColDual: { flex: 1 },
-  secondaryStackedCol: { paddingTop: 10, borderTopWidth: 1 },
-  colHeader: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 1,
-    textAlign: 'center',
-    marginBottom: 6,
-  },
-  lyricLine: { textAlign: 'center', fontWeight: '600', marginBottom: 4 },
-  emptyHint: { fontSize: 15, textAlign: 'center', paddingVertical: 20 },
-  meaningText: {
-    fontSize: 13.5,
-    lineHeight: 19,
-    textAlign: 'center',
-    paddingTop: 10,
     borderTopWidth: 1,
   },
-  blackoutWrap: { alignItems: 'center', justifyContent: 'center', paddingVertical: 48, gap: 10 },
-  blackoutOm: { fontSize: 82, fontWeight: '700' },
-  blackoutHint: { fontSize: 14 },
-  bottomBar: {
+  bottomLeftActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderTopWidth: 1,
-  },
-  // Landscape 1/3 left rail + 2/3 right lyrics styles
-  landscapeBlackoutStage: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20 },
-  landscapeSplitRoot: { flex: 1, flexDirection: 'row' },
-  landscapeLeftRail: { borderRightWidth: 1 },
-  railTopBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-  },
-  railDeckLabel: { fontSize: 12.5, fontWeight: '700' },
-  railStatusText: { fontSize: 10.5, fontWeight: '600' },
-  railIconBtn: {
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  railTransportRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderBottomWidth: 1,
-  },
-  railTransportBtn: {
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  railPlayBtn: {
-    flex: 1,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  railScrollBody: { padding: 10, gap: 10 },
-  railChipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
-  railMeaningBox: { borderWidth: 1, borderRadius: 12, padding: 9, gap: 4 },
-  railMeaningLabel: { fontSize: 11, fontWeight: '700', textTransform: 'uppercase' },
-  railMeaningBody: { fontSize: 12, lineHeight: 17 },
-  landscapeRightStage: { flex: 1, minWidth: 0 },
-  landscapeRightHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
     gap: 8,
-    paddingHorizontal: 14,
+  },
+  nextCueText: { fontSize: 12, fontWeight: '700', textAlign: 'right', flex: 1 },
+  lineupOverlay: {
+    position: 'absolute',
+    right: 14,
+    left: 14,
+    top: 46,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+    gap: 8,
+    zIndex: 40,
+  },
+  lineupRow: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
     paddingVertical: 7,
-    borderBottomWidth: 1,
+    gap: 2,
   },
-  landscapeStageTitle: {
-    flex: 1,
-    fontSize: 17,
-    fontWeight: '700',
-    textAlign: 'center',
+  quickInsertInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    fontSize: 13,
   },
-  landscapeStageScroll: { flexGrow: 1, paddingHorizontal: 16, paddingVertical: 10 },
-  landscapeLyricsCanvas: { width: '100%' },
 });

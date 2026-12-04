@@ -1124,6 +1124,56 @@ def _init_firestore_client():
     return firestore.client()
 
 
+def run_rotating_liveness_check(
+    fs_client: Any,
+    client: Any,
+    *,
+    exclude_video_ids: Iterable[str],
+    limit: int,
+) -> dict[str, int]:
+    """Rotate YouTube video liveness checks oldest-first via `order_by('lastVerifiedAt')`."""
+    if limit <= 0 or fs_client is None:
+        return {"checked": 0, "unavailable": 0, "writes": 0}
+
+    col = fs_client.collection("youtubeVideos")
+    try:
+        old_snaps = list(col.order_by("lastVerifiedAt").limit(limit).stream())
+    except Exception:
+        old_snaps = list(col.limit(limit).stream())
+
+    excluded = set(exclude_video_ids)
+    check_ids = [s.id for s in old_snaps if s.id not in excluded]
+    if not check_ids:
+        return {"checked": 0, "unavailable": 0, "writes": 0}
+
+    liveness_videos = client.fetch_videos_batch(check_ids)
+    found_by_id = {v["videoId"]: v for v in liveness_videos}
+    now_iso = utc_now_iso()
+    unavailable_count = 0
+    writes = 0
+    for vid in check_ids:
+        lv = found_by_id.get(vid)
+        if lv is not None:
+            col.document(vid).update(
+                {
+                    "embeddable": bool(lv.get("embeddable", True)),
+                    "unavailable": False,
+                    "lastVerifiedAt": now_iso,
+                }
+            )
+        else:
+            unavailable_count += 1
+            col.document(vid).update(
+                {
+                    "embeddable": False,
+                    "unavailable": True,
+                    "lastVerifiedAt": now_iso,
+                }
+            )
+        writes += 1
+    return {"checked": len(check_ids), "unavailable": unavailable_count, "writes": writes}
+
+
 def run_sync(
     *,
     source_key: str = "youtube_sss_bhajans",
@@ -1164,13 +1214,14 @@ def run_sync(
 
     quota_used = 0
     resolved_playlist = playlist_id
+    stop_before: str | None = None
+    liveness_stats = {"checked": 0, "unavailable": 0, "writes": 0}
     if fixture_json is not None:
         raw_fixture = json.loads(fixture_json.read_text(encoding="utf-8"))
         videos = list(raw_fixture.get("videos", raw_fixture) if isinstance(raw_fixture, dict) else raw_fixture)
     else:
         api_key = os.environ.get("YOUTUBE_API_KEY", "").strip()
         client = YouTubeApiClient(api_key)
-        stop_before: str | None = None
         if incremental and fs_client is not None:
             sync_snap = fs_client.collection("syncState").document(source_key).get()
             if sync_snap.exists:
@@ -1187,14 +1238,12 @@ def run_sync(
         )
         videos = client.fetch_videos_batch(vids)
         if liveness_check_limit > 0 and fs_client is not None:
-            old_snaps = list(fs_client.collection("youtubeVideos").limit(liveness_check_limit).stream())
-            check_ids = [s.id for s in old_snaps if s.id not in {v["videoId"] for v in videos}]
-            if check_ids:
-                liveness_videos = client.fetch_videos_batch(check_ids)
-                for lv in liveness_videos:
-                    fs_client.collection("youtubeVideos").document(lv["videoId"]).update(
-                        {"embeddable": lv["embeddable"], "lastVerifiedAt": utc_now_iso()}
-                    )
+            liveness_stats = run_rotating_liveness_check(
+                fs_client,
+                client,
+                exclude_video_ids=[v["videoId"] for v in videos],
+                limit=liveness_check_limit,
+            )
         quota_used = client.quota_units_used
 
     if fs_client is not None:
@@ -1213,8 +1262,12 @@ def run_sync(
         do_not_merge_pairs=do_not_merge_pairs,
         quota_units_used=quota_used,
     )
+    # Never wipe an existing incremental watermark when a quiet run finds 0 new videos.
+    if not result["syncState"].get("lastPublishedAt") and stop_before:
+        result["syncState"]["lastPublishedAt"] = stop_before
 
     writes = 0
+    bhajan_writes = 0
     if publish_firestore and fs_client is not None:
         batch = fs_client.batch()
         ops_in_batch = 0
@@ -1248,6 +1301,7 @@ def run_sync(
             else:
                 batch.set(ref, bdoc)
             writes += 1
+            bhajan_writes += 1
             ops_in_batch += 1
             commit_if_needed()
 
@@ -1259,9 +1313,10 @@ def run_sync(
             ops_in_batch += 1
             commit_if_needed()
 
-        if writes + 2 <= max_firestore_writes:
-            batch.set(fs_client.collection("syncState").document(source_key), result["syncState"])
-            result["ingestionRun"]["firestoreWrites"] = writes + 2
+        # Only persist syncState + ingestionRun when videos were processed (or initial syncState missing)
+        if (len(videos) > 0 or stop_before is None) and writes + 2 <= max_firestore_writes:
+            batch.set(fs_client.collection("syncState").document(source_key), result["syncState"], merge=True)
+            result["ingestionRun"]["firestoreWrites"] = writes + 2 + liveness_stats["writes"]
             batch.set(
                 fs_client.collection("ingestionRuns").document(result["ingestionRun"]["runId"]),
                 result["ingestionRun"],
@@ -1274,8 +1329,11 @@ def run_sync(
         "source": source_key,
         "dryRun": not publish_firestore,
         **result["stats"],
+        "bhajanWrites": bhajan_writes,
+        "livenessChecked": liveness_stats["checked"],
+        "livenessUnavailable": liveness_stats["unavailable"],
         "quotaUnitsUsed": quota_used,
-        "firestoreWrites": writes,
+        "firestoreWrites": writes + liveness_stats["writes"],
     }
 
 

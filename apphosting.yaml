@@ -1,9 +1,10 @@
 # Firebase App Hosting configuration for the Next.js web app (saibhajanverse)
-# Requires Firebase Blaze plan:
-# https://console.firebase.google.com/project/saibhajanverse/overview?purchaseBillingPlan=metered
+scripts:
+  runCommand: npm run start --workspace=apps/web
+
 runConfig:
   cpu: 1
-  memoryMiB: 512
+  memoryMiB: 1024
   minInstances: 0
   maxInstances: 20
   concurrency: 80
@@ -15,7 +16,7 @@ env:
       - BUILD
       - RUNTIME
   - variable: NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
-    value: saibhajanverse.firebaseapp.com
+    value: bhajamisai.app
     availability:
       - BUILD
       - RUNTIME
@@ -49,7 +50,7 @@ env:
       - BUILD
       - RUNTIME
   - variable: NEXT_PUBLIC_APP_URL
-    value: https://saibhajanverse.web.app
+    value: https://bhajamisai.app
     availability:
       - BUILD
       - RUNTIME
@@ -57,7 +58,11 @@ env:
     secret: FIREBASE_SERVICE_ACCOUNT_JSON
     availability:
       - RUNTIME
-  - variable: RESEND_API_KEY
-    secret: RESEND_API_KEY
+  - variable: GMAIL_USER
+    secret: GMAIL_USER
+    availability:
+      - RUNTIME
+  - variable: GMAIL_APP_PASSWORD
+    secret: GMAIL_APP_PASSWORD
     availability:
       - RUNTIME

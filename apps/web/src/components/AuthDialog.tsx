@@ -16,12 +16,14 @@ import {
   getUserInitials,
   MAX_LYRICS_FONT_SIZE,
   MIN_LYRICS_FONT_SIZE,
+  type LyricCorrection,
   type PreferredScriptPreference,
   type SyncedUserPreferences,
   type UserPitchVoicePreference,
 } from '@bhajami/shared';
 import {
   formatFirebaseAuthError,
+  getCurrentFirebaseIdToken,
   getFirebaseClientAuth,
   isFirebaseClientConfigured,
   signInWithGoogleRedirect,
@@ -82,6 +84,7 @@ interface AuthDialogProps {
   onDeleteAccountData?: (uid: string) => Promise<boolean>;
   onBeforeSignOut?: () => Promise<void> | void;
   onOpenCenters?: () => void;
+  onOpenRespondToCorrection?: (correction: LyricCorrection) => void;
   onSignedIn: (user: SessionUser) => void;
   onSignOut: () => void;
 }
@@ -101,6 +104,7 @@ export function AuthDialog({
   onDeleteAccountData,
   onBeforeSignOut,
   onOpenCenters,
+  onOpenRespondToCorrection,
   onSignedIn,
   onSignOut,
 }: AuthDialogProps) {
@@ -116,6 +120,43 @@ export function AuthDialog({
   const [accountStatusMessage, setAccountStatusMessage] = useState('');
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [mySuggestions, setMySuggestions] = useState<LyricCorrection[]>([]);
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+
+  const loadMySuggestions = async () => {
+    if (!user || user.provider === 'guest') {
+      setMySuggestions([]);
+      return;
+    }
+    setLoadingSuggestions(true);
+    try {
+      const idToken = await getCurrentFirebaseIdToken();
+      const res = await fetch('/api/corrections', {
+        cache: 'no-store',
+        headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { corrections?: LyricCorrection[] };
+        const filtered = (json.corrections ?? []).filter((c) =>
+          user.uid ? c.submitterUid === user.uid : true,
+        );
+        setMySuggestions(filtered.slice(0, 20));
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      setLoadingSuggestions(false);
+    }
+  };
+
+  useEffect(() => {
+    if (open && user && user.provider !== 'guest') {
+      void loadMySuggestions();
+    } else if (!user || user.provider === 'guest') {
+      setMySuggestions([]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, user?.uid, user?.provider]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -413,7 +454,7 @@ export function AuthDialog({
         <div className="dialog-header">
           <div>
             <h2 id="auth-dialog-title">
-              {user ? formatDevotionalGreeting(user.name, user.email) : 'Sign in to bhaJami'}
+              {user ? formatDevotionalGreeting(user.name, user.email) : 'Sign in to bhaJamISai'}
             </h2>
             <span className="field-hint">
               {user
@@ -606,6 +647,98 @@ export function AuthDialog({
                 </button>
               </div>
             )}
+
+            <div className="control-box" style={{ display: 'grid', gap: '0.55rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                <strong>My Suggestions &amp; Change Requests ({mySuggestions.length})</strong>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={loadingSuggestions}
+                  onClick={() => void loadMySuggestions()}
+                >
+                  {loadingSuggestions ? 'Loading…' : '↻ Refresh'}
+                </button>
+              </div>
+              {mySuggestions.length === 0 ? (
+                <p className="field-hint" style={{ margin: 0 }}>
+                  {loadingSuggestions
+                    ? 'Loading your submitted change requests…'
+                    : 'No change requests submitted yet. Tap "✎ Suggest Change" near any bhajan or "+ Add this bhajan" when searching.'}
+                </p>
+              ) : (
+                <div style={{ display: 'grid', gap: '0.45rem', maxHeight: '220px', overflowY: 'auto' }}>
+                  {mySuggestions.map((corr) => {
+                    const adminReply = corr.reviewNote || corr.infoRequestNote;
+                    return (
+                      <div
+                        key={corr.id}
+                        style={{
+                          padding: '0.55rem 0.7rem',
+                          borderRadius: '8px',
+                          border: '1px solid var(--border)',
+                          background: 'var(--surface)',
+                          display: 'grid',
+                          gap: '0.25rem',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                          <strong style={{ fontSize: '0.88rem' }}>{corr.bhajanTitle}</strong>
+                          <span
+                            className={`badge ${
+                              corr.status === 'approved'
+                                ? 'badge-verified'
+                                : corr.status === 'rejected'
+                                  ? 'badge-rejected'
+                                  : 'badge-pending'
+                            }`}
+                          >
+                            {corr.status === 'info_requested'
+                              ? 'Info Requested'
+                              : corr.status === 'approved'
+                                ? 'Approved'
+                                : corr.status === 'rejected'
+                                  ? 'Rejected'
+                                  : 'Pending Review'}
+                          </span>
+                        </div>
+                        <span className="field-hint" style={{ margin: 0 }}>
+                          {corr.submissionType === 'new_bhajan' ? 'New Bhajan' : 'Change Request'} ·{' '}
+                          {new Date(corr.createdAt).toLocaleDateString()}
+                        </span>
+                        {adminReply && (
+                          <div
+                            style={{
+                              fontSize: '0.84rem',
+                              padding: '0.35rem 0.5rem',
+                              borderRadius: '6px',
+                              background: 'var(--active-indicator-bg)',
+                            }}
+                          >
+                            <strong>Admin response:</strong> {adminReply}
+                          </div>
+                        )}
+                        {(corr.status === 'info_requested' || corr.status === 'rejected') &&
+                          onOpenRespondToCorrection && (
+                            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary"
+                                onClick={() => {
+                                  dialogRef.current?.close();
+                                  onOpenRespondToCorrection(corr);
+                                }}
+                              >
+                                Respond to Moderator
+                              </button>
+                            </div>
+                          )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
             {isSessionUserAdmin(user, isCloud) && (
               <div className="control-box" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
@@ -833,7 +966,7 @@ export function AuthDialog({
             <span id="auth-pw-hint" className="field-hint">
               {mode === 'register'
                 ? 'At least 8 characters with uppercase, lowercase, number, and symbol'
-                : 'Enter your bhaJami account password (pasting is supported)'}
+                : 'Enter your bhaJamISai account password (pasting is supported)'}
             </span>
             <div style={{ display: 'flex', gap: '0.5rem' }}>
               <input

@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
+  DEFAULT_GUEST_THEME_ID,
+  DEFAULT_LIGHT_THEME_ID,
   DEVOTIONAL_THEMES,
   detectWebPlatformStyle,
   isValidDevotionalThemeId,
@@ -36,12 +38,12 @@ function readStoredThemePref(): ThemePreference {
     const raw = localStorage.getItem(THEME_STORAGE_KEY);
     if (isValidThemePreference(raw)) return raw;
     const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (legacy === 'light') return 'dawn-warmth';
+    if (legacy === 'light') return DEFAULT_LIGHT_THEME_ID;
     if (legacy === 'dark') return 'evening-sanctuary';
   } catch {
     // Ignore storage access errors
   }
-  return 'system';
+  return DEFAULT_GUEST_THEME_ID;
 }
 
 function readStoredPlatformPref(): PlatformStylePreference {
@@ -95,7 +97,7 @@ export function ThemeToggle() {
   const popoverRef = useRef<HTMLDivElement>(null);
 
   const [systemScheme, setSystemScheme] = useState<'light' | 'dark'>('light');
-  const [themePref, setThemePref] = useState<ThemePreference>('system');
+  const [themePref, setThemePref] = useState<ThemePreference>(DEFAULT_GUEST_THEME_ID);
   const [platformPref, setPlatformPref] = useState<PlatformStylePreference>('auto');
   const [detectedPlatform, setDetectedPlatform] = useState<PlatformVisualStyle>('ios');
   const [fallbackOpen, setFallbackOpen] = useState(false);

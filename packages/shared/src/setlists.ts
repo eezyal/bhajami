@@ -6,12 +6,20 @@ export const SLIDESHOW_BROADCAST_CHANNEL = 'bhajami_slideshow_v1';
 
 export interface SetlistItem {
   bhajanId: string;
+  slotId?: string;
   titleFallback?: string;
   preferredScript?: PreferredScriptPreference;
   voice?: 'gents' | 'ladies';
   customPitch?: string;
   singerLabel?: string;
   notes?: string;
+  deity?: string;
+  ragaName?: string;
+  beat?: string;
+  tempo?: string;
+  hasThirdSpeed?: boolean;
+  customLyrics?: string[];
+  customLyricsScript?: string;
 }
 
 export interface UserSetlist {
@@ -28,8 +36,25 @@ export interface UserSetlist {
   updatedAt: string;
 }
 
+export interface SharedPlaylistDoc {
+  id: string;
+  title: string;
+  items: SetlistItem[];
+  createdByLabel?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SlideshowNextCue {
+  title: string;
+  singerLabel?: string;
+  customPitch?: string;
+  voice?: 'gents' | 'ladies';
+}
+
 export interface SlideshowSlide {
   bhajanId: string;
+  slotId?: string;
   title: string;
   deity?: string;
   ragaName?: string;
@@ -39,11 +64,15 @@ export interface SlideshowSlide {
   ladiesPitchRaw?: string;
   customPitch?: string;
   singerLabel?: string;
+  voice?: 'gents' | 'ladies';
+  hasThirdSpeed?: boolean;
   notes?: string;
   lyricsSets: LyricsSet[];
   meaning?: string;
   loaded: boolean;
 }
+
+export type ProjectorAspectRatio = 'auto' | '16:9' | '6:4';
 
 export interface SlideshowBroadcastPayload {
   type: 'STATE' | 'CLOSED';
@@ -52,6 +81,7 @@ export interface SlideshowBroadcastPayload {
   totalSlides: number;
   slide: SlideshowSlide | null;
   nextTitle: string | null;
+  nextCue?: SlideshowNextCue | null;
   activeScriptIdx: number;
   dualScript: boolean;
   secondScriptIdx: number | null;
@@ -62,6 +92,9 @@ export interface SlideshowBroadcastPayload {
   preferredPitchVoice: UserPitchVoicePreference;
   themeId?: string;
   sketchId?: string;
+  sketchLightUrl?: string;
+  sketchDarkUrl?: string;
+  aspectRatio?: ProjectorAspectRatio;
 }
 
 export type SlideshowBroadcastMessage =
@@ -93,6 +126,9 @@ export function sanitizeSetlistItem(raw: unknown): SetlistItem | null {
   if (!bhajanId) return null;
 
   const out: SetlistItem = { bhajanId: bhajanId.slice(0, 140) };
+  if (typeof src.slotId === 'string' && src.slotId.trim()) {
+    out.slotId = src.slotId.trim().slice(0, 80);
+  }
   if (typeof src.titleFallback === 'string' && src.titleFallback.trim()) {
     out.titleFallback = src.titleFallback.trim().slice(0, 150);
   }
@@ -110,6 +146,33 @@ export function sanitizeSetlistItem(raw: unknown): SetlistItem | null {
   }
   if (typeof src.notes === 'string' && src.notes.trim()) {
     out.notes = src.notes.trim().slice(0, 200);
+  }
+  if (typeof src.deity === 'string' && src.deity.trim()) {
+    out.deity = src.deity.trim().slice(0, 80);
+  }
+  if (typeof src.ragaName === 'string' && src.ragaName.trim()) {
+    out.ragaName = src.ragaName.trim().slice(0, 80);
+  }
+  if (typeof src.beat === 'string' && src.beat.trim()) {
+    out.beat = src.beat.trim().slice(0, 60);
+  }
+  if (typeof src.tempo === 'string' && src.tempo.trim()) {
+    out.tempo = src.tempo.trim().slice(0, 60);
+  }
+  if (src.hasThirdSpeed === true) {
+    out.hasThirdSpeed = true;
+  }
+  if (Array.isArray(src.customLyrics)) {
+    const cleanLines = src.customLyrics
+      .filter((line): line is string => typeof line === 'string')
+      .map((line) => line.replace(/\r/g, '').slice(0, 200))
+      .slice(0, 120);
+    if (cleanLines.some((l) => l.trim().length > 0)) {
+      out.customLyrics = cleanLines;
+      if (typeof src.customLyricsScript === 'string' && src.customLyricsScript.trim()) {
+        out.customLyricsScript = src.customLyricsScript.trim().slice(0, 40);
+      }
+    }
   }
   return out;
 }
@@ -289,9 +352,176 @@ export function resolveSlideshowLayout(params: {
   };
 }
 
+export interface MobileProjectorViewport {
+  isCompactMobile: boolean;
+  isForcedLandscape: boolean;
+  effectiveWidth: number;
+  effectiveHeight: number;
+}
+
+/**
+ * Normalizes mobile phone dimensions into a locked landscape viewport so
+ * opening Projector on a phone always renders picture-left / lyrics-right,
+ * rotating the container cleanly when held vertically.
+ */
+export function resolveMobileProjectorViewport(
+  viewportWidth: number,
+  viewportHeight: number,
+): MobileProjectorViewport {
+  const vw = Math.max(300, Math.round(viewportWidth || 1280));
+  const vh = Math.max(300, Math.round(viewportHeight || 800));
+  const isCompactMobile = Math.min(vw, vh) <= 540;
+  const isForcedLandscape = isCompactMobile && vh > vw;
+  const effectiveWidth = isCompactMobile ? Math.max(vw, vh) : vw;
+  const effectiveHeight = isCompactMobile ? Math.min(vw, vh) : vh;
+  return {
+    isCompactMobile,
+    isForcedLandscape,
+    effectiveWidth,
+    effectiveHeight,
+  };
+}
+
+export interface ProjectorStageDimensions {
+  aspectRatio: ProjectorAspectRatio;
+  frameWidthPx: number;
+  frameHeightPx: number;
+  artworkColPx: number;
+  artworkSizePx: number;
+  lyricsWidthPx: number;
+  lyricsHeightPx: number;
+  useSideBySideArtwork: boolean;
+}
+
+/**
+ * Computes framed projector dimensions and dynamically balances the left
+ * borderless artwork width vs. right lyrics width from `auto`, `16:9`, and `6:4`
+ * aspect ratios, dual-script mode, and the current bhajan's lyric density.
+ */
+export function resolveProjectorStageDimensions(params: {
+  viewportWidth: number;
+  viewportHeight: number;
+  aspectRatio: ProjectorAspectRatio;
+  chromeHeightPx?: number;
+  hasMeaning?: boolean;
+  dualScript?: boolean;
+  lines?: readonly string[];
+}): ProjectorStageDimensions {
+  const aspectRatio = params.aspectRatio;
+  const vw = Math.max(320, Math.round(params.viewportWidth || 1280));
+  const vh = Math.max(240, Math.round(params.viewportHeight || 800));
+  const isLandscapeViewport = vw > vh;
+  const availW = Math.max(300, vw - (vw < 760 ? 16 : 36));
+  const availH = Math.max(220, vh - (params.chromeHeightPx ?? 132));
+
+  let frameWidthPx: number;
+  let frameHeightPx: number;
+  if (aspectRatio === '16:9' || aspectRatio === '6:4') {
+    const ratio = aspectRatio === '16:9' ? 16 / 9 : 6 / 4;
+    let w = availW;
+    let h = w / ratio;
+    if (h > availH) {
+      h = availH;
+      w = h * ratio;
+    }
+    frameWidthPx = Math.max(300, Math.round(w));
+    frameHeightPx = Math.max(200, Math.round(h));
+  } else {
+    frameWidthPx = Math.min(1340, availW);
+    frameHeightPx = availH;
+  }
+
+  const useSideBySideArtwork =
+    aspectRatio !== 'auto'
+      ? frameWidthPx >= 480
+      : isLandscapeViewport
+        ? frameWidthPx >= 480
+        : frameWidthPx >= 720;
+  const headerReserve = frameHeightPx < 420 ? 54 : frameHeightPx < 520 ? 84 : 114;
+  const meaningReserve = params.hasMeaning ? (frameHeightPx < 420 ? 36 : 76) : 0;
+  const paddingReserve = frameHeightPx < 420 ? 22 : 56;
+  const bodyHeightPx = Math.max(130, frameHeightPx - headerReserve - meaningReserve - paddingReserve);
+
+  if (useSideBySideArtwork) {
+    const lyricsHeightPx = bodyHeightPx;
+    const minArtCol = frameWidthPx < 760 ? 120 : 170;
+    const colGapReserve = frameWidthPx < 760 ? 28 : 64;
+    const shares = params.dualScript ? [0.28, 0.24, 0.2] : [0.42, 0.37, 0.32, 0.27, 0.23];
+    const calcForShare = (share: number) => {
+      const artCol = Math.round(Math.min(540, Math.max(minArtCol, frameWidthPx * share)));
+      const lyricsW = Math.max(220, frameWidthPx - artCol - colGapReserve);
+      return { artCol, lyricsW };
+    };
+
+    const hasLyrics = Boolean(params.lines?.some((line) => line.trim().length > 0));
+    let chosen = calcForShare(
+      params.dualScript ? 0.24 : aspectRatio === '6:4' ? 0.34 : 0.36,
+    );
+
+    if (hasLyrics && params.lines) {
+      const minShare = calcForShare(shares[shares.length - 1]);
+      const maxAchievableFs = computeAutoProjectorFontSize(params.lines, {
+        viewportWidth: params.viewportWidth,
+        viewportHeight: params.viewportHeight,
+        stageWidth: minShare.lyricsW,
+        stageHeight: lyricsHeightPx,
+        dualScript: params.dualScript,
+      });
+      const minAcceptableFs = Math.min(36, Math.max(22, Math.floor(maxAchievableFs * 0.92)));
+
+      chosen = minShare;
+      for (const share of shares) {
+        const candidate = calcForShare(share);
+        const fs = computeAutoProjectorFontSize(params.lines, {
+          viewportWidth: params.viewportWidth,
+          viewportHeight: params.viewportHeight,
+          stageWidth: candidate.lyricsW,
+          stageHeight: lyricsHeightPx,
+          dualScript: params.dualScript,
+        });
+        if (fs >= minAcceptableFs) {
+          chosen = candidate;
+          break;
+        }
+      }
+    }
+
+    const artworkColPx = chosen.artCol;
+    const lyricsWidthPx = chosen.lyricsW;
+    const artworkSizePx = Math.round(Math.min(artworkColPx, bodyHeightPx * 0.94, 480));
+
+    return {
+      aspectRatio,
+      frameWidthPx,
+      frameHeightPx,
+      artworkColPx,
+      artworkSizePx,
+      lyricsWidthPx,
+      lyricsHeightPx,
+      useSideBySideArtwork,
+    };
+  }
+
+  const artworkColPx = 0;
+  const artworkSizePx = Math.round(Math.min(180, Math.max(110, frameWidthPx * 0.34)));
+  const lyricsWidthPx = Math.max(240, frameWidthPx - 40);
+  const lyricsHeightPx = Math.max(130, bodyHeightPx - (artworkSizePx + 14));
+
+  return {
+    aspectRatio,
+    frameWidthPx,
+    frameHeightPx,
+    artworkColPx,
+    artworkSizePx,
+    lyricsWidthPx,
+    lyricsHeightPx,
+    useSideBySideArtwork,
+  };
+}
+
 /**
  * Computes an auto-fitted projector font size from lyric line count, line length,
- * stage dimensions, dual-script split, and wrapped line budget in landscape mode.
+ * stage dimensions, dual-script split, and wrapped line budget in landscape/framed mode.
  */
 export function computeAutoProjectorFontSize(
   lines: readonly string[],
@@ -305,6 +535,7 @@ export function computeAutoProjectorFontSize(
   } = {},
 ): number {
   const nonEmpty = lines.map((l) => l.trim()).filter(Boolean);
+  const gapLines = Math.max(0, lines.length - nonEmpty.length);
   const lineCount = Math.max(1, nonEmpty.length);
   const maxChars = nonEmpty.reduce((acc, line) => Math.max(acc, line.length), 18);
   const vw = Math.max(320, options.viewportWidth ?? 1280);
@@ -312,23 +543,23 @@ export function computeAutoProjectorFontSize(
   const dual = options.dualScript === true;
 
   if (options.landscapeSplit || (options.stageWidth && options.stageHeight)) {
-    const stageW = Math.max(260, options.stageWidth ?? vw);
-    const stageH = Math.max(220, options.stageHeight ?? vh);
-    const colWidth = dual && stageW >= 580 ? stageW * 0.45 : stageW * 0.9;
-    const usableHeight = Math.max(130, (stageH - 52) * 0.86);
-    const minFs = 20;
+    const stageW = Math.max(240, options.stageWidth ?? vw);
+    const stageH = Math.max(130, options.stageHeight ?? vh);
+    const colWidth = dual && stageW >= 540 ? stageW * 0.46 : stageW * 0.92;
+    const usableHeight = Math.max(110, stageH * 0.9);
+    const minFs = 16;
     const maxFs = 54;
 
     for (let fs = maxFs; fs >= minFs; fs -= 1) {
-      const charsPerLine = Math.max(12, Math.floor(colWidth / (fs * 0.54)));
+      const charsPerLine = Math.max(12, Math.floor(colWidth / (fs * 0.58)));
       let wrappedLines = 0;
       for (const line of nonEmpty) {
         wrappedLines += Math.max(1, Math.ceil(line.length / charsPerLine));
       }
       if (nonEmpty.length === 0) wrappedLines = 1;
-      const estimatedHeight = wrappedLines * fs * 1.38;
-      if (estimatedHeight <= usableHeight && fs * 0.54 * 12 <= colWidth) {
-        return dual && stageW < 580 ? Math.max(minFs, Math.round(fs * 0.85)) : fs;
+      const estimatedHeight = wrappedLines * fs * 1.5 + gapLines * fs * 0.58;
+      if (estimatedHeight <= usableHeight && fs * 0.58 * 12 <= colWidth) {
+        return dual && stageW < 540 ? Math.max(minFs, Math.round(fs * 0.85)) : fs;
       }
     }
     return minFs;
@@ -384,20 +615,131 @@ export function buildSlideshowSlide(params: {
   item?: SetlistItem | null;
 }): SlideshowSlide {
   const { bhajanId, entry, detail, item } = params;
+  const customLines = Array.isArray(item?.customLyrics)
+    ? item.customLyrics.filter((l) => typeof l === 'string')
+    : [];
+  const hasCustomLyrics = customLines.some((l) => l.trim().length > 0);
+  const catalogLyrics = detail?.lyricsSets ?? [];
+  const rawScript = (item?.customLyricsScript || '').trim().toLowerCase();
+  const normalizedScript: Bhajan['lyricsSets'][number]['script'] =
+    rawScript === 'devanagari' ||
+    rawScript === 'telugu' ||
+    rawScript === 'tamil' ||
+    rawScript === 'kannada' ||
+    rawScript === 'malayalam' ||
+    rawScript === 'bengali' ||
+    rawScript === 'gujarati' ||
+    rawScript === 'odia' ||
+    rawScript === 'gurmukhi' ||
+    rawScript === 'arabic' ||
+    rawScript === 'cyrillic' ||
+    rawScript === 'cjk' ||
+    rawScript === 'other'
+      ? rawScript
+      : rawScript === 'roman' || rawScript === 'english' || rawScript === ''
+        ? 'roman'
+        : 'other';
+
+  const lyricsSets: LyricsSet[] = hasCustomLyrics
+    ? [
+        {
+          script: normalizedScript,
+          language: item?.customLyricsScript || detail?.language || 'Session Lyrics',
+          lines: customLines,
+        },
+        ...catalogLyrics,
+      ]
+    : catalogLyrics;
+
+  const isCustomUnlisted = bhajanId.startsWith('custom:');
+
   return {
     bhajanId,
+    slotId: item?.slotId,
     title: detail?.title || entry?.title || item?.titleFallback || bhajanId,
-    deity: detail?.deity ?? entry?.deity,
-    ragaName: detail?.raga?.name ?? entry?.ragaName,
-    beat: detail?.beat ?? entry?.beat ?? detail?.tala ?? undefined,
-    tempo: detail?.tempo ?? entry?.tempo,
+    deity: detail?.deity ?? entry?.deity ?? item?.deity,
+    ragaName: detail?.raga?.name ?? entry?.ragaName ?? item?.ragaName,
+    beat: detail?.beat ?? entry?.beat ?? detail?.tala ?? item?.beat ?? undefined,
+    tempo: detail?.tempo ?? entry?.tempo ?? item?.tempo,
     gentsPitchRaw: detail?.gentsPitch?.raw,
     ladiesPitchRaw: detail?.ladiesPitch?.raw,
     customPitch: item?.customPitch,
     singerLabel: item?.singerLabel,
+    voice: item?.voice,
+    hasThirdSpeed: item?.hasThirdSpeed,
     notes: item?.notes,
-    lyricsSets: detail?.lyricsSets ?? [],
+    lyricsSets,
     meaning: detail?.meaning ?? undefined,
-    loaded: Boolean(detail),
+    loaded: Boolean(detail) || hasCustomLyrics || isCustomUnlisted,
   };
+}
+
+/** Formats the bottom-right `Next:` cue string (`Next: Title · Singer · Key`). */
+export function formatSlideshowNextCueText(
+  cue?: SlideshowNextCue | null,
+  fallbackTitle?: string | null,
+): string | null {
+  const title = cue?.title?.trim() || fallbackTitle?.trim() || '';
+  if (!title) return null;
+  const parts = [title];
+  if (cue?.singerLabel?.trim()) parts.push(cue.singerLabel.trim());
+  if (cue?.customPitch?.trim()) parts.push(cue.customPitch.trim());
+  return `Next: ${parts.join(' · ')}`;
+}
+
+function normalizeShareBaseUrl(baseUrl: string): string {
+  return (baseUrl || '').trim().replace(/\/+$/, '');
+}
+
+export function buildBhajanShareUrl(
+  baseUrl: string,
+  params: { bhajanId: string; mode?: 'stream' | 'projector'; script?: string; play?: boolean },
+): string {
+  const sp = new URLSearchParams();
+  sp.set('bhajan', params.bhajanId);
+  if (params.mode === 'projector') sp.set('mode', 'projector');
+  if (params.script && params.script !== 'auto') sp.set('script', params.script);
+  if (params.play !== false) sp.set('play', '1');
+  return `${normalizeShareBaseUrl(baseUrl)}/?${sp.toString()}`;
+}
+
+export function buildInlinePlaylistShareUrl(
+  baseUrl: string,
+  params: { title: string; bhajanIds: readonly string[]; mode?: 'stream' | 'projector' },
+): string {
+  const sp = new URLSearchParams();
+  sp.set('playlist', params.bhajanIds.slice(0, 25).join(','));
+  if (params.title.trim()) sp.set('title', params.title.trim().slice(0, 120));
+  if (params.mode === 'projector') sp.set('mode', 'projector');
+  return `${normalizeShareBaseUrl(baseUrl)}/?${sp.toString()}`;
+}
+
+export function buildSharedPlaylistUrl(
+  baseUrl: string,
+  params: { shareId: string; mode?: 'stream' | 'projector' },
+): string {
+  const sp = new URLSearchParams();
+  sp.set('sharedList', params.shareId);
+  if (params.mode === 'projector') sp.set('mode', 'projector');
+  return `${normalizeShareBaseUrl(baseUrl)}/?${sp.toString()}`;
+}
+
+export function buildSessionShareUrl(
+  baseUrl: string,
+  params: { shareToken: string },
+): string {
+  const sp = new URLSearchParams();
+  sp.set('sessionShare', params.shareToken);
+  return `${normalizeShareBaseUrl(baseUrl)}/?${sp.toString()}`;
+}
+
+export function buildCenterDeepLinkUrl(
+  baseUrl: string,
+  params: { centerId: string; sessionId?: string; teamInviteCode?: string },
+): string {
+  const sp = new URLSearchParams();
+  sp.set('center', params.centerId);
+  if (params.sessionId) sp.set('session', params.sessionId);
+  if (params.teamInviteCode) sp.set('teamInvite', params.teamInviteCode);
+  return `${normalizeShareBaseUrl(baseUrl)}/?${sp.toString()}`;
 }

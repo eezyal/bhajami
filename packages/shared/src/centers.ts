@@ -1,3 +1,5 @@
+import { formatDualPitchLabel } from './pitch';
+import { normalizeCanonicalTempo } from './search';
 import type { SetlistItem } from './setlists';
 
 export const DEFAULT_PREVENT_DUPLICATE_BHAJAN = false;
@@ -10,21 +12,41 @@ export const MAX_CENTER_DISPLAY_LABEL_LEN = 40;
 export const INVITE_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export type CenterJoinMode = 'invite_code' | 'coordinator_approval';
-export type CenterMemberRole = 'member' | 'coordinator';
+export type CenterMemberRole = 'member' | 'bhajan_team' | 'coordinator';
 export type CenterMemberStatus = 'active' | 'pending' | 'removed';
 export type CenterSlotStatus = 'proposed' | 'selected' | 'alternate' | 'withdrawn';
 export type CenterSlotSource = 'in_app' | 'google_form' | 'coordinator_manual';
-export type CenterSessionStatus = 'draft' | 'open' | 'locked' | 'completed';
+export type CenterSessionStatus = 'draft' | 'open' | 'locked' | 'in_progress' | 'completed';
+export type CenterSessionType = 'regular' | 'short_set' | 'festival';
+export type CenterRequestedMix = 'one_slow_one_fast' | 'any';
+export type CenterSessionShareAccess = 'off' | 'view' | 'comment';
+export type CenterSlotCoordinationStatus =
+  | 'needs_review'
+  | 'needs_key'
+  | 'change_requested'
+  | 'confirmed';
+export type CenterSpeedSlotKind = 'slow_medium' | 'fast' | 'any';
+export type CenterRegistrationStatus = 'pending' | 'approved' | 'rejected';
+export type CenterTeamInviteStatus = 'pending' | 'accepted' | 'declined' | 'revoked';
+export type CenterNotificationKind =
+  | 'bhajan_team_removed'
+  | 'bhajan_team_invited'
+  | 'coordinator_handover'
+  | 'center_approved'
+  | 'center_rejected'
+  | 'slot_message';
 
 export interface CenterDoc {
   id: string;
   name: string;
+  address?: string | null;
   city: string;
   region?: string | null;
   country?: string | null;
   joinMode: CenterJoinMode;
   isActive: boolean;
   coordinatorUids: string[];
+  bhajanTeamUids?: string[];
   memberCount: number;
   createdByUid: string;
   createdAt: string;
@@ -40,8 +62,55 @@ export interface CenterMemberDoc {
   isLeadSinger: boolean;
   emailOutreachOptIn: boolean;
   preferredVoice?: 'gents' | 'ladies';
+  defaultPitchRaw?: string | null;
   joinedAt: string;
   updatedAt: string;
+}
+
+export interface CenterRegistrationRequestDoc {
+  id: string;
+  requesterUid: string;
+  requesterName: string;
+  requesterEmail?: string | null;
+  centerName: string;
+  address: string;
+  city: string;
+  region?: string | null;
+  country?: string | null;
+  phoneNumber: string;
+  notes?: string | null;
+  joinMode: CenterJoinMode;
+  status: CenterRegistrationStatus;
+  reviewedByUid?: string | null;
+  reviewNote?: string | null;
+  createdCenterId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CenterTeamInvitePublicView {
+  id: string;
+  centerId: string;
+  centerName: string;
+  invitedByLabel: string;
+  targetEmailMasked?: string | null;
+  status: CenterTeamInviteStatus;
+  createdAt: string;
+  expiresAt?: string | null;
+}
+
+export interface CenterNotificationDoc {
+  id: string;
+  recipientUid: string;
+  centerId?: string | null;
+  centerName?: string | null;
+  sessionId?: string | null;
+  slotId?: string | null;
+  kind: CenterNotificationKind;
+  title: string;
+  message: string;
+  readAt: string | null;
+  createdAt: string;
 }
 
 export interface CenterSessionSlot {
@@ -50,10 +119,25 @@ export interface CenterSessionSlot {
   bhajanTitle: string;
   rawBhajanTitle?: string;
   deity?: string;
+  ragaName?: string;
+  beat?: string;
+  tempo?: string;
+  speedSlotKind?: CenterSpeedSlotKind;
   singerUid: string | null;
   singerLabel: string;
   voice: 'gents' | 'ladies';
   pitchRaw?: string;
+  pitchUnsure?: boolean;
+  hasThirdSpeed?: boolean;
+  customLyrics?: string[];
+  customLyricsScript?: string;
+  customLyricsNote?: string;
+  submittedToCatalogCorrectionId?: string | null;
+  coordinationStatus?: CenterSlotCoordinationStatus;
+  proposedKeyByTeam?: string | null;
+  threadCount?: number;
+  lastThreadAt?: string | null;
+  lastThreadByRole?: 'singer' | 'team' | null;
   notes?: string;
   slotStatus: CenterSlotStatus;
   source: CenterSlotSource;
@@ -63,12 +147,49 @@ export interface CenterSessionSlot {
   decidedByUid?: string;
 }
 
+export interface CenterSlotMessage {
+  id: string;
+  senderUid: string;
+  senderLabel: string;
+  senderRole: 'singer' | 'team';
+  body: string;
+  suggestedPitchRaw?: string | null;
+  suggestedBhajanTitle?: string | null;
+  createdAt: string;
+}
+
+export interface CenterSlotThreadDoc {
+  slotId: string;
+  sessionId: string;
+  centerId: string;
+  singerUid: string | null;
+  messages: CenterSlotMessage[];
+  updatedAt: string;
+}
+
+export interface CenterSessionComment {
+  id: string;
+  authorUid: string;
+  authorLabel: string;
+  body: string;
+  createdAt: string;
+}
+
 export interface CenterSessionDoc {
   id: string;
   centerId: string;
   title: string;
   sessionDate: string;
   status: CenterSessionStatus;
+  sessionType?: CenterSessionType;
+  targetCount?: number;
+  requestedMix?: CenterRequestedMix;
+  occasion?: string | null;
+  deityFocus?: string | null;
+  guidelines?: string | null;
+  liveSlotId?: string | null;
+  shareAccess?: CenterSessionShareAccess;
+  shareToken?: string | null;
   maxSlots: number;
   maxSlotsPerSinger: number;
   preventDuplicateBhajan: boolean;
@@ -80,6 +201,18 @@ export interface CenterSessionDoc {
   createdByUid: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SessionFlowAnalysis {
+  startsWithGanesh: boolean;
+  tempoArcOk: boolean;
+  missingKeyCount: number;
+  unconfirmedCount: number;
+  voiceStreakWarnings: string[];
+  repeatSingerWarnings: string[];
+  deityStreakWarnings: string[];
+  warnings: string[];
+  checks: string[];
 }
 
 export interface CandidatePoolGroup {
@@ -223,22 +356,72 @@ export function countSingerQuotaSlots(session: Pick<CenterSessionDoc, 'slots'>, 
   ).length;
 }
 
+/** Returns true when `uid` is an active Devotional Coordinator (or Studio Admin). */
+export function isCenterCoordinatorRole(
+  center: Pick<CenterDoc, 'coordinatorUids'> | null | undefined,
+  uid: string | null | undefined,
+  isAdmin = false,
+): boolean {
+  if (isAdmin) return true;
+  if (!center || !uid) return false;
+  return center.coordinatorUids.includes(uid);
+}
+
+/** Returns true when `uid` holds the Bhajan Team Admin role for `center`. */
+export function isCenterBhajanTeamRole(
+  center: Pick<CenterDoc, 'bhajanTeamUids'> | null | undefined,
+  uid: string | null | undefined,
+): boolean {
+  if (!center || !uid) return false;
+  return Array.isArray(center.bhajanTeamUids) && center.bhajanTeamUids.includes(uid);
+}
+
+/** Returns true when `uid` can curate sessions, run live projection, or coordinate slots. */
+export function isCenterCuratorRole(
+  center: Pick<CenterDoc, 'coordinatorUids' | 'bhajanTeamUids'> | null | undefined,
+  uid: string | null | undefined,
+  isAdmin = false,
+): boolean {
+  return isCenterCoordinatorRole(center, uid, isAdmin) || isCenterBhajanTeamRole(center, uid);
+}
+
+/** Human-readable label for a center member role. */
+export function formatCenterRoleLabel(role: CenterMemberRole): string {
+  if (role === 'coordinator') return 'Devotional Coordinator';
+  if (role === 'bhajan_team') return 'Bhajan Team Admin';
+  return 'Member';
+}
+
+function getSlotBhajanIdentityKey(slot: Pick<CenterSessionSlot, 'bhajanId' | 'bhajanTitle' | 'rawBhajanTitle'>): string {
+  if (slot.bhajanId && slot.bhajanId.trim()) {
+    return `id:${slot.bhajanId.trim()}`;
+  }
+  return `raw:${(slot.rawBhajanTitle || slot.bhajanTitle).trim().toLowerCase()}`;
+}
+
 /** Validates whether a member can propose/claim a bhajan slot inside a session transaction. */
 export function validateSlotClaim(params: {
   session: CenterSessionDoc;
   singerUid: string;
-  bhajanId: string;
+  bhajanId: string | null;
+  bhajanTitle?: string;
 }): { ok: true } | { ok: false; status: 400 | 409; code: string; error: string } {
-  const { session, singerUid, bhajanId } = params;
+  const { session, singerUid, bhajanId, bhajanTitle } = params;
   const cleanSinger = singerUid.trim();
-  const cleanBhajan = bhajanId.trim();
+  const cleanBhajanId = typeof bhajanId === 'string' ? bhajanId.trim() : '';
+  const cleanTitle = typeof bhajanTitle === 'string' ? bhajanTitle.trim() : '';
+  const targetKey = cleanBhajanId
+    ? `id:${cleanBhajanId}`
+    : cleanTitle
+      ? `raw:${cleanTitle.toLowerCase()}`
+      : '';
 
-  if (!cleanSinger || !cleanBhajan) {
+  if (!cleanSinger || !targetKey) {
     return {
       ok: false,
       status: 400,
       code: 'invalid_claim_input',
-      error: 'Singer identity and bhajan selection are required.',
+      error: 'Singer identity and bhajan selection or title are required.',
     };
   }
 
@@ -253,7 +436,11 @@ export function validateSlotClaim(params: {
 
   const activeSlots = session.slots.filter((s) => s.slotStatus !== 'withdrawn');
 
-  if (activeSlots.some((s) => s.singerUid === cleanSinger && s.bhajanId === cleanBhajan)) {
+  if (
+    activeSlots.some(
+      (s) => s.singerUid === cleanSinger && getSlotBhajanIdentityKey(s) === targetKey,
+    )
+  ) {
     return {
       ok: false,
       status: 409,
@@ -297,7 +484,7 @@ export function validateSlotClaim(params: {
   }
 
   if (session.preventDuplicateBhajan === true) {
-    const alreadyClaimed = activeSlots.some((s) => s.bhajanId === cleanBhajan);
+    const alreadyClaimed = activeSlots.some((s) => getSlotBhajanIdentityKey(s) === targetKey);
     if (alreadyClaimed) {
       return {
         ok: false,
@@ -418,6 +605,8 @@ export function applyCoordinatorSlotDecision(params: {
     return { ok: false, error: 'Slot not found in this session.' };
   }
 
+  const targetIdentityKey = getSlotBhajanIdentityKey(target);
+
   const nextSlots = session.slots.map((slot) => {
     if (slot.slotId === slotId) {
       return {
@@ -431,8 +620,7 @@ export function applyCoordinatorSlotDecision(params: {
     if (
       nextStatus === 'selected' &&
       autoDemote &&
-      target.bhajanId &&
-      slot.bhajanId === target.bhajanId &&
+      getSlotBhajanIdentityKey(slot) === targetIdentityKey &&
       (slot.slotStatus === 'proposed' || slot.slotStatus === 'selected')
     ) {
       return {
@@ -467,16 +655,43 @@ export function applyCoordinatorSlotDecision(params: {
   };
 }
 
+function slotToSlideshowItem(slot: CenterSessionSlot): SetlistItem {
+  const bhajanId = slot.bhajanId && slot.bhajanId.trim()
+    ? slot.bhajanId.trim()
+    : `custom:${slot.slotId}`;
+  return {
+    bhajanId,
+    slotId: slot.slotId,
+    titleFallback: slot.bhajanTitle,
+    voice: slot.voice,
+    customPitch: slot.pitchRaw ? formatDualPitchLabel(slot.pitchRaw) : undefined,
+    singerLabel: slot.singerLabel,
+    notes: slot.notes,
+    deity: slot.deity,
+    ragaName: slot.ragaName,
+    beat: slot.beat,
+    tempo: slot.tempo,
+    hasThirdSpeed: slot.hasThirdSpeed,
+    ...(Array.isArray(slot.customLyrics) && slot.customLyrics.length > 0
+      ? {
+          customLyrics: slot.customLyrics,
+          customLyricsScript: slot.customLyricsScript || 'Session Lyrics',
+        }
+      : {}),
+  };
+}
+
 /**
  * Projects strictly `selected` slots ordered by `finalizedOrder` into `SetlistItem[]`
- * ready for `SlideshowOverlay` / `SlideshowModal`, carrying each lead singer's label and pitch.
+ * ready for `SlideshowOverlay` / `SlideshowModal`, carrying each lead singer's label,
+ * dual-formatted key, and optional custom lyrics (including unlisted bhajans).
  */
 export function projectSelectedSessionSlotsToSlideshowItems(
   session: Pick<CenterSessionDoc, 'slots' | 'finalizedOrder'>,
 ): SetlistItem[] {
   const selectedById = new Map<string, CenterSessionSlot>();
   for (const slot of session.slots) {
-    if (slot.slotStatus === 'selected' && slot.bhajanId) {
+    if (slot.slotStatus === 'selected' && (slot.bhajanId || slot.bhajanTitle.trim())) {
       selectedById.set(slot.slotId, slot);
     }
   }
@@ -486,18 +701,20 @@ export function projectSelectedSessionSlotsToSlideshowItems(
 
   for (const slotId of orderedIds) {
     const slot = selectedById.get(slotId);
-    if (!slot || !slot.bhajanId) continue;
-    items.push({
-      bhajanId: slot.bhajanId,
-      titleFallback: slot.bhajanTitle,
-      voice: slot.voice,
-      customPitch: slot.pitchRaw,
-      singerLabel: slot.singerLabel,
-      notes: slot.notes,
-    });
+    if (!slot) continue;
+    items.push(slotToSlideshowItem(slot));
   }
 
   return items;
+}
+
+/** Projects `alternate` standby slots so Live Hall operators can swap them in mid-session. */
+export function projectAlternateSessionSlotsToSlideshowItems(
+  session: Pick<CenterSessionDoc, 'slots'>,
+): SetlistItem[] {
+  return session.slots
+    .filter((s) => s.slotStatus === 'alternate' && (s.bhajanId || s.bhajanTitle.trim()))
+    .map(slotToSlideshowItem);
 }
 
 /** Summarizes selected leads, voice balance, deity distribution, and multi-candidate groups. */
@@ -545,4 +762,270 @@ export function computeSessionBalanceSummary(
     deityCounts,
     multiCandidateBhajanCount,
   };
+}
+
+function getSlotTempoRank(slot: Pick<CenterSessionSlot, 'tempo' | 'speedSlotKind' | 'hasThirdSpeed'>): number {
+  const canonical = normalizeCanonicalTempo(slot.tempo);
+  if (canonical === 'Slow') return 1;
+  if (canonical === 'Medium Slow') return 2;
+  if (canonical === 'Medium') return 3;
+  if (canonical === 'Medium Fast') return 4;
+  if (canonical === 'Fast') return slot.hasThirdSpeed ? 6 : 5;
+  if (canonical === 'Very Fast') return 6;
+  if (slot.hasThirdSpeed) return 6;
+  if (slot.speedSlotKind === 'slow_medium') return 2;
+  if (slot.speedSlotKind === 'fast') return 5;
+  return 3;
+}
+
+function isGaneshBhajanSlot(slot: Pick<CenterSessionSlot, 'deity' | 'bhajanTitle'>): boolean {
+  const deity = (slot.deity || '').trim().toLowerCase();
+  const title = (slot.bhajanTitle || '').trim().toLowerCase();
+  return (
+    deity.includes('ganesh') ||
+    deity.includes('ganapati') ||
+    deity.includes('vinayak') ||
+    /\b(ganesh|ganesha|ganapati|gananatha|vinayaka|vighneshwara|gajanana|lambodara)\b/.test(title)
+  );
+}
+
+/**
+ * Analyzes a finalized session lineup for devotional pacing, Ganesh opener,
+ * voice/singer/deity streaks, and unconfirmed keys.
+ */
+export function analyzeSessionFlow(
+  session: Pick<CenterSessionDoc, 'slots' | 'finalizedOrder'>,
+): SessionFlowAnalysis {
+  const slotMap = new Map(session.slots.map((s) => [s.slotId, s]));
+  const ordered = reorderFinalizedOrder(session)
+    .map((id) => slotMap.get(id))
+    .filter((s): s is CenterSessionSlot => Boolean(s && s.slotStatus === 'selected'));
+
+  if (ordered.length === 0) {
+    return {
+      startsWithGanesh: false,
+      tempoArcOk: true,
+      missingKeyCount: 0,
+      unconfirmedCount: 0,
+      voiceStreakWarnings: [],
+      repeatSingerWarnings: [],
+      deityStreakWarnings: [],
+      warnings: [],
+      checks: [],
+    };
+  }
+
+  const startsWithGanesh = isGaneshBhajanSlot(ordered[0]);
+  let missingKeyCount = 0;
+  let unconfirmedCount = 0;
+  const voiceStreakWarnings: string[] = [];
+  const repeatSingerWarnings: string[] = [];
+  const deityStreakWarnings: string[] = [];
+
+  for (let i = 0; i < ordered.length; i += 1) {
+    const slot = ordered[i];
+    if (slot.pitchUnsure || !slot.pitchRaw?.trim()) {
+      missingKeyCount += 1;
+    }
+    if (slot.coordinationStatus === 'change_requested' || slot.coordinationStatus === 'needs_key') {
+      unconfirmedCount += 1;
+    }
+    if (i > 0) {
+      const prev = ordered[i - 1];
+      const curSinger = slot.singerUid || slot.singerLabel;
+      const prevSinger = prev.singerUid || prev.singerLabel;
+      if (curSinger && curSinger === prevSinger) {
+        repeatSingerWarnings.push(`#${i} & #${i + 1} share singer ${slot.singerLabel}`);
+      }
+      if (
+        slot.deity &&
+        prev.deity &&
+        slot.deity.trim().toLowerCase() === prev.deity.trim().toLowerCase()
+      ) {
+        deityStreakWarnings.push(`#${i} & #${i + 1} repeat deity ${slot.deity}`);
+      }
+    }
+    if (i >= 2) {
+      const a = ordered[i - 2];
+      const b = ordered[i - 1];
+      if (a.voice === b.voice && b.voice === slot.voice) {
+        voiceStreakWarnings.push(`#${i - 1}–#${i + 1} are 3 consecutive ${slot.voice} leads`);
+      }
+    }
+  }
+
+  // Check devotional tempo arc: opener <= Medium, overall rise, finale >= Fast when >= 3 bhajans
+  let tempoArcOk = true;
+  if (ordered.length >= 3) {
+    const openerRank = getSlotTempoRank(ordered[0]);
+    const finaleRank = getSlotTempoRank(ordered[ordered.length - 1]);
+    if (openerRank > 3 || finaleRank < 4) {
+      tempoArcOk = false;
+    }
+    // Check if an obvious fast bhajan sits before a slow one (skipping index 0)
+    for (let i = 2; i < ordered.length; i += 1) {
+      const prevRank = getSlotTempoRank(ordered[i - 1]);
+      const curRank = getSlotTempoRank(ordered[i]);
+      if (prevRank - curRank >= 3) {
+        tempoArcOk = false;
+        break;
+      }
+    }
+  }
+
+  const warnings: string[] = [];
+  const checks: string[] = [];
+  if (startsWithGanesh) {
+    checks.push('Starts with Ganesh bhajan');
+  } else {
+    warnings.push('Lineup does not start with a Ganesh bhajan');
+  }
+  if (tempoArcOk) {
+    checks.push('Devotional tempo arc looks balanced');
+  } else {
+    warnings.push('Tempo arc dips or lacks a fast finale');
+  }
+  if (missingKeyCount > 0) {
+    warnings.push(`${missingKeyCount} selected bhajan${missingKeyCount === 1 ? '' : 's'} missing confirmed key`);
+  } else {
+    checks.push('All selected bhajans have keys');
+  }
+  if (unconfirmedCount > 0) {
+    warnings.push(`${unconfirmedCount} slot${unconfirmedCount === 1 ? '' : 's'} still awaiting 1-on-1 confirmation`);
+  }
+  warnings.push(...voiceStreakWarnings, ...repeatSingerWarnings, ...deityStreakWarnings);
+
+  return {
+    startsWithGanesh,
+    tempoArcOk,
+    missingKeyCount,
+    unconfirmedCount,
+    voiceStreakWarnings,
+    repeatSingerWarnings,
+    deityStreakWarnings,
+    warnings,
+    checks,
+  };
+}
+
+/**
+ * Arranges selected slots into a traditional devotional arc:
+ * 1) Ganesh opener (preferring Medium or Slow),
+ * 2) Gentle slow/medium melody buildup toward fast/very-fast finale,
+ * 3) Soft tie-breaking to alternate Gents/Ladies and avoid back-to-back singers/deities.
+ */
+export function suggestDevotionalOrder(
+  session: Pick<CenterSessionDoc, 'slots' | 'finalizedOrder'>,
+): string[] {
+  const selected = session.slots.filter((s) => s.slotStatus === 'selected');
+  if (selected.length <= 1) {
+    return selected.map((s) => s.slotId);
+  }
+
+  const pool = [...selected];
+  // 1. Pick Ganesh opener (prefer Medium/Slow Ganesh)
+  let openerIdx = -1;
+  let bestOpenerScore = Infinity;
+  pool.forEach((slot, idx) => {
+    if (!isGaneshBhajanSlot(slot)) return;
+    const rank = getSlotTempoRank(slot);
+    // Ideal Ganesh opener is Medium (3) or Slow (1-2)
+    const penalty = rank <= 3 ? Math.abs(rank - 3) : 10 + rank;
+    if (penalty < bestOpenerScore) {
+      bestOpenerScore = penalty;
+      openerIdx = idx;
+    }
+  });
+
+  const result: CenterSessionSlot[] = [];
+  if (openerIdx >= 0) {
+    result.push(pool.splice(openerIdx, 1)[0]);
+  }
+
+  // Sort remaining roughly by tempo rank so slow/melody precedes fast finale
+  pool.sort((a, b) => {
+    const rankDiff = getSlotTempoRank(a) - getSlotTempoRank(b);
+    if (rankDiff !== 0) return rankDiff;
+    return a.claimedAt.localeCompare(b.claimedAt);
+  });
+
+  // Greedy forward placement choosing from lowest tempo bucket while avoiding singer/voice/deity repeats
+  while (pool.length > 0) {
+    const minRank = getSlotTempoRank(pool[0]);
+    const prev = result[result.length - 1];
+    let bestIdx = 0;
+    let bestPenalty = Infinity;
+
+    for (let i = 0; i < pool.length; i += 1) {
+      const cand = pool[i];
+      const rankDelta = getSlotTempoRank(cand) - minRank;
+      // Only look ahead within +1 tempo step unless all remaining are higher
+      if (rankDelta > 1 && bestIdx === 0 && bestPenalty < 100) break;
+
+      let penalty = rankDelta * 4;
+      if (prev) {
+        const curSinger = cand.singerUid || cand.singerLabel;
+        const prevSinger = prev.singerUid || prev.singerLabel;
+        if (curSinger && curSinger === prevSinger) penalty += 30;
+        if (cand.voice === prev.voice) penalty += 10;
+        if (
+          cand.deity &&
+          prev.deity &&
+          cand.deity.trim().toLowerCase() === prev.deity.trim().toLowerCase()
+        ) {
+          penalty += 8;
+        }
+      }
+      if (penalty < bestPenalty) {
+        bestPenalty = penalty;
+        bestIdx = i;
+      }
+    }
+
+    result.push(pool.splice(bestIdx, 1)[0]);
+  }
+
+  return result.map((s) => s.slotId);
+}
+
+/** Formats a clean printable / WhatsApp-ready lineup summary with dual Pancham/Western keys. */
+export function formatSessionLineupSummary(
+  centerName: string,
+  session: Pick<CenterSessionDoc, 'title' | 'sessionDate' | 'occasion' | 'slots' | 'finalizedOrder'>,
+): string {
+  const slotMap = new Map(session.slots.map((s) => [s.slotId, s]));
+  const ordered = reorderFinalizedOrder(session)
+    .map((id) => slotMap.get(id))
+    .filter((s): s is CenterSessionSlot => Boolean(s && s.slotStatus === 'selected'));
+
+  const header = [
+    `Om Sai Ram — ${centerName}`,
+    `${session.title} (${session.sessionDate})${session.occasion ? ` · ${session.occasion}` : ''}`,
+    ``,
+  ];
+
+  if (ordered.length === 0) {
+    return [...header, 'No bhajans selected yet.'].join('\n');
+  }
+
+  const lines = ordered.map((slot, idx) => {
+    const keyLabel = slot.pitchRaw
+      ? formatDualPitchLabel(slot.pitchRaw)
+      : slot.pitchUnsure
+        ? 'Key TBD'
+        : slot.voice === 'gents'
+          ? 'Gents'
+          : 'Ladies';
+    const meta = [
+      slot.singerLabel,
+      keyLabel,
+      slot.tempo || undefined,
+      slot.hasThirdSpeed ? '3rd Speed' : undefined,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    return `${idx + 1}. ${slot.bhajanTitle} — ${meta}`;
+  });
+
+  return [...header, ...lines].join('\n');
 }

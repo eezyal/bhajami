@@ -15,7 +15,7 @@ import { getFirestore, type Firestore } from 'firebase/firestore';
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN ?? 'saibhajanverse.firebaseapp.com',
+  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN ?? 'bhajamisai.app',
   projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ?? 'saibhajanverse',
   storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
@@ -221,8 +221,12 @@ export function getFirebaseClientFirestore(): Firestore | null {
 
 export async function getCurrentFirebaseIdToken(forceRefresh = false): Promise<string | null> {
   const fb = getFirebaseClientAuth();
-  if (!fb?.auth.currentUser) return null;
+  if (!fb) return null;
   try {
+    if (typeof fb.auth.authStateReady === 'function') {
+      await fb.auth.authStateReady();
+    }
+    if (!fb.auth.currentUser) return null;
     return await fb.auth.currentUser.getIdToken(forceRefresh);
   } catch {
     return null;

@@ -5,6 +5,7 @@ import { hasCloudConfig } from './firestore-rest';
 export interface CenterActor {
   uid: string;
   name: string | null;
+  email: string | null;
   isAdmin: boolean;
 }
 
@@ -44,6 +45,7 @@ export async function resolveCenterRequestActor(
       actor: {
         uid: verified.user.uid,
         name: verified.user.name ?? verified.user.email,
+        email: verified.user.email ? verified.user.email.trim().toLowerCase() : null,
         isAdmin: verified.user.isAdmin,
       },
     };
@@ -51,6 +53,7 @@ export async function resolveCenterRequestActor(
 
   const headerUid = request.headers.get('x-bhajami-local-uid')?.trim() || '';
   const headerName = request.headers.get('x-bhajami-local-name')?.trim() || null;
+  const headerEmail = request.headers.get('x-bhajami-local-email')?.trim().toLowerCase() || null;
   const headerAdmin = request.headers.get('x-bhajami-local-admin')?.trim().toLowerCase();
 
   const uid = headerUid || 'local-admin';
@@ -76,7 +79,33 @@ export async function resolveCenterRequestActor(
     actor: {
       uid,
       name: headerName || (isAdmin ? 'Studio Admin' : 'Sai Devotee'),
+      email: headerEmail,
       isAdmin,
     },
   };
+}
+
+/**
+ * Resolves the caller when available without rejecting unauthenticated visitors
+ * (used by public share-link GET handlers to determine optional edit permissions).
+ */
+export async function resolveOptionalCenterRequestActor(
+  request: NextRequest,
+): Promise<CenterActor | null> {
+  const authHeader = request.headers.get('authorization');
+  if (hasCloudConfig()) {
+    if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+    const verified = await verifyUserBearerToken(authHeader);
+    if (!verified.ok) return null;
+    return {
+      uid: verified.user.uid,
+      name: verified.user.name ?? verified.user.email,
+      email: verified.user.email ? verified.user.email.trim().toLowerCase() : null,
+      isAdmin: verified.user.isAdmin,
+    };
+  }
+  const headerUid = request.headers.get('x-bhajami-local-uid')?.trim() || '';
+  if (!headerUid) return null;
+  const res = await resolveCenterRequestActor(request);
+  return res.ok ? res.actor : null;
 }

@@ -1,5 +1,7 @@
 # bhaJami Pre-Launch Handoff 3
 
+> **Superseded by [HANDOFF-4.md](./HANDOFF-4.md)** (covers live `https://bhajamisai.app` Firebase App Hosting launch, `bhaJamISai` rebrand + 5 theme icons, border-melted custom sketches, per-load shuffle, locked-landscape mobile projector, and beta/mobile-store next steps).
+
 > Complete continuation context for picking up feature development seamlessly in a fresh conversation. See [LDD.md](./LDD.md) for full architecture/code internals and [README.md](./README.md) for local setup and commands.
 
 ---
@@ -88,16 +90,38 @@ Verified live via Firestore REST after `2671aa4` (`daily-catalog-sync.yml` run `
 
 ---
 
+## 3C. Work Completed in Current Session (Minimized Player Contrast + Sai Centers Phase A & B + Universal Shareability)
+
+1. **Minimized Player Contrast Polish (Web & Mobile)**:
+   - Upgraded [globals.css](./apps/web/src/app/globals.css) (`color-mix` high-contrast accent pills for `.mini-icon-btn`, `.mini-btn-play`, `.mini-btn-like[aria-pressed='true']`, `.mini-btn-close`, `.mini-lyrics-script-btn`, `.mini-lyrics-collapse-btn`) and [App.tsx](./apps/mobile/App.tsx) (`miniCtrlBtnStyle`, `miniCloseBtnStyle`, `miniLikedBtnStyle` using `withHexAlpha` across all 5 responsive dock branches) so minimized player controls stand out crisply across all 12 light/dark themes.
+2. **Sai Center Registration Onboarding, 3-Tier Roles & Coordinator Handover**:
+   - **Registration Requests**: Devotees submit Center requests (`requesterName`, `centerName`, `address`, `city`, `phoneNumber`) in Web [CentersView.tsx](./apps/web/src/components/CentersView.tsx) & Mobile [CentersModal.tsx](./apps/mobile/src/components/CentersModal.tsx); Website Admin reviews offline and approves/rejects in [AdminModerationClient.tsx](./apps/web/src/components/AdminModerationClient.tsx) (**Center Requests** tab, `/api/centers/requests` & `/api/centers/requests/[requestId]`), onboarding the requester as `Devotional Coordinator` with initial invite code.
+   - **3-Tier Roles & Inbox/Notifications**: Coordinators invite **Bhajan Team Admins** (`bhajan_team`) by email/deep link (`/api/centers/[centerId]/team-invites`, `/api/centers/invites/respond`), remove them with next-login in-app notifications (`/api/centers/inbox`, `bhajan_team_removed`), and transfer Coordinator leadership self-service (`handover_coordinator`) without Website Admin involvement.
+3. **Phase A & B Bhajan Session Coordination, Flow Analysis & Live Hall Session Deck**:
+   - **Sessions & Guided Sign-Ups**: Regular (`8–10`), Short Set (`4–5`), and Festival presets; `1 Slow/Medium + 1 Fast` guidance; catalog OR unlisted (`bhajanId: null`) bhajans; custom/variant lyrics & `hasThirdSpeed`; dual Pancham/Western key picker (`formatDualPitchLabel`, `"Unsure"` checkbox); manual/guest bhajan entry (`add_manual_slot`), inline `edit_slot`, Devotional Flow analyzer (`analyzeSessionFlow`) + 1-click Auto-Arrange (`suggestDevotionalOrder`), WhatsApp/clipboard lineup summary (`formatSessionLineupSummary`), and case-by-case **`Submit to bhaJami Catalog`** (`/api/centers/[centerId]/sessions/[sessionId]/slots/[slotId]/submit-to-catalog`).
+   - **Phase B 1-on-1 Private Slot Coordination**: Strictly isolated slot-owner + center Bhajan Team threads (`/api/centers/[centerId]/sessions/[sessionId]/slots/[slotId]/thread`) with suggested key (`Accept Suggested Key` -> `accept_key`) and optional server-side email ping (zero PII leaked).
+   - **All-Members Live Follow-Along (`in_progress`) & Session Deck Projection**: Active members see a real-time highlighted lineup (`liveSlotId`, 15s polling) when a session is `in_progress`. Web [SlideshowOverlay.tsx](./apps/web/src/components/SlideshowOverlay.tsx), [/slideshow/projector](./apps/web/src/app/slideshow/projector/page.tsx), and Mobile [SlideshowModal.tsx](./apps/mobile/src/components/SlideshowModal.tsx) run silent-by-default `sessionMode` (with `"Practice Audio"` button), bottom-right **`Next: Title · Singer · Dual Key`**, and a Lineup / Standby Alternates / Quick-Insert drawer.
+   - **Deployed Live Firestore Rules**: Delegated [firestore.rules](./firestore.rules) updates (`isCenterBhajanTeam`, `slotThreads/{slotId}` owner/curator isolation, `comments/{commentId}` read rule) via `firestore-rules-author` and deployed live to `saibhajanverse`.
+4. **Universal Shareability (Web & Mobile)**:
+   - Shareable Center Sessions (`/api/centers/shared/[shareToken]`, `?sessionShare=`) in any state (`off` / `view` / `comment`), auto-granting Edit Mode (`canEdit: true`) to same-center Bhajan Team Admins / Coordinators.
+   - One-click **↗ Share** for Search Results, Saved Setlists, individual bhajans, and Projector decks (`?bhajan=`, `?playlist=`, `?sharedList=`, `?mode=projector` via `/api/share/playlists`).
+5. **Pre-Beta UX & Contribution Upgrades (Non-Deterministic Shuffle + Hosted Audio Change Requests + Add Missing Bhajan)**:
+   - **Per-Device / Per-Session Shuffle**: Added `createRandomShuffleSeed` in [recommendations.ts](./packages/shared/src/recommendations.ts) using `crypto.getRandomValues`; wired into client mount & reshuffle in [JamStudioClient.tsx](./apps/web/src/components/JamStudioClient.tsx) and initial/reshuffle state in [App.tsx](./apps/mobile/App.tsx) so every device/login/session sees a genuinely new random order without breaking SSR hydration.
+   - **Unified `Suggest Change` + Review Summary + Hosted MP3 Streaming + `Respond to User`**: Both signed-in and anonymous (`Universal Sairam`) contributors can suggest lyrics, metadata, or audio/YouTube changes via **`✎ Suggest Change`** ([SuggestCorrectionDialog.tsx](./apps/web/src/components/SuggestCorrectionDialog.tsx) & [SuggestLyricsModal.tsx](./apps/mobile/src/components/SuggestLyricsModal.tsx)) with unlimited `← Back & Modify` summary review before final submission. [uploaded-audio/route.ts](./apps/web/src/app/api/uploaded-audio/route.ts) + [firebase-admin.ts](./apps/web/src/lib/firebase-admin.ts) (`getAdminStorageBucket`) upload magic-byte-verified MP3/audio files to Cloud Storage `community-audio/` (local disk fallback) and stream HTTP `206 Partial Content` ranges; [AdminModerationClient.tsx](./apps/web/src/components/AdminModerationClient.tsx) displays `Change Request` / `New Bhajan` badges, audio/YouTube previews, and **`Respond to User`** (`PATCH /api/corrections/[id]` `action: 'respond'`) tracked live in **`My Suggestions`** inside [AuthDialog.tsx](./apps/web/src/components/AuthDialog.tsx) & [AccountModal.tsx](./apps/mobile/src/components/AccountModal.tsx).
+   - **Empty Search + Lyrics Proximity Guard -> `+ Add this bhajan`**: Empty searches show **`+ Add this bhajan`** pre-filling Title and requiring Title + Lyrics (`new_bhajan`) while leaving metadata & audio optional; live `firestore.rules` updated via `firestore-rules-author` (`isValidUniversalSairamCreate`) and deployed to `saibhajanverse`. Added `evaluateLyricsPhraseProximity()` in [search.ts](./packages/shared/src/search.ts) and `' | '` line delimiters in `buildBhajanSearchText` / `index_builder.py` so scattered cross-line lyric hits (e.g. `"ganapathi gowri kumara"` hitting `Jaya Jaya Muruga`) demote to `closeEnoughResults` (`'Words appear separately in lyrics'`) while middle-of-lyrics phrase matches remain intact; also added a compact `Not finding "<query>"?` `+ Add this bhajan` footer on non-empty search results in Web & Mobile.
+6. **Verified Clean State**:
+   - `test:centers` (`6/6`), `test:phase3` (`4/4`), `test:setlists` (`5/5`), `test:user-prefs` (`4/4`), `test:search`, `test:recommendations` (including `createRandomShuffleSeed`), `test:queue`, `test:themes`, `test:phonetics`, `test:phase1` (`22/22`, including magic-byte upload, HTTP 206 byte ranges, Admin `respond`, and YouTube approval), `test:phase5` (`7/7`), `test:mobile` (`12/12`), `tsc -p apps/mobile/tsconfig.json --noEmit`, `58/58` Python catalog-pipeline unittests, and non-destructive `NEXT_DIST_DIR=.next-verify npm run build` all exited `0`.
+
+---
+
 ## 4. Planned / Upcoming Product Feature Areas (From User Discussions)
 
 Architecture & cost plan finalized in `/Users/chax/.gemini/antigravity/brain/7edfdc96-cbf0-48fc-a905-29a165675882/account-architecture-and-cost-analysis.md`:
-1. **Phase 4 — Google Forms Outreach & Coordinator-Only Sheets Sync (Next Phase)**:
-   - Public Google Form URL (`publicGoogleFormUrl`, already supported in schema/UI) viewable by all active center members; linked Google Sheet URL stored strictly in Coordinator-only `centers/{centerId}/sessions/{sessionId}/private/coordinator`.
-   - Apps Script submission webhook (`centers/{centerId}/private/webhook`) + BCC lead-singer email outreach respecting `isLeadSinger: true` & `emailOutreachOptIn: true` (`outreachLogs`).
-2. **Rich Stream / Radio Expansion, Crowdsourced Speed Refinements & Instrumental/Karaoke Mode**:
-   - Dedicated Instrumental/Karaoke toggle leveraging `trackType` (`29` instrumental, `6` karaoke), and community `SuggestCorrectionDialog` refinements for tempo/missing lyrics (`9` vocal missing-lyrics entries remaining in `v52`).
-3. **AI Search Mode (Future)** & **Public Launch Polish**:
-   - App Hosting deploy (`saibhajanverse`) and production EAS builds (`docs/public_launch_checklist.md`).
+1. **Sai Centers Phase C — 12h Shivarathri / 24h Akhanda Marathon Blocks (Deferred)**:
+   - Explicitly deferred to a future conversation: multi-hour block coordination spanning 12h overnight Shivaratri and 24h Akhanda Bhajan marathons (`2-hour` block assignments).
+2. **Rich Stream / Radio Expansion & Public Launch Security/Performance Review**:
+   - In-depth security vulnerability, performance, and crash analysis ahead of domain purchase and iOS/Android App Store/Play Store publishing.
+   - Apps Script / Coordinator-only Google Sheets webhook sync (Phase 4) and AI Search Mode.
 
 ---
 

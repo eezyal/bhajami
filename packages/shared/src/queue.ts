@@ -212,3 +212,50 @@ export function resolveRecentlyPlayedEntries(
   }
   return out;
 }
+
+/**
+ * Resolves a shared/deep-link bhajan identifier against catalog entries using
+ * `id`, `slug`, and `slugAliases` (exact match first, then case-insensitive).
+ */
+export function findBhajanIndexEntryByParam(
+  entries: readonly BhajanIndexEntry[],
+  param: string | null | undefined,
+): BhajanIndexEntry | null {
+  const clean = (param ?? '').trim();
+  if (!clean || entries.length === 0) return null;
+
+  for (const entry of entries) {
+    if (
+      entry.id === clean ||
+      entry.slug === clean ||
+      Boolean(entry.slugAliases?.includes(clean))
+    ) {
+      return entry;
+    }
+  }
+
+  const lower = clean.toLowerCase();
+  for (const entry of entries) {
+    if (
+      entry.id.toLowerCase() === lower ||
+      entry.slug.toLowerCase() === lower ||
+      Boolean(entry.slugAliases?.some((alias) => alias.toLowerCase() === lower))
+    ) {
+      return entry;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Places `entry` at index 0 of `queue` without duplicates so a deep-linked or
+ * searched track stays pinned ahead of the remaining radio queue even when
+ * filtered out of the discovery pool.
+ */
+export function pinEntryAtQueueFront(
+  queue: readonly BhajanIndexEntry[],
+  entry: BhajanIndexEntry,
+): BhajanIndexEntry[] {
+  return [entry, ...queue.filter((item) => item.id !== entry.id)];
+}

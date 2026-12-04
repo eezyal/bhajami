@@ -132,7 +132,7 @@ export async function loadStoredThemePreference(): Promise<ThemePreference | nul
     const raw = await AsyncStorage.getItem(THEME_PREF_KEY);
     if (isValidThemePreference(raw)) return raw;
     const legacy = await AsyncStorage.getItem(THEME_MODE_KEY);
-    if (legacy === 'light') return 'dawn-warmth';
+    if (legacy === 'light') return 'stillness-minimal';
     if (legacy === 'dark') return 'evening-sanctuary';
     return null;
   } catch {

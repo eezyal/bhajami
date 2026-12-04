@@ -1,16 +1,21 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BUILTIN_DEVOTIONAL_SKETCHES,
   DEFAULT_DARK_THEME_ID,
+  DEFAULT_GUEST_THEME_ID,
   DEFAULT_LIGHT_THEME_ID,
   DEFAULT_SKETCH_ID,
   DEVOTIONAL_SKETCH_IDS,
   DEVOTIONAL_THEMES,
   DEVOTIONAL_THEMES_BY_ID,
   detectWebPlatformStyle,
+  isSafeSketchMaskUrl,
+  isValidCustomSketchId,
   isValidDevotionalSketchId,
   isValidDevotionalThemeId,
   isValidThemePreference,
+  pickRandomSketchAsset,
   pickRandomSketchId,
   resolveDevotionalTheme,
   resolvePlatformVisualStyle,
@@ -117,6 +122,8 @@ describe('Devotional themes & platform style detection', () => {
   });
 
   it('resolves system, legacy light/dark, and explicit theme preferences', () => {
+    assert.equal(DEFAULT_LIGHT_THEME_ID, 'stillness-minimal');
+    assert.equal(DEFAULT_GUEST_THEME_ID, 'stillness-minimal');
     assert.equal(resolveDevotionalTheme('system', 'light').id, DEFAULT_LIGHT_THEME_ID);
     assert.equal(resolveDevotionalTheme('system', 'dark').id, DEFAULT_DARK_THEME_ID);
     assert.equal(resolveDevotionalTheme(null, 'dark').id, DEFAULT_DARK_THEME_ID);
@@ -191,5 +198,28 @@ describe('Devotional themes & platform style detection', () => {
 
     assert.equal(withHexAlpha('#F2ECE1', 0.82), 'rgba(242, 236, 225, 0.82)');
     assert.equal(withHexAlpha('#112645', 0.86), 'rgba(17, 38, 69, 0.86)');
+
+    assert.equal(BUILTIN_DEVOTIONAL_SKETCHES.length, 14);
+    assert.equal(isValidCustomSketchId('custom-darshan-123abc'), true);
+    assert.equal(isValidCustomSketchId('BAD ID!'), false);
+    assert.equal(isSafeSketchMaskUrl('/images/sketch/mask-01-krishna-idol.png'), true);
+    assert.equal(isSafeSketchMaskUrl('/api/sketches/asset?id=custom-darshan-123abc&variant=light'), true);
+    assert.equal(isSafeSketchMaskUrl('https://evil.example/a.png"'), false);
+    assert.equal(isSafeSketchMaskUrl('/api/sketches/asset?id=x&variant=light)url('), false);
+
+    const expandedPool = [
+      ...BUILTIN_DEVOTIONAL_SKETCHES,
+      {
+        id: 'custom-darshan-a1b2c3',
+        label: 'Darshan Smile',
+        lightUrl: '/api/sketches/asset?id=custom-darshan-a1b2c3&variant=light',
+        darkUrl: '/api/sketches/asset?id=custom-darshan-a1b2c3&variant=dark',
+        source: 'custom' as const,
+      },
+    ];
+    const pickedCustom = pickRandomSketchAsset(expandedPool, '01-krishna-idol', () => 0.999);
+    assert.equal(pickedCustom.id, 'custom-darshan-a1b2c3');
+    const avoidedRepeat = pickRandomSketchAsset(expandedPool, 'custom-darshan-a1b2c3', () => 0.999);
+    assert.notEqual(avoidedRepeat.id, 'custom-darshan-a1b2c3');
   });
 });

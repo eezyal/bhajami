@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import type { CenterSessionStatus } from '@bhajami/shared';
+import type {
+  CenterRequestedMix,
+  CenterSessionShareAccess,
+  CenterSessionStatus,
+  CenterSessionType,
+} from '@bhajami/shared';
 import { resolveCenterRequestActor } from '@/lib/center-auth';
 import {
   createCenterSession,
@@ -38,6 +43,13 @@ export async function POST(
     const body = (await request.json()) as {
       title?: string;
       sessionDate?: string;
+      sessionType?: CenterSessionType;
+      targetCount?: number;
+      requestedMix?: CenterRequestedMix;
+      occasion?: string | null;
+      deityFocus?: string | null;
+      guidelines?: string | null;
+      shareAccess?: CenterSessionShareAccess;
       maxSlots?: number;
       maxSlotsPerSinger?: number;
       preventDuplicateBhajan?: boolean;

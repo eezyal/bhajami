@@ -75,7 +75,43 @@ export function parsePitchStringOptional(raw?: string | null): PitchInfo | undef
   if (typeof raw !== 'string' || !raw.trim()) {
     return undefined;
   }
-  return parsePitchString(raw);
+  const trimmed = raw.trim();
+  const shortPanchamMatch = trimmed.match(/^([1-7](?:\.5)?)(?:\s*pancham)?$/i);
+  if (shortPanchamMatch) {
+    const step = CHROMATIC_PITCHES.find(
+      (p) => p.pancham.toLowerCase() === `${shortPanchamMatch[1]} pancham`,
+    );
+    if (step) {
+      return {
+        raw: `${step.pancham} / ${step.western}`,
+        pancham: step.pancham,
+        western: step.western,
+        semitoneFromC: step.semitoneFromC,
+      };
+    }
+  }
+  return parsePitchString(trimmed);
+}
+
+/**
+ * Formats any pitch input (e.g. `"2.5"`, `"D# / Eb"`, `"5.5 Pancham"`) into canonical
+ * dual `"Pancham / Western"` display notation (e.g. `"2.5 Pancham / D# / Eb"`).
+ */
+export function formatDualPitchLabel(raw?: string | null): string | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  const parsed = parsePitchStringOptional(raw);
+  if (!parsed) return raw.trim();
+  const trimmed = raw.trim();
+  // Verify input actually matched a known step (avoid false fallback to 2 Pancham / D for arbitrary notes)
+  const isKnown =
+    trimmed.toLowerCase().includes(parsed.pancham.toLowerCase()) ||
+    parsed.western
+      .toLowerCase()
+      .split('/')
+      .some((tok) => new RegExp(`(^|[^a-z#])${escapeRegex(tok.trim())}([^a-z#]|$)`).test(trimmed.toLowerCase())) ||
+    /^([1-7](?:\.5)?)(?:\s*pancham)?$/i.test(trimmed);
+  if (!isKnown) return trimmed;
+  return `${parsed.pancham} / ${parsed.western}`;
 }
 
 export function transposePitch(

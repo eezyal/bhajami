@@ -17,6 +17,8 @@ tools/catalog-pipeline/*.sqlite*
 tools/catalog-pipeline/*.jsonl
 tools/catalog-pipeline/__pycache__/
 **/__pycache__/
+apps/web/public/images/sketch/mask-custom-*.png
+apps/web/public/images/sketch/mask-dark-custom-*.png
 .DS_Store
 **/.DS_Store
 *.tsbuildinfo

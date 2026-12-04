@@ -3,22 +3,38 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildSlideshowSlide,
+  BUILTIN_DEVOTIONAL_SKETCHES,
   computeAutoProjectorFontSize,
+  formatDualPitchLabel,
+  formatSlideshowNextCueText,
   pickPreferredLyricsSetIndex,
+  pickRandomSketchAsset,
   pickStreamRecording,
+  resolveMobileProjectorViewport,
+  resolveProjectorStageDimensions,
   resolveSecondaryScriptIndex,
-  resolveSlideshowLayout,
+  searchBhajanIndexEntries,
   SLIDESHOW_BROADCAST_CHANNEL,
   type Bhajan,
   type BhajanIndexEntry,
+  type DevotionalSketchAsset,
   type PreferredScriptPreference,
+  type ProjectorAspectRatio,
   type SetlistItem,
   type SlideshowBroadcastMessage,
   type SlideshowBroadcastPayload,
+  type SlideshowNextCue,
   type StreamMediaMode,
   type UserPitchVoicePreference,
 } from '@bhajami/shared';
 import { RecordingVersionsModal } from './RecordingVersionsModal';
+
+const PROJECTOR_RATIO_STORAGE_KEY = 'bhajami_projector_ratio_v1';
+const PROJECTOR_RATIO_OPTIONS: ReadonlyArray<{ value: ProjectorAspectRatio; label: string }> = [
+  { value: 'auto', label: 'Auto' },
+  { value: '16:9', label: '16:9' },
+  { value: '6:4', label: '6:4' },
+];
 
 interface SlideshowOverlayProps {
   open: boolean;
@@ -37,6 +53,10 @@ interface SlideshowOverlayProps {
   onToggleMute?: () => void;
   onPlaySlideEntry?: (entry: BhajanIndexEntry) => void;
   followStream?: boolean;
+  sessionMode?: boolean;
+  alternates?: readonly SetlistItem[];
+  onActiveSlotChange?: (slotId: string | null) => void;
+  onShareDeck?: (context: { items: readonly SetlistItem[]; activeBhajanId: string | null }) => void;
   activeStreamEntry?: BhajanIndexEntry | null;
   upcomingStreamEntries?: readonly BhajanIndexEntry[];
   streamPositionLabel?: string | null;
@@ -45,6 +65,8 @@ interface SlideshowOverlayProps {
   activeStreamRecordingId?: string | null;
   streamMediaMode?: StreamMediaMode;
   onSelectRecording?: (bhajanId: string, recordingId: string) => void;
+  autoplayBlocked?: boolean;
+  sketchPool?: readonly DevotionalSketchAsset[];
 }
 
 export function SlideshowOverlay({
@@ -64,6 +86,10 @@ export function SlideshowOverlay({
   onToggleMute,
   onPlaySlideEntry,
   followStream = false,
+  sessionMode = false,
+  alternates = [],
+  onActiveSlotChange,
+  onShareDeck,
   activeStreamEntry = null,
   upcomingStreamEntries = [],
   streamPositionLabel = null,
@@ -72,22 +98,71 @@ export function SlideshowOverlay({
   activeStreamRecordingId = null,
   streamMediaMode = 'audio',
   onSelectRecording,
+  autoplayBlocked = false,
+  sketchPool,
 }: SlideshowOverlayProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const lastBroadcastPayloadRef = useRef<SlideshowBroadcastPayload | null>(null);
 
+  const [deckItems, setDeckItems] = useState<SetlistItem[]>(() => [...items]);
   const [slideIndex, setSlideIndex] = useState(0);
   const [scriptIdx, setScriptIdx] = useState(0);
   const [dualScript, setDualScript] = useState(false);
   const [showMeaning, setShowMeaning] = useState(showMeaningDefault);
   const [fontOffset, setFontOffset] = useState(0);
   const [blackout, setBlackout] = useState(false);
-  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [mobileControlsOpen, setMobileControlsOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [versionsModalOpen, setVersionsModalOpen] = useState(false);
+  const [lineupDrawerOpen, setLineupDrawerOpen] = useState(false);
+  const [quickInsertQuery, setQuickInsertQuery] = useState('');
   const [cachedCount, setCachedCount] = useState(0);
   const [viewport, setViewport] = useState({ width: 1280, height: 800 });
+  const [aspectRatio, setAspectRatio] = useState<ProjectorAspectRatio>('auto');
+  const effectiveSketchPool = useMemo(() => {
+    if (sketchPool && sketchPool.length > 0) return sketchPool;
+    return Array.isArray(BUILTIN_DEVOTIONAL_SKETCHES) ? BUILTIN_DEVOTIONAL_SKETCHES : [];
+  }, [sketchPool]);
+  const [projectorSketch, setProjectorSketch] = useState<DevotionalSketchAsset>(() =>
+    effectiveSketchPool.length > 0 && typeof pickRandomSketchAsset === 'function'
+      ? pickRandomSketchAsset(effectiveSketchPool)
+      : {
+          id: '01-krishna-idol',
+          label: 'Krishna Idol',
+          lightUrl: '/images/sketch/mask-01-krishna-idol.png',
+          darkUrl: '/images/sketch/mask-dark-01-krishna-idol.png',
+          source: 'builtin',
+        },
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const saved = window.localStorage.getItem(PROJECTOR_RATIO_STORAGE_KEY);
+      if (saved === 'auto' || saved === '16:9' || saved === '6:4') {
+        setAspectRatio(saved);
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+  }, []);
+
+  const handleAspectRatioChange = useCallback((nextRatio: ProjectorAspectRatio) => {
+    setAspectRatio(nextRatio);
+    setFontOffset(0);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(PROJECTOR_RATIO_STORAGE_KEY, nextRatio);
+      } catch {
+        // Ignore storage write errors
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    setDeckItems([...items]);
+  }, [items]);
 
   const entryMap = useMemo(() => {
     const map = new Map<string, BhajanIndexEntry>();
@@ -104,18 +179,28 @@ export function SlideshowOverlay({
     setSlideIndex(bounded);
     setShowMeaning(showMeaningDefault);
     setBlackout(false);
-    setRailCollapsed(false);
+    setMobileControlsOpen(false);
+    setLineupDrawerOpen(false);
+    setQuickInsertQuery('');
     setFontOffset(0);
   }, [initialIndex, items.length, open, showMeaningDefault]);
 
   useEffect(() => {
     if (!open || typeof window === 'undefined') return;
     const updateSize = () => {
-      setViewport({ width: window.innerWidth, height: window.innerHeight });
+      const w = Math.round(window.visualViewport?.width || window.innerWidth);
+      const h = Math.round(window.visualViewport?.height || window.innerHeight);
+      setViewport({ width: w, height: h });
     };
     updateSize();
     window.addEventListener('resize', updateSize);
-    return () => window.removeEventListener('resize', updateSize);
+    window.addEventListener('orientationchange', updateSize);
+    window.visualViewport?.addEventListener('resize', updateSize);
+    return () => {
+      window.removeEventListener('resize', updateSize);
+      window.removeEventListener('orientationchange', updateSize);
+      window.visualViewport?.removeEventListener('resize', updateSize);
+    };
   }, [open]);
 
   const watchedIdsKey = useMemo(() => {
@@ -127,8 +212,11 @@ export function SlideshowOverlay({
         .filter((id): id is string => Boolean(id))
         .join('|');
     }
-    return items.map((item) => item.bhajanId).join('|');
-  }, [activeStreamEntry?.id, followStream, items, upcomingStreamEntries]);
+    return deckItems
+      .map((item) => item.bhajanId)
+      .filter((id) => !id.startsWith('custom:'))
+      .join('|');
+  }, [activeStreamEntry?.id, deckItems, followStream, upcomingStreamEntries]);
 
   // Pre-flight bounded hydration (concurrency = 4) for 0-read offline playback
   useEffect(() => {
@@ -215,24 +303,35 @@ export function SlideshowOverlay({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  const safeIdx = items.length > 0 ? Math.max(0, Math.min(items.length - 1, slideIndex)) : 0;
-  const activeItem = !followStream ? items[safeIdx] ?? null : null;
+  const safeIdx = deckItems.length > 0 ? Math.max(0, Math.min(deckItems.length - 1, slideIndex)) : 0;
+  const activeItem = !followStream ? deckItems[safeIdx] ?? null : null;
   const liveEntry = followStream
     ? activeStreamEntry
     : activeItem
       ? entryMap.get(activeItem.bhajanId) ?? null
       : null;
   const liveBhajanId = followStream ? activeStreamEntry?.id ?? null : activeItem?.bhajanId ?? null;
-  const liveDetail = liveBhajanId ? bhajanCache[liveBhajanId] ?? null : null;
+  const liveDetail =
+    liveBhajanId && !liveBhajanId.startsWith('custom:') ? bhajanCache[liveBhajanId] ?? null : null;
+
+  useEffect(() => {
+    if (!open) return;
+    setProjectorSketch((prev) => pickRandomSketchAsset(effectiveSketchPool, prev.id));
+  }, [effectiveSketchPool, liveBhajanId, open]);
 
   // Keep non-stream explicit decks aligned when audio auto-advances to another song in the deck
   useEffect(() => {
-    if (!open || followStream || !activeStreamEntry?.id || items.length <= 1) return;
-    const matchedIdx = items.findIndex((item) => item.bhajanId === activeStreamEntry.id);
+    if (!open || followStream || sessionMode || !activeStreamEntry?.id || deckItems.length <= 1) return;
+    const matchedIdx = deckItems.findIndex((item) => item.bhajanId === activeStreamEntry.id);
     if (matchedIdx >= 0 && matchedIdx !== safeIdx) {
       setSlideIndex(matchedIdx);
     }
-  }, [activeStreamEntry?.id, followStream, items, open, safeIdx]);
+  }, [activeStreamEntry?.id, deckItems, followStream, open, safeIdx, sessionMode]);
+
+  useEffect(() => {
+    if (!open || !sessionMode || !onActiveSlotChange) return;
+    onActiveSlotChange(activeItem?.slotId ?? null);
+  }, [activeItem?.slotId, onActiveSlotChange, open, sessionMode]);
 
   const slide = useMemo(() => {
     if (!liveBhajanId) return null;
@@ -266,16 +365,37 @@ export function SlideshowOverlay({
     setVersionsModalOpen(false);
   }, [liveBhajanId, open]);
 
-  const nextTitle = useMemo(() => {
+  const nextCue: SlideshowNextCue | null = useMemo(() => {
     if (followStream) {
-      return upcomingStreamEntries[0]?.title ?? null;
+      const nextEntry = upcomingStreamEntries[0];
+      if (!nextEntry) return null;
+      return { title: nextEntry.title };
     }
-    if (safeIdx + 1 >= items.length) return null;
-    const nextItem = items[safeIdx + 1];
+    if (safeIdx + 1 >= deckItems.length) return null;
+    const nextItem = deckItems[safeIdx + 1];
     const nextEntry = entryMap.get(nextItem.bhajanId);
-    const nextDetail = bhajanCache[nextItem.bhajanId];
-    return nextDetail?.title || nextEntry?.title || nextItem.titleFallback || null;
-  }, [bhajanCache, entryMap, followStream, items, safeIdx, upcomingStreamEntries]);
+    const nextDetail = !nextItem.bhajanId.startsWith('custom:')
+      ? bhajanCache[nextItem.bhajanId]
+      : undefined;
+    const title = nextDetail?.title || nextEntry?.title || nextItem.titleFallback || '';
+    if (!title) return null;
+    const rawPitch =
+      nextItem.customPitch ||
+      (nextItem.voice === 'ladies'
+        ? nextDetail?.ladiesPitch?.raw || nextEntry?.ladiesPitchRaw
+        : nextItem.voice === 'gents'
+          ? nextDetail?.gentsPitch?.raw || nextEntry?.gentsPitchRaw
+          : undefined);
+    return {
+      title,
+      ...(nextItem.singerLabel ? { singerLabel: nextItem.singerLabel } : {}),
+      ...(rawPitch ? { customPitch: formatDualPitchLabel(rawPitch) || rawPitch } : {}),
+      ...(nextItem.voice ? { voice: nextItem.voice } : {}),
+    };
+  }, [bhajanCache, deckItems, entryMap, followStream, safeIdx, upcomingStreamEntries]);
+
+  const nextTitle = nextCue?.title ?? null;
+  const nextCueText = formatSlideshowNextCueText(nextCue, nextTitle);
 
   const activeScriptPrefKey = activeItem?.preferredScript ?? preferredScript;
   const slideKey = slide
@@ -297,37 +417,78 @@ export function SlideshowOverlay({
   const secondarySet =
     secondaryScriptIdx !== null ? lyricsSets[secondaryScriptIdx] ?? null : null;
 
-  const isShortLandscapeSplit =
-    viewport.width > viewport.height && viewport.height < 540 && viewport.width >= 500;
-  const webLayout = useMemo(
+  const { isCompactMobile, isForcedLandscape, effectiveWidth, effectiveHeight } = useMemo(
+    () => resolveMobileProjectorViewport(viewport.width, viewport.height),
+    [viewport.height, viewport.width],
+  );
+
+  // Best-effort OS landscape orientation lock when fullscreened on mobile
+  useEffect(() => {
+    if (!open || !isCompactMobile || typeof screen === 'undefined') return;
+    const orient = screen.orientation as
+      | (ScreenOrientation & { lock?: (o: string) => Promise<void>; unlock?: () => void })
+      | undefined;
+    if (!orient) return;
+    if (isFullscreen && typeof orient.lock === 'function') {
+      void orient.lock('landscape').catch(() => {});
+    }
+    return () => {
+      if (typeof orient.unlock === 'function') {
+        try {
+          orient.unlock();
+        } catch {
+          // Ignore unsupported unlock
+        }
+      }
+    };
+  }, [isCompactMobile, isFullscreen, open]);
+
+  const stageDims = useMemo(
     () =>
-      isShortLandscapeSplit
-        ? resolveSlideshowLayout({
-            viewportWidth: viewport.width,
-            viewportHeight: viewport.height,
-            railCollapsed,
-          })
-        : null,
-    [isShortLandscapeSplit, railCollapsed, viewport.height, viewport.width],
+      resolveProjectorStageDimensions({
+        viewportWidth: effectiveWidth,
+        viewportHeight: effectiveHeight,
+        aspectRatio,
+        chromeHeightPx: isCompactMobile ? 48 : 136,
+        hasMeaning: Boolean(showMeaning && slide?.meaning),
+        dualScript: Boolean(dualScript && secondarySet),
+        lines: primarySet?.lines,
+      }),
+    [
+      aspectRatio,
+      dualScript,
+      effectiveHeight,
+      effectiveWidth,
+      isCompactMobile,
+      primarySet?.lines,
+      secondarySet,
+      showMeaning,
+      slide?.meaning,
+    ],
   );
 
   const autoFontSize = useMemo(
     () =>
       computeAutoProjectorFontSize(primarySet?.lines ?? [], {
-        viewportWidth: viewport.width,
-        viewportHeight: viewport.height,
-        ...(webLayout
-          ? {
-              stageWidth: webLayout.stageWidthPx,
-              stageHeight: webLayout.stageHeightPx,
-              landscapeSplit: true,
-            }
-          : {}),
+        viewportWidth: effectiveWidth,
+        viewportHeight: effectiveHeight,
+        stageWidth: stageDims.lyricsWidthPx,
+        stageHeight: stageDims.lyricsHeightPx,
+        ...(isCompactMobile ? { landscapeSplit: true } : {}),
         dualScript: Boolean(dualScript && secondarySet),
       }),
-    [dualScript, primarySet?.lines, secondarySet, viewport.height, viewport.width, webLayout],
+    [
+      dualScript,
+      effectiveHeight,
+      effectiveWidth,
+      isCompactMobile,
+      primarySet?.lines,
+      secondarySet,
+      stageDims.lyricsHeightPx,
+      stageDims.lyricsWidthPx,
+    ],
   );
-  const fontSizePx = Math.max(18, Math.min(64, autoFontSize + fontOffset));
+  const fontSizePx = Math.max(16, Math.min(64, autoFontSize + fontOffset));
 
   const resolvedDeckTitle = streamPositionLabel || deckTitle;
 
@@ -342,9 +503,10 @@ export function SlideshowOverlay({
             type: 'CLOSED',
             deckTitle: resolvedDeckTitle,
             slideIndex: safeIdx,
-            totalSlides: followStream ? 1 : items.length,
+            totalSlides: followStream ? 1 : deckItems.length,
             slide: null,
             nextTitle: null,
+            nextCue: null,
             activeScriptIdx: safeScriptIdx,
             dualScript,
             secondScriptIdx: secondaryScriptIdx,
@@ -378,15 +540,14 @@ export function SlideshowOverlay({
     }
     const themeId =
       typeof document !== 'undefined' ? document.documentElement.dataset.theme || undefined : undefined;
-    const sketchId =
-      typeof document !== 'undefined' ? document.documentElement.dataset.sketch || undefined : undefined;
     const payload = {
       type: 'STATE',
       deckTitle: resolvedDeckTitle,
       slideIndex: safeIdx,
-      totalSlides: followStream ? 1 : items.length,
+      totalSlides: followStream ? 1 : deckItems.length,
       slide,
       nextTitle,
+      nextCue,
       activeScriptIdx: safeScriptIdx,
       dualScript,
       secondScriptIdx: secondaryScriptIdx,
@@ -396,7 +557,10 @@ export function SlideshowOverlay({
       isPlaying,
       preferredPitchVoice,
       themeId,
-      sketchId,
+      sketchId: projectorSketch.id,
+      sketchLightUrl: projectorSketch.lightUrl,
+      sketchDarkUrl: projectorSketch.darkUrl,
+      aspectRatio,
     } satisfies SlideshowBroadcastPayload;
     lastBroadcastPayloadRef.current = payload;
     try {
@@ -405,15 +569,18 @@ export function SlideshowOverlay({
       // ignore
     }
   }, [
+    aspectRatio,
     blackout,
+    deckItems.length,
     dualScript,
     followStream,
     fontSizePx,
     isPlaying,
-    items.length,
+    nextCue,
     nextTitle,
     open,
     preferredPitchVoice,
+    projectorSketch,
     resolvedDeckTitle,
     safeIdx,
     safeScriptIdx,
@@ -437,17 +604,41 @@ export function SlideshowOverlay({
 
   const goToSlide = useCallback(
     (nextIdx: number) => {
-      if (items.length <= 1) return;
-      const wrapped = ((nextIdx % items.length) + items.length) % items.length;
+      if (deckItems.length <= 1) return;
+      const wrapped = ((nextIdx % deckItems.length) + deckItems.length) % deckItems.length;
       setSlideIndex(wrapped);
-      const targetItem = items[wrapped];
+      const targetItem = deckItems[wrapped];
       const targetEntry = targetItem ? entryMap.get(targetItem.bhajanId) : undefined;
-      if (targetEntry && onPlaySlideEntry) {
+      if (!sessionMode && targetEntry && onPlaySlideEntry) {
         onPlaySlideEntry(targetEntry);
       }
     },
-    [entryMap, items, onPlaySlideEntry],
+    [deckItems, entryMap, onPlaySlideEntry, sessionMode],
   );
+
+  const insertNextInDeck = useCallback(
+    (newItem: SetlistItem, jumpImmediately = false) => {
+      setDeckItems((prev) => {
+        const next = [...prev];
+        const insertAt = Math.min(next.length, safeIdx + 1);
+        next.splice(insertAt, 0, newItem);
+        if (jumpImmediately) {
+          setSlideIndex(insertAt);
+        }
+        return next;
+      });
+      if (!newItem.bhajanId.startsWith('custom:')) {
+        void ensureDetail(newItem.bhajanId);
+      }
+    },
+    [ensureDetail, safeIdx],
+  );
+
+  const quickInsertResults = useMemo(() => {
+    const q = quickInsertQuery.trim();
+    if (!q) return [];
+    return searchBhajanIndexEntries(catalogEntries, q, { limit: 6 }).results.map((r) => r.entry);
+  }, [catalogEntries, quickInsertQuery]);
 
   const toggleFullscreen = useCallback(() => {
     if (typeof document === 'undefined') return;
@@ -467,7 +658,7 @@ export function SlideshowOverlay({
     );
   }, []);
 
-  const canStepSlides = followStream ? Boolean(onPrevTrack && onNextTrack) : items.length > 1;
+  const canStepSlides = followStream ? Boolean(onPrevTrack && onNextTrack) : deckItems.length > 1;
 
   const handleStep = useCallback(
     (direction: -1 | 1) => {
@@ -480,6 +671,11 @@ export function SlideshowOverlay({
     },
     [followStream, goToSlide, onNextTrack, onPrevTrack, safeIdx],
   );
+
+  const renderCloseHandler = useCallback(() => {
+    setMobileControlsOpen(false);
+    onClose();
+  }, [onClose]);
 
   // Projector keyboard navigation
   useEffect(() => {
@@ -494,7 +690,7 @@ export function SlideshowOverlay({
         if (document.fullscreenElement) {
           void document.exitFullscreen().catch(() => {});
         } else {
-          onClose();
+          renderCloseHandler();
         }
         return;
       }
@@ -546,10 +742,10 @@ export function SlideshowOverlay({
     canStepSlides,
     handleStep,
     lyricsSets.length,
-    onClose,
     onToggleMute,
     onTogglePlayPause,
     open,
+    renderCloseHandler,
     toggleFullscreen,
   ]);
 
@@ -557,9 +753,10 @@ export function SlideshowOverlay({
 
   const uniqueCount = followStream
     ? Math.max(1, watchedIdsKey ? watchedIdsKey.split('|').filter(Boolean).length : 1)
-    : new Set(items.map((item) => item.bhajanId)).size;
+    : new Set(deckItems.map((item) => item.bhajanId)).size;
   const allReady = cachedCount >= uniqueCount && slide.loaded;
-  const isDeck = followStream || items.length > 1;
+  const isDeck = followStream || deckItems.length > 1;
+  const showLineupButton = !followStream && (deckItems.length > 1 || alternates.length > 0 || sessionMode);
 
   const renderMetaPills = () => (
     <div className="slideshow-meta-row">
@@ -570,8 +767,11 @@ export function SlideshowOverlay({
       {slide.ragaName && <span className="badge">Raga: {slide.ragaName}</span>}
       {slide.beat && <span className="badge">Beat: {slide.beat}</span>}
       {slide.tempo && <span className="badge">{slide.tempo}</span>}
+      {slide.hasThirdSpeed && <span className="badge badge-pending">3rd Speed</span>}
       {slide.customPitch && (
-        <span className="badge badge-verified">Pitch: {slide.customPitch}</span>
+        <span className="badge badge-verified">
+          Pitch: {formatDualPitchLabel(slide.customPitch) || slide.customPitch}
+        </span>
       )}
       {!slide.customPitch && slide.gentsPitchRaw && (
         <span
@@ -587,6 +787,34 @@ export function SlideshowOverlay({
           Ladies: {slide.ladiesPitchRaw}
         </span>
       )}
+    </div>
+  );
+
+  const renderArtworkMedallion = (sizeOverridePx?: number) => (
+    <div className="slideshow-artwork-pane">
+      <button
+        type="button"
+        className="slideshow-artwork-medallion"
+        style={
+          sizeOverridePx
+            ? ({ '--projector-art-size': `${sizeOverridePx}px` } as React.CSSProperties)
+            : undefined
+        }
+        onClick={() => setProjectorSketch((prev) => pickRandomSketchAsset(effectiveSketchPool, prev.id))}
+        title="Click for another devotional picture"
+        aria-label="Change devotional picture"
+      >
+        <span
+          className="slideshow-artwork-portrait"
+          style={
+            {
+              '--projector-sketch-light': `url("${projectorSketch.lightUrl}")`,
+              '--projector-sketch-dark': `url("${projectorSketch.darkUrl}")`,
+            } as React.CSSProperties
+          }
+          aria-hidden="true"
+        />
+      </button>
     </div>
   );
 
@@ -632,7 +860,7 @@ export function SlideshowOverlay({
     );
 
   const versionsModalEl =
-    liveBhajanId && onSelectRecording ? (
+    liveBhajanId && !liveBhajanId.startsWith('custom:') && onSelectRecording ? (
       <RecordingVersionsModal
         open={versionsModalOpen}
         onClose={() => setVersionsModalOpen(false)}
@@ -644,177 +872,366 @@ export function SlideshowOverlay({
       />
     ) : null;
 
-  if (webLayout && !blackout) {
-    return (
-      <>
-        <div
-          ref={containerRef}
-          className="slideshow-overlay slideshow-overlay-landscape"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Lyrics projection: ${slide.title}`}
+  const lineupDrawerEl = lineupDrawerOpen ? (
+    <aside className="slideshow-lineup-drawer" aria-label="Session Lineup and Quick Insert">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <strong>Lineup &amp; Quick Jump ({deckItems.length})</strong>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => setLineupDrawerOpen(false)}
         >
-        {!railCollapsed && (
-          <aside
-            className="slideshow-landscape-rail"
-            style={{ width: `${webLayout.railWidthPx}px` }}
-          >
-            <div className="slideshow-landscape-rail-head">
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div className="slideshow-deck-badge" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {followStream
-                    ? resolvedDeckTitle || 'Live Projector'
-                    : isDeck
-                      ? `${deckTitle} · ${safeIdx + 1}/${items.length}`
-                      : 'Big Lyrics View'}
-                </div>
-                <span className="badge badge-verified" style={{ marginTop: '0.2rem' }}>
-                  {allReady ? `Offline ${uniqueCount}/${uniqueCount}` : `Caching ${cachedCount}/${uniqueCount}…`}
+          ✕
+        </button>
+      </div>
+      <div style={{ display: 'grid', gap: '0.35rem' }}>
+        {deckItems.map((it, idx) => {
+          const entry = entryMap.get(it.bhajanId);
+          const title = entry?.title || it.titleFallback || it.bhajanId;
+          const isCur = idx === safeIdx;
+          return (
+            <button
+              key={`${it.slotId || it.bhajanId}-${idx}`}
+              type="button"
+              className={`btn btn-sm${isCur ? ' btn-primary' : ''}`}
+              style={{ justifyContent: 'flex-start', textAlign: 'left', flexDirection: 'column', alignItems: 'flex-start', gap: '0.1rem' }}
+              onClick={() => {
+                setSlideIndex(idx);
+                setLineupDrawerOpen(false);
+              }}
+            >
+              <span>
+                {idx + 1}. {title}
+              </span>
+              {(it.singerLabel || it.customPitch) && (
+                <span style={{ fontSize: '0.72rem', opacity: 0.85 }}>
+                  {[it.singerLabel, it.customPitch].filter(Boolean).join(' · ')}
                 </span>
-              </div>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {alternates.length > 0 && (
+        <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.55rem' }}>
+          <strong style={{ fontSize: '0.84rem', display: 'block', marginBottom: '0.35rem' }}>
+            Standby Alternates (Insert Next)
+          </strong>
+          <div style={{ display: 'grid', gap: '0.3rem' }}>
+            {alternates.map((alt, i) => (
               <button
+                key={`alt-${alt.slotId || alt.bhajanId}-${i}`}
                 type="button"
                 className="btn btn-sm"
-                title="Collapse controls for full-width lyrics"
-                onClick={() => setRailCollapsed(true)}
+                style={{ justifyContent: 'space-between', textAlign: 'left' }}
+                onClick={() => {
+                  insertNextInDeck(alt, true);
+                  setLineupDrawerOpen(false);
+                }}
               >
-                «
+                <span>
+                  + {alt.titleFallback || entryMap.get(alt.bhajanId)?.title || alt.bhajanId}
+                  {alt.singerLabel ? ` (${alt.singerLabel})` : ''}
+                </span>
               </button>
-              <button type="button" className="btn btn-sm btn-danger" onClick={onClose}>
-                ✕
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.55rem' }}>
+        <strong style={{ fontSize: '0.84rem', display: 'block', marginBottom: '0.3rem' }}>
+          + Quick-Insert Impromptu Bhajan
+        </strong>
+        <input
+          type="search"
+          className="input-control"
+          placeholder="Search catalog to insert & project…"
+          value={quickInsertQuery}
+          onChange={(e) => setQuickInsertQuery(e.target.value)}
+        />
+        {quickInsertResults.length > 0 && (
+          <div style={{ display: 'grid', gap: '0.25rem', marginTop: '0.35rem' }}>
+            {quickInsertResults.map((entry) => (
+              <button
+                key={`qi-${entry.id}`}
+                type="button"
+                className="btn btn-sm"
+                style={{ justifyContent: 'flex-start', textAlign: 'left' }}
+                onClick={() => {
+                  insertNextInDeck(
+                    {
+                      bhajanId: entry.id,
+                      titleFallback: entry.title,
+                      deity: entry.deity,
+                      ragaName: entry.ragaName,
+                      beat: entry.beat,
+                      tempo: entry.tempo,
+                    },
+                    true,
+                  );
+                  setQuickInsertQuery('');
+                  setLineupDrawerOpen(false);
+                }}
+              >
+                + {entry.title} {entry.ragaName ? `(${entry.ragaName})` : ''}
               </button>
-            </div>
-
-            <div className="slideshow-landscape-rail-transport">
-              {canStepSlides && (
-                <button type="button" className="btn btn-sm" onClick={() => handleStep(-1)} aria-label="Previous bhajan">
-                  ◀
-                </button>
-              )}
-              {onTogglePlayPause && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  style={{ flex: 1 }}
-                  onClick={onTogglePlayPause}
-                >
-                  {isPlaying ? '⏸ Pause' : '▶ Play'}
-                </button>
-              )}
-              {canStepSlides && (
-                <button type="button" className="btn btn-sm btn-primary" onClick={() => handleStep(1)} aria-label="Next bhajan">
-                  ▶▶
-                </button>
-              )}
-            </div>
-
-            <div className="slideshow-landscape-rail-scroll">
-              <div className="slideshow-topbar-controls">
-                {lyricsSets.map((setItem, idx) => (
-                  <button
-                    key={`${setItem.script}-${idx}`}
-                    type="button"
-                    className={`btn btn-sm${idx === safeScriptIdx ? ' btn-primary' : ''}`}
-                    onClick={() => setScriptIdx(idx)}
-                  >
-                    {setItem.script}
-                  </button>
-                ))}
-                {lyricsSets.length > 1 && (
-                  <button
-                    type="button"
-                    className={`btn btn-sm${dualScript ? ' btn-primary' : ''}`}
-                    onClick={() => setDualScript((v) => !v)}
-                  >
-                    Dual
-                  </button>
-                )}
-                <button type="button" className="btn btn-sm" onClick={() => setFontOffset((v) => Math.max(-12, v - 3))}>A-</button>
-                <button type="button" className="btn btn-sm" onClick={() => setFontOffset(0)}>Auto</button>
-                <button type="button" className="btn btn-sm" onClick={() => setFontOffset((v) => Math.min(20, v + 3))}>A+</button>
-                <button
-                  type="button"
-                  className={`btn btn-sm${showMeaning ? ' btn-primary' : ''}`}
-                  onClick={() => setShowMeaning((v) => !v)}
-                >
-                  Meaning
-                </button>
-                <button type="button" className="btn btn-sm" onClick={() => setBlackout(true)}>
-                  Blackout
-                </button>
-                <button type="button" className="btn btn-sm" onClick={openProjectorWindow}>
-                  Projector
-                </button>
-                {slideRecordings.length > 1 && onSelectRecording && (
-                  <button
-                    type="button"
-                    className="btn btn-sm versions-trigger-btn"
-                    onClick={() => setVersionsModalOpen(true)}
-                    title="Switch audio or video version"
-                  >
-                    ♫ {slideActiveRecIdx + 1}/{slideRecordings.length}
-                  </button>
-                )}
-              </div>
-
-              {renderMetaPills()}
-              {slide.notes && <p className="field-hint" style={{ margin: 0 }}>{slide.notes}</p>}
-
-              {showMeaning && slide.meaning && (
-                <div className="slideshow-landscape-meaning">
-                  <strong>Meaning</strong>
-                  <p style={{ margin: '0.25rem 0 0' }}>{slide.meaning}</p>
-                </div>
-              )}
-            </div>
-          </aside>
+            ))}
+          </div>
         )}
-
-        <main className="slideshow-landscape-main">
-          <div className="slideshow-landscape-titlebar">
-            {railCollapsed && (
-              <button type="button" className="btn btn-sm" onClick={() => setRailCollapsed(false)}>
-                ☰ Controls
-              </button>
-            )}
-            <h1 className="slideshow-landscape-title">{slide.title}</h1>
-            {railCollapsed && (
-              <button type="button" className="btn btn-sm btn-danger" onClick={onClose}>
-                ✕
-              </button>
-            )}
-          </div>
-          <div className="slideshow-landscape-lyrics-scroll">
-            <div className="slideshow-landscape-lyrics-inner">{renderLyricsBody()}</div>
-          </div>
-        </main>
       </div>
-      {versionsModalEl}
-    </>
-    );
-  }
+    </aside>
+  ) : null;
+
+  const overlayClassName = [
+    'slideshow-overlay',
+    isCompactMobile ? 'slideshow-overlay-compact-mobile slideshow-overlay-compact-landscape' : '',
+    isForcedLandscape ? 'slideshow-overlay-forced-landscape' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const forcedStyle = isForcedLandscape
+    ? ({
+        '--forced-land-w': `${effectiveWidth}px`,
+        '--forced-land-h': `${effectiveHeight}px`,
+      } as React.CSSProperties)
+    : undefined;
 
   return (
     <>
+      {isForcedLandscape && <div className="slideshow-forced-backdrop" aria-hidden="true" />}
       <div
         ref={containerRef}
-        className="slideshow-overlay"
+        className={overlayClassName}
+        style={forcedStyle}
         role="dialog"
         aria-modal="true"
         aria-label={`Lyrics projection: ${slide.title}`}
       >
-      <header className="slideshow-topbar">
+      {isCompactMobile ? (
+        <header className="slideshow-topbar slideshow-topbar-compact">
+          <div className="slideshow-topbar-left">
+            {canStepSlides && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => handleStep(-1)}
+                aria-label="Previous bhajan"
+              >
+                ◀
+              </button>
+            )}
+            {sessionMode && liveEntry && onPlaySlideEntry ? (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => {
+                  if (isLiveStreamSlide && onTogglePlayPause) onTogglePlayPause();
+                  else onPlaySlideEntry(liveEntry);
+                }}
+                aria-label={isLiveStreamSlide && isPlaying ? 'Pause practice audio' : 'Play practice audio'}
+              >
+                {isLiveStreamSlide && isPlaying ? '⏸' : '▶'}
+              </button>
+            ) : (
+              onTogglePlayPause && (
+                <button
+                  type="button"
+                  data-play-toggle="true"
+                  className="btn btn-sm btn-primary"
+                  onClick={onTogglePlayPause}
+                  aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
+                >
+                  {isPlaying ? '⏸' : '▶'}
+                </button>
+              )
+            )}
+            {canStepSlides && (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => handleStep(1)}
+                aria-label="Next bhajan"
+              >
+                ▶▶
+              </button>
+            )}
+            {lyricsSets.length > 1 && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setScriptIdx((idx) => (idx + 1) % lyricsSets.length)}
+                title="Switch lyrics script"
+              >
+                {primarySet?.script || 'Script'}
+              </button>
+            )}
+          </div>
+
+          <div className="slideshow-topbar-controls">
+            <button
+              type="button"
+              className={`btn btn-sm${mobileControlsOpen ? ' btn-primary' : ''}`}
+              aria-expanded={mobileControlsOpen}
+              aria-label="Toggle projector controls"
+              onClick={() => setMobileControlsOpen((v) => !v)}
+            >
+              ⚙ Controls
+            </button>
+            <button type="button" className="btn btn-sm btn-danger" onClick={renderCloseHandler}>
+              ✕ Close
+            </button>
+          </div>
+
+          {mobileControlsOpen && (
+            <div className="slideshow-mobile-controls-sheet" role="region" aria-label="Projector options">
+              {lyricsSets.length > 1 && (
+                <div className="segmented-pills" role="group" aria-label="Projection script">
+                  {lyricsSets.map((setItem, idx) => (
+                    <button
+                      key={`mob-${setItem.script}-${idx}`}
+                      type="button"
+                      className="segmented-pill-btn"
+                      aria-pressed={idx === safeScriptIdx}
+                      onClick={() => setScriptIdx(idx)}
+                    >
+                      {setItem.script}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {lyricsSets.length > 1 && (
+                <button
+                  type="button"
+                  className={`btn btn-sm${dualScript ? ' btn-primary' : ''}`}
+                  aria-pressed={dualScript}
+                  onClick={() => setDualScript((v) => !v)}
+                >
+                  Dual
+                </button>
+              )}
+
+              <div className="slideshow-zoom-group" role="group" aria-label="Lyrics size">
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setFontOffset((v) => Math.max(-12, v - 3))}
+                  aria-label="Decrease lyrics size"
+                >
+                  A-
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setFontOffset(0)}
+                >
+                  Auto
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setFontOffset((v) => Math.min(20, v + 3))}
+                  aria-label="Increase lyrics size"
+                >
+                  A+
+                </button>
+              </div>
+
+              <div className="segmented-pills" role="group" aria-label="Projector aspect ratio">
+                {PROJECTOR_RATIO_OPTIONS.map((opt) => (
+                  <button
+                    key={`mob-ratio-${opt.value}`}
+                    type="button"
+                    className="segmented-pill-btn"
+                    aria-pressed={aspectRatio === opt.value}
+                    onClick={() => handleAspectRatioChange(opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                className={`btn btn-sm${showMeaning ? ' btn-primary' : ''}`}
+                aria-pressed={showMeaning}
+                onClick={() => setShowMeaning((v) => !v)}
+              >
+                Meaning
+              </button>
+
+              <button
+                type="button"
+                className={`btn btn-sm${blackout ? ' btn-primary' : ''}`}
+                aria-pressed={blackout}
+                onClick={() => setBlackout((v) => !v)}
+              >
+                {blackout ? 'Show Lyrics' : 'Blackout'}
+              </button>
+
+              {showLineupButton && (
+                <button
+                  type="button"
+                  className={`btn btn-sm${lineupDrawerOpen ? ' btn-primary' : ''}`}
+                  onClick={() => {
+                    setMobileControlsOpen(false);
+                    setLineupDrawerOpen((v) => !v);
+                  }}
+                >
+                  ☰ Lineup
+                </button>
+              )}
+
+              {onShareDeck && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => onShareDeck({ items: deckItems, activeBhajanId: liveBhajanId })}
+                >
+                  ↗ Share
+                </button>
+              )}
+
+              {slideRecordings.length > 1 && onSelectRecording && (
+                <button
+                  type="button"
+                  className="btn btn-sm versions-trigger-btn"
+                  onClick={() => {
+                    setMobileControlsOpen(false);
+                    setVersionsModalOpen(true);
+                  }}
+                >
+                  ♫ {slideActiveRecIdx + 1}/{slideRecordings.length}
+                </button>
+              )}
+
+              <button type="button" className="btn btn-sm" onClick={toggleFullscreen}>
+                {isFullscreen ? 'Exit Full' : 'Fullscreen'}
+              </button>
+
+              {nextCueText && (
+                <div className="slideshow-mobile-next-hint">{nextCueText}</div>
+              )}
+            </div>
+          )}
+        </header>
+      ) : (
+        <header className="slideshow-topbar">
         <div className="slideshow-topbar-left">
           <span className="slideshow-deck-badge">
             {followStream
               ? resolvedDeckTitle || 'Live Projector'
               : isDeck
-                ? `${deckTitle} · ${safeIdx + 1}/${items.length}`
+                ? `${deckTitle} · ${safeIdx + 1}/${deckItems.length}`
                 : 'Big Lyrics View'}
           </span>
           <span className="badge badge-verified">
             {allReady ? `Offline Ready · ${uniqueCount}/${uniqueCount}` : `Caching ${cachedCount}/${uniqueCount}…`}
           </span>
+          {sessionMode && <span className="badge">Live Hall Mode (Audio Off)</span>}
         </div>
 
         <div className="slideshow-topbar-controls">
@@ -873,6 +1290,21 @@ export function SlideshowOverlay({
             </button>
           </div>
 
+          <div className="segmented-pills" role="group" aria-label="Projector aspect ratio">
+            {PROJECTOR_RATIO_OPTIONS.map((opt) => (
+              <button
+                key={`ratio-${opt.value}`}
+                type="button"
+                className="segmented-pill-btn"
+                aria-pressed={aspectRatio === opt.value}
+                onClick={() => handleAspectRatioChange(opt.value)}
+                title={`Fit projector font & layout for ${opt.label} screen`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
           <button
             type="button"
             className={`btn btn-sm${showMeaning ? ' btn-primary' : ''}`}
@@ -901,6 +1333,27 @@ export function SlideshowOverlay({
             Projector Window
           </button>
 
+          {showLineupButton && (
+            <button
+              type="button"
+              className={`btn btn-sm${lineupDrawerOpen ? ' btn-primary' : ''}`}
+              onClick={() => setLineupDrawerOpen((v) => !v)}
+            >
+              ☰ Lineup
+            </button>
+          )}
+
+          {onShareDeck && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => onShareDeck({ items: deckItems, activeBhajanId: liveBhajanId })}
+              title="Share projector link"
+            >
+              ↗ Share
+            </button>
+          )}
+
           <button
             type="button"
             className="btn btn-sm"
@@ -910,7 +1363,7 @@ export function SlideshowOverlay({
             {isFullscreen ? 'Exit Full' : 'Fullscreen'}
           </button>
 
-          <button type="button" className="btn btn-sm btn-danger" onClick={onClose}>
+          <button type="button" className="btn btn-sm btn-danger" onClick={renderCloseHandler}>
             ✕ Close
           </button>
 
@@ -926,87 +1379,67 @@ export function SlideshowOverlay({
           )}
         </div>
       </header>
+      )}
 
-      <main className="slideshow-stage">
+      <main
+        className="slideshow-stage"
+        onClick={() => {
+          if (mobileControlsOpen) setMobileControlsOpen(false);
+        }}
+      >
         {blackout ? (
           <div className="slideshow-blackout" aria-label="Blackout pause screen">
             <div className="slideshow-blackout-om">ॐ</div>
             <p className="slideshow-blackout-sub">Om Sai Ram · Press B or click Show Lyrics to resume</p>
           </div>
         ) : (
-          <div className="slideshow-box">
+          <div
+            className={`slideshow-box${aspectRatio !== 'auto' ? ' slideshow-box-framed' : ''}`}
+            style={
+              aspectRatio !== 'auto'
+                ? {
+                    width: `${stageDims.frameWidthPx}px`,
+                    height: `${stageDims.frameHeightPx}px`,
+                  }
+                : undefined
+            }
+          >
+            {autoplayBlocked && !isPlaying && !sessionMode && onTogglePlayPause && (
+              <button
+                type="button"
+                data-play-toggle="true"
+                className="slideshow-autoplay-pill"
+                onClick={onTogglePlayPause}
+              >
+                ▶ Tap anywhere or click to start audio
+              </button>
+            )}
+
             <div className="slideshow-head">
               <h1 className="slideshow-title">{slide.title}</h1>
-              <div className="slideshow-meta-row">
-                {slide.singerLabel && (
-                  <span className="badge badge-verified">Lead: {slide.singerLabel}</span>
-                )}
-                {slide.deity && <span className="badge">{slide.deity}</span>}
-                {slide.ragaName && <span className="badge">Raga: {slide.ragaName}</span>}
-                {slide.beat && <span className="badge">Beat: {slide.beat}</span>}
-                {slide.tempo && <span className="badge">{slide.tempo}</span>}
-                {slide.customPitch && (
-                  <span className="badge badge-verified">Pitch: {slide.customPitch}</span>
-                )}
-                {!slide.customPitch && slide.gentsPitchRaw && (
-                  <span
-                    className={`badge${preferredPitchVoice === 'gents' ? ' badge-verified' : ''}`}
-                  >
-                    Gents: {slide.gentsPitchRaw}
-                  </span>
-                )}
-                {!slide.customPitch && slide.ladiesPitchRaw && (
-                  <span
-                    className={`badge${preferredPitchVoice === 'ladies' ? ' badge-verified' : ''}`}
-                  >
-                    Ladies: {slide.ladiesPitchRaw}
-                  </span>
-                )}
-              </div>
-              {slide.notes && <p className="field-hint" style={{ margin: '0.25rem 0 0' }}>{slide.notes}</p>}
+              {renderMetaPills()}
+              {slide.notes && (
+                <p className="field-hint" style={{ margin: '0.25rem 0 0' }}>
+                  {slide.notes}
+                </p>
+              )}
             </div>
 
-            {primarySet && primarySet.lines.length > 0 ? (
-              <div
-                className={`slideshow-lyrics-grid${dualScript && secondarySet ? ' slideshow-lyrics-dual' : ''}`}
-              >
-                <div className="slideshow-lyrics-col" style={{ fontSize: `${fontSizePx}px` }}>
-                  {dualScript && secondarySet && (
-                    <div className="slideshow-col-label">{primarySet.script}</div>
-                  )}
-                  {primarySet.lines.map((line, i) =>
-                    line.trim().length === 0 ? (
-                      <div key={`p-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
-                    ) : (
-                      <div key={`p-${i}-${line}`} className="slideshow-lyric-line">
-                        {line}
-                      </div>
-                    ),
-                  )}
-                </div>
+            <div
+              className={`slideshow-split-layout${stageDims.useSideBySideArtwork ? '' : ' slideshow-split-stacked'}`}
+              style={
+                {
+                  '--projector-art-col': `${stageDims.artworkColPx}px`,
+                  '--projector-art-size': `${stageDims.artworkSizePx}px`,
+                } as React.CSSProperties
+              }
+            >
+              {renderArtworkMedallion()}
 
-                {dualScript && secondarySet && (
-                  <div className="slideshow-lyrics-col" style={{ fontSize: `${fontSizePx}px` }}>
-                    <div className="slideshow-col-label">{secondarySet.script}</div>
-                    {secondarySet.lines.map((line, i) =>
-                      line.trim().length === 0 ? (
-                        <div key={`s-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
-                      ) : (
-                        <div key={`s-${i}-${line}`} className="slideshow-lyric-line">
-                          {line}
-                        </div>
-                      ),
-                    )}
-                  </div>
-                )}
+              <div className="slideshow-content-pane">
+                {renderLyricsBody()}
               </div>
-            ) : (
-              <div className="slideshow-empty">
-                {slide.loaded
-                  ? 'Lyrics are not available for this bhajan yet.'
-                  : 'Loading bhajan lyrics…'}
-              </div>
-            )}
+            </div>
 
             {showMeaning && slide.meaning && (
               <p className="slideshow-meaning">
@@ -1017,42 +1450,61 @@ export function SlideshowOverlay({
         )}
       </main>
 
-      <footer className="slideshow-bottombar">
-        <div className="slideshow-bottom-actions">
-          {canStepSlides && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => handleStep(-1)}
-            >
-              ◀ Prev Bhajan
-            </button>
-          )}
-          {onTogglePlayPause && (
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              onClick={onTogglePlayPause}
-            >
-              {isPlaying ? '⏸ Pause Audio' : '▶ Play Audio'}
-            </button>
-          )}
-          {canStepSlides && (
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              onClick={() => handleStep(1)}
-            >
-              Next Bhajan ▶
-            </button>
-          )}
-        </div>
-        <div className="slideshow-next-hint">
-          {nextTitle ? `Next: ${nextTitle}` : 'Esc Close · B Blackout · +/- Size · F Fullscreen'}
-        </div>
-      </footer>
+      {!isCompactMobile && (
+        <footer className="slideshow-bottombar">
+          <div className="slideshow-bottom-actions">
+            {canStepSlides && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => handleStep(-1)}
+              >
+                ◀ Prev Bhajan
+              </button>
+            )}
+            {sessionMode && liveEntry && onPlaySlideEntry ? (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  if (isLiveStreamSlide && onTogglePlayPause) onTogglePlayPause();
+                  else onPlaySlideEntry(liveEntry);
+                }}
+              >
+                {isLiveStreamSlide && isPlaying ? '⏸ Practice Audio' : '▶ Practice Audio'}
+              </button>
+            ) : (
+              onTogglePlayPause && (
+                <button
+                  type="button"
+                  data-play-toggle="true"
+                  className="btn btn-sm btn-primary"
+                  onClick={onTogglePlayPause}
+                >
+                  {isPlaying ? '⏸ Pause Audio' : '▶ Play Audio'}
+                </button>
+              )
+            )}
+            {canStepSlides && (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => handleStep(1)}
+              >
+                Next Bhajan ▶
+              </button>
+            )}
+          </div>
+          <div className="slideshow-next-hint">
+            {nextCueText || 'Esc Close · B Blackout · +/- Size · F Fullscreen'}
+          </div>
+        </footer>
+      )}
+      {isForcedLandscape && lineupDrawerEl}
+      {isForcedLandscape && versionsModalEl}
     </div>
-    {versionsModalEl}
+    {!isForcedLandscape && lineupDrawerEl}
+    {!isForcedLandscape && versionsModalEl}
   </>
   );
 }

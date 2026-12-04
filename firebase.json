@@ -5,14 +5,24 @@
   },
   "apphosting": {
     "backendId": "bhajami-web",
-    "rootDir": "/",
+    "rootDir": ".",
     "ignore": [
       "node_modules",
+      "**/node_modules",
       ".git",
+      "**/.next",
+      "**/.next-verify",
       "firebase-debug.log",
       "firebase-debug.*.log",
       "apps/mobile",
-      "tools/catalog-pipeline"
+      "tools",
+      "apps/web/.env",
+      "apps/web/.env.local",
+      "apps/web/data/uploads",
+      "apps/web/data/duplicate-clearance-log.jsonl",
+      "apps/web/data/email-outbox.json",
+      "apps/web/data/corrections-store.json",
+      "apps/web/data/centers-store.json"
     ]
   },
   "auth": {
@@ -20,9 +30,10 @@
       "anonymous": false,
       "emailPassword": true,
       "googleSignIn": {
-        "oAuthBrandDisplayName": "bhaJami",
+        "oAuthBrandDisplayName": "bhaJamISai",
         "supportEmail": "pschax@gmail.com",
         "authorizedRedirectUris": [
+          "https://bhajamisai.app/__/auth/handler",
           "https://saibhajanverse.firebaseapp.com/__/auth/handler",
           "http://localhost:3000"
         ]

@@ -6,6 +6,7 @@ import {
   buildTemporaryPlaylistQueue,
   computeSameRagaEntries,
   computeSimilarBhajans,
+  createRandomShuffleSeed,
   groupRecommendationsByRaga,
   isKaraokeOrInstrumentalRecording,
   isSpecialOrInstrumentalTrack,
@@ -629,5 +630,79 @@ describe('Similar-Raga Recommendations & Stream Queue Engine', () => {
     // computeSameRagaEntries returns matching playable raga siblings excluding self
     const sameRaga = computeSameRagaEntries(multilingualEntries[0], multilingualEntries, 10);
     assert.deepEqual(sameRaga.map((e) => e.id).sort(), ['en-1', 'skt-hi-1']);
+  });
+
+  it('creates varied non-deterministic shuffle seeds that avoid immediate repeats', () => {
+    const seeds = new Set<number>();
+    let prev: number | undefined;
+    for (let i = 0; i < 8; i += 1) {
+      const next = createRandomShuffleSeed(prev);
+      assert.ok(Number.isInteger(next) && next >= 1);
+      if (prev !== undefined) {
+        assert.notEqual(next, prev);
+      }
+      seeds.add(next);
+      prev = next;
+    }
+    assert.ok(seeds.size >= 4);
+
+    // Build larger catalog to verify different random seeds reorder stream results.
+    const twentyEntries: BhajanIndexEntry[] = Array.from({ length: 20 }, (_, i) => ({
+      ...SAMPLE_ENTRIES[0],
+      id: `bhajan-${i + 1}`,
+      slug: `bhajan-${i + 1}`,
+      title: `Bhajan ${i + 1}`,
+    }));
+    const orderA = buildStreamQueue(twentyEntries, {
+      mode: 'discovery',
+      likedIds: [],
+      seed: createRandomShuffleSeed(),
+    }).map((e) => e.id);
+    const orderB = buildStreamQueue(twentyEntries, {
+      mode: 'discovery',
+      likedIds: [],
+      seed: createRandomShuffleSeed(),
+    }).map((e) => e.id);
+    assert.notDeepEqual(orderA, orderB);
+  });
+
+  it('varies Home recommendations across seeds for both zero-like Featured and liked picks while preserving raga priority', () => {
+    const twentyEntries: BhajanIndexEntry[] = Array.from({ length: 20 }, (_, i) => ({
+      ...SAMPLE_ENTRIES[0],
+      id: `feat-${i + 1}`,
+      slug: `feat-${i + 1}`,
+      title: `Featured Bhajan ${String(i + 1).padStart(2, '0')}`,
+      ragaName: i < 10 ? 'Bowli' : 'Kalyani',
+      deity: i % 2 === 0 ? 'Ganesha' : 'Sai',
+    }));
+
+    // Unseeded stays deterministic
+    const detA = computeSimilarBhajans([], twentyEntries, { limit: 9 }).map((r) => r.entry.id);
+    const detB = computeSimilarBhajans([], twentyEntries, { limit: 9 }).map((r) => r.entry.id);
+    assert.deepEqual(detA, detB);
+
+    // Seeded Featured fallback varies across distinct seeds
+    const featA = computeSimilarBhajans([], twentyEntries, { limit: 9, seed: 101 }).map(
+      (r) => r.entry.id,
+    );
+    const featB = computeSimilarBhajans([], twentyEntries, { limit: 9, seed: 202 }).map(
+      (r) => r.entry.id,
+    );
+    assert.equal(featA.length, 9);
+    assert.equal(featB.length, 9);
+    assert.notDeepEqual(featA, featB);
+
+    // Seeded with-likes varies within relevance bands while keeping matched-raga entries in the top band
+    const likedA = computeSimilarBhajans(['feat-1'], twentyEntries, { limit: 8, seed: 303 }).map(
+      (r) => r.entry.id,
+    );
+    const likedB = computeSimilarBhajans(['feat-1'], twentyEntries, { limit: 8, seed: 404 }).map(
+      (r) => r.entry.id,
+    );
+    assert.equal(likedA.length, 8);
+    assert.equal(likedB.length, 8);
+    assert.notDeepEqual(likedA, likedB);
+    assert.ok(likedA.every((id) => Number(id.split('-')[1]) <= 10));
+    assert.ok(likedB.every((id) => Number(id.split('-')[1]) <= 10));
   });
 });

@@ -58,6 +58,7 @@ interface StreamRadioViewProps {
   userQueue?: BhajanIndexEntry[];
   playingFromUserQueue?: boolean;
   likedSet: Set<string>;
+  canLike?: boolean;
   autoPlay: boolean;
   onToggleAutoPlay: () => void;
   onToggleLike: (bhajanId: string) => void;
@@ -85,8 +86,10 @@ interface StreamRadioViewProps {
   lyricsFontSizeOverride?: number;
   onLyricsFontSizeChange?: (nextSize: number) => void;
   onPlayingStateChange?: (playing: boolean) => void;
+  onAutoplayBlockedChange?: (blocked: boolean) => void;
   miniDockFlashToken?: number;
   onOpenProjector?: () => void;
+  onShareCurrent?: () => void;
   onSuggestLyrics?: (bhajanId: string, preferredMode?: 'lyric_correction' | 'alternate_lyrics') => void;
   selectedRecordingId?: string | null;
   onSelectRecording?: (recordingId: string | null) => void;
@@ -181,6 +184,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
       userQueue = [],
       playingFromUserQueue = false,
       likedSet,
+      canLike = true,
       autoPlay,
       onToggleAutoPlay,
       onToggleLike,
@@ -208,8 +212,10 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
       lyricsFontSizeOverride,
       onLyricsFontSizeChange,
       onPlayingStateChange,
+      onAutoplayBlockedChange,
       miniDockFlashToken = 0,
       onOpenProjector,
+      onShareCurrent,
       onSuggestLyrics,
       selectedRecordingId: controlledRecordingId,
       onSelectRecording,
@@ -220,6 +226,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     const ytRef = useRef<YouTubeSegmentPlayerHandle>(null);
     const miniLyricsScrollRef = useRef<HTMLDivElement>(null);
     const [isPlaying, setIsPlaying] = useState(false);
+    const [autoplayBlocked, setAutoplayBlocked] = useState(false);
     const [isDockFlashing, setIsDockFlashing] = useState(false);
     const [audioBuffering, setAudioBuffering] = useState(false);
     const [audioError, setAudioError] = useState<string | null>(null);
@@ -327,6 +334,10 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
   }, [effectivePlaying, onPlayingStateChange]);
 
   useEffect(() => {
+    onAutoplayBlockedChange?.(autoplayBlocked);
+  }, [autoplayBlocked, onAutoplayBlockedChange]);
+
+  useEffect(() => {
     if (!minimized || miniDockFlashToken <= 0) return;
     setIsDockFlashing(false);
     let stopTimer: ReturnType<typeof setTimeout> | null = null;
@@ -411,6 +422,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     setAudioCurrentSec(0);
     setAudioDurationSec(0);
     setAudioError(null);
+    setAutoplayBlocked(false);
     const el = audioRef.current;
     if (!el || !isDirectAudio || !audioUrl) {
       setIsPlaying(false);
@@ -419,21 +431,45 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     }
 
     let cancelled = false;
+    let canPlayListener: (() => void) | null = null;
+
     if (el.getAttribute('src') !== audioUrl) {
       el.src = audioUrl;
       el.load();
     }
-    if (autoPlay) {
+
+    const attemptPlay = () => {
+      if (cancelled) return;
       setAudioBuffering(true);
       const playPromise = el.play();
       if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch(() => {
-          if (!cancelled) {
-            setIsPlaying(false);
-            setAudioBuffering(false);
+        playPromise.catch((err: unknown) => {
+          if (cancelled) return;
+          const errName =
+            err && typeof err === 'object' && 'name' in err
+              ? String((err as { name?: unknown }).name || '')
+              : '';
+          if (errName === 'AbortError') {
+            if (!canPlayListener) {
+              canPlayListener = () => {
+                canPlayListener = null;
+                attemptPlay();
+              };
+              el.addEventListener('canplay', canPlayListener, { once: true });
+            }
+            return;
+          }
+          setIsPlaying(false);
+          setAudioBuffering(false);
+          if (errName === 'NotAllowedError') {
+            setAutoplayBlocked(true);
           }
         });
       }
+    };
+
+    if (autoPlay) {
+      attemptPlay();
     } else {
       setIsPlaying(false);
       setAudioBuffering(false);
@@ -441,6 +477,9 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
 
     return () => {
       cancelled = true;
+      if (canPlayListener) {
+        el.removeEventListener('canplay', canPlayListener);
+      }
       try {
         el.pause();
         el.removeAttribute('src');
@@ -450,6 +489,42 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
       }
     };
   }, [activeRec?.id, audioUrl, autoPlay, currentEntry?.id, isDirectAudio]);
+
+  useEffect(() => {
+    if (!autoplayBlocked || !autoPlay || typeof document === 'undefined') {
+      return;
+    }
+    const unlockAutoplay = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('[data-play-toggle="true"]')) {
+        setAutoplayBlocked(false);
+        return;
+      }
+      if (isDirectAudio && audioUrl && audioRef.current?.paused) {
+        setAudioError(null);
+        setAudioBuffering(true);
+        const playPromise = audioRef.current.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch(() => {
+            setAudioBuffering(false);
+          });
+        }
+        setAutoplayBlocked(false);
+      } else if (!audioUrl && activeRec?.youtubeVideoId) {
+        ytRef.current?.play();
+        setAutoplayBlocked(false);
+      }
+    };
+
+    document.addEventListener('pointerdown', unlockAutoplay, { capture: true });
+    document.addEventListener('keydown', unlockAutoplay, { capture: true });
+    document.addEventListener('touchstart', unlockAutoplay, { capture: true });
+    return () => {
+      document.removeEventListener('pointerdown', unlockAutoplay, { capture: true });
+      document.removeEventListener('keydown', unlockAutoplay, { capture: true });
+      document.removeEventListener('touchstart', unlockAutoplay, { capture: true });
+    };
+  }, [activeRec?.youtubeVideoId, audioUrl, autoPlay, autoplayBlocked, isDirectAudio]);
 
   const handleSeekAudio = useCallback((nextSec: number) => {
     const el = audioRef.current;
@@ -506,6 +581,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
   }, [activeRec?.youtubeVideoId, audioUrl, pendingYtPlay, ytMiniExpanded]);
 
   const handleTogglePlayPause = useCallback(() => {
+    setAutoplayBlocked(false);
     if (isDirectAudio && audioUrl) {
       const audioEl = audioRef.current;
       if (!audioEl) return;
@@ -568,13 +644,13 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     const artist =
       [currentEntry.deity, currentEntry.ragaName || currentBhajan?.raga?.name]
         .filter(Boolean)
-        .join(' · ') || 'bhaJami';
+        .join(' · ') || 'bhaJamISai';
     try {
       if (typeof MediaMetadata !== 'undefined') {
         ms.metadata = new MediaMetadata({
           title: currentEntry.title,
           artist,
-          album: 'bhaJami · Sathya Sai Bhajans',
+          album: 'bhaJamISai · Sathya Sai Bhajans',
         });
       }
       ms.playbackState = effectivePlaying ? 'playing' : 'paused';
@@ -720,7 +796,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
               >
                 Random Stream
               </button>
-              {likedSet.size >= 3 && (
+              {canLike && likedSet.size >= 3 && (
                 <button
                   type="button"
                   className="segmented-pill-btn"
@@ -730,14 +806,16 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                   For You
                 </button>
               )}
-              <button
-                type="button"
-                className="segmented-pill-btn"
-                aria-pressed={!tempPlaylistLabel && mode === 'liked_only'}
-                onClick={() => onModeChange('liked_only')}
-              >
-                Liked Radio ({likedSet.size})
-              </button>
+              {canLike && (
+                <button
+                  type="button"
+                  className="segmented-pill-btn"
+                  aria-pressed={!tempPlaylistLabel && mode === 'liked_only'}
+                  onClick={() => onModeChange('liked_only')}
+                >
+                  Liked Radio ({likedSet.size})
+                </button>
+              )}
             </div>
           </div>
 
@@ -978,6 +1056,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                 </button>
                 <button
                   type="button"
+                  data-play-toggle="true"
                   className="btn btn-sm btn-primary mini-icon-btn mini-btn-play"
                   aria-label={effectivePlaying ? 'Pause' : 'Play'}
                   onClick={handleTogglePlayPause}
@@ -993,15 +1072,17 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                 >
                   ▶▶
                 </button>
-                <button
-                  type="button"
-                  className="like-btn mini-icon-btn mini-btn-like"
-                  aria-pressed={isLiked}
-                  aria-label={isLiked ? `Unlike ${currentEntry.title}` : `Like ${currentEntry.title}`}
-                  onClick={() => onToggleLike(currentEntry.id)}
-                >
-                  {isLiked ? '♥' : '♡'}
-                </button>
+                {canLike && (
+                  <button
+                    type="button"
+                    className="like-btn mini-icon-btn mini-btn-like"
+                    aria-pressed={isLiked}
+                    aria-label={isLiked ? `Unlike ${currentEntry.title}` : `Like ${currentEntry.title}`}
+                    onClick={() => onToggleLike(currentEntry.id)}
+                  >
+                    {isLiked ? '♥' : '♡'}
+                  </button>
+                )}
                 {hasExpandedMinimizedYt && (
                   <button
                     type="button"
@@ -1145,6 +1226,17 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                   </button>
                 )}
 
+                {onShareCurrent && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={onShareCurrent}
+                    title="Copy shareable link for this bhajan"
+                  >
+                    ↗ Share
+                  </button>
+                )}
+
                 <div className="stream-controls-row">
                   <button
                     type="button"
@@ -1154,15 +1246,17 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                   >
                     ◀ Prev
                   </button>
-                  <button
-                    type="button"
-                    className="like-btn"
-                    aria-pressed={isLiked}
-                    aria-label={isLiked ? `Unlike ${currentEntry.title}` : `Like ${currentEntry.title}`}
-                    onClick={() => onToggleLike(currentEntry.id)}
-                  >
-                    {isLiked ? '♥ Liked' : '♡ Like'}
-                  </button>
+                  {canLike && (
+                    <button
+                      type="button"
+                      className="like-btn"
+                      aria-pressed={isLiked}
+                      aria-label={isLiked ? `Unlike ${currentEntry.title}` : `Like ${currentEntry.title}`}
+                      onClick={() => onToggleLike(currentEntry.id)}
+                    >
+                      {isLiked ? '♥ Liked' : '♡ Like'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn btn-sm btn-primary"
@@ -1207,10 +1301,12 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                     setIsPlaying(true);
                     setAudioBuffering(false);
                     setAudioError(null);
+                    setAutoplayBlocked(false);
                   }}
                   onPlay={() => {
                     setIsPlaying(true);
                     setAudioError(null);
+                    setAutoplayBlocked(false);
                   }}
                   onPause={() => {
                     setIsPlaying(false);
@@ -1250,6 +1346,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                     <div className="devotional-scrubber-row">
                       <button
                         type="button"
+                        data-play-toggle="true"
                         className="btn btn-sm btn-primary mini-icon-btn"
                         onClick={handleTogglePlayPause}
                         aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
@@ -1404,7 +1501,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                             className="mini-lyrics-script-btn"
                             onClick={() => onSuggestLyrics(currentEntry.id, 'lyric_correction')}
                           >
-                            + Suggest Lyrics
+                            + Suggest Change
                           </button>
                         )}
                       </div>
@@ -1615,9 +1712,9 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                             type="button"
                             className="btn btn-sm"
                             onClick={() => onSuggestLyrics(currentEntry.id, 'lyric_correction')}
-                            title="Suggest a lyric correction or alternate script for admin approval"
+                            title="Suggest a lyric, metadata, or audio change for admin review"
                           >
-                            ✎ Suggest Lyrics
+                            ✎ Suggest Change
                           </button>
                         )}
                       </div>
@@ -1667,10 +1764,10 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                             className="btn btn-sm btn-primary"
                             onClick={() => onSuggestLyrics(currentEntry.id, 'lyric_correction')}
                           >
-                            + Suggest Lyrics
+                            + Suggest Change
                           </button>
                           <span className="field-hint" style={{ margin: 0 }}>
-                            Enters Admin Queue for approval · No login required (submitted as Universal Sairam when signed out)
+                            Enters Admin Queue as a Change Request · No login required (submitted as Universal Sairam when signed out)
                           </span>
                         </div>
                       )}
@@ -1778,17 +1875,19 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                                 </span>
                               </span>
                             </button>
-                            <div className="track-row-actions">
-                              <button
-                                type="button"
-                                className="like-btn mini-icon-btn"
-                                aria-pressed={liked}
-                                aria-label={liked ? `Unlike ${entry.title}` : `Like ${entry.title}`}
-                                onClick={() => onToggleLike(entry.id)}
-                              >
-                                {liked ? '♥' : '♡'}
-                              </button>
-                            </div>
+                            {canLike && (
+                              <div className="track-row-actions">
+                                <button
+                                  type="button"
+                                  className="like-btn mini-icon-btn"
+                                  aria-pressed={liked}
+                                  aria-label={liked ? `Unlike ${entry.title}` : `Like ${entry.title}`}
+                                  onClick={() => onToggleLike(entry.id)}
+                                >
+                                  {liked ? '♥' : '♡'}
+                                </button>
+                              </div>
+                            )}
                           </div>
                         );
                       })}
@@ -1859,15 +1958,17 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                                   + Queue
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                className="like-btn mini-icon-btn"
-                                aria-pressed={liked}
-                                aria-label={liked ? `Unlike ${entry.title}` : `Like ${entry.title}`}
-                                onClick={() => onToggleLike(entry.id)}
-                              >
-                                {liked ? '♥' : '♡'}
-                              </button>
+                              {canLike && (
+                                <button
+                                  type="button"
+                                  className="like-btn mini-icon-btn"
+                                  aria-pressed={liked}
+                                  aria-label={liked ? `Unlike ${entry.title}` : `Like ${entry.title}`}
+                                  onClick={() => onToggleLike(entry.id)}
+                                >
+                                  {liked ? '♥' : '♡'}
+                                </button>
+                              )}
                             </div>
                           </div>
                         );
@@ -1875,7 +1976,9 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                     </div>
                   ) : (
                     <p className="field-hint" style={{ margin: 0 }}>
-                      Raga metadata is not yet listed for this track. Tap ♡ Like on bhajans you enjoy to unlock personalized Raga suggestions.
+                      {canLike
+                        ? 'Raga metadata is not yet listed for this track. Tap ♡ Like on bhajans you enjoy to unlock personalized Raga suggestions.'
+                        : 'Raga metadata is not yet listed for this track. Sign in to unlock personalized Raga suggestions.'}
                     </p>
                   )}
                 </div>
@@ -1952,7 +2055,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                 </details>
               )}
               <p className="kbd-shortcuts-hint">
-                Shortcuts: <kbd>Space</kbd> Play/Pause · <kbd>N</kbd>/<kbd>P</kbd> Next/Prev · <kbd>L</kbd> Like · <kbd>M</kbd> Mute · <kbd>/</kbd> Search
+                Shortcuts: <kbd>Space</kbd> Play/Pause · <kbd>N</kbd>/<kbd>P</kbd> Next/Prev · {canLike ? <><kbd>L</kbd> Like · </> : null}<kbd>M</kbd> Mute · <kbd>/</kbd> Search
               </p>
             </div>
           )}

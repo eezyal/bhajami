@@ -6,9 +6,19 @@ on:
   workflow_dispatch:
     inputs:
       max_songs_per_run:
-        description: 'Max Sai Rhythms detail pages to process per run (default 300; ~55 min)'
+        description: 'Max Sai Rhythms detail pages to process per run (default 60 for fast delta sweeps)'
         required: false
-        default: '300'
+        default: '60'
+        type: string
+      sairhythms_rescan_pages:
+        description: 'Rolling Sai Rhythms directory pages to scan per run after backfill (default 12)'
+        required: false
+        default: '12'
+        type: string
+      sairhythms_refresh_stale:
+        description: 'Max oldest synced Sai Rhythms songs to check via conditional GET ETag per run (default 15)'
+        required: false
+        default: '15'
         type: string
       skip_sairhythms:
         description: 'Skip Sai Rhythms crawl (fast index-only rebuild from existing Firestore docs)'
@@ -21,27 +31,32 @@ on:
         default: false
         type: boolean
       run_youtube:
-        description: 'Run YouTube sync after Sai Rhythms (recommended after initial Sai Rhythms backfill finishes)'
+        description: 'Run incremental YouTube sync (always enabled on schedule when YOUTUBE_API_KEY is set)'
         required: false
-        default: false
+        default: true
         type: boolean
       max_youtube_videos:
-        description: 'Max videos per YouTube source when run_youtube is true (default 200)'
+        description: 'Max videos per YouTube source when run_youtube is true (default 100)'
         required: false
-        default: '200'
+        default: '100'
         type: string
       run_sssmediacentre:
-        description: 'Run SSS Media Centre (Bhajan A Day) MP3 enrichment when URLs seed file exists'
+        description: 'Run SSS Media Centre MP3 delta sync via seed list + robots.txt sitemap (enabled on schedule)'
+        required: false
+        default: true
+        type: boolean
+      max_sssmediacentre_items:
+        description: 'Max SSS Media Centre /listen pages to process per run (default 40)'
+        required: false
+        default: '40'
+        type: string
+      force_downstream:
+        description: 'Force full-catalog enrich/dedup/index rebuild even when 0 deltas were ingested'
         required: false
         default: false
         type: boolean
-      max_sssmediacentre_items:
-        description: 'Max SSS Media Centre /listen pages to process per run (default 200)'
-        required: false
-        default: '200'
-        type: string
       run_duplicate_check:
-        description: 'Run daily proximity duplicate checker and queue candidates for Admin Review'
+        description: 'Run proximity duplicate checker when deltas occur or during weekly maintenance'
         required: false
         default: true
         type: boolean
@@ -51,12 +66,12 @@ on:
         default: false
         type: boolean
       run_enrich_missing_lyrics:
-        description: 'Reconcile & enrich missing-lyrics bhajans via multi-source YouTube/Sai Rhythms lyrics proximity (SSS Media default)'
+        description: 'Reconcile & enrich missing-lyrics bhajans when deltas occur or during weekly maintenance'
         required: false
         default: true
         type: boolean
       run_auto_resolve_duplicates:
-        description: 'Run heuristic auto-resolver right after duplicate check (always enabled on daily schedule)'
+        description: 'Run heuristic auto-resolver after duplicate check when deltas occur or during weekly maintenance'
         required: false
         default: true
         type: boolean
@@ -109,13 +124,17 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
-          MAX_SONGS: ${{ inputs.max_songs_per_run || '300' }}
+          EVENT_NAME: ${{ github.event_name }}
+          MAX_SONGS: ${{ inputs.max_songs_per_run || '60' }}
+          SR_RESCAN_PAGES: ${{ inputs.sairhythms_rescan_pages || '12' }}
+          SR_REFRESH_STALE: ${{ inputs.sairhythms_refresh_stale || '15' }}
           SKIP_SAIRHYTHMS: ${{ inputs.skip_sairhythms || 'false' }}
           NORMALIZE_LEGACY_YT: ${{ inputs.normalize_legacy_youtube || 'false' }}
-          RUN_YOUTUBE: ${{ inputs.run_youtube || 'false' }}
-          MAX_YT_VIDEOS: ${{ inputs.max_youtube_videos || '200' }}
-          RUN_SSSMC: ${{ inputs.run_sssmediacentre || 'false' }}
-          MAX_SSSMC_ITEMS: ${{ inputs.max_sssmediacentre_items || '200' }}
+          RUN_YOUTUBE: ${{ github.event_name == 'schedule' && 'true' || inputs.run_youtube }}
+          MAX_YT_VIDEOS: ${{ inputs.max_youtube_videos || '100' }}
+          RUN_SSSMC: ${{ github.event_name == 'schedule' && 'true' || inputs.run_sssmediacentre }}
+          MAX_SSSMC_ITEMS: ${{ inputs.max_sssmediacentre_items || '40' }}
+          FORCE_DOWNSTREAM: ${{ inputs.force_downstream || 'false' }}
           RUN_DUPLICATE_CHECK: ${{ github.event_name == 'schedule' && 'true' || inputs.run_duplicate_check }}
           CLASSIFY_SPECIAL_TRACKS: ${{ inputs.classify_special_tracks || 'false' }}
           RUN_ENRICH_MISSING_LYRICS: ${{ github.event_name == 'schedule' && 'true' || inputs.run_enrich_missing_lyrics }}
@@ -131,37 +150,66 @@ jobs:
           chmod 600 "$SA_PATH"
           export GOOGLE_APPLICATION_CREDENTIALS="$SA_PATH"
 
+          CATALOG_DELTAS=0
+          extract_bhajan_writes() {
+            python3 - "$1" <<'PY'
+          import json, sys
+          raw = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+          start = raw.rfind("\n{")
+          snippet = raw[start + 1:] if start != -1 else raw[raw.find("{"):] if "{" in raw else "{}"
+          try:
+              data = json.loads(snippet)
+              print(int(data.get("bhajanWrites", data.get("firestoreWrites", 0)) or 0))
+          except Exception:
+              print(0)
+          PY
+          }
+
           if [ "$SKIP_SAIRHYTHMS" != "true" ]; then
-            echo "Running Sai Rhythms delta slice (max ${MAX_SONGS} songs)..."
+            echo "Running Sai Rhythms rolling delta slice (max ${MAX_SONGS} songs, ${SR_RESCAN_PAGES} discovery pages, ${SR_REFRESH_STALE} stale ETag checks)..."
+            SR_OUT="${{ runner.temp }}/sr-summary.json"
             python3 tools/catalog-pipeline/crawl_sairhythms.py \
               --delta-only \
               --max-songs-per-run "$MAX_SONGS" \
+              --rescan-discovery-pages "$SR_RESCAN_PAGES" \
+              --refresh-stale-limit "$SR_REFRESH_STALE" \
+              --stale-days 60 \
               --publish-firestore \
-              --max-firestore-writes 4000
+              --max-firestore-writes 4000 | tee "$SR_OUT"
+            SR_WRITES=$(extract_bhajan_writes "$SR_OUT")
+            CATALOG_DELTAS=$((CATALOG_DELTAS + SR_WRITES))
+            echo "Sai Rhythms bhajanWrites=${SR_WRITES}"
           else
             echo "Sai Rhythms step skipped (skip_sairhythms=true)."
           fi
 
           if [ "$RUN_YOUTUBE" = "true" ] && [ -n "$YOUTUBE_API_KEY" ]; then
             echo "Running incremental YouTube Prasanthi Mandir Live sync (max ${MAX_YT_VIDEOS})..."
+            YT_ML_OUT="${{ runner.temp }}/yt-mandir.json"
             python3 tools/catalog-pipeline/sync_youtube.py \
               --source youtube_mandir_live \
               --incremental \
               --max-videos "$MAX_YT_VIDEOS" \
               --liveness-check-limit 30 \
               --publish-firestore \
-              --max-firestore-writes 4000
+              --max-firestore-writes 4000 | tee "$YT_ML_OUT"
+            YT_ML_WRITES=$(extract_bhajan_writes "$YT_ML_OUT")
+            CATALOG_DELTAS=$((CATALOG_DELTAS + YT_ML_WRITES))
 
             echo "Running incremental YouTube Sri Sathya Sai Bhajans sync (max ${MAX_YT_VIDEOS})..."
+            YT_SSS_OUT="${{ runner.temp }}/yt-sss.json"
             python3 tools/catalog-pipeline/sync_youtube.py \
               --source youtube_sss_bhajans \
               --incremental \
               --max-videos "$MAX_YT_VIDEOS" \
               --liveness-check-limit 30 \
               --publish-firestore \
-              --max-firestore-writes 4000
+              --max-firestore-writes 4000 | tee "$YT_SSS_OUT"
+            YT_SSS_WRITES=$(extract_bhajan_writes "$YT_SSS_OUT")
+            CATALOG_DELTAS=$((CATALOG_DELTAS + YT_SSS_WRITES))
+            echo "YouTube bhajanWrites=$((YT_ML_WRITES + YT_SSS_WRITES))"
           else
-            echo "YouTube step skipped (run_youtube=${RUN_YOUTUBE}; Sai Rhythms backfill takes priority)."
+            echo "YouTube step skipped (run_youtube=${RUN_YOUTUBE}; YOUTUBE_API_KEY present=$([ -n "$YOUTUBE_API_KEY" ] && echo yes || echo no))."
           fi
 
           if [ "$NORMALIZE_LEGACY_YT" = "true" ]; then
@@ -169,16 +217,26 @@ jobs:
             python3 tools/catalog-pipeline/normalize_legacy_youtube_docs.py \
               --publish-firestore \
               --max-firestore-writes 4000
+            CATALOG_DELTAS=$((CATALOG_DELTAS + 1))
           fi
 
-          if [ "$RUN_SSSMC" = "true" ] && [ -f "tools/catalog-pipeline/sssmc_bhajan_a_day_urls.txt" ]; then
-            echo "Running SSS Media Centre (Bhajan A Day) MP3 enrichment (max ${MAX_SSSMC_ITEMS})..."
-            python3 tools/catalog-pipeline/sync_sssmediacentre.py \
-              --urls-file tools/catalog-pipeline/sssmc_bhajan_a_day_urls.txt \
-              --catalog-source firestore \
-              --max-items-per-run "$MAX_SSSMC_ITEMS" \
-              --publish-firestore \
+          if [ "$RUN_SSSMC" = "true" ]; then
+            echo "Running SSS Media Centre delta sync (seed list + robots.txt sitemap, max ${MAX_SSSMC_ITEMS})..."
+            SSSMC_OUT="${{ runner.temp }}/sssmc-summary.json"
+            SSSMC_ARGS=(
+              --catalog-source firestore
+              --discover-sitemap
+              --max-items-per-run "$MAX_SSSMC_ITEMS"
+              --publish-firestore
               --max-firestore-writes 4000
+            )
+            if [ -f "tools/catalog-pipeline/sssmc_bhajan_a_day_urls.txt" ]; then
+              SSSMC_ARGS+=(--urls-file tools/catalog-pipeline/sssmc_bhajan_a_day_urls.txt)
+            fi
+            python3 tools/catalog-pipeline/sync_sssmediacentre.py "${SSSMC_ARGS[@]}" | tee "$SSSMC_OUT"
+            SSSMC_WRITES=$(extract_bhajan_writes "$SSSMC_OUT")
+            CATALOG_DELTAS=$((CATALOG_DELTAS + SSSMC_WRITES))
+            echo "SSS Media Centre bhajanWrites=${SSSMC_WRITES}"
           fi
 
           if [ "$CLASSIFY_SPECIAL_TRACKS" = "true" ]; then
@@ -187,51 +245,70 @@ jobs:
               --source firestore \
               --publish-firestore \
               --max-firestore-writes 800
+            CATALOG_DELTAS=$((CATALOG_DELTAS + 1))
           fi
 
-          if [ "$RUN_ENRICH_MISSING_LYRICS" != "false" ]; then
-            echo "Running multi-source missing-lyrics reconciliation & enrichment..."
-            python3 tools/catalog-pipeline/enrich_missing_lyrics.py \
+          # Weekly full maintenance pass on Sunday morning (UTC day 7, hour < 12)
+          IS_WEEKLY_MAINTENANCE="false"
+          UTC_DOW=$(date -u +%u)
+          UTC_HOUR=$(date -u +%H)
+          if [ "$UTC_DOW" = "7" ] && [ "$((10#$UTC_HOUR))" -lt 12 ]; then
+            IS_WEEKLY_MAINTENANCE="true"
+          fi
+
+          SHOULD_RUN_DOWNSTREAM="false"
+          if [ "$CATALOG_DELTAS" -gt 0 ] || [ "$FORCE_DOWNSTREAM" = "true" ] || [ "$IS_WEEKLY_MAINTENANCE" = "true" ] || [ "$SKIP_SAIRHYTHMS" = "true" ]; then
+            SHOULD_RUN_DOWNSTREAM="true"
+          fi
+          echo "Delta gate: catalog_deltas=${CATALOG_DELTAS} weekly_maintenance=${IS_WEEKLY_MAINTENANCE} force_downstream=${FORCE_DOWNSTREAM} -> run_downstream=${SHOULD_RUN_DOWNSTREAM}"
+
+          if [ "$SHOULD_RUN_DOWNSTREAM" = "true" ]; then
+            if [ "$RUN_ENRICH_MISSING_LYRICS" != "false" ]; then
+              echo "Running multi-source missing-lyrics reconciliation & enrichment..."
+              python3 tools/catalog-pipeline/enrich_missing_lyrics.py \
+                --source firestore \
+                --apply \
+                --publish-firestore \
+                --search-sss-youtube \
+                --max-writes 1500 \
+                --format summary
+            else
+              echo "Missing-lyrics enricher skipped (run_enrich_missing_lyrics=false)."
+            fi
+
+            if [ "$RUN_DUPLICATE_CHECK" != "false" ]; then
+              echo "Running proximity duplicate checker..."
+              python3 tools/catalog-pipeline/check_duplicates.py \
+                --source firestore \
+                --publish-firestore \
+                --min-score 0.78 \
+                --max-candidates 600 \
+                --max-firestore-writes 1200
+            else
+              echo "Duplicate checker skipped (run_duplicate_check=false)."
+            fi
+
+            if [ "$RUN_AUTO_RESOLVE_DUPLICATES" != "false" ]; then
+              echo "Running heuristic duplicate auto-resolver..."
+              python3 tools/catalog-pipeline/auto_resolve_duplicates.py \
+                --source firestore \
+                --apply \
+                --publish-firestore \
+                --max-writes 2500 \
+                --sample 20 \
+                --format json
+            else
+              echo "Auto-resolver skipped (run_auto_resolve_duplicates=false)."
+            fi
+
+            echo "Rebuilding bounded Firestore search shards and catalogMeta/latest..."
+            python3 tools/catalog-pipeline/index_builder.py \
               --source firestore \
-              --apply \
               --publish-firestore \
-              --search-sss-youtube \
-              --max-writes 1500 \
-              --format summary
+              --max-firestore-writes 4000
           else
-            echo "Missing-lyrics enricher skipped (run_enrich_missing_lyrics=false)."
+            echo "0 catalog deltas ingested and not weekly maintenance window — skipping full-catalog enrich/dedup/index rebuild to save Firestore reads/writes."
           fi
-
-          if [ "$RUN_DUPLICATE_CHECK" != "false" ]; then
-            echo "Running daily proximity duplicate checker..."
-            python3 tools/catalog-pipeline/check_duplicates.py \
-              --source firestore \
-              --publish-firestore \
-              --min-score 0.78 \
-              --max-candidates 600 \
-              --max-firestore-writes 1200
-          else
-            echo "Duplicate checker skipped (run_duplicate_check=false)."
-          fi
-
-          if [ "$RUN_AUTO_RESOLVE_DUPLICATES" != "false" ]; then
-            echo "Running heuristic duplicate auto-resolver..."
-            python3 tools/catalog-pipeline/auto_resolve_duplicates.py \
-              --source firestore \
-              --apply \
-              --publish-firestore \
-              --max-writes 2500 \
-              --sample 20 \
-              --format json
-          else
-            echo "Auto-resolver skipped (run_auto_resolve_duplicates=false)."
-          fi
-
-          echo "Rebuilding bounded Firestore search shards and catalogMeta/latest..."
-          python3 tools/catalog-pipeline/index_builder.py \
-            --source firestore \
-            --publish-firestore \
-            --max-firestore-writes 4000
 
       - name: Clean up temporary credentials
         if: always()

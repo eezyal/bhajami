@@ -1,10 +1,16 @@
 {
-  "name": "bhaJami — Sathya Sai Bhajans Studio",
-  "short_name": "bhaJami",
+  "name": "bhaJamISai — Sathya Sai Bhajans Studio",
+  "short_name": "bhaJamISai",
   "description": "Sathya Sai Bhajans streaming radio, pitch/raga jam studio, and Samithi projector.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#fdf8f0",
   "theme_color": "#c84b0f",
-  "icons": []
+  "icons": [
+    {
+      "src": "/images/brand/icon-gold.png?v=2",
+      "sizes": "192x192",
+      "type": "image/png"
+    }
+  ]
 }

@@ -176,6 +176,49 @@ export const ALLOWED_META_KEYS = new Set([
   'notes',
 ]);
 
+const META_MAX_LENGTH: Partial<Record<string, number>> = {
+  title: 200,
+  arohanam: 200,
+  avarohanam: 200,
+  deity: 120,
+  raga: 120,
+  ragaName: 120,
+  tala: 120,
+  notesRange: 120,
+  category: 120,
+  beat: 60,
+  tempo: 60,
+  gentsPitchRaw: 60,
+  ladiesPitchRaw: 60,
+  pitch: 60,
+  language: 60,
+  firstLineSargam: 500,
+  firstLineWestern: 500,
+  meaning: 2000,
+  notes: 2000,
+};
+
+/**
+ * Normalizes http(s) URLs (prepending https:// for bare domains like youtu.be/...)
+ * and optionally preserves /api/uploaded-audio?file=... paths so firestore.rules regex passes.
+ */
+export function normalizeHttpOrUploadedUrl(
+  raw: string,
+  allowRelativeUploaded = false,
+): string | null {
+  const cleaned = raw.replace(/[\r\n]+/g, '').trim();
+  if (!cleaned) return null;
+  if (allowRelativeUploaded && cleaned.startsWith('/api/uploaded-audio?file=')) {
+    return cleaned.slice(0, 1000);
+  }
+  const withScheme =
+    !/^https?:\/\//i.test(cleaned) && /^[a-z0-9.-]+\.[a-z]{2,}(?:[/:?#]|$)/i.test(cleaned)
+      ? `https://${cleaned}`
+      : cleaned;
+  if (!/^https?:\/\/.+/i.test(withScheme)) return null;
+  return withScheme.slice(0, 1000);
+}
+
 export function sanitizeProposedMetadata(
   meta: ProposedMetadataPatch | undefined,
 ): Record<string, string | number> | null {
@@ -188,7 +231,16 @@ export function sanitizeProposedMetadata(
       continue;
     }
     if (typeof v === 'string' && v.trim() !== '') {
-      cleaned[k] = v.trim();
+      if (k === 'sheetMusicUrl') {
+        const normalizedUrl = normalizeHttpOrUploadedUrl(v, false);
+        if (normalizedUrl) {
+          cleaned[k] = normalizedUrl.slice(0, 500);
+        }
+        continue;
+      }
+      const maxLen = META_MAX_LENGTH[k] ?? 500;
+      const trimmed = v.trim().slice(0, maxLen);
+      if (trimmed) cleaned[k] = trimmed;
     }
   }
   return Object.keys(cleaned).length > 0 ? cleaned : null;
@@ -198,14 +250,21 @@ function sanitizeAudioSubmission(
   audio: AudioSubmissionInfo | null | undefined,
 ): Record<string, unknown> | null {
   if (!audio || typeof audio.url !== 'string' || !audio.url.trim()) return null;
+  const normalizedUrl = normalizeHttpOrUploadedUrl(audio.url, true);
+  if (!normalizedUrl) return null;
   const out: Record<string, unknown> = {
-    url: audio.url.trim(),
-    label: (audio.label || 'Community Audio Recording').trim(),
+    url: normalizedUrl,
+    label: (audio.label || 'Community Audio Recording').trim().slice(0, 200),
   };
   if (typeof audio.mimeType === 'string' && audio.mimeType.trim()) {
-    out.mimeType = audio.mimeType.trim();
+    out.mimeType = audio.mimeType.trim().slice(0, 80);
   }
-  if (typeof audio.durationSec === 'number' && Number.isFinite(audio.durationSec)) {
+  if (
+    typeof audio.durationSec === 'number' &&
+    Number.isFinite(audio.durationSec) &&
+    audio.durationSec >= 0 &&
+    audio.durationSec <= 7200
+  ) {
     out.durationSec = audio.durationSec;
   }
   if (audio.sourceKind === 'uploaded_file' || audio.sourceKind === 'external_url') {
@@ -219,27 +278,27 @@ export function buildRuleCompliantCorrectionFields(
   hasAuthToken: boolean,
 ): Record<string, unknown> {
   return {
-    bhajanId: c.bhajanId,
-    bhajanTitle: c.bhajanTitle,
+    bhajanId: String(c.bhajanId || '').trim().slice(0, 120),
+    bhajanTitle: String(c.bhajanTitle || '').trim().slice(0, 200),
     submissionType: c.submissionType || 'lyric_correction',
-    script: c.script,
-    alternateScriptKind: c.alternateScriptKind ?? null,
-    originalLyrics: c.originalLyrics,
-    proposedLyrics: c.proposedLyrics,
+    script: (String(c.script || 'Roman').trim() || 'Roman').slice(0, 40),
+    alternateScriptKind: c.alternateScriptKind ? c.alternateScriptKind.trim().slice(0, 40) : null,
+    originalLyrics: Array.isArray(c.originalLyrics) ? c.originalLyrics.slice(0, 200) : [],
+    proposedLyrics: Array.isArray(c.proposedLyrics) ? c.proposedLyrics.slice(0, 200) : [],
     proposedMetadata: sanitizeProposedMetadata(c.proposedMetadata),
     audioSubmission: sanitizeAudioSubmission(c.audioSubmission),
-    reasonOrSource: c.reasonOrSource,
-    submitterUid: hasAuthToken && c.submitterUid ? c.submitterUid : null,
-    submitterName: c.submitterName,
-    submitterEmail: c.submitterEmail,
+    reasonOrSource: String(c.reasonOrSource || '').slice(0, 1000),
+    submitterUid: hasAuthToken && c.submitterUid ? String(c.submitterUid).slice(0, 128) : null,
+    submitterName: String(c.submitterName || '').trim().slice(0, 120),
+    submitterEmail: String(c.submitterEmail || '').trim().slice(0, 254),
     status: c.status,
     createdAt: c.createdAt,
     reviewedAt: c.reviewedAt ?? null,
-    reviewedBy: c.reviewedBy ?? null,
-    reviewNote: c.reviewNote ?? null,
+    reviewedBy: c.reviewedBy ? String(c.reviewedBy).slice(0, 254) : null,
+    reviewNote: c.reviewNote ? String(c.reviewNote).slice(0, 1000) : null,
     infoRequestedAt: c.infoRequestedAt ?? null,
-    infoRequestNote: c.infoRequestNote ?? null,
-    contributorReply: c.contributorReply ?? null,
+    infoRequestNote: c.infoRequestNote ? String(c.infoRequestNote).slice(0, 2000) : null,
+    contributorReply: c.contributorReply ? String(c.contributorReply).slice(0, 4000) : null,
     contributorRepliedAt: c.contributorRepliedAt ?? null,
   };
 }
@@ -776,11 +835,178 @@ export function invalidateCloudOverridesCache(): void {
   invalidateCloudCatalogCaches();
 }
 
+export interface CloudWriteResult {
+  ok: boolean;
+  status?: number;
+  errorMessage?: string;
+}
+
+function parseFirestoreErrorBody(rawText: string, status: number): string {
+  try {
+    const parsed = JSON.parse(rawText) as { error?: { message?: string; status?: string } };
+    const msg = parsed?.error?.message?.trim();
+    const code = parsed?.error?.status?.trim();
+    if (msg && code) return `${code}: ${msg}`;
+    if (msg) return msg;
+  } catch {
+    // Non-JSON response
+  }
+  return rawText.trim().slice(0, 240) || `HTTP ${status}`;
+}
+
+function decodeJwtPayloadSafe(
+  idToken: string | null | undefined,
+): { sub?: string; aud?: string; provider?: string; exp?: number } {
+  if (!idToken) return {};
+  try {
+    const parts = idToken.split('.');
+    if (parts.length < 2) return {};
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const jsonStr = Buffer.from(b64, 'base64').toString('utf8');
+    const obj = JSON.parse(jsonStr) as {
+      sub?: unknown;
+      aud?: unknown;
+      exp?: unknown;
+      firebase?: { sign_in_provider?: unknown };
+    };
+    return {
+      sub: typeof obj.sub === 'string' ? obj.sub : undefined,
+      aud: typeof obj.aud === 'string' ? obj.aud : undefined,
+      provider:
+        typeof obj.firebase?.sign_in_provider === 'string'
+          ? obj.firebase.sign_in_provider
+          : undefined,
+      exp: typeof obj.exp === 'number' ? obj.exp : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Inspects outbound `lyricCorrections` payload + JWT non-secret claims against `firestore.rules`
+ * so 403 rejections report exact failing predicates without leaking tokens, emails, or lyrics.
+ */
+function diagnoseCorrectionRuleCompliance(
+  fields: Record<string, unknown>,
+  idToken: string | null | undefined,
+  docId: string,
+): string {
+  const failures: string[] = [];
+  const claims = decodeJwtPayloadSafe(idToken);
+  const submitterUid = typeof fields.submitterUid === 'string' ? fields.submitterUid : null;
+  const uidMatch = idToken ? Boolean(claims.sub && submitterUid && claims.sub === submitterUid) : submitterUid === null;
+
+  if (idToken) {
+    if (!claims.sub) failures.push('token_decode_failed');
+    if (claims.provider === 'anonymous') failures.push('provider_anonymous');
+    if (!claims.provider) failures.push('provider_missing');
+    if (claims.aud && claims.aud !== PROJECT_ID) failures.push(`aud_mismatch:${claims.aud}`);
+    if (claims.exp && claims.exp * 1000 < Date.now()) failures.push('token_expired');
+    if (!submitterUid || claims.sub !== submitterUid) failures.push('uid_mismatch');
+  } else {
+    if (docId.length < 10 || docId.length > 120) failures.push(`bad_docId:${docId.length}`);
+    if (submitterUid !== null) failures.push('univ_uid_nonnull');
+    if (fields.submitterName !== 'Universal Sairam') failures.push('univ_sairam_name_mismatch');
+    if (fields.submitterEmail !== 'universal-sairam@bhajami.app') failures.push('univ_sairam_email_mismatch');
+  }
+
+  const s = (k: string) => (typeof fields[k] === 'string' ? (fields[k] as string) : null);
+  const bhajanId = s('bhajanId');
+  const bhajanTitle = s('bhajanTitle');
+  const script = s('script');
+  const reason = s('reasonOrSource');
+  const subName = s('submitterName');
+  const subEmail = s('submitterEmail');
+  const createdAt = s('createdAt');
+
+  if (!bhajanId || bhajanId.length < 1 || bhajanId.length > 120) failures.push('bad_bhajanId');
+  if (!bhajanTitle || bhajanTitle.length < 1 || bhajanTitle.length > 200) failures.push('bad_bhajanTitle');
+  if (!script || script.length < 1 || script.length > 40) failures.push('bad_script');
+  if (!Array.isArray(fields.originalLyrics) || fields.originalLyrics.length > 200) failures.push('bad_originalLyrics');
+  if (!Array.isArray(fields.proposedLyrics) || fields.proposedLyrics.length > 200) failures.push('bad_proposedLyrics');
+  if (fields.submissionType === 'new_bhajan' && Array.isArray(fields.proposedLyrics) && fields.proposedLyrics.length < 1) {
+    failures.push('new_bhajan_empty_lyrics');
+  }
+  if (reason === null || reason.length > 1000) failures.push('bad_reasonOrSource');
+  if (!subName || subName.length < 1 || subName.length > 120) failures.push('bad_submitterName');
+  if (!subEmail || subEmail.length < 3 || subEmail.length > 254) failures.push('bad_email');
+  if (fields.status !== 'pending') failures.push(`bad_status:${String(fields.status)}`);
+  if (!createdAt || createdAt.length < 10 || createdAt.length > 64 || !/^\d{4}-\d{2}-\d{2}/.test(createdAt)) {
+    failures.push('bad_createdAt');
+  }
+
+  for (const modKey of [
+    'reviewedAt',
+    'reviewedBy',
+    'reviewNote',
+    'infoRequestedAt',
+    'infoRequestNote',
+    'contributorReply',
+    'contributorRepliedAt',
+  ]) {
+    if (fields[modKey] !== undefined && fields[modKey] !== null) {
+      failures.push(`non_null_mod_field:${modKey}`);
+    }
+  }
+
+  const meta = fields.proposedMetadata;
+  const metaKeys: string[] = [];
+  if (meta !== undefined && meta !== null) {
+    if (typeof meta !== 'object' || Array.isArray(meta)) {
+      failures.push('bad_meta_type');
+    } else {
+      for (const [k, v] of Object.entries(meta as Record<string, unknown>)) {
+        metaKeys.push(k);
+        if (!ALLOWED_META_KEYS.has(k)) failures.push(`bad_meta_key:${k}`);
+        if (k === 'sheetMusicUrl' && typeof v === 'string' && v !== '' && (v.length > 500 || !/^https?:\/\//.test(v))) {
+          failures.push('bad_meta_val:sheetMusicUrl');
+        }
+        const maxLen = META_MAX_LENGTH[k];
+        if (maxLen && typeof v === 'string' && v.length > maxLen) {
+          failures.push(`bad_meta_val:${k}`);
+        }
+      }
+    }
+  }
+
+  const audio = fields.audioSubmission;
+  const audioKeys: string[] = [];
+  if (audio !== undefined && audio !== null) {
+    if (typeof audio !== 'object' || Array.isArray(audio)) {
+      failures.push('bad_audio_type');
+    } else {
+      const a = audio as Record<string, unknown>;
+      for (const k of Object.keys(a)) {
+        audioKeys.push(k);
+        if (!['url', 'label', 'mimeType', 'durationSec', 'sourceKind'].includes(k)) {
+          failures.push(`bad_audio_key:${k}`);
+        }
+      }
+      if (
+        typeof a.url !== 'string' ||
+        a.url.length < 1 ||
+        a.url.length > 1000 ||
+        !/^(https?:\/\/|\/api\/uploaded-audio\?file=)/.test(a.url)
+      ) {
+        failures.push('bad_audio_url');
+      }
+      if (typeof a.label !== 'string' || a.label.length > 200) {
+        failures.push('bad_audio_label');
+      }
+    }
+  }
+
+  return `auth=${idToken ? 'bearer' : 'none'} provider=${claims.provider || 'missing'} aud=${claims.aud || 'missing'} uidMatch=${uidMatch} type=${String(fields.submissionType || '')} meta=[${metaKeys.join(',')}] audio=${audioKeys.length > 0 ? audioKeys.join(',') : 'none'} failed=[${failures.join(',') || 'none'}]`;
+}
+
 export async function createCloudCorrection(
   correction: LyricCorrection,
   idToken?: string | null,
-): Promise<boolean> {
-  if (isCloudSyncDisabled()) return false;
+): Promise<CloudWriteResult> {
+  if (isCloudSyncDisabled()) {
+    return { ok: false, errorMessage: 'Cloud Firestore sync is disabled.' };
+  }
   try {
     const url = withKey(
       `${BASE_DOC_URL}/lyricCorrections?documentId=${encodeURIComponent(correction.id)}`,
@@ -788,32 +1014,42 @@ export async function createCloudCorrection(
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (idToken) headers.Authorization = `Bearer ${idToken}`;
 
+    const fieldsObj = buildRuleCompliantCorrectionFields(correction, Boolean(idToken));
     const res = await fetch(url, {
       method: 'POST',
       headers,
       body: JSON.stringify({
-        fields: toFirestoreFields(buildRuleCompliantCorrectionFields(correction, Boolean(idToken))),
+        fields: toFirestoreFields(fieldsObj),
       }),
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(15000),
     });
     if (!res.ok) {
+      const rawErr = parseFirestoreErrorBody(await res.text(), res.status);
+      const diag =
+        res.status === 403
+          ? diagnoseCorrectionRuleCompliance(fieldsObj, idToken, correction.id)
+          : '';
       logEvent('error', {
         route: 'firestore-rest.createCloudCorrection',
         errCode: 'firestore_http_error',
         httpStatus: res.status,
         docPath: `lyricCorrections/${correction.id}`,
-        message: `Failed creating lyricCorrection via REST: HTTP ${res.status}`,
+        message: diag
+          ? `Failed creating lyricCorrection via REST: HTTP ${res.status} (${rawErr} [${diag}])`
+          : `Failed creating lyricCorrection via REST: HTTP ${res.status} (${rawErr})`,
       });
+      return { ok: false, status: res.status, errorMessage: rawErr };
     }
-    return res.ok;
+    return { ok: true, status: res.status };
   } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : 'Network error creating lyricCorrection';
     logEvent('error', {
       route: 'firestore-rest.createCloudCorrection',
       errCode: 'firestore_fetch_failed',
       docPath: `lyricCorrections/${correction.id}`,
-      message: err instanceof Error ? err.message : 'Network error creating lyricCorrection',
+      message: errorMessage,
     });
-    return false;
+    return { ok: false, errorMessage };
   }
 }
 
@@ -826,7 +1062,7 @@ export async function fetchCloudCorrectionById(
     const url = withKey(`${BASE_DOC_URL}/lyricCorrections/${encodeURIComponent(id)}`);
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${idToken}` },
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(12000),
     });
     if (res.status === 404) return null;
     if (!res.ok) {
@@ -882,7 +1118,7 @@ export async function fetchCloudCorrections(
             limit: 200,
           },
         }),
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(12000),
       });
       if (!res.ok) {
         logEvent('warn', {
@@ -913,7 +1149,7 @@ export async function fetchCloudCorrections(
       const url = withKey(`${BASE_DOC_URL}/lyricCorrections?${params.toString()}`);
       const res = await fetch(url, {
         headers: { Authorization: `Bearer ${idToken}` },
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(12000),
       });
       if (!res.ok) {
         logEvent('warn', {
@@ -955,8 +1191,15 @@ export async function publishCloudDecision(params: {
   existingBhajan?: Bhajan | null;
   revision?: BhajanRevision;
   idToken: string;
-}): Promise<boolean> {
-  if (!params.idToken || isCloudSyncDisabled()) return false;
+}): Promise<CloudWriteResult> {
+  if (!params.idToken || isCloudSyncDisabled()) {
+    return {
+      ok: false,
+      errorMessage: !params.idToken
+        ? 'Missing admin Firebase auth token.'
+        : 'Cloud Firestore sync is disabled.',
+    };
+  }
   const authHeaders = {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${params.idToken}`,
@@ -974,17 +1217,19 @@ export async function publishCloudDecision(params: {
           buildRuleCompliantCorrectionFields(params.updated, Boolean(params.updated.submitterUid)),
         ),
       }),
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(15000),
     });
     if (!corrRes.ok) {
+      const detail = parseFirestoreErrorBody(await corrRes.text(), corrRes.status);
+      const errorMessage = `lyricCorrections PATCH HTTP ${corrRes.status}: ${detail}`;
       logEvent('error', {
         route: 'firestore-rest.publishCloudDecision',
         errCode: 'correction_patch_failed',
         httpStatus: corrRes.status,
         docPath: `lyricCorrections/${params.updated.id}`,
-        message: `Failed updating lyricCorrection: HTTP ${corrRes.status}`,
+        message: `Failed updating lyricCorrection: ${errorMessage}`,
       });
-      return false;
+      return { ok: false, status: corrRes.status, errorMessage };
     }
 
     if (params.updated.status === 'approved' && params.override) {
@@ -1008,17 +1253,19 @@ export async function publishCloudDecision(params: {
         method: 'PATCH',
         headers: authHeaders,
         body: JSON.stringify({ fields: toFirestoreFields(canonicalObj) }),
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(15000),
       });
       if (!bhajanRes.ok) {
+        const detail = parseFirestoreErrorBody(await bhajanRes.text(), bhajanRes.status);
+        const errorMessage = `bhajans PATCH HTTP ${bhajanRes.status}: ${detail}`;
         logEvent('error', {
           route: 'firestore-rest.publishCloudDecision',
           errCode: 'bhajan_patch_failed',
           httpStatus: bhajanRes.status,
           docPath: `bhajans/${ov.bhajanId}`,
-          message: `Failed updating canonical bhajan: HTTP ${bhajanRes.status}`,
+          message: `Failed updating canonical bhajan: ${errorMessage}`,
         });
-        return false;
+        return { ok: false, status: bhajanRes.status, errorMessage };
       }
 
       if (params.revision) {
@@ -1042,32 +1289,36 @@ export async function publishCloudDecision(params: {
               approvedAt: rev.approvedAt,
             }),
           }),
-          signal: AbortSignal.timeout(5000),
+          signal: AbortSignal.timeout(15000),
         });
         if (!revRes.ok) {
+          const detail = parseFirestoreErrorBody(await revRes.text(), revRes.status);
+          const errorMessage = `revisions POST HTTP ${revRes.status}: ${detail}`;
           logEvent('error', {
             route: 'firestore-rest.publishCloudDecision',
             errCode: 'revision_create_failed',
             httpStatus: revRes.status,
             docPath: `bhajans/${ov.bhajanId}/revisions/${rev.id}`,
-            message: `Failed creating bhajan revision: HTTP ${revRes.status}`,
+            message: `Failed creating bhajan revision: ${errorMessage}`,
           });
-          return false;
+          return { ok: false, status: revRes.status, errorMessage };
         }
       }
 
       invalidateCloudCatalogCaches();
     }
 
-    return true;
+    return { ok: true };
   } catch (err) {
+    const errorMessage =
+      err instanceof Error ? err.message : 'Error publishing cloud moderation decision';
     logEvent('error', {
       route: 'firestore-rest.publishCloudDecision',
       errCode: 'firestore_decision_failed',
       docPath: `lyricCorrections/${params.updated.id}`,
-      message: err instanceof Error ? err.message : 'Error publishing cloud moderation decision',
+      message: errorMessage,
     });
-    return false;
+    return { ok: false, errorMessage };
   }
 }
 

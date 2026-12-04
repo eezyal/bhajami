@@ -57,7 +57,7 @@ export async function PATCH(
     const { id } = await context.params;
     const authHeader = request.headers.get('authorization');
     const body = (await request.json()) as {
-      action?: 'approve' | 'request_info' | 'reject' | 'submit_followup';
+      action?: 'approve' | 'request_info' | 'reject' | 'respond' | 'submit_followup';
       reviewNote?: string;
       contributorReply?: string;
       editedLyrics?: string[] | string;
@@ -119,11 +119,16 @@ export async function PATCH(
       return NextResponse.json({ correction: updated });
     }
 
-    if (body.action !== 'approve' && body.action !== 'request_info' && body.action !== 'reject') {
+    if (
+      body.action !== 'approve' &&
+      body.action !== 'request_info' &&
+      body.action !== 'reject' &&
+      body.action !== 'respond'
+    ) {
       return NextResponse.json(
         {
           error:
-            "Invalid action. Expected 'approve', 'request_info', 'reject', or 'submit_followup'.",
+            "Invalid action. Expected 'approve', 'request_info', 'reject', 'respond', or 'submit_followup'.",
         },
         { status: 400 },
       );
@@ -140,6 +145,13 @@ export async function PATCH(
       }
       idToken = adminAuth.token;
       reviewerEmail = adminAuth.user.email || ADMIN_EMAIL;
+    }
+
+    if (body.action === 'respond' && !(body.reviewNote || '').trim()) {
+      return NextResponse.json(
+        { error: 'Please include a response message for the contributor.' },
+        { status: 400 },
+      );
     }
 
     if (body.action === 'request_info' && !(body.reviewNote || '').trim()) {

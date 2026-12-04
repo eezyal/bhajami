@@ -18,6 +18,8 @@ export type PlatformVisualStyle = 'ios' | 'android';
 
 export type PlatformStylePreference = 'auto' | PlatformVisualStyle;
 
+export type BrandIconVariant = 'blue' | 'plum' | 'gold' | 'green' | 'terracotta';
+
 export interface DevotionalThemeDefinition {
   id: DevotionalThemeId;
   name: string;
@@ -57,10 +59,12 @@ export interface DevotionalThemeDefinition {
   youtubeText: string;
   sketchInk: string;
   sketchOpacity: number;
+  brandIcon: BrandIconVariant;
   swatches: readonly [string, string, string, string];
 }
 
-export const DEFAULT_LIGHT_THEME_ID: DevotionalThemeId = 'dawn-warmth';
+export const DEFAULT_LIGHT_THEME_ID: DevotionalThemeId = 'stillness-minimal';
+export const DEFAULT_GUEST_THEME_ID: DevotionalThemeId = 'stillness-minimal';
 export const DEFAULT_DARK_THEME_ID: DevotionalThemeId = 'evening-sanctuary';
 
 export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
@@ -103,6 +107,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeText: '#FFFFFF',
     sketchInk: '#B85A18',
     sketchOpacity: 0.4,
+    brandIcon: 'gold',
     swatches: ['#FBF8F1', '#F3ECE0', '#C4631D', '#C89B3C'],
   },
   {
@@ -144,6 +149,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeText: '#FFFFFF',
     sketchInk: '#7A5E44',
     sketchOpacity: 0.4,
+    brandIcon: 'terracotta',
     swatches: ['#F8F9F7', '#EFECE6', '#8C6A4A', '#688071'],
   },
   {
@@ -185,6 +191,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeText: '#FFFFFF',
     sketchInk: '#E5B85C',
     sketchOpacity: 0.4,
+    brandIcon: 'gold',
     swatches: ['#121624', '#1C2236', '#E5B85C', '#C97A40'],
   },
   {
@@ -226,6 +233,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeText: '#FFFFFF',
     sketchInk: '#7A1F2B',
     sketchOpacity: 0.39,
+    brandIcon: 'plum',
     swatches: ['#FAF6F0', '#F2E8DF', '#7A1F2B', '#B88A44'],
   },
   {
@@ -267,6 +275,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeText: '#FFFFFF',
     sketchInk: '#4C6B5C',
     sketchOpacity: 0.4,
+    brandIcon: 'green',
     swatches: ['#F5F7F2', '#E6EAE2', '#5D7D6D', '#6E857A'],
   },
   {
@@ -308,6 +317,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeText: '#FFFFFF',
     sketchInk: '#B85A3A',
     sketchOpacity: 0.4,
+    brandIcon: 'terracotta',
     swatches: ['#FAF3EB', '#EEE2D4', '#D17A5B', '#BC6A4A'],
   },
   {
@@ -349,6 +359,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeText: '#FFFFFF',
     sketchInk: '#3D6E96',
     sketchOpacity: 0.4,
+    brandIcon: 'blue',
     swatches: ['#EDF2F7', '#DDE6ED', '#6D9DC5', '#5D8CAF'],
   },
   {
@@ -390,6 +401,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeText: '#FFFFFF',
     sketchInk: '#C2B6E0',
     sketchOpacity: 0.4,
+    brandIcon: 'plum',
     swatches: ['#2A2735', '#3C394D', '#A49BC2', '#8877A8'],
   },
   {
@@ -431,6 +443,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeText: '#FFFFFF',
     sketchInk: '#B55413',
     sketchOpacity: 0.4,
+    brandIcon: 'gold',
     swatches: ['#FAF7F2', '#F2ECE1', '#C4631D', '#C89B3C'],
   },
   {
@@ -472,6 +485,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeText: '#FFFFFF',
     sketchInk: '#E8BE68',
     sketchOpacity: 0.4,
+    brandIcon: 'gold',
     swatches: ['#111521', '#1A2032', '#E5B85C', '#C97A40'],
   },
   {
@@ -513,6 +527,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeText: '#FFFFFF',
     sketchInk: '#0D4C8B',
     sketchOpacity: 0.39,
+    brandIcon: 'blue',
     swatches: ['#F9FAFC', '#EEF3F8', '#0D4C8B', '#DF6B1B'],
   },
   {
@@ -554,6 +569,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeText: '#FFFFFF',
     sketchInk: '#F0822E',
     sketchOpacity: 0.4,
+    brandIcon: 'blue',
     swatches: ['#0A192F', '#112645', '#4A90E2', '#F0822E'],
   },
 ] as const;
@@ -662,11 +678,77 @@ export const DEVOTIONAL_SKETCH_IDS: readonly DevotionalSketchId[] = [
 
 export const DEFAULT_SKETCH_ID: DevotionalSketchId = '01-krishna-idol';
 
+export interface DevotionalSketchAsset {
+  id: string;
+  label: string;
+  lightUrl: string;
+  darkUrl: string;
+  source: 'builtin' | 'custom';
+  createdAt?: string;
+  rev?: number;
+}
+
+const BUILTIN_SKETCH_LABELS: Record<DevotionalSketchId, string> = {
+  '01-krishna-idol': 'Krishna Idol',
+  '02-double-abhaya': 'Double Abhaya',
+  '03-chin-rest-smile': 'Chin Rest Smile',
+  '04-serene-closeup': 'Serene Closeup',
+  '05-radiant-joy': 'Radiant Joy',
+  '06-contemplative-hand': 'Contemplative Hand',
+  '07-lingam-darshan': 'Lingam Darshan',
+  '08-abhaya-letter': 'Abhaya & Letters',
+  '09-walking-shadow': 'Walking Profile',
+  '10-young-sai-standing': 'Standing Darshan',
+  '11-blessing-smile-closeup': 'Raised Abhaya Smile',
+  '12-serene-listening': 'Serene Listening',
+  '13-ecstatic-bhajan': 'Ecstatic Bhajan',
+  '14-silence-contemplation': 'Silent Contemplation',
+};
+
+export const BUILTIN_DEVOTIONAL_SKETCHES: readonly DevotionalSketchAsset[] =
+  DEVOTIONAL_SKETCH_IDS.map((id) => ({
+    id,
+    label: BUILTIN_SKETCH_LABELS[id],
+    lightUrl: `/images/sketch/mask-${id}.png`,
+    darkUrl: `/images/sketch/mask-dark-${id}.png`,
+    source: 'builtin' as const,
+  }));
+
 export function isValidDevotionalSketchId(value: unknown): value is DevotionalSketchId {
   return (
     typeof value === 'string' &&
     (DEVOTIONAL_SKETCH_IDS as readonly string[]).includes(value)
   );
+}
+
+export function isValidCustomSketchId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z0-9][a-z0-9-]{2,79}$/.test(value);
+}
+
+export function isSafeSketchMaskUrl(url: unknown): url is string {
+  if (typeof url !== 'string') return false;
+  if (!url || /["'()\\\s]/.test(url)) return false;
+  return url.startsWith('/images/sketch/') || url.startsWith('/api/sketches/asset?id=');
+}
+
+/**
+ * Picks a random devotional sketch asset from `pool` (falling back to built-in sketches)
+ * while avoiding repeating the immediately preceding sketch when possible.
+ */
+export function pickRandomSketchAsset(
+  pool: readonly DevotionalSketchAsset[],
+  previousId?: string | null,
+  randomFn: () => number = Math.random,
+): DevotionalSketchAsset {
+  const sourcePool = pool.length > 0 ? pool : BUILTIN_DEVOTIONAL_SKETCHES;
+  const filtered =
+    previousId && sourcePool.length > 1
+      ? sourcePool.filter((item) => item.id !== previousId)
+      : sourcePool;
+  const candidates = filtered.length > 0 ? filtered : sourcePool;
+  const raw = randomFn();
+  const clamped = Number.isFinite(raw) ? Math.min(0.9999999, Math.max(0, raw)) : 0;
+  return candidates[Math.floor(clamped * candidates.length)] ?? BUILTIN_DEVOTIONAL_SKETCHES[0];
 }
 
 /**

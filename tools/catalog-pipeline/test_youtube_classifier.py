@@ -569,6 +569,64 @@ class YouTubeClassifierAndTwoPassTests(unittest.TestCase):
         self.assertEqual(projected["searchText"].count("Jaya Shiva Shankara Hey Paramesha"), 1)
         self.assertEqual(projected["searchText"].count("Bhavanasha Puttaparthipurisha"), 1)
 
+    def test_rotating_liveness_check_orders_oldest_first_and_flags_deleted_videos(self) -> None:
+        updates: dict[str, dict] = {}
+        order_calls: list[str] = []
+
+        class _Snap:
+            def __init__(self, vid: str):
+                self.id = vid
+
+        class _DocRef:
+            def __init__(self, vid: str):
+                self._vid = vid
+
+            def update(self, payload: dict):
+                updates[self._vid] = payload
+
+        class _Query:
+            def __init__(self, vids: list[str]):
+                self._vids = vids
+
+            def limit(self, n: int):
+                return _Query(self._vids[:n])
+
+            def stream(self):
+                return [_Snap(v) for v in self._vids]
+
+        class _Col:
+            def order_by(self, field: str):
+                order_calls.append(field)
+                return _Query(["vid_oldest", "vid_deleted", "vid_recent"])
+
+            def document(self, vid: str):
+                return _DocRef(vid)
+
+        class _FS:
+            def collection(self, name: str):
+                assert name == "youtubeVideos"
+                return _Col()
+
+        class _YTClient:
+            def fetch_videos_batch(self, ids: list[str]):
+                # `vid_deleted` is omitted by YouTube Data API when removed/private
+                return [{"videoId": "vid_oldest", "embeddable": True}]
+
+        res = yt.run_rotating_liveness_check(
+            _FS(),
+            _YTClient(),
+            exclude_video_ids=[],
+            limit=2,
+        )
+        self.assertEqual(order_calls, ["lastVerifiedAt"])
+        self.assertEqual(res["checked"], 2)
+        self.assertEqual(res["unavailable"], 1)
+        self.assertEqual(res["writes"], 2)
+        self.assertTrue(updates["vid_oldest"]["embeddable"])
+        self.assertFalse(updates["vid_oldest"]["unavailable"])
+        self.assertFalse(updates["vid_deleted"]["embeddable"])
+        self.assertTrue(updates["vid_deleted"]["unavailable"])
+
 
 if __name__ == "__main__":
     unittest.main()

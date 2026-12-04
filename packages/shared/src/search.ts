@@ -483,6 +483,7 @@ export interface PreparedCatalogSearchIndex {
   readonly entryLangSkels: string[][];
   readonly qualityBoost: Float32Array;
   readonly isSpecial: Uint8Array;
+  readonly wordCache: Map<string, string>;
 }
 
 const INDEX_CACHE = new WeakMap<readonly BhajanIndexEntry[], PreparedCatalogSearchIndex>();
@@ -788,6 +789,7 @@ export function createBhajanSearchIndex(
     entryLangSkels,
     qualityBoost,
     isSpecial,
+    wordCache,
   };
 
   INDEX_CACHE.set(entries, prepared);
@@ -876,6 +878,260 @@ function checkTitleSequenceMatch(
   const ordered = qi === qSkels.length;
 
   return { prefixOrdered, ordered, contiguous };
+}
+
+interface LyricsProximityResult {
+  isPhraseMatch: boolean;
+  isOrdered: boolean;
+  interveningWords: number;
+}
+
+function countInterveningWords(spans: readonly { start: number; end: number }[]): number {
+  if (spans.length === 0) return Number.POSITIVE_INFINITY;
+  let minStart = Number.POSITIVE_INFINITY;
+  let maxEnd = -1;
+  const covered = new Set<number>();
+  for (let i = 0; i < spans.length; i++) {
+    const s = spans[i];
+    if (s.start < minStart) minStart = s.start;
+    if (s.end > maxEnd) maxEnd = s.end;
+    for (let idx = s.start; idx <= s.end; idx++) {
+      covered.add(idx);
+    }
+  }
+  const totalWidth = maxEnd - minStart + 1;
+  return Math.max(0, totalWidth - covered.size);
+}
+
+/**
+ * Checks whether matched multi-word query tokens appear close together inside a single
+ * lyric line / segment rather than scattered across separate lines of the bhajan.
+ */
+function evaluateLyricsPhraseProximity(
+  searchText: string,
+  qRawWords: readonly string[],
+  qSkels: readonly string[],
+  matchedTokenIndices: readonly number[],
+  allowFuzzy: boolean,
+  wordCache?: ReadonlyMap<string, string>,
+): LyricsProximityResult {
+  const k = matchedTokenIndices.length;
+  if (k < 2 || !searchText) {
+    return { isPhraseMatch: true, isOrdered: true, interveningWords: 0 };
+  }
+
+  const cachedSkel = (rawWord: string): string => {
+    const hit = wordCache?.get(rawWord);
+    return hit !== undefined ? hit : indicPhoneticSkeleton(rawWord);
+  };
+
+  // Precompute consecutive query glued compounds once per call
+  const gluedPairs: Array<{
+    tiA: number;
+    tiB: number;
+    g1: string;
+    g2: string;
+    isLastPair: boolean;
+  }> = [];
+  for (let m = 0; m < k - 1; m++) {
+    const tiA = matchedTokenIndices[m];
+    const tiB = matchedTokenIndices[m + 1];
+    if (tiB !== tiA + 1) continue;
+    const g1 = qSkels[tiA] + qSkels[tiB];
+    const g2 = cachedSkel(qRawWords[tiA] + qRawWords[tiB]);
+    gluedPairs.push({
+      tiA,
+      tiB,
+      g1,
+      g2,
+      isLastPair: tiB === qSkels.length - 1,
+    });
+  }
+
+  const maxOrderedGap = k === 2 ? 1 : k === 3 ? 2 : Math.min(3, k - 1);
+  const maxUnorderedGap = k === 2 ? 0 : 1;
+
+  let bestOrderedGap = Number.POSITIVE_INFINITY;
+  let bestUnorderedGap = Number.POSITIVE_INFINITY;
+
+  const segments = searchText.split(/[|\n]+/);
+  for (let segIdx = 0; segIdx < segments.length; segIdx++) {
+    const seg = segments[segIdx].trim();
+    if (!seg) continue;
+
+    const rawWords = splitToRawWords(seg);
+    const segRaw: string[] = [];
+    const segSk: string[] = [];
+    for (let j = 0; j < rawWords.length; j++) {
+      const sk = cachedSkel(rawWords[j]);
+      if (sk) {
+        segRaw.push(rawWords[j]);
+        segSk.push(sk);
+      }
+    }
+    if (segSk.length === 0) continue;
+
+    const occurrences = new Map<number, Array<{ start: number; end: number }>>();
+    for (let m = 0; m < k; m++) {
+      occurrences.set(matchedTokenIndices[m], []);
+    }
+
+    for (let m = 0; m < k; m++) {
+      const ti = matchedTokenIndices[m];
+      const qSk = qSkels[ti];
+      const isLast = ti === qSkels.length - 1;
+      const list = occurrences.get(ti)!;
+
+      for (let p = 0; p < segSk.length; p++) {
+        const dSk = segSk[p];
+        if (dSk === qSk || (isLast && qSk.length >= 3 && dSk.startsWith(qSk))) {
+          list.push({ start: p, end: p });
+          continue;
+        }
+        if (allowFuzzy && qSk.length >= 4) {
+          const maxD = qSk.length >= 7 ? 2 : 1;
+          if (
+            Math.abs(dSk.length - qSk.length) <= maxD &&
+            !isNegativePair(qSk, dSk) &&
+            boundedDamerauDistance(qSk, dSk, maxD) <= maxD
+          ) {
+            list.push({ start: p, end: p });
+          }
+        }
+      }
+
+      // Split compound in doc (only check adjacent pair when combined length is compatible)
+      if (qSk.length >= 4) {
+        for (let p = 0; p < segSk.length - 1; p++) {
+          const sumLen = segSk[p].length + segSk[p + 1].length;
+          if (!isLast && Math.abs(sumLen - qSk.length) > 2) continue;
+          if (isLast && sumLen + 2 < qSk.length) continue;
+          const dGlued1 = segSk[p] + segSk[p + 1];
+          if (dGlued1 === qSk || (isLast && dGlued1.startsWith(qSk))) {
+            list.push({ start: p, end: p + 1 });
+            continue;
+          }
+          const dGlued2 = cachedSkel(segRaw[p] + segRaw[p + 1]);
+          if (dGlued2 && (dGlued2 === qSk || (isLast && dGlued2.startsWith(qSk)))) {
+            list.push({ start: p, end: p + 1 });
+          }
+        }
+      }
+    }
+
+    // Glued compound in doc (e.g. query "japo rey" matching "Japore" in lyrics)
+    for (let g = 0; g < gluedPairs.length; g++) {
+      const { tiA, tiB, g1, g2, isLastPair } = gluedPairs[g];
+      const listA = occurrences.get(tiA)!;
+      const listB = occurrences.get(tiB)!;
+
+      for (let p = 0; p < segSk.length; p++) {
+        const dSk = segSk[p];
+        const exactMatch = dSk === g1 || (g2 && dSk === g2);
+        const prefixMatch =
+          isLastPair &&
+          g1.length >= 3 &&
+          (dSk.startsWith(g1) || (g2 && g2.length >= 3 && dSk.startsWith(g2)));
+        if (exactMatch || prefixMatch) {
+          listA.push({ start: p, end: p });
+          listB.push({ start: p, end: p });
+        }
+      }
+    }
+
+    let allPresentInSegment = true;
+    for (let m = 0; m < k; m++) {
+      const list = occurrences.get(matchedTokenIndices[m])!;
+      if (list.length === 0) {
+        allPresentInSegment = false;
+        break;
+      }
+      list.sort((a, b) => a.start - b.start || a.end - b.end);
+    }
+    if (!allPresentInSegment) continue;
+
+    // 1. Ordered minimum window
+    const starts = occurrences.get(matchedTokenIndices[0])!;
+    for (let s = 0; s < starts.length; s++) {
+      const chain: Array<{ start: number; end: number }> = [starts[s]];
+      let prev = starts[s];
+      let complete = true;
+      for (let m = 1; m < k; m++) {
+        const candList = occurrences.get(matchedTokenIndices[m])!;
+        let picked: { start: number; end: number } | undefined;
+        for (let c = 0; c < candList.length; c++) {
+          const cand = candList[c];
+          if (cand.start > prev.end || (cand.start === prev.start && cand.end === prev.end)) {
+            picked = cand;
+            break;
+          }
+        }
+        if (!picked) {
+          complete = false;
+          break;
+        }
+        chain.push(picked);
+        prev = picked;
+      }
+      if (complete) {
+        const gap = countInterveningWords(chain);
+        if (gap < bestOrderedGap) bestOrderedGap = gap;
+      }
+    }
+
+    // 2. Unordered minimum covering window
+    const flat: Array<{ ti: number; start: number; end: number }> = [];
+    for (let m = 0; m < k; m++) {
+      const ti = matchedTokenIndices[m];
+      const list = occurrences.get(ti)!;
+      for (let c = 0; c < list.length; c++) {
+        flat.push({ ti, start: list[c].start, end: list[c].end });
+      }
+    }
+    flat.sort((a, b) => a.start - b.start || a.end - b.end);
+
+    const activeSpanByTi = new Map<number, { start: number; end: number }>();
+    const counts = new Map<number, number>();
+    let coveredDistinct = 0;
+    let left = 0;
+    for (let right = 0; right < flat.length; right++) {
+      const itemR = flat[right];
+      const prevCount = counts.get(itemR.ti) ?? 0;
+      if (prevCount === 0) coveredDistinct++;
+      counts.set(itemR.ti, prevCount + 1);
+      activeSpanByTi.set(itemR.ti, { start: itemR.start, end: itemR.end });
+
+      while (coveredDistinct === k && left <= right) {
+        const gap = countInterveningWords(Array.from(activeSpanByTi.values()));
+        if (gap < bestUnorderedGap) bestUnorderedGap = gap;
+
+        const itemL = flat[left];
+        const nextCount = (counts.get(itemL.ti) ?? 1) - 1;
+        counts.set(itemL.ti, nextCount);
+        if (nextCount === 0) {
+          coveredDistinct--;
+          activeSpanByTi.delete(itemL.ti);
+        } else {
+          // Restore latest remaining occurrence in [left + 1 .. right] for itemL.ti
+          for (let scan = right; scan > left; scan--) {
+            if (flat[scan].ti === itemL.ti) {
+              activeSpanByTi.set(itemL.ti, { start: flat[scan].start, end: flat[scan].end });
+              break;
+            }
+          }
+        }
+        left++;
+      }
+    }
+  }
+
+  const orderedPass = bestOrderedGap <= maxOrderedGap;
+  const unorderedPass = bestUnorderedGap <= maxUnorderedGap;
+  return {
+    isPhraseMatch: orderedPass || unorderedPass,
+    isOrdered: orderedPass,
+    interveningWords: orderedPass ? bestOrderedGap : bestUnorderedGap,
+  };
 }
 
 function resolveRagaPhraseKeys(
@@ -2333,6 +2589,7 @@ export function searchBhajanIndexEntries(
 
   const qFlatSkel = qSkels.join('');
   const scored: BhajanSearchMatch[] = [];
+  const demotedLyricsDocIdxs: number[] = [];
 
   for (let i = 0; i < pool.length; i++) {
     const { docIdx, acc, matchedCnt } = pool[i];
@@ -2341,8 +2598,19 @@ export function searchBhajanIndexEntries(
     let tokenScoreSum = 0;
     let dominantFieldCode = CODE_LYRICS;
     let dominantTokenScore = -1;
+    let titleOrAliasCount = 0;
+    let facetCount = 0;
+    let lyricsOnlyCount = 0;
+    const matchedIndices: number[] = [];
 
     for (let t = 0; t < tokenCount; t++) {
+      if ((acc.mask & (1 << t)) !== 0) {
+        matchedIndices.push(t);
+        const tf = acc.fields[t];
+        if (tf === CODE_TITLE || tf === CODE_ALIAS) titleOrAliasCount++;
+        else if (tf === CODE_LYRICS) lyricsOnlyCount++;
+        else facetCount++;
+      }
       const ts = acc.scores[t];
       const tf = acc.fields[t];
       tokenScoreSum += ts;
@@ -2352,7 +2620,30 @@ export function searchBhajanIndexEntries(
       }
     }
 
-    let score = tokenScoreSum / tokenCount;
+    let lyricsProximityBonus = 0;
+    if (
+      !intent &&
+      matchedCnt >= 2 &&
+      (lyricsOnlyCount >= 2 ||
+        (lyricsOnlyCount >= 1 && facetCount === 0 && titleOrAliasCount < matchedCnt))
+    ) {
+      const prox = evaluateLyricsPhraseProximity(
+        entries[docIdx].searchText || '',
+        qRawWords,
+        qSkels,
+        matchedIndices,
+        acc.fuzzyUsed,
+        index.wordCache,
+      );
+      if (!prox.isPhraseMatch) {
+        demotedLyricsDocIdxs.push(docIdx);
+        continue;
+      }
+      lyricsProximityBonus =
+        prox.isOrdered && prox.interveningWords === 0 ? 110 : prox.isOrdered ? 60 : 30;
+    }
+
+    let score = tokenScoreSum / tokenCount + lyricsProximityBonus;
     if (useSoftFallback) {
       score -= 250 + (tokenCount - matchedCnt) * 80;
     }
@@ -2464,6 +2755,34 @@ export function searchBhajanIndexEntries(
     closeLimit,
     wantsSpecial,
   });
+
+  if (demotedLyricsDocIdxs.length > 0) {
+    const demotedSet = new Set(demotedLyricsDocIdxs);
+    const seenIds = new Set<string>();
+    for (let c = 0; c < closeEnoughResults.length; c++) {
+      const entryId = closeEnoughResults[c].entry.id;
+      seenIds.add(entryId);
+      const docIdx = entries.indexOf(closeEnoughResults[c].entry);
+      if (demotedSet.has(docIdx)) {
+        closeEnoughResults[c] = {
+          ...closeEnoughResults[c],
+          closeReason: 'Words appear separately in lyrics',
+        };
+      }
+    }
+    for (let d = 0; d < demotedLyricsDocIdxs.length && closeEnoughResults.length < closeLimit; d++) {
+      const docIdx = demotedLyricsDocIdxs[d];
+      const entry = entries[docIdx];
+      if (!entry || seenIds.has(entry.id)) continue;
+      seenIds.add(entry.id);
+      closeEnoughResults.push({
+        entry,
+        score: 40 + index.qualityBoost[docIdx],
+        matchedTerms: qRawWords.slice(0, 4),
+        closeReason: 'Words appear separately in lyrics',
+      });
+    }
+  }
 
   return {
     results: [],

@@ -255,7 +255,7 @@ export function BhajamiSplashOverlay({
         style={styles.foreground}
         onPress={ready ? dismissOverlay : undefined}
         accessibilityRole="button"
-        accessibilityLabel="bhaJami splash screen"
+        accessibilityLabel="bhaJamISai splash screen"
       >
         <Text style={styles.greetingTop}>— SAI RAM —</Text>
 

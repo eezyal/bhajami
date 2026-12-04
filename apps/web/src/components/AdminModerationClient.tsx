@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import {
@@ -12,6 +12,7 @@ import {
   type BhajanRevision,
   type CanonicalTempoValue,
   type CatalogStats,
+  type CenterRegistrationRequestDoc,
   type DuplicateClearanceLogEntry,
   type IngestionRunDoc,
   type LyricCorrection,
@@ -20,6 +21,10 @@ import {
   type RecordingSource,
   type SubmissionType,
 } from '@bhajami/shared';
+import {
+  fetchCenterRegistrationRequestsApi,
+  reviewCenterRegistrationRequestApi,
+} from '@/lib/centers-client';
 import {
   consumeGoogleRedirectResult,
   formatFirebaseAuthError,
@@ -30,6 +35,7 @@ import {
   type FormattedAuthError,
 } from '@/lib/firebase-client';
 import { ThemeToggle } from './ThemeToggle';
+import { AdminSketchStudio } from './AdminSketchStudio';
 import { YouTubeSegmentPlayer } from './YouTubeSegmentPlayer';
 
 const ADMIN_EMAIL = (process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'pschax@gmail.com').trim().toLowerCase();
@@ -41,7 +47,9 @@ type AdminTab =
   | 'rejected'
   | 'outbox'
   | 'daily_curation'
-  | 'pipeline_health';
+  | 'pipeline_health'
+  | 'center_requests'
+  | 'swami_sketches';
 
 type CurationQueueView =
   | 'missing_lyrics'
@@ -79,6 +87,45 @@ function isUniversalSairamSubmission(item: LyricCorrection): boolean {
   );
 }
 
+class AdminPanelErrorBoundary extends Component<
+  { children: ReactNode; panelName: string },
+  { error: Error | null }
+> {
+  constructor(props: { children: ReactNode; panelName: string }) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error: Error): { error: Error } {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="card" style={{ display: 'grid', gap: '0.6rem' }}>
+          <h2 style={{ margin: 0, fontSize: '1.08rem', color: 'var(--danger)' }}>
+            Unable to display {this.props.panelName}
+          </h2>
+          <p className="field-hint" style={{ margin: 0 }}>
+            {this.state.error.message || 'An unexpected client error occurred.'}
+          </p>
+          <div>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => this.setState({ error: null })}
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 interface AdminModerationClientProps {
   initialCorrections: LyricCorrection[];
   initialOutbox: OutboxEmailRecord[];
@@ -92,14 +139,14 @@ interface AdminModerationClientProps {
 function submissionTypeLabel(submissionType?: SubmissionType): string {
   switch (submissionType) {
     case 'alternate_lyrics':
-      return 'Alternate Lyrics';
+      return 'Change Request (Alternate Lyrics)';
     case 'new_bhajan':
       return 'New Bhajan';
     case 'metadata_addition':
-      return 'Metadata / Audio';
+      return 'Change Request (Metadata / Audio)';
     case 'lyric_correction':
     default:
-      return 'Correction';
+      return 'Change Request';
   }
 }
 
@@ -153,6 +200,14 @@ export function AdminModerationClient({
   );
   const [curationItems, setCurationItems] = useState<Bhajan[]>([]);
   const [selectedCurationId, setSelectedCurationId] = useState('');
+  const [centerRequests, setCenterRequests] = useState<CenterRegistrationRequestDoc[]>([]);
+  const [centerRequestsLoading, setCenterRequestsLoading] = useState(false);
+  const [centerRequestBusyId, setCenterRequestBusyId] = useState<string | null>(null);
+  const [centerRequestNotes, setCenterRequestNotes] = useState<Record<string, string>>({});
+  const [lastApprovedCenterInfo, setLastApprovedCenterInfo] = useState<{
+    centerName: string;
+    initialInviteCode: string;
+  } | null>(null);
   const [curationLoading, setCurationLoading] = useState(false);
   const [curationError, setCurationError] = useState<string | null>(null);
   const [curationNotice, setCurationNotice] = useState<{
@@ -235,19 +290,21 @@ export function AdminModerationClient({
         ? infoRequestedList
         : activeTab === 'approved'
           ? approvedList
-          : rejectedList;
+          : activeTab === 'rejected'
+            ? rejectedList
+            : [];
 
   const selected = useMemo(
     () =>
-      corrections.find((c) => c.id === selectedId) ||
+      visibleCorrections.find((c) => c.id === selectedId) ||
       visibleCorrections[0] ||
-      corrections[0],
-    [corrections, selectedId, visibleCorrections],
+      null,
+    [visibleCorrections, selectedId],
   );
 
   useEffect(() => {
     if (selected) {
-      setEditedLyricsText(selected.proposedLyrics.join('\n'));
+      setEditedLyricsText(Array.isArray(selected.proposedLyrics) ? selected.proposedLyrics.join('\n') : '');
       const m = selected.proposedMetadata;
       setEditedMetadata({
         title: m?.title || '',
@@ -352,6 +409,59 @@ export function AdminModerationClient({
     },
     [cloudMode],
   );
+
+  const loadCenterRequests = useCallback(async () => {
+    setCenterRequestsLoading(true);
+    try {
+      const res = await fetchCenterRegistrationRequestsApi();
+      setCenterRequests(res.requests ?? []);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to load center registration requests');
+    } finally {
+      setCenterRequestsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (cloudMode && !isAuthorizedAdmin) return;
+    if (activeTab === 'center_requests') {
+      void loadCenterRequests();
+    }
+  }, [activeTab, cloudMode, isAuthorizedAdmin, loadCenterRequests]);
+
+  const getSketchAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
+    const token =
+      (await getCurrentFirebaseIdToken()) || (await getCurrentFirebaseIdToken(true));
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  }, []);
+
+  const handleReviewCenterRequest = async (
+    requestId: string,
+    decision: 'approve' | 'reject',
+  ) => {
+    setActionError(null);
+    setCenterRequestBusyId(requestId);
+    try {
+      const res = await reviewCenterRegistrationRequestApi(requestId, {
+        action: decision,
+        reviewNote: centerRequestNotes[requestId]?.trim() || undefined,
+      });
+      setCenterRequests((prev) => prev.map((r) => (r.id === requestId ? res.request : r)));
+      if (decision === 'approve' && res.center && res.initialInviteCode) {
+        setLastApprovedCenterInfo({
+          centerName: res.center.name,
+          initialInviteCode: res.initialInviteCode,
+        });
+        setBanner(`Approved center "${res.center.name}". Invite code: ${res.initialInviteCode}`);
+      } else {
+        setBanner(decision === 'approve' ? 'Approved center request.' : 'Rejected center request.');
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to review center request');
+    } finally {
+      setCenterRequestBusyId(null);
+    }
+  };
 
   useEffect(() => {
     if (cloudMode && !isAuthorizedAdmin) return;
@@ -573,7 +683,10 @@ export function AdminModerationClient({
   const diff = useMemo(
     () =>
       selected
-        ? computeLyricsDiff(selected.originalLyrics, editedLines)
+        ? computeLyricsDiff(
+            Array.isArray(selected.originalLyrics) ? selected.originalLyrics : [],
+            editedLines,
+          )
         : null,
     [editedLines, selected],
   );
@@ -602,10 +715,16 @@ export function AdminModerationClient({
     return labels.filter(([, val]) => Boolean(val && val.trim()));
   }, [selected?.proposedMetadata]);
 
-  const handleDecision = async (action: 'approve' | 'request_info' | 'reject') => {
+  const handleDecision = async (action: 'approve' | 'request_info' | 'reject' | 'respond') => {
     if (!selected) return;
     setActionError(null);
     setBanner(null);
+
+    if (action === 'respond' && !reviewNote.trim()) {
+      setActionError('Please enter a response message for the contributor.');
+      reviewNoteRef.current?.focus();
+      return;
+    }
 
     if (action === 'request_info' && !reviewNote.trim()) {
       setActionError(
@@ -657,13 +776,18 @@ export function AdminModerationClient({
         return;
       }
 
+      if (action === 'approve' || action === 'reject' || action === 'request_info') {
+        setSelectedId('');
+      }
       await reloadAll(token);
       setBanner(
         action === 'approve'
-          ? `Approved & published ${submissionTypeLabel(selected.submissionType)} for "${selected.bhajanTitle}". Live catalog updated immediately!`
+          ? `Approved & published ${submissionTypeLabel(selected.submissionType)} for "${selected.bhajanTitle}". Thank-you confirmation sent to contributor and live catalog updated!`
           : action === 'reject'
             ? `Rejected "${selected.bhajanTitle}" with reason and sent feedback + reply link to ${selected.submitterEmail}.`
-            : `Sent follow-up question to ${selected.submitterEmail} for "${selected.bhajanTitle}" and moved it to Info Requested.`,
+            : action === 'respond'
+              ? `Sent response to contributor for "${selected.bhajanTitle}".`
+              : `Sent follow-up question to ${selected.submitterEmail} for "${selected.bhajanTitle}" and moved it to Info Requested.`,
       );
       setActionBusy(false);
     } catch (err) {
@@ -1038,6 +1162,8 @@ export function AdminModerationClient({
       'outbox',
       'daily_curation',
       'pipeline_health',
+      'center_requests',
+      'swami_sketches',
     ];
     const idx = order.indexOf(activeTab);
     if (e.key === 'ArrowRight') {
@@ -1083,11 +1209,9 @@ export function AdminModerationClient({
       <header className="top-header">
         <div className="top-header-inner">
           <Link href="/" className="brand-lockup">
-            <span className="brand-mark" aria-hidden="true">
-              भ
-            </span>
+            <span className="brand-mark" aria-hidden="true" />
             <span>
-              <span className="brand-title">bhaJami Admin Moderation</span>
+              <span className="brand-title">bhaJamISai Admin Moderation</span>
               <span className="brand-sub">
                 Community Contributions Queue · Admin Notifications to {ADMIN_EMAIL}
               </span>
@@ -1116,7 +1240,7 @@ export function AdminModerationClient({
               </button>
             )}
             <Link href="/" className="btn btn-primary">
-              Back to bhaJami
+              Back to bhaJamISai
             </Link>
             <ThemeToggle />
           </div>
@@ -1146,7 +1270,7 @@ export function AdminModerationClient({
                     Sign in with Google
                   </button>
                   <Link href="/" className="btn">
-                    Back to bhaJami
+                    Back to bhaJamISai
                   </Link>
                 </div>
                 {authError && (
@@ -1215,7 +1339,7 @@ export function AdminModerationClient({
                     Sign Out &amp; Switch Account
                   </button>
                   <Link href="/" className="btn">
-                    Back to bhaJami
+                    Back to bhaJamISai
                   </Link>
                 </div>
               </div>
@@ -1391,6 +1515,35 @@ export function AdminModerationClient({
               onClick={() => setActiveTab('pipeline_health')}
             >
               Pipeline Health
+            </button>
+            <button
+              id="admin-tab-center_requests"
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'center_requests'}
+              {...({ focusgroupstart: activeTab === 'center_requests' ? '' : undefined } as Record<
+                string,
+                string | undefined
+              >)}
+              onClick={() => setActiveTab('center_requests')}
+            >
+              Center Requests
+              {centerRequests.filter((r) => r.status === 'pending').length > 0
+                ? ` (${centerRequests.filter((r) => r.status === 'pending').length})`
+                : ''}
+            </button>
+            <button
+              id="admin-tab-swami_sketches"
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'swami_sketches'}
+              {...({ focusgroupstart: activeTab === 'swami_sketches' ? '' : undefined } as Record<
+                string,
+                string | undefined
+              >)}
+              onClick={() => setActiveTab('swami_sketches')}
+            >
+              Swami Sketches
             </button>
           </div>
 
@@ -2728,6 +2881,176 @@ export function AdminModerationClient({
               )}
             </div>
           </div>
+
+          <div
+            role="tabpanel"
+            aria-labelledby="admin-tab-center_requests"
+            hidden={activeTab !== 'center_requests' ? ('until-found' as unknown as boolean) : false}
+            tabIndex={activeTab === 'center_requests' ? 0 : undefined}
+          >
+            <div className="tabpanel-inner">
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '0.75rem',
+                  marginBottom: '0.85rem',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div>
+                  <h2 style={{ margin: '0 0 0.2rem', fontSize: '1.05rem' }}>
+                    Sai Center Registration Requests
+                  </h2>
+                  <p className="field-hint" style={{ margin: 0 }}>
+                    Validate center details offline, then approve to onboard the requester as Devotional Coordinator.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={centerRequestsLoading}
+                  onClick={() => void loadCenterRequests()}
+                >
+                  {centerRequestsLoading ? 'Refreshing…' : '↻ Refresh'}
+                </button>
+              </div>
+
+              {lastApprovedCenterInfo && (
+                <div
+                  className="status-banner"
+                  style={{ marginBottom: '0.85rem', padding: '0.75rem 1rem' }}
+                >
+                  <strong>{lastApprovedCenterInfo.centerName}</strong> onboarded! Initial Member Invite Code:{' '}
+                  <code>{lastApprovedCenterInfo.initialInviteCode}</code>
+                </div>
+              )}
+
+              {centerRequests.length === 0 ? (
+                <p className="empty-state">
+                  {centerRequestsLoading
+                    ? 'Loading center registration requests…'
+                    : 'No center registration requests found.'}
+                </p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                  {centerRequests.map((reqItem) => {
+                    const isPending = reqItem.status === 'pending';
+                    const isBusy = centerRequestBusyId === reqItem.id;
+                    return (
+                      <div
+                        key={reqItem.id}
+                        style={{
+                          padding: '0.85rem 1rem',
+                          borderRadius: '8px',
+                          border: '1px solid var(--border)',
+                          background: 'var(--surface)',
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'flex-start',
+                            gap: '0.75rem',
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <div>
+                            <div style={{ fontWeight: 700, fontSize: '1rem' }}>
+                              {reqItem.centerName}
+                            </div>
+                            <div className="field-hint" style={{ margin: '0.15rem 0 0' }}>
+                              {reqItem.city}
+                              {reqItem.region ? `, ${reqItem.region}` : ''} · {reqItem.address}
+                            </div>
+                            <div className="field-hint" style={{ margin: '0.25rem 0 0' }}>
+                              Requester: <strong>{reqItem.requesterName}</strong> · Email:{' '}
+                              {reqItem.requesterEmail} · Phone: <strong>{reqItem.phoneNumber}</strong>
+                            </div>
+                            {reqItem.notes && (
+                              <div style={{ marginTop: '0.35rem', fontSize: '0.9rem' }}>
+                                Note: {reqItem.notes}
+                              </div>
+                            )}
+                            {reqItem.reviewNote && (
+                              <div className="field-hint" style={{ marginTop: '0.25rem' }}>
+                                Admin Note: {reqItem.reviewNote}
+                              </div>
+                            )}
+                          </div>
+                          <span className="badge badge-verified" style={{ textTransform: 'capitalize' }}>
+                            {reqItem.status}
+                          </span>
+                        </div>
+
+                        {isPending && (
+                          <div
+                            style={{
+                              marginTop: '0.75rem',
+                              paddingTop: '0.75rem',
+                              borderTop: '1px solid var(--border)',
+                              display: 'flex',
+                              flexWrap: 'wrap',
+                              gap: '0.5rem',
+                              alignItems: 'center',
+                            }}
+                          >
+                            <input
+                              type="text"
+                              className="input-control"
+                              style={{ flex: '1 1 220px' }}
+                              placeholder="Optional admin note (shown to requester if rejected)…"
+                              value={centerRequestNotes[reqItem.id] || ''}
+                              onChange={(e) =>
+                                setCenterRequestNotes((prev) => ({
+                                  ...prev,
+                                  [reqItem.id]: e.target.value,
+                                }))
+                              }
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary"
+                              disabled={isBusy}
+                              onClick={() => void handleReviewCenterRequest(reqItem.id, 'approve')}
+                            >
+                              {isBusy ? 'Saving…' : 'Approve & Create Center'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={isBusy}
+                              onClick={() => void handleReviewCenterRequest(reqItem.id, 'reject')}
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div
+            id="admin-panel-swami_sketches"
+            role="tabpanel"
+            aria-labelledby="admin-tab-swami_sketches"
+            hidden={activeTab !== 'swami_sketches' ? ('until-found' as unknown as boolean) : false}
+            tabIndex={activeTab === 'swami_sketches' ? 0 : undefined}
+          >
+            <div className="tabpanel-inner">
+              {activeTab === 'swami_sketches' && (
+                <AdminPanelErrorBoundary panelName="Swami Sketch Studio">
+                  <AdminSketchStudio cloudMode={cloudMode} getAuthHeaders={getSketchAuthHeaders} />
+                </AdminPanelErrorBoundary>
+              )}
+            </div>
+          </div>
         </div>
 
         {/* Selected Submission Workbench (Approve or Request Further Information) */}
@@ -2803,12 +3126,25 @@ export function AdminModerationClient({
                       : 'External URL'}
                   </span>
                 </div>
-                <audio
-                  controls
-                  preload="metadata"
-                  src={selected.audioSubmission.url}
-                  style={{ width: '100%' }}
-                />
+                {/(?:youtube\.com|youtu\.be)/i.test(selected.audioSubmission.url) ? (
+                  <p style={{ margin: '0.25rem 0 0', fontSize: '0.88rem' }}>
+                    YouTube / Video link:{' '}
+                    <a
+                      href={selected.audioSubmission.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {selected.audioSubmission.url} ↗
+                    </a>
+                  </p>
+                ) : (
+                  <audio
+                    controls
+                    preload="metadata"
+                    src={selected.audioSubmission.url}
+                    style={{ width: '100%' }}
+                  />
+                )}
                 <div style={{ fontSize: '0.78rem', color: 'var(--muted)', marginTop: '0.25rem' }}>
                   <code>{selected.audioSubmission.url}</code>
                 </div>
@@ -3015,7 +3351,7 @@ export function AdminModerationClient({
 
                 <div className="form-field">
                   <label htmlFor="admin-review-note">
-                    Moderator Note, Question, or Rejection Reason
+                    Respond to User / Moderator Note (visible in signed-in user&apos;s My Suggestions)
                   </label>
                   <textarea
                     ref={reviewNoteRef}
@@ -3024,8 +3360,7 @@ export function AdminModerationClient({
                     className="textarea-control"
                     aria-invalid={actionError ? 'true' : 'false'}
                     aria-describedby={actionError ? 'admin-review-error' : undefined}
-                    placeholder="Optional approval note, OR required reason/question when clicking Request Further Information or Reject Submission..."
-                    disabled={!canModerateSelected}
+                    placeholder="Write a response visible to the user in My Suggestions, OR enter a required question/reason for Request Further Information or Reject Submission..."
                     value={reviewNote}
                     onChange={(e) => {
                       setReviewNote(e.target.value);
@@ -3047,39 +3382,50 @@ export function AdminModerationClient({
                   </p>
                 )}
 
-                {canModerateSelected ? (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem' }}>
-                    <button
-                      type="button"
-                      className="btn btn-success"
-                      disabled={actionBusy}
-                      onClick={() => handleDecision('approve')}
-                    >
-                      Approve &amp; Publish Live
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-warn"
-                      disabled={actionBusy || isUniversalSairamSubmission(selected)}
-                      title={
-                        isUniversalSairamSubmission(selected)
-                          ? 'Anonymous Universal Sairam submissions have no email for follow-up — edit & approve or reject directly.'
-                          : undefined
-                      }
-                      onClick={() => handleDecision('request_info')}
-                    >
-                      Request Further Information
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-danger"
-                      disabled={actionBusy}
-                      onClick={() => handleDecision('reject')}
-                    >
-                      Reject Submission
-                    </button>
-                  </div>
-                ) : (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', marginBottom: canModerateSelected ? 0 : '0.6rem' }}>
+                  {canModerateSelected && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-success"
+                        disabled={actionBusy}
+                        onClick={() => handleDecision('approve')}
+                      >
+                        Approve &amp; Publish Live
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-warn"
+                        disabled={actionBusy || isUniversalSairamSubmission(selected)}
+                        title={
+                          isUniversalSairamSubmission(selected)
+                            ? 'Anonymous Universal Sairam submissions have no email for follow-up — edit & approve or reject directly.'
+                            : undefined
+                        }
+                        onClick={() => handleDecision('request_info')}
+                      >
+                        Request Further Information
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger"
+                        disabled={actionBusy}
+                        onClick={() => handleDecision('reject')}
+                      >
+                        Reject Submission
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={actionBusy || !reviewNote.trim()}
+                    onClick={() => handleDecision('respond')}
+                  >
+                    Respond to User
+                  </button>
+                </div>
+                {!canModerateSelected && (
                   <p style={{ fontSize: '0.88rem', color: 'var(--muted)' }}>
                     Reviewed by <strong>{selected.reviewedBy}</strong> at{' '}
                     {selected.reviewedAt ? new Date(selected.reviewedAt).toLocaleString() : ''}.

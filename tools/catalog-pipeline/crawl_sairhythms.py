@@ -24,7 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
@@ -851,6 +851,104 @@ class CrawlStateDB:
         ).fetchone()
         return dict(row) if row else None
 
+    def reset_oldest_completed_discovery_source(self) -> dict[str, Any] | None:
+        """Reset the oldest completed discovery directory so rolling sweeps discover new songs."""
+        row = self.conn.execute(
+            """
+            SELECT * FROM discovery_sources
+            WHERE completed = 1
+            ORDER BY COALESCE(updated_at, '') ASC, rowid ASC
+            LIMIT 1
+            """
+        ).fetchone()
+        if not row:
+            return None
+        source_path = str(row["source_path"])
+        self.conn.execute(
+            """
+            UPDATE discovery_sources
+            SET next_page = 0, completed = 0, updated_at = ?
+            WHERE source_path = ?
+            """,
+            (utc_now_iso(), source_path),
+        )
+        self.conn.commit()
+        refreshed = self.conn.execute(
+            "SELECT * FROM discovery_sources WHERE source_path = ?",
+            (source_path,),
+        ).fetchone()
+        return dict(refreshed) if refreshed else None
+
+    def count_synced_slugs(self) -> int:
+        row = self.conn.execute(
+            "SELECT COUNT(*) AS cnt FROM slugs WHERE status = 'synced' OR firestore_synced_at IS NOT NULL"
+        ).fetchone()
+        return int(row["cnt"]) if row else 0
+
+    def mark_existing_synced_slugs(self, slugs: Iterable[str], synced_at: str | None = None) -> int:
+        """Bulk-register already-synced Firestore slugs into SQLite on a cold CI cache."""
+        ts = synced_at or utc_now_iso()
+        added = 0
+        for raw_slug in slugs:
+            slug = str(raw_slug or "").strip()
+            if not slug:
+                continue
+            cur = self.conn.execute(
+                """
+                INSERT OR IGNORE INTO slugs (slug, url, status, fetched_at, firestore_synced_at)
+                VALUES (?, ?, 'synced', ?, ?)
+                """,
+                (slug, f"{BASE_URL}/song/{slug}", ts, ts),
+            )
+            added += cur.rowcount
+        self.conn.commit()
+        return added
+
+    def list_stale_synced_slugs(
+        self,
+        *,
+        stale_days: int = 60,
+        limit: int = 15,
+        now_utc: datetime | None = None,
+    ) -> list[str]:
+        """Return synced slugs whose last fetch is older than `stale_days`, oldest first."""
+        if limit <= 0:
+            return []
+        ref_now = now_utc or datetime.now(timezone.utc)
+        cutoff = (ref_now - timedelta(days=max(0, int(stale_days)))).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rows = self.conn.execute(
+            """
+            SELECT slug FROM slugs
+            WHERE (status = 'synced' OR firestore_synced_at IS NOT NULL)
+              AND status != 'non_song'
+              AND COALESCE(fetched_at, firestore_synced_at, '') <= ?
+            ORDER BY COALESCE(fetched_at, firestore_synced_at, '') ASC, rowid ASC
+            LIMIT ?
+            """,
+            (cutoff, int(limit)),
+        ).fetchall()
+        return [str(r["slug"]) for r in rows]
+
+    def get_discovery_summary(self) -> dict[str, Any]:
+        row = self.conn.execute(
+            """
+            SELECT source_path, next_page, max_page, completed, updated_at
+            FROM discovery_sources
+            ORDER BY COALESCE(updated_at, '') DESC, rowid DESC
+            LIMIT 1
+            """
+        ).fetchone()
+        counts = self.conn.execute(
+            "SELECT COUNT(*) AS total, SUM(CASE WHEN completed = 1 THEN 1 ELSE 0 END) AS done FROM discovery_sources"
+        ).fetchone()
+        return {
+            "totalSources": int(counts["total"] or 0) if counts else 0,
+            "completedSources": int(counts["done"] or 0) if counts else 0,
+            "lastSourcePath": str(row["source_path"]) if row else None,
+            "lastNextPage": int(row["next_page"] or 0) if row else 0,
+            "lastUpdatedAt": str(row["updated_at"]) if row and row["updated_at"] else None,
+        }
+
     def update_discovery_source(
         self,
         source_path: str,
@@ -1073,17 +1171,32 @@ def discover_slugs_incrementally(
     last_fetch_ts: float | None = None,
     sources: Iterable[str] = DEFAULT_DISCOVERY_SOURCES,
     fetch_fn: Callable[..., tuple[int, str | None, dict[str, str]]] | None = None,
+    max_discovery_pages: int = 0,
+    rescan_when_completed: bool = False,
 ) -> tuple[list[str], float | None, int]:
-    """Politely page through public Sai Rhythms directories until `needed_count` unsynced slugs exist."""
+    """Politely page through public Sai Rhythms directories until `needed_count` unsynced slugs exist.
+
+    When `rescan_when_completed` is True and all sources have finished their initial backfill,
+    resets the oldest-checked completed directory and scans up to `max_discovery_pages` pages
+    per run so newly added Sai Rhythms songs are picked up automatically on subsequent schedules.
+    """
     fetcher = fetch_fn or _fetch_url_text
     db.seed_discovery_sources(sources)
     unsynced = db.list_unsynced_slugs(limit=needed_count)
     pages_fetched = 0
+    rescan_budget = max(0, int(max_discovery_pages))
+    rescan_mode_active = False
 
     while needed_count == 0 or len(unsynced) < needed_count:
+        if rescan_budget > 0 and pages_fetched >= rescan_budget:
+            break
         src = db.get_next_discovery_source()
         if src is None:
-            break
+            if rescan_when_completed and rescan_budget > 0 and pages_fetched < rescan_budget:
+                src = db.reset_oldest_completed_discovery_source()
+                rescan_mode_active = True
+            if src is None:
+                break
         source_path = str(src["source_path"])
         next_page = int(src["next_page"] or 0)
         url = f"{BASE_URL}{source_path}" if next_page == 0 else f"{BASE_URL}{source_path}?page={next_page}"
@@ -1129,8 +1242,59 @@ def discover_slugs_incrementally(
             completed=completed,
         )
         unsynced = db.list_unsynced_slugs(limit=needed_count)
+        if rescan_mode_active and rescan_budget > 0 and pages_fetched >= rescan_budget:
+            break
 
     return unsynced, last_fetch_ts, pages_fetched
+
+
+def hydrate_known_slugs_from_firestore(db: CrawlStateDB, fs_client: Any) -> int:
+    """Hydrate already-synced Sai Rhythms slugs from Firestore index shards on a cold SQLite cache."""
+    if fs_client is None:
+        return 0
+    known_slugs: set[str] = set()
+    try:
+        meta_snap = fs_client.collection("catalogMeta").document("latest").get()
+        shard_ids = (meta_snap.to_dict() or {}).get("shardIds", []) if meta_snap.exists else []
+        for sid in shard_ids:
+            s_snap = fs_client.collection("catalogIndexShards").document(sid).get()
+            if not s_snap.exists:
+                continue
+            for entry in (s_snap.to_dict() or {}).get("entries", []):
+                bid = str(entry.get("id") or entry.get("slug") or "").strip()
+                if not bid or bid.startswith("yt_") or bid.startswith("sssmc_"):
+                    continue
+                known_slugs.add(bid)
+    except Exception:
+        return 0
+
+    added = db.mark_existing_synced_slugs(sorted(known_slugs))
+    try:
+        sync_snap = fs_client.collection("syncState").document("sairhythms").get()
+        if sync_snap.exists:
+            sdata = sync_snap.to_dict() or {}
+            completed_count = int(sdata.get("completedSources") or 0)
+            total_count = int(sdata.get("totalSources") or 0)
+            # If previous runs already completed initial backfill, mark all seeded sources completed
+            # so a cold cache resumes rolling discovery rather than restarting from page 0 of every source.
+            if total_count > 0 and completed_count >= total_count:
+                db.seed_discovery_sources(DEFAULT_DISCOVERY_SOURCES)
+                last_src = str(sdata.get("lastSourcePath") or "").strip()
+                last_page = int(sdata.get("lastNextPage") or 0)
+                now = utc_now_iso()
+                db.conn.execute(
+                    "UPDATE discovery_sources SET completed = 1, updated_at = ?",
+                    (now,),
+                )
+                if last_src:
+                    db.conn.execute(
+                        "UPDATE discovery_sources SET next_page = ?, completed = 0, updated_at = ? WHERE source_path = ?",
+                        (last_page, now, last_src),
+                    )
+                db.conn.commit()
+    except Exception:
+        pass
+    return added
 
 
 def discover_slugs_from_sitemap(
@@ -1235,14 +1399,26 @@ def run_crawler(
     state_db_path: Path = DEFAULT_STATE_DB,
     audit_log_path: Path = DEFAULT_AUDIT_LOG,
     parsed_out: Path | None = None,
+    rescan_discovery_pages: int = 0,
+    refresh_stale_limit: int = 0,
+    stale_days: int = 60,
+    fs_client: Any = None,
+    fetch_fn: Callable[..., tuple[int, str | None, dict[str, str]]] | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
-    """Execute one bounded crawl/reparse cycle with SQLite resume state."""
+    """Execute one bounded crawl/reparse cycle with SQLite resume state & rolling delta discovery."""
     effective_delay = max(float(delay_sec), MIN_CRAWL_DELAY_SEC)
     db = CrawlStateDB(state_db_path)
     phonetic_cfg = load_phonetic_config()
+    fetcher = fetch_fn or _fetch_url_text
     last_fetch_ts: float | None = None
     discovery_pages_fetched = 0
     skipped_synced = 0
+    hydrated_from_firestore = 0
+
+    resolved_fs_client = fs_client if fs_client is not None else (_init_firestore_client() if publish_firestore else None)
+    if resolved_fs_client is not None and not reparse_cache and db.count_synced_slugs() == 0:
+        hydrated_from_firestore = hydrate_known_slugs_from_firestore(db, resolved_fs_client)
 
     target_slugs = list(slugs or [])
     if not target_slugs:
@@ -1265,6 +1441,9 @@ def run_crawler(
                 needed_count=max_songs_per_run,
                 delay_sec=effective_delay,
                 last_fetch_ts=last_fetch_ts,
+                fetch_fn=fetcher,
+                max_discovery_pages=rescan_discovery_pages,
+                rescan_when_completed=bool(rescan_discovery_pages > 0),
             )
     else:
         if delta_only:
@@ -1279,16 +1458,29 @@ def run_crawler(
         if max_songs_per_run > 0:
             target_slugs = target_slugs[:max_songs_per_run]
 
+    stale_slugs_set: set[str] = set()
+    if not reparse_cache and not slugs and refresh_stale_limit > 0:
+        stale_candidates = db.list_stale_synced_slugs(stale_days=stale_days, limit=refresh_stale_limit)
+        existing_targets = set(target_slugs)
+        for s in stale_candidates:
+            if s not in existing_targets:
+                target_slugs.append(s)
+                stale_slugs_set.add(s)
+
     stats = {
         "mode": "reparse_cache" if reparse_cache else "network_crawl",
         "dryRun": not publish_firestore,
         "targetSlugs": len(target_slugs),
         "discoveryPagesFetched": discovery_pages_fetched,
+        "hydratedFromFirestore": hydrated_from_firestore,
+        "staleChecked": 0,
+        "staleUpdated": 0,
         "fetchedCount": 0,
         "cacheHitCount": 0,
         "skippedUnchanged": skipped_synced,
         "parsedCount": 0,
         "nonSongSkipped": 0,
+        "bhajanWrites": 0,
         "firestoreWrites": 0,
         "firestoreWriteCap": max_firestore_writes,
         "stoppedAtWriteCap": False,
@@ -1300,7 +1492,6 @@ def run_crawler(
     parsed_docs: list[dict[str, Any]] = []
     all_var_seeds: list[dict[str, Any]] = []
     audit_log_path.parent.mkdir(parents=True, exist_ok=True)
-    fs_client = _init_firestore_client() if publish_firestore else None
 
     def append_audit(event: dict[str, Any]) -> None:
         with audit_log_path.open("a", encoding="utf-8") as fh:
@@ -1310,7 +1501,7 @@ def run_crawler(
 
     def flush_firestore_batch() -> None:
         nonlocal pending_fs_docs
-        if not pending_fs_docs or fs_client is None:
+        if not pending_fs_docs or resolved_fs_client is None:
             pending_fs_docs = []
             return
         remaining_budget = max_firestore_writes - stats["firestoreWrites"]
@@ -1319,10 +1510,10 @@ def run_crawler(
             pending_fs_docs = []
             return
         chunk = pending_fs_docs[:remaining_budget]
-        col = fs_client.collection("bhajans")
+        col = resolved_fs_client.collection("bhajans")
         refs = [col.document(item["id"]) for item in chunk]
-        existing_snaps = {snap.id: snap.to_dict() for snap in fs_client.get_all(refs) if snap.exists}
-        batch = fs_client.batch()
+        existing_snaps = {snap.id: snap.to_dict() for snap in resolved_fs_client.get_all(refs) if snap.exists}
+        batch = resolved_fs_client.batch()
         for doc in chunk:
             merged = merge_with_existing_doc(doc, existing_snaps.get(doc["id"]))
             batch.set(col.document(doc["id"]), merged)
@@ -1336,6 +1527,7 @@ def run_crawler(
                 content_hash=doc.get("contentHash"),
                 firestore_synced_at=synced_at,
             )
+        stats["bhajanWrites"] += len(chunk)
         stats["firestoreWrites"] += len(chunk)
         if stats["firestoreWrites"] >= max_firestore_writes and len(pending_fs_docs) > len(chunk):
             stats["stoppedAtWriteCap"] = True
@@ -1350,6 +1542,9 @@ def run_crawler(
 
             url = f"{BASE_URL}/song/{slug}"
             prev_row = db.get_slug(slug)
+            is_stale_check = slug in stale_slugs_set
+            if is_stale_check:
+                stats["staleChecked"] += 1
             html_text: str | None = None
 
             if reparse_cache:
@@ -1361,21 +1556,24 @@ def run_crawler(
                     db.upsert_slug(slug=slug, url=url, status="missing_cache", error="Not in local .cache")
                     continue
             else:
-                if not refresh:
+                force_network = bool(refresh or is_stale_check)
+                if not force_network:
                     html_text = read_cached_html(cache_dir, slug)
                     if html_text is not None:
                         stats["cacheHitCount"] += 1
-                if html_text is None or refresh:
+                if html_text is None or force_network:
                     try:
-                        last_fetch_ts = enforce_crawl_delay(last_fetch_ts, effective_delay)
-                        status_code, fetched_body, resp_headers = _fetch_url_text(
+                        last_fetch_ts = enforce_crawl_delay(last_fetch_ts, effective_delay, sleep_fn=sleep_fn)
+                        use_conditional = bool((delta_only or is_stale_check) and prev_row)
+                        status_code, fetched_body, resp_headers = fetcher(
                             url,
-                            etag=prev_row.get("etag") if delta_only and prev_row else None,
-                            last_modified=prev_row.get("last_modified") if delta_only and prev_row else None,
+                            etag=prev_row.get("etag") if use_conditional else None,
+                            last_modified=prev_row.get("last_modified") if use_conditional else None,
                         )
                         if status_code == 304:
                             stats["skippedUnchanged"] += 1
-                            db.upsert_slug(slug=slug, url=url, status="unchanged_304", fetched_at=utc_now_iso())
+                            next_status = "synced" if (prev_row and prev_row.get("firestore_synced_at")) else "unchanged_304"
+                            db.upsert_slug(slug=slug, url=url, status=next_status, fetched_at=utc_now_iso())
                             continue
                         if status_code != 200 or not fetched_body:
                             stats["errorCount"] += 1
@@ -1387,7 +1585,7 @@ def run_crawler(
                         db.upsert_slug(
                             slug=slug,
                             url=url,
-                            status="fetched",
+                            status="synced" if (is_stale_check and prev_row and prev_row.get("firestore_synced_at")) else "fetched",
                             etag=resp_headers.get("etag"),
                             last_modified=resp_headers.get("last-modified"),
                             fetched_at=utc_now_iso(),
@@ -1405,11 +1603,23 @@ def run_crawler(
                 db.upsert_slug(slug=slug, url=url, status="non_song", html_sha256=html_sha)
                 continue
 
-            if delta_only and prev_row and prev_row.get("content_hash") == parsed["contentHash"] and prev_row.get("firestore_synced_at"):
+            if (delta_only or is_stale_check) and prev_row and prev_row.get("content_hash") == parsed["contentHash"] and prev_row.get("firestore_synced_at"):
                 stats["skippedUnchanged"] += 1
+                if is_stale_check:
+                    db.upsert_slug(
+                        slug=slug,
+                        url=url,
+                        status="synced",
+                        html_sha256=html_sha,
+                        content_hash=parsed["contentHash"],
+                        fetched_at=utc_now_iso(),
+                    )
                 if emit_var_seeds:
                     all_var_seeds.extend(extract_safe_glossary_variants(parsed["glossary"], phonetic_config=phonetic_cfg, song_slug=slug))
                 continue
+
+            if is_stale_check:
+                stats["staleUpdated"] += 1
 
             db.upsert_slug(
                 slug=slug,
@@ -1441,6 +1651,25 @@ def run_crawler(
 
         if publish_firestore:
             flush_firestore_batch()
+            if (
+                resolved_fs_client is not None
+                and stats["firestoreWrites"] < max_firestore_writes
+                and (stats["bhajanWrites"] > 0 or discovery_pages_fetched > 0 or stats["staleChecked"] > 0)
+            ):
+                disc_summary = db.get_discovery_summary()
+                resolved_fs_client.collection("syncState").document("sairhythms").set(
+                    {
+                        "source": "sairhythms",
+                        "lastRunAt": utc_now_iso(),
+                        "bhajanWrites": stats["bhajanWrites"],
+                        "discoveryPagesFetched": discovery_pages_fetched,
+                        "staleChecked": stats["staleChecked"],
+                        "staleUpdated": stats["staleUpdated"],
+                        **disc_summary,
+                    },
+                    merge=True,
+                )
+                stats["firestoreWrites"] += 1
 
         if emit_var_seeds:
             seed_payload = write_glossary_var_seeds(all_var_seeds, seeds_out)
@@ -1467,6 +1696,24 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--delay-sec", type=float, default=MIN_CRAWL_DELAY_SEC, help="Seconds between HTTP requests (floor 10.2)")
     parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE, help="Firestore batch size")
     parser.add_argument("--max-songs-per-run", type=int, default=0, help="Optional cap on songs processed per run (0 = all)")
+    parser.add_argument(
+        "--rescan-discovery-pages",
+        type=int,
+        default=0,
+        help="Max listing pages per run for rolling discovery after backfill completes (0 = disabled)",
+    )
+    parser.add_argument(
+        "--refresh-stale-limit",
+        type=int,
+        default=0,
+        help="Max oldest synced slugs to re-check via conditional GET (ETag/Last-Modified) per run",
+    )
+    parser.add_argument(
+        "--stale-days",
+        type=int,
+        default=60,
+        help="Age threshold in days before a synced slug is eligible for conditional-GET refresh",
+    )
     parser.add_argument("--max-firestore-writes", type=int, default=DEFAULT_MAX_FIRESTORE_WRITES, help="Hard Firestore write cap")
     parser.add_argument("--dry-run", action="store_true", help="Skip Firestore writes (also default unless --publish-firestore)")
     parser.add_argument("--publish-firestore", action="store_true", help="Write parsed bhajans to Cloud Firestore")
@@ -1500,6 +1747,9 @@ def main() -> None:
         state_db_path=args.state_db,
         audit_log_path=args.audit_log,
         parsed_out=args.parsed_out,
+        rescan_discovery_pages=args.rescan_discovery_pages,
+        refresh_stale_limit=args.refresh_stale_limit,
+        stale_days=args.stale_days,
     )
     print(json.dumps(summary, indent=2))
 
