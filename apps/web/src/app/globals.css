@@ -5011,6 +5011,10 @@ input.header-search-input::-webkit-search-cancel-button {
 
 .slideshow-overlay-forced-landscape .slideshow-lineup-drawer {
   position: absolute;
+  z-index: 65;
+  top: 3.2rem;
+  bottom: 0.75rem;
+  width: min(380px, calc(var(--forced-land-w, 100dvh) - 1.5rem));
 }
 
 .slideshow-overlay-forced-landscape .slideshow-topbar-compact {
@@ -5021,8 +5025,10 @@ input.header-search-input::-webkit-search-cancel-button {
   padding: 0.3rem max(0.75rem, env(safe-area-inset-bottom)) 0.35rem max(0.75rem, env(safe-area-inset-top));
 }
 
+.slideshow-overlay > .slideshow-topbar-compact,
 .slideshow-topbar-compact {
   position: relative;
+  z-index: 40;
   padding: max(0.32rem, env(safe-area-inset-top)) max(0.55rem, env(safe-area-inset-right)) 0.32rem max(0.55rem, env(safe-area-inset-left));
   gap: 0.35rem;
   flex-wrap: nowrap;
@@ -5045,7 +5051,7 @@ input.header-search-input::-webkit-search-cancel-button {
   top: 100%;
   left: max(0.5rem, env(safe-area-inset-left));
   right: max(0.5rem, env(safe-area-inset-right));
-  z-index: 25;
+  z-index: 50;
   margin-top: 0.3rem;
   padding: 0.65rem;
   border-radius: 14px;
@@ -5056,8 +5062,15 @@ input.header-search-input::-webkit-search-cancel-button {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.42rem;
-  max-height: min(65vh, 320px);
+  max-height: min(65dvh, 300px);
   overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.slideshow-overlay-forced-landscape .slideshow-mobile-controls-sheet {
+  left: max(0.75rem, env(safe-area-inset-top));
+  right: max(0.75rem, env(safe-area-inset-bottom));
+  max-height: calc(var(--forced-land-h, 100dvw) - 58px);
 }
 
 .slideshow-mobile-next-hint {

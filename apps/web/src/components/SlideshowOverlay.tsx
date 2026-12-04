@@ -1086,7 +1086,12 @@ export function SlideshowOverlay({
           </div>
 
           {mobileControlsOpen && (
-            <div className="slideshow-mobile-controls-sheet" role="region" aria-label="Projector options">
+            <div
+              className="slideshow-mobile-controls-sheet"
+              role="region"
+              aria-label="Projector options"
+              onClick={(e) => e.stopPropagation()}
+            >
               {lyricsSets.length > 1 && (
                 <div className="segmented-pills" role="group" aria-label="Projection script">
                   {lyricsSets.map((setItem, idx) => (
