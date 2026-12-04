@@ -75,6 +75,11 @@ on:
         required: false
         default: true
         type: boolean
+      run_transliterate_bhajans:
+        description: 'Transliterate new Sanskrit/Hindi Roman bhajans to canonical Devanagari via Gemini (requires GEMINI_API_KEY)'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: daily-catalog-sync
@@ -124,6 +129,7 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           EVENT_NAME: ${{ github.event_name }}
           MAX_SONGS: ${{ inputs.max_songs_per_run || '60' }}
           SR_RESCAN_PAGES: ${{ inputs.sairhythms_rescan_pages || '12' }}
@@ -139,6 +145,7 @@ jobs:
           CLASSIFY_SPECIAL_TRACKS: ${{ inputs.classify_special_tracks || 'false' }}
           RUN_ENRICH_MISSING_LYRICS: ${{ github.event_name == 'schedule' && 'true' || inputs.run_enrich_missing_lyrics }}
           RUN_AUTO_RESOLVE_DUPLICATES: ${{ github.event_name == 'schedule' && 'true' || inputs.run_auto_resolve_duplicates }}
+          RUN_TRANSLITERATE_BHAJANS: ${{ inputs.run_transliterate_bhajans || 'false' }}
         run: |
           if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
             echo "FIREBASE_SERVICE_ACCOUNT_JSON secret not configured; skipping cloud sync steps."
@@ -299,6 +306,18 @@ jobs:
                 --format json
             else
               echo "Auto-resolver skipped (run_auto_resolve_duplicates=false)."
+            fi
+
+            if [ "$RUN_TRANSLITERATE_BHAJANS" = "true" ] && [ -n "$GEMINI_API_KEY" ]; then
+              echo "Running Gemini Devanagari transliteration for eligible Sanskrit/Hindi bhajans..."
+              python3 tools/catalog-pipeline/transliterate_bhajans.py \
+                --source firestore \
+                --limit 200 \
+                --apply \
+                --publish-firestore \
+                --skip-index-rebuild
+            elif [ "$RUN_TRANSLITERATE_BHAJANS" = "true" ]; then
+              echo "Transliteration requested but GEMINI_API_KEY secret is not configured; skipping."
             fi
 
             echo "Rebuilding bounded Firestore search shards and catalogMeta/latest..."

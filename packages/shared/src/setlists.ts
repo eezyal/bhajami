@@ -1,3 +1,4 @@
+import { resolveBhajanLyricsSets } from './indic-script-convert';
 import type { Bhajan, BhajanIndexEntry, LyricsSet } from './types';
 import type { PreferredScriptPreference, UserPitchVoicePreference } from './user-prefs';
 
@@ -628,6 +629,7 @@ export function buildSlideshowSlide(params: {
     rawScript === 'kannada' ||
     rawScript === 'malayalam' ||
     rawScript === 'bengali' ||
+    rawScript === 'assamese' ||
     rawScript === 'gujarati' ||
     rawScript === 'odia' ||
     rawScript === 'gurmukhi' ||
@@ -640,7 +642,7 @@ export function buildSlideshowSlide(params: {
         ? 'roman'
         : 'other';
 
-  const lyricsSets: LyricsSet[] = hasCustomLyrics
+  const rawLyricsSets: LyricsSet[] = hasCustomLyrics
     ? [
         {
           script: normalizedScript,
@@ -650,6 +652,7 @@ export function buildSlideshowSlide(params: {
         ...catalogLyrics,
       ]
     : catalogLyrics;
+  const lyricsSets = resolveBhajanLyricsSets(rawLyricsSets);
 
   const isCustomUnlisted = bhajanId.startsWith('custom:');
 

@@ -14,6 +14,7 @@ import {
   DEFAULT_WEB_LYRICS_FONT_SIZE,
   formatDevotionalGreeting,
   getUserInitials,
+  LYRICS_SCRIPT_OPTIONS,
   MAX_LYRICS_FONT_SIZE,
   MIN_LYRICS_FONT_SIZE,
   type LyricCorrection,
@@ -46,16 +47,6 @@ export interface SessionUser {
   emailVerified?: boolean;
   isAdmin?: boolean;
 }
-
-const SCRIPT_PREF_OPTIONS: ReadonlyArray<{ value: PreferredScriptPreference; label: string }> = [
-  { value: 'auto', label: 'Auto (Roman / Default First)' },
-  { value: 'roman', label: 'Roman (English transliteration)' },
-  { value: 'devanagari', label: 'Devanagari (संस्कृत / हिन्दी)' },
-  { value: 'telugu', label: 'Telugu (తెలుగు)' },
-  { value: 'tamil', label: 'Tamil (தமிழ்)' },
-  { value: 'kannada', label: 'Kannada (ಕನ್ನಡ)' },
-  { value: 'malayalam', label: 'Malayalam (മലയാളം)' },
-];
 
 /**
  * Returns true when the signed-in session user is the verified primary admin (`pschax@gmail.com`)
@@ -558,7 +549,7 @@ export function AuthDialog({
                     })
                   }
                 >
-                  {SCRIPT_PREF_OPTIONS.map((opt) => (
+                  {LYRICS_SCRIPT_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
                       {opt.label}
                     </option>

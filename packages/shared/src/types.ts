@@ -50,6 +50,7 @@ export type LyricsScriptKind =
   | 'kannada'
   | 'malayalam'
   | 'bengali'
+  | 'assamese'
   | 'gujarati'
   | 'odia'
   | 'gurmukhi'
@@ -62,6 +63,7 @@ export interface LyricsSet {
   language: string;
   script: LyricsScriptKind;
   lines: string[];
+  source?: 'curated' | 'ai_transliterated' | 'derived';
 }
 
 export interface GlossaryEntry {

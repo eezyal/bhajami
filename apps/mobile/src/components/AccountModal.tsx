@@ -17,6 +17,7 @@ import {
   DEFAULT_MOBILE_LYRICS_FONT_SIZE,
   formatDevotionalGreeting,
   getUserInitials,
+  LYRICS_SCRIPT_OPTIONS,
   MAX_LYRICS_FONT_SIZE,
   MIN_LYRICS_FONT_SIZE,
   type DevotionalThemeDefinition,
@@ -37,16 +38,6 @@ import {
 } from '../lib/mobile-firebase';
 import { DevotionalButton } from './DevotionalButton';
 import { DevotionalSlider } from './DevotionalSlider';
-
-const SCRIPT_CHOICES: ReadonlyArray<{ value: PreferredScriptPreference; label: string }> = [
-  { value: 'auto', label: 'Auto' },
-  { value: 'roman', label: 'Roman' },
-  { value: 'devanagari', label: 'Devanagari' },
-  { value: 'telugu', label: 'Telugu' },
-  { value: 'tamil', label: 'Tamil' },
-  { value: 'kannada', label: 'Kannada' },
-  { value: 'malayalam', label: 'Malayalam' },
-];
 
 const VOICE_CHOICES: ReadonlyArray<{ value: UserPitchVoicePreference; label: string }> = [
   { value: 'both', label: 'Both' },
@@ -388,7 +379,7 @@ export function AccountModal({
                     Preferred Lyrics Script
                   </Text>
                   <View style={styles.chipWrap}>
-                    {SCRIPT_CHOICES.map((opt) => {
+                    {LYRICS_SCRIPT_OPTIONS.map((opt) => {
                       const selected = activeScript === opt.value;
                       return (
                         <Pressable
@@ -408,7 +399,7 @@ export function AccountModal({
                               { color: selected ? theme.accentText : theme.text },
                             ]}
                           >
-                            {opt.label}
+                            {opt.shortLabel}
                           </Text>
                         </Pressable>
                       );

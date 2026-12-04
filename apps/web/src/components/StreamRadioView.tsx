@@ -1,14 +1,15 @@
 'use client';
 
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
   clampLyricsFontSize,
   DEFAULT_WEB_LYRICS_FONT_SIZE,
-  filterAuthenticLyricsSets,
+  formatLyricsSetLabel,
   MAX_LYRICS_FONT_SIZE,
   MIN_LYRICS_FONT_SIZE,
   pickPreferredLyricsSetIndex,
   pickStreamRecording,
+  resolveBhajanLyricsSets,
   STREAM_BEAT_OPTIONS,
   STREAM_LANGUAGE_OPTIONS,
   STREAM_TEMPO_OPTIONS,
@@ -351,7 +352,18 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     };
   }, [miniDockFlashToken, minimized]);
 
-  const lyricsSets = filterAuthenticLyricsSets(currentBhajan?.lyricsSets);
+  const lyricsSets = useMemo(
+    () => resolveBhajanLyricsSets(currentBhajan),
+    [currentBhajan],
+  );
+  const romanLyricsIdx = useMemo(
+    () => lyricsSets.findIndex((s) => s.script === 'roman'),
+    [lyricsSets],
+  );
+  const preferredNonRomanIdx = useMemo(() => {
+    const idx = pickPreferredLyricsSetIndex(lyricsSets, preferredScript);
+    return lyricsSets[idx]?.script !== 'roman' ? idx : lyricsSets.findIndex((s) => s.script !== 'roman');
+  }, [lyricsSets, preferredScript]);
   const safeLyricsSetIdx =
     lyricsSets.length > 0 ? Math.min(miniLyricsSetIdx, lyricsSets.length - 1) : 0;
   const activeLyricsSet = lyricsSets[safeLyricsSetIdx] ?? null;
@@ -1513,12 +1525,12 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                     <button
                       type="button"
                       className="mini-lyrics-script-btn"
-                      title="Switch lyrics script"
+                      title="Switch lyrics script (temporary for this bhajan)"
                       onClick={() =>
                         setMiniLyricsSetIdx((idx) => (idx + 1) % lyricsSets.length)
                       }
                     >
-                      {safeLyricsSetIdx + 1}/{lyricsSets.length}
+                      {formatLyricsSetLabel(activeLyricsSet, 'short')}
                     </button>
                   )}
                   {onOpenProjector && (
@@ -1640,7 +1652,39 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                   ) : activeLyricsSet?.lines?.length ? (
                     <>
                       <div className="devotional-lyrics-size-row" style={{ marginTop: 0 }}>
-                        {lyricsSets.length > 1 && (
+                        {lyricsSets.length > 3 ? (
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                            <select
+                              className="lyrics-script-select"
+                              aria-label="Lyrics script (temporary for this bhajan)"
+                              title="Switch script for this bhajan (global Account setting stays primary)"
+                              value={safeLyricsSetIdx}
+                              onChange={(e) => setMiniLyricsSetIdx(Number(e.currentTarget.value))}
+                            >
+                              {lyricsSets.map((setItem, idx) => (
+                                <option key={`${setItem.script}-${idx}`} value={idx}>
+                                  {formatLyricsSetLabel(setItem, 'full')}
+                                </option>
+                              ))}
+                            </select>
+                            {romanLyricsIdx >= 0 && preferredNonRomanIdx >= 0 && (
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                title="Toggle between Roman and Indic script for this bhajan"
+                                onClick={() =>
+                                  setMiniLyricsSetIdx(
+                                    safeLyricsSetIdx === romanLyricsIdx ? preferredNonRomanIdx : romanLyricsIdx,
+                                  )
+                                }
+                              >
+                                {safeLyricsSetIdx === romanLyricsIdx
+                                  ? `⇄ ${formatLyricsSetLabel(lyricsSets[preferredNonRomanIdx], 'short')}`
+                                  : '⇄ Roman'}
+                              </button>
+                            )}
+                          </div>
+                        ) : lyricsSets.length > 1 ? (
                           <div className="segmented-pills" role="group" aria-label="Lyrics script">
                             {lyricsSets.map((setItem, idx) => (
                               <button
@@ -1650,11 +1694,11 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                                 aria-pressed={idx === safeLyricsSetIdx}
                                 onClick={() => setMiniLyricsSetIdx(idx)}
                               >
-                                {setItem.script}
+                                {formatLyricsSetLabel(setItem, 'short')}
                               </button>
                             ))}
                           </div>
-                        )}
+                        ) : null}
                         <label
                           htmlFor={`lyrics-size-${currentBhajan?.id || 'stream'}`}
                           className="devotional-lyrics-size-label"
@@ -1732,6 +1776,32 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                             {line}
                           </div>
                         ))}
+                        {(activeLyricsSet.source === 'ai_transliterated' || activeLyricsSet.source === 'derived') && (
+                          <p className="field-hint" style={{ margin: '0.25rem 0 0', fontSize: '0.78rem' }}>
+                            Auto-transliterated script
+                            {onSuggestLyrics && currentEntry ? (
+                              <>
+                                {' · '}
+                                <button
+                                  type="button"
+                                  onClick={() => onSuggestLyrics(currentEntry.id, 'alternate_lyrics')}
+                                  style={{
+                                    background: 'none',
+                                    border: 'none',
+                                    padding: 0,
+                                    color: 'var(--accent)',
+                                    font: 'inherit',
+                                    fontWeight: 600,
+                                    textDecoration: 'underline',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  Suggest fix
+                                </button>
+                              </>
+                            ) : null}
+                          </p>
+                        )}
                         {showMeaning && currentBhajan?.meaning ? (
                           <p
                             className="field-hint"

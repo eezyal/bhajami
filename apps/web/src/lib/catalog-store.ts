@@ -261,7 +261,11 @@ export function inferScriptKind(
   if (/[\u0B80-\u0BFF]/.test(joined)) return 'tamil';
   if (/[\u0C80-\u0CFF]/.test(joined)) return 'kannada';
   if (/[\u0D00-\u0D7F]/.test(joined)) return 'malayalam';
-  if (/[\u0980-\u09FF]/.test(joined)) return 'bengali';
+  if (/[\u09F0\u09F1]/.test(joined)) return 'assamese';
+  if (/[\u0980-\u09FF]/.test(joined)) {
+    const hint = `${scriptLabel || ''} ${alternateKind || ''}`.toLowerCase();
+    return hint.includes('assamese') ? 'assamese' : 'bengali';
+  }
   if (/[\u0A80-\u0AFF]/.test(joined)) return 'gujarati';
   if (/[\u0B00-\u0B7F]/.test(joined)) return 'odia';
   if (/[\u0A00-\u0A7F]/.test(joined)) return 'gurmukhi';
@@ -296,6 +300,7 @@ export function inferScriptKind(
   if (combined.includes('tamil')) return 'tamil';
   if (combined.includes('kannada')) return 'kannada';
   if (combined.includes('malayalam')) return 'malayalam';
+  if (combined.includes('assamese')) return 'assamese';
   if (combined.includes('bengali')) return 'bengali';
   if (combined.includes('gujarati')) return 'gujarati';
   if (combined.includes('odia') || combined.includes('oriya')) return 'odia';

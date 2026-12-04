@@ -19,6 +19,7 @@ import {
   computeAutoProjectorFontSize,
   DEFAULT_SKETCH_ID,
   formatDualPitchLabel,
+  formatLyricsSetLabel,
   formatSlideshowNextCueText,
   pickPreferredLyricsSetIndex,
   pickRandomSketchId,
@@ -551,31 +552,66 @@ export function SlideshowModal({
 
   const renderToolChips = () => (
     <View style={styles.railChipsWrap}>
-      {lyricsSets.map((setItem, idx) => {
-        const active = idx === safeScriptIdx;
-        return (
-          <Pressable
-            key={`${setItem.script}-${idx}`}
-            onPress={() => setScriptIdx(idx)}
-            style={[
-              styles.toolChip,
-              {
-                backgroundColor: active ? theme.accent : theme.surfaceRaised,
-                borderColor: active ? theme.accent : theme.border,
-              },
-            ]}
-          >
-            <Text
+      {lyricsSets.length > 3 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ flexDirection: 'row', gap: 6, alignItems: 'center', paddingVertical: 2 }}
+          style={{ maxWidth: '100%' }}
+        >
+          {lyricsSets.map((setItem, idx) => {
+            const active = idx === safeScriptIdx;
+            return (
+              <Pressable
+                key={`${setItem.script}-${idx}`}
+                onPress={() => setScriptIdx(idx)}
+                style={[
+                  styles.toolChip,
+                  {
+                    backgroundColor: active ? theme.accent : theme.surfaceRaised,
+                    borderColor: active ? theme.accent : theme.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.toolChipText,
+                    { color: active ? theme.accentText : theme.text },
+                  ]}
+                >
+                  {formatLyricsSetLabel(setItem, 'short')}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      ) : (
+        lyricsSets.map((setItem, idx) => {
+          const active = idx === safeScriptIdx;
+          return (
+            <Pressable
+              key={`${setItem.script}-${idx}`}
+              onPress={() => setScriptIdx(idx)}
               style={[
-                styles.toolChipText,
-                { color: active ? theme.accentText : theme.text },
+                styles.toolChip,
+                {
+                  backgroundColor: active ? theme.accent : theme.surfaceRaised,
+                  borderColor: active ? theme.accent : theme.border,
+                },
               ]}
             >
-              {setItem.script}
-            </Text>
-          </Pressable>
-        );
-      })}
+              <Text
+                style={[
+                  styles.toolChipText,
+                  { color: active ? theme.accentText : theme.text },
+                ]}
+              >
+                {formatLyricsSetLabel(setItem, 'short')}
+              </Text>
+            </Pressable>
+          );
+        })
+      )}
 
       {lyricsSets.length > 1 ? (
         <Pressable
@@ -953,7 +989,7 @@ export function SlideshowModal({
               accessibilityLabel="Switch lyrics script"
             >
               <Text style={[styles.topActionText, { color: theme.text }]}>
-                {primarySet?.script || 'Script'}
+                {primarySet ? formatLyricsSetLabel(primarySet, 'short') : 'Script'}
               </Text>
             </Pressable>
           ) : null}

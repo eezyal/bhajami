@@ -56,6 +56,7 @@ import {
   extractFirstName,
   filterAuthenticLyricsSets,
   formatDevotionalGreeting,
+  formatLyricsSetLabel,
   formatSearchMatchBadge,
   generateSetlistId,
   getUpcomingPrefetchEntries,
@@ -74,6 +75,7 @@ import {
   recordRecentlyPlayed,
   removeFromUserQueue,
   reorderSetlistItems,
+  resolveBhajanLyricsSets,
   resolveDevotionalTheme,
   resolveLikedSet,
   resolveRecentlyPlayedEntries,
@@ -2207,7 +2209,10 @@ export default function App() {
     );
   }
   const activeStreamLiked = activeStreamEntry ? likedSet.has(activeStreamEntry.id) : false;
-  const streamLyricsSets = filterAuthenticLyricsSets(activeStreamBhajan?.lyricsSets);
+  const streamLyricsSets = useMemo(
+    () => resolveBhajanLyricsSets(activeStreamBhajan),
+    [activeStreamBhajan],
+  );
   const openSuggestChangeForEntry = (entry: BhajanIndexEntry) => {
     const cached = bhajanCache[entry.id];
     const target: Bhajan = cached ?? {
@@ -3600,7 +3605,16 @@ export default function App() {
                             ]}
                           >
                             {streamLyricsSets.length > 1 && (
-                              <View style={styles.heroActions}>
+                              <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                contentContainerStyle={{
+                                  flexDirection: 'row',
+                                  alignItems: 'center',
+                                  gap: 6,
+                                  paddingVertical: 2,
+                                }}
+                              >
                                 {streamLyricsSets.map((setItem, idx) => (
                                   <DevotionalButton
                                     key={`${setItem.script}-${idx}`}
@@ -3621,11 +3635,11 @@ export default function App() {
                                         },
                                       ]}
                                     >
-                                      {setItem.script}
+                                      {formatLyricsSetLabel(setItem, 'short')}
                                     </Text>
                                   </DevotionalButton>
                                 ))}
-                              </View>
+                              </ScrollView>
                             )}
                             <View style={styles.inlineRow}>
                               <Text style={[styles.statusText, { color: theme.textMuted }]}>
@@ -3696,6 +3710,17 @@ export default function App() {
                               {line}
                             </Text>
                           ))}
+                          {(activeStreamLyricsSet.source === 'ai_transliterated' ||
+                            activeStreamLyricsSet.source === 'derived') ? (
+                            <Text
+                              style={[
+                                styles.statusText,
+                                { color: theme.textMuted, fontSize: 12, marginTop: 4 },
+                              ]}
+                            >
+                              Auto-transliterated script · Tap Suggest Change above to refine
+                            </Text>
+                          ) : null}
                           {(practicePrefs.showMeaning ?? true) && activeStreamBhajan?.meaning ? (
                             <Text
                               style={[
@@ -4312,7 +4337,9 @@ export default function App() {
                         accessibilityLabel="Switch lyrics script"
                       >
                         <Text style={[styles.miniLyricsActionText, { color: theme.text }]}>
-                          {safeStreamLyricsIdx + 1}/{streamLyricsSets.length}
+                          {activeStreamLyricsSet
+                            ? formatLyricsSetLabel(activeStreamLyricsSet, 'short')
+                            : `${safeStreamLyricsIdx + 1}/${streamLyricsSets.length}`}
                         </Text>
                       </Pressable>
                     )}

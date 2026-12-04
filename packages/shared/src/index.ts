@@ -4,6 +4,7 @@ export * from './diff';
 export * from './missing-fields';
 export * from './phonetics';
 export * from './indic-translit';
+export * from './indic-script-convert';
 export * from './search';
 export * from './recommendations';
 export * from './themes';

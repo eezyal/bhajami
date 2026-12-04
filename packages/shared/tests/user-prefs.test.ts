@@ -4,7 +4,9 @@ import {
   clampLyricsFontSize,
   extractFirstName,
   formatDevotionalGreeting,
+  formatLyricsSetLabel,
   getUserInitials,
+  LYRICS_SCRIPT_OPTIONS,
   mergeFavoriteIds,
   mergeUserPreferencesOnSignIn,
   pickPreferredLyricsSetIndex,
@@ -112,12 +114,29 @@ test('pickPreferredLyricsSetIndex selects matching scriptKind, label, or languag
     { script: 'devanagari', language: 'Hindi' },
     { script: 'telugu', language: 'Telugu' },
     { script: 'tamil', label: 'Tamil Script' },
+    { script: 'gujarati', language: 'Gujarati' },
+    { script: 'gurmukhi', language: 'Punjabi (Gurmukhi)' },
+    { script: 'bengali', language: 'Bengali' },
+    { script: 'assamese', language: 'Assamese' },
   ];
 
   assert.equal(pickPreferredLyricsSetIndex(sets, 'auto'), 0);
   assert.equal(pickPreferredLyricsSetIndex(sets, 'devanagari'), 1);
   assert.equal(pickPreferredLyricsSetIndex(sets, 'telugu'), 2);
   assert.equal(pickPreferredLyricsSetIndex(sets, 'tamil'), 3);
+  assert.equal(pickPreferredLyricsSetIndex(sets, 'gujarati'), 4);
+  assert.equal(pickPreferredLyricsSetIndex(sets, 'gurmukhi'), 5);
+  assert.equal(pickPreferredLyricsSetIndex(sets, 'bengali'), 6);
+  assert.equal(pickPreferredLyricsSetIndex(sets, 'assamese'), 7);
   assert.equal(pickPreferredLyricsSetIndex(sets, 'kannada'), 0);
   assert.equal(pickPreferredLyricsSetIndex([], 'telugu'), 0);
+
+  assert.equal(LYRICS_SCRIPT_OPTIONS.length, 11);
+  assert.deepEqual(
+    LYRICS_SCRIPT_OPTIONS.map((o) => o.value),
+    ['auto', 'roman', 'devanagari', 'telugu', 'tamil', 'kannada', 'malayalam', 'gujarati', 'gurmukhi', 'bengali', 'assamese'],
+  );
+  assert.equal(formatLyricsSetLabel({ script: 'telugu', language: 'Telugu' }, 'short'), 'తెలుగు');
+  assert.equal(formatLyricsSetLabel({ script: 'assamese', language: 'Assamese' }, 'full'), 'অসমীয়া (Assamese)');
+  assert.equal(formatLyricsSetLabel({ script: 'roman', language: 'Sanskrit / Hindi' }, 'short'), 'Roman');
 });

@@ -197,8 +197,15 @@ export function transliterateIndicScriptToRoman(text: string): string {
 
     // Consonants with inherent 'a' unless followed by a matra or virama
     // In Tamil (U+0B80), ச (0x1A) is pronounced 's'/'sh' in devotional words (சிவ=Siva, சாய்=Sai, கணேச=Ganesa)
+    // In Bengali/Assamese (U+0980), ৰ (0x70) = 'r' and ৱ (0x71) = 'v'
     const cons =
-      block === 0x0b80 && offset === 0x1a ? 's' : CONSONANTS[offset];
+      block === 0x0b80 && offset === 0x1a
+        ? 's'
+        : block === 0x0980 && offset === 0x70
+          ? 'r'
+          : block === 0x0980 && offset === 0x71
+            ? 'v'
+            : CONSONANTS[offset];
     if (cons !== undefined) {
       out += cons;
 

@@ -87,6 +87,21 @@ Verified directly on **`https://bhajamisai.app`** after the latest rollout:
 
 ---
 
+## 3B. Work Completed in Track A Session (Multi-Script Indic Transliteration & Preferred Script Correlation — Phase 1)
+
+1. **Shared Script Registry, Normalization & Deterministic 8-Script Converter (`packages/shared`)**:
+   - Added `'assamese'` to `LyricsScriptKind` and optional `source?: 'curated' | 'ai_transliterated' | 'derived'` on `LyricsSet` ([types.ts](./packages/shared/src/types.ts)).
+   - Added `LYRICS_SCRIPT_OPTIONS` (all 11 choices: `auto`, `roman`, `devanagari`, `telugu`, `tamil`, `kannada`, `malayalam`, `gujarati`, `gurmukhi`, `bengali`, `assamese`) and `formatLyricsSetLabel` in [user-prefs.ts](./packages/shared/src/user-prefs.ts), plus Assamese `ৰ`/`ৱ` support in [indic-translit.ts](./packages/shared/src/indic-translit.ts) and `'assamese'` detection in `inferScriptKind` ([catalog-store.ts](./apps/web/src/lib/catalog-store.ts)).
+   - Created [indic-script-convert.ts](./packages/shared/src/indic-script-convert.ts) (`resolveBhajanLyricsSets`, `convertDevanagariToIndicScript`, `normalizeLyricsSetScript`) so any canonical Unicode Devanagari `lyricsSet` instantly derives all 8 regional Indic scripts offline (`< 0.2 ms`) with plain Tamil + Grantha & homorganic nasals, Malayalam chillus, Gurmukhi `tippi`/`bindi`/`addak`, Assamese `ৰ`/`ৱ`, and long South-Indian `E`/`O`, while auto-normalizing mislabeled ASCII-in-Indic docs to `'roman'` and preserving human-curated overrides first.
+2. **Account Settings Correlation & Temporary Per-View Switcher (Web & Mobile)**:
+   - Updated [AuthDialog.tsx](./apps/web/src/components/AuthDialog.tsx) and [AccountModal.tsx](./apps/mobile/src/components/AccountModal.tsx) to expose all 11 `LYRICS_SCRIPT_OPTIONS`.
+   - Wired `resolveBhajanLyricsSets` into [setlists.ts](./packages/shared/src/setlists.ts), [StreamRadioView.tsx](./apps/web/src/components/StreamRadioView.tsx), [SlideshowOverlay.tsx](./apps/web/src/components/SlideshowOverlay.tsx), [App.tsx](./apps/mobile/App.tsx), and [SlideshowModal.tsx](./apps/mobile/src/components/SlideshowModal.tsx) with compact dropdown / horizontal-scroll script pickers (`> 3` scripts) + `⇄ Roman` toggle + Noto Sans Indic font fallbacks ([globals.css](./apps/web/src/app/globals.css)) and `"Auto-transliterated · Suggest fix"` cue. Global `preferredScript` takes precedence on load/track change while inline switches stay strictly temporary per bhajan.
+3. **`gemini-4-hydrogen` Roman → Devanagari Backfill Pipeline (`tools/catalog-pipeline`)**:
+   - Added `google-genai>=3.5.0` to [requirements.txt](./tools/catalog-pipeline/requirements.txt), built [transliterate_bhajans.py](./tools/catalog-pipeline/transliterate_bhajans.py) + [test_transliterate_bhajans.py](./tools/catalog-pipeline/test_transliterate_bhajans.py), and wired optional `run_transliterate_bhajans` into [daily-catalog-sync.yml](./.github/workflows/daily-catalog-sync.yml).
+   - **Next Step (Phase 2 Live Backfill)**: Export `GEMINI_API_KEY` (locally or in GitHub Secrets) and run a 25-bhajan dry-run preview (`python3 tools/catalog-pipeline/transliterate_bhajans.py --source rest --dry-run --limit 25 --output-preview /tmp/deva-preview.json`) for visual sign-off before applying to Firestore (`--source firestore --limit -1 --apply --publish-firestore`).
+
+---
+
 ## 4. Roadmap for Next Conversation (Beta → Audit → Android & iOS Publishing)
 
 1. **Track A — Web Beta Testing (`https://bhajamisai.app`)**:
@@ -135,8 +150,8 @@ Verified directly on **`https://bhajamisai.app`** after the latest rollout:
 ## 6. Essential Verification & Deploy Commands
 
 ```bash
-# Full local test suite (12 JS/TS suites + Mobile TypeScript check + Python pipeline tests)
-npm run test:centers && npm run test:phase3 && npm run test:setlists && npm run test:user-prefs && npm run test:search && npm run test:recommendations && npm run test:queue && npm run test:themes && npm run test:phonetics && npm run test:phase1 && npm run test:phase5 && npm run test:mobile && ./node_modules/.bin/tsc -p apps/mobile/tsconfig.json --noEmit && python3 -m unittest discover -s tools/catalog-pipeline -p 'test_*.py'
+# Full local test suite (13 JS/TS suites + Mobile TypeScript check + Python pipeline tests)
+npm run test:centers && npm run test:phase3 && npm run test:setlists && npm run test:user-prefs && npm run test:scripts && npm run test:search && npm run test:recommendations && npm run test:queue && npm run test:themes && npm run test:phonetics && npm run test:phase1 && npm run test:phase5 && npm run test:mobile && ./node_modules/.bin/tsc -p apps/mobile/tsconfig.json --noEmit && python3 -m unittest discover -s tools/catalog-pipeline -p 'test_*.py'
 
 # Non-destructive Web production build check
 NEXT_DIST_DIR=.next-verify npm run build && rm -rf apps/web/.next-verify && git checkout -- apps/web/tsconfig.json apps/web/next-env.d.ts

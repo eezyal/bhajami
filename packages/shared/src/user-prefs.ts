@@ -20,6 +20,7 @@ export const VALID_LYRICS_SCRIPT_KINDS: ReadonlySet<string> = new Set<LyricsScri
   'kannada',
   'malayalam',
   'bengali',
+  'assamese',
   'gujarati',
   'odia',
   'gurmukhi',
@@ -28,6 +29,67 @@ export const VALID_LYRICS_SCRIPT_KINDS: ReadonlySet<string> = new Set<LyricsScri
   'cjk',
   'other',
 ]);
+
+export interface LyricsScriptOption {
+  value: PreferredScriptPreference;
+  label: string;
+  shortLabel: string;
+  nativeLabel: string;
+}
+
+export const LYRICS_SCRIPT_OPTIONS: ReadonlyArray<LyricsScriptOption> = [
+  { value: 'auto', label: 'Auto (Roman / Default First)', shortLabel: 'Auto', nativeLabel: 'Auto' },
+  { value: 'roman', label: 'Roman (English transliteration)', shortLabel: 'Roman', nativeLabel: 'Roman' },
+  { value: 'devanagari', label: 'Hindi / Sanskrit (देवनागरी)', shortLabel: 'हिन्दी', nativeLabel: 'देवनागरी' },
+  { value: 'telugu', label: 'Telugu (తెలుగు)', shortLabel: 'తెలుగు', nativeLabel: 'తెలుగు' },
+  { value: 'tamil', label: 'Tamil (தமிழ்)', shortLabel: 'தமிழ்', nativeLabel: 'தமிழ்' },
+  { value: 'kannada', label: 'Kannada (ಕನ್ನಡ)', shortLabel: 'ಕನ್ನಡ', nativeLabel: 'ಕನ್ನಡ' },
+  { value: 'malayalam', label: 'Malayalam (മലയാളം)', shortLabel: 'മലയാളം', nativeLabel: 'മലയാളം' },
+  { value: 'gujarati', label: 'Gujarati (ગુજરાતી)', shortLabel: 'ગુજરાતી', nativeLabel: 'ગુજરાતી' },
+  { value: 'gurmukhi', label: 'Punjabi (ਪੰਜਾਬੀ)', shortLabel: 'ਪੰਜਾਬੀ', nativeLabel: 'ਪੰਜਾਬੀ' },
+  { value: 'bengali', label: 'Bengali (বাংলা)', shortLabel: 'বাংলা', nativeLabel: 'বাংলা' },
+  { value: 'assamese', label: 'Assamese (অসমীয়া)', shortLabel: 'অসমীয়া', nativeLabel: 'অসমীয়া' },
+];
+
+const SCRIPT_DISPLAY_MAP: Record<string, { full: string; short: string }> = {
+  devanagari: { full: 'हिन्दी (Devanagari)', short: 'हिन्दी' },
+  telugu: { full: 'తెలుగు (Telugu)', short: 'తెలుగు' },
+  tamil: { full: 'தமிழ் (Tamil)', short: 'தமிழ்' },
+  kannada: { full: 'ಕನ್ನಡ (Kannada)', short: 'ಕನ್ನಡ' },
+  malayalam: { full: 'മലയാളം (Malayalam)', short: 'മലയാളം' },
+  gujarati: { full: 'ગુજરાતી (Gujarati)', short: 'ગુજરાતી' },
+  gurmukhi: { full: 'ਪੰਜਾਬੀ (Punjabi)', short: 'ਪੰਜਾਬੀ' },
+  bengali: { full: 'বাংলা (Bengali)', short: 'বাংলা' },
+  assamese: { full: 'অসমীয়া (Assamese)', short: 'অসমীয়া' },
+  odia: { full: 'ଓଡ଼ିଆ (Odia)', short: 'ଓଡ଼ିଆ' },
+};
+
+/**
+ * Formats a `LyricsSet` entry into a compact or descriptive label for script switchers.
+ */
+export function formatLyricsSetLabel(
+  setItem: { script?: string; language?: string } | null | undefined,
+  mode: 'full' | 'short' = 'full',
+): string {
+  if (!setItem) return 'Script';
+  const script = (setItem.script || '').trim().toLowerCase();
+  const lang = (setItem.language || '').trim();
+  const mapped = SCRIPT_DISPLAY_MAP[script];
+  if (mapped) {
+    return mode === 'short' ? mapped.short : mapped.full;
+  }
+  if (script === 'roman') {
+    if (!lang || /^(original|roman|sanskrit\s*\/\s*hindi|sanskrit|hindi)$/i.test(lang)) {
+      return 'Roman';
+    }
+    if (/^english$/i.test(lang)) return 'English';
+    if (/^variation$/i.test(lang)) {
+      return mode === 'short' ? 'Var.' : 'Roman · Variation';
+    }
+    return mode === 'short' ? lang.slice(0, 10) : lang;
+  }
+  return lang || script || 'Script';
+}
 
 export interface SyncedUserPreferences {
   theme?: ThemePreference;
@@ -280,6 +342,8 @@ export function pickPreferredLyricsSetIndex(
   } else if (target === 'devanagari') {
     aliases.add('hindi');
     aliases.add('sanskrit');
+  } else if (target === 'gurmukhi') {
+    aliases.add('punjabi');
   }
 
   for (let i = 0; i < lyricsSets.length; i += 1) {

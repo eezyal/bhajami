@@ -6,6 +6,7 @@ import {
   BUILTIN_DEVOTIONAL_SKETCHES,
   computeAutoProjectorFontSize,
   formatDualPitchLabel,
+  formatLyricsSetLabel,
   formatSlideshowNextCueText,
   pickPreferredLyricsSetIndex,
   pickRandomSketchAsset,
@@ -1063,9 +1064,9 @@ export function SlideshowOverlay({
                 type="button"
                 className="btn btn-sm"
                 onClick={() => setScriptIdx((idx) => (idx + 1) % lyricsSets.length)}
-                title="Switch lyrics script"
+                title="Switch lyrics script (temporary for this bhajan)"
               >
-                {primarySet?.script || 'Script'}
+                {primarySet ? formatLyricsSetLabel(primarySet, 'short') : 'Script'}
               </button>
             )}
           </div>
@@ -1092,7 +1093,20 @@ export function SlideshowOverlay({
               aria-label="Projector options"
               onClick={(e) => e.stopPropagation()}
             >
-              {lyricsSets.length > 1 && (
+              {lyricsSets.length > 3 ? (
+                <select
+                  className="slideshow-script-select"
+                  aria-label="Projection script"
+                  value={safeScriptIdx}
+                  onChange={(e) => setScriptIdx(Number(e.currentTarget.value))}
+                >
+                  {lyricsSets.map((setItem, idx) => (
+                    <option key={`mob-${setItem.script}-${idx}`} value={idx}>
+                      {formatLyricsSetLabel(setItem, 'full')}
+                    </option>
+                  ))}
+                </select>
+              ) : lyricsSets.length > 1 ? (
                 <div className="segmented-pills" role="group" aria-label="Projection script">
                   {lyricsSets.map((setItem, idx) => (
                     <button
@@ -1102,11 +1116,11 @@ export function SlideshowOverlay({
                       aria-pressed={idx === safeScriptIdx}
                       onClick={() => setScriptIdx(idx)}
                     >
-                      {setItem.script}
+                      {formatLyricsSetLabel(setItem, 'short')}
                     </button>
                   ))}
                 </div>
-              )}
+              ) : null}
 
               {lyricsSets.length > 1 && (
                 <button
@@ -1240,7 +1254,21 @@ export function SlideshowOverlay({
         </div>
 
         <div className="slideshow-topbar-controls">
-          {lyricsSets.length > 1 && (
+          {lyricsSets.length > 3 ? (
+            <select
+              className="slideshow-script-select"
+              aria-label="Projection script"
+              title="Switch projection script (temporary for this bhajan)"
+              value={safeScriptIdx}
+              onChange={(e) => setScriptIdx(Number(e.currentTarget.value))}
+            >
+              {lyricsSets.map((setItem, idx) => (
+                <option key={`${setItem.script}-${idx}`} value={idx}>
+                  {formatLyricsSetLabel(setItem, 'full')}
+                </option>
+              ))}
+            </select>
+          ) : lyricsSets.length > 1 ? (
             <div className="segmented-pills" role="group" aria-label="Projection script">
               {lyricsSets.map((setItem, idx) => (
                 <button
@@ -1250,11 +1278,11 @@ export function SlideshowOverlay({
                   aria-pressed={idx === safeScriptIdx}
                   onClick={() => setScriptIdx(idx)}
                 >
-                  {setItem.script}
+                  {formatLyricsSetLabel(setItem, 'short')}
                 </button>
               ))}
             </div>
-          )}
+          ) : null}
 
           {lyricsSets.length > 1 && (
             <button

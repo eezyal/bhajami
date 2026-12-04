@@ -16,6 +16,7 @@
     "test:phase5": "tsx --tsconfig apps/web/tsconfig.json --test apps/web/tests/curation-and-playback.test.ts",
     "test:themes": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/themes.test.ts",
     "test:user-prefs": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/user-prefs.test.ts",
+    "test:scripts": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/indic-script-convert.test.ts",
     "test:setlists": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/setlists.test.ts",
     "test:centers": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/centers.test.ts",
     "test:phase3": "tsx --tsconfig apps/web/tsconfig.json --test apps/web/tests/centers-and-signups.test.ts",
