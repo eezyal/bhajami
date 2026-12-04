@@ -18,8 +18,8 @@ export const metadata: Metadata = {
     'Sathya Sai Bhajans companion with continuous Bhajan Stream radio, login-synced Liked playlist, and Raga recommendations.',
   manifest: '/manifest.webmanifest',
   icons: {
-    icon: '/images/brand/icon-gold.png?v=2',
-    apple: '/images/brand/icon-gold.png?v=2',
+    icon: '/images/brand/icon-gold.png?v=3',
+    apple: '/images/brand/icon-gold.png?v=3',
   },
   appleWebApp: {
     capable: true,

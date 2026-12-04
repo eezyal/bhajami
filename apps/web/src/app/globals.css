@@ -121,7 +121,7 @@
   --sketch-ink: var(--sketch-ink-light);
   --sketch-bg-opacity: var(--sketch-bg-opacity-light);
   --sketch-projector-opacity: var(--sketch-projector-opacity-light);
-  --brand-icon-url: url("/images/brand/icon-terracotta.png?v=2");
+  --brand-icon-url: url("/images/brand/icon-sandalwood.png?v=3");
 
   --spring-easing: linear(
     0, 0.016 0.5%, 0.06 1%, 0.226 2%, 1.08 6%, 1.16 9%,
@@ -191,7 +191,7 @@ html {
     --sketch-bg-opacity: var(--sketch-bg-opacity-dark);
     --sketch-projector-opacity: var(--sketch-projector-opacity-dark);
     --sketch-active-mask: var(--sketch-bg-mask-dark);
-    --brand-icon-url: url("/images/brand/icon-gold.png?v=2");
+    --brand-icon-url: url("/images/brand/icon-indigo-gold.png?v=3");
   }
 }
 
@@ -228,7 +228,7 @@ html {
   --sketch-bg-opacity: var(--sketch-bg-opacity-dark);
   --sketch-projector-opacity: var(--sketch-projector-opacity-dark);
   --sketch-active-mask: var(--sketch-bg-mask-dark);
-  --brand-icon-url: url("/images/brand/icon-gold.png?v=2");
+  --brand-icon-url: url("/images/brand/icon-indigo-gold.png?v=3");
 }
 
 @supports (color: light-dark(white, black)) {
@@ -267,7 +267,7 @@ html {
 /* Explicit 8 Devotional Palettes (Overrides light-dark() when chosen) */
 :root[data-theme="dawn-warmth"] {
   color-scheme: light;
-  --brand-icon-url: url("/images/brand/icon-gold.png?v=2");
+  --brand-icon-url: url("/images/brand/icon-gold.png?v=3");
   --bg: #FBF8F1;
   --surface: #F3ECE0;
   --surface-elevated: #EADFC9;
@@ -304,7 +304,7 @@ html {
 
 :root[data-theme="stillness-minimal"] {
   color-scheme: light;
-  --brand-icon-url: url("/images/brand/icon-terracotta.png?v=2");
+  --brand-icon-url: url("/images/brand/icon-sandalwood.png?v=3");
   --bg: #F8F9F7;
   --surface: #EFECE6;
   --surface-elevated: #E4E0D8;
@@ -341,7 +341,7 @@ html {
 
 :root[data-theme="evening-sanctuary"] {
   color-scheme: dark;
-  --brand-icon-url: url("/images/brand/icon-gold.png?v=2");
+  --brand-icon-url: url("/images/brand/icon-indigo-gold.png?v=3");
   --bg: #121624;
   --surface: #1C2236;
   --surface-elevated: #262F4A;
@@ -378,7 +378,7 @@ html {
 
 :root[data-theme="heritage-reverence"] {
   color-scheme: light;
-  --brand-icon-url: url("/images/brand/icon-plum.png?v=2");
+  --brand-icon-url: url("/images/brand/icon-crimson-brass.png?v=3");
   --bg: #FAF6F0;
   --surface: #F2E8DF;
   --surface-elevated: #E9DBD0;
@@ -415,7 +415,7 @@ html {
 
 :root[data-theme="olive-faithful"] {
   color-scheme: light;
-  --brand-icon-url: url("/images/brand/icon-green.png?v=2");
+  --brand-icon-url: url("/images/brand/icon-green.png?v=3");
   --bg: #F5F7F2;
   --surface: #E6EAE2;
   --surface-elevated: #DBE1D5;
@@ -452,7 +452,7 @@ html {
 
 :root[data-theme="terracotta-hope"] {
   color-scheme: light;
-  --brand-icon-url: url("/images/brand/icon-terracotta.png?v=2");
+  --brand-icon-url: url("/images/brand/icon-terracotta.png?v=3");
   --bg: #FAF3EB;
   --surface: #EEE2D4;
   --surface-elevated: #E4D3C0;
@@ -489,7 +489,7 @@ html {
 
 :root[data-theme="harmony-sky"] {
   color-scheme: light;
-  --brand-icon-url: url("/images/brand/icon-blue.png?v=2");
+  --brand-icon-url: url("/images/brand/icon-blue.png?v=3");
   --bg: #EDF2F7;
   --surface: #DDE6ED;
   --surface-elevated: #CFDBE6;
@@ -526,7 +526,7 @@ html {
 
 :root[data-theme="aethereal-lavender"] {
   color-scheme: dark;
-  --brand-icon-url: url("/images/brand/icon-plum.png?v=2");
+  --brand-icon-url: url("/images/brand/icon-lavender.png?v=3");
   --bg: #2A2735;
   --surface: #3C394D;
   --surface-elevated: #49455D;
@@ -563,7 +563,7 @@ html {
 
 :root[data-theme="prashanthi-dawn"] {
   color-scheme: light;
-  --brand-icon-url: url("/images/brand/icon-gold.png?v=2");
+  --brand-icon-url: url("/images/brand/icon-gold.png?v=3");
   --bg-canvas: #FAF7F2;
   --bg-surface: #F2ECE1;
   --bg-elevated: #FFFDF9;
@@ -610,7 +610,7 @@ html {
 
 :root[data-theme="prashanthi-dusk"] {
   color-scheme: dark;
-  --brand-icon-url: url("/images/brand/icon-gold.png?v=2");
+  --brand-icon-url: url("/images/brand/icon-indigo-gold.png?v=3");
   --bg-canvas: #111521;
   --bg-surface: #1A2032;
   --bg-elevated: #222A42;
@@ -657,7 +657,7 @@ html {
 
 :root[data-theme="human-values-dawn"] {
   color-scheme: light;
-  --brand-icon-url: url("/images/brand/icon-blue.png?v=2");
+  --brand-icon-url: url("/images/brand/icon-royal-saffron.png?v=3");
   --bg-canvas: #F9FAFC;
   --bg-surface: #EEF3F8;
   --bg-elevated: #FFFFFF;
@@ -705,7 +705,7 @@ html {
 
 :root[data-theme="human-values-dusk"] {
   color-scheme: dark;
-  --brand-icon-url: url("/images/brand/icon-blue.png?v=2");
+  --brand-icon-url: url("/images/brand/icon-sapphire-saffron.png?v=3");
   --bg-canvas: #0A192F;
   --bg-surface: #112645;
   --bg-elevated: #18345E;

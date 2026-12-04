@@ -54,14 +54,19 @@ Verified directly on **`https://bhajamisai.app`** after the latest rollout:
    - **Verified Solution**: kept `rootDir: "."` in [firebase.json](./firebase.json), declared `"apphosting:build": "npm run build --workspace=apps/web"` natively in root [package.json](./package.json), kept only `scripts.runCommand: npm run start --workspace=apps/web` in [apphosting.yaml](./apphosting.yaml), and updated [apps/web/package.json](./apps/web/package.json) `start` to `-p ${PORT:-3000}`.
    - Provisioned `bhajami-web` (`us-central1`), uploaded all 6 secrets to Cloud Secret Manager, added `/__/auth/:path*` proxy rewrites in [next.config.ts](./apps/web/next.config.ts), added `/privacy` and `/terms`, connected `bhajamisai.app` via Cloudflare DNS (`DNS only`) + Google-managed SSL, and switched Google Sign-In `authDomain` to `bhajamisai.app`.
 
-2. **Rebrand to `bhaJamISai` + 5 Theme-Matched Top-Left Icons**:
+2. **Rebrand to `bhaJamISai` + 10 Palette-Matched Top-Left Icons**:
    - Renamed user-facing `bhaJami` strings to **`bhaJamISai`** across Web, Mobile, emails ([email.ts](./apps/web/src/lib/email.ts)), manifest, legal pages, [firebase.json](./firebase.json), [apps/mobile/app.json](./apps/mobile/app.json), and test assertions (`api-auth-contracts.test.ts`).
-   - Extracted the 5 square rounded-corner icons (`192 × 192` transparent-corner PNGs) into [apps/web/public/images/brand/](./apps/web/public/images/brand) and [apps/mobile/assets/brand/](./apps/mobile/assets/brand), equalized lower-half linear luminance (`v2`) to match upper-half brightness without washing out the glowing glyph, and wired them into the header lockup across Web ([globals.css](./apps/web/src/app/globals.css) `--brand-icon-url` + `?v=2`, [JamStudioClient.tsx](./apps/web/src/components/JamStudioClient.tsx), [AdminModerationClient.tsx](./apps/web/src/components/AdminModerationClient.tsx)) and Mobile ([theme-sketch-assets.ts](./apps/mobile/src/lib/theme-sketch-assets.ts) `BRAND_ICON_ASSETS`, [App.tsx](./apps/mobile/App.tsx)) via `BrandIconVariant` on [themes.ts](./packages/shared/src/themes.ts):
-     - `gold`: `dawn-warmth`, `evening-sanctuary`, `prashanthi-dawn`, `prashanthi-dusk`
-     - `terracotta`: `stillness-minimal`, `terracotta-hope`
-     - `plum`: `heritage-reverence`, `aethereal-lavender`
+   - Extracted and generated 10 luminance-balanced `192 × 192` rounded-square PNG icons ([generate_theme_brand_icons.mjs](./tools/design/generate_theme_brand_icons.mjs)) into [apps/web/public/images/brand/](./apps/web/public/images/brand) and [apps/mobile/assets/brand/](./apps/mobile/assets/brand) so every theme's dark medallion, mid/light bezel, and brightest contrasting glyph come directly from its palette (`BrandIconVariant` in [themes.ts](./packages/shared/src/themes.ts), `--brand-icon-url` `?v=3` in [globals.css](./apps/web/src/app/globals.css), `BRAND_ICON_ASSETS` in [theme-sketch-assets.ts](./apps/mobile/src/lib/theme-sketch-assets.ts)):
+     - `gold`: `dawn-warmth`, `prashanthi-dawn`
+     - `sandalwood`: `stillness-minimal` *(default guest theme)*
+     - `indigo-gold`: `evening-sanctuary`, `prashanthi-dusk`
+     - `crimson-brass`: `heritage-reverence`
      - `green`: `olive-faithful`
-     - `blue`: `harmony-sky`, `human-values-dawn`, `human-values-dusk`
+     - `terracotta`: `terracotta-hope`
+     - `blue`: `harmony-sky`
+     - `lavender`: `aethereal-lavender`
+     - `royal-saffron`: `human-values-dawn`
+     - `sapphire-saffron`: `human-values-dusk`
 
 3. **Admin Sketch Studio + Organic Border-Melting Across 53 Custom Swami Sketches**:
    - Built [AdminSketchStudio.tsx](./apps/web/src/components/AdminSketchStudio.tsx), [sketch-converter.ts](./apps/web/src/lib/sketch-converter.ts), [sketch-store.ts](./apps/web/src/lib/sketch-store.ts), and API routes (`/api/sketches`, `/api/sketches/asset`, `/api/admin/sketches`) supporting Cloud Storage + local fallback. Fixed client-side exception when opening the Admin **Sketches** tab and added `rev?: number` cache-busting (`&v=<rev>`).

@@ -3,11 +3,16 @@ import type { ImageSourcePropType } from 'react-native';
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 export const BRAND_ICON_ASSETS: Record<BrandIconVariant, ImageSourcePropType> = {
-  blue: require('../../assets/brand/icon-blue.png'),
-  plum: require('../../assets/brand/icon-plum.png'),
   gold: require('../../assets/brand/icon-gold.png'),
-  green: require('../../assets/brand/icon-green.png'),
   terracotta: require('../../assets/brand/icon-terracotta.png'),
+  green: require('../../assets/brand/icon-green.png'),
+  blue: require('../../assets/brand/icon-blue.png'),
+  sandalwood: require('../../assets/brand/icon-sandalwood.png'),
+  'indigo-gold': require('../../assets/brand/icon-indigo-gold.png'),
+  'crimson-brass': require('../../assets/brand/icon-crimson-brass.png'),
+  lavender: require('../../assets/brand/icon-lavender.png'),
+  'royal-saffron': require('../../assets/brand/icon-royal-saffron.png'),
+  'sapphire-saffron': require('../../assets/brand/icon-sapphire-saffron.png'),
 };
 
 /* eslint-disable @typescript-eslint/no-require-imports */

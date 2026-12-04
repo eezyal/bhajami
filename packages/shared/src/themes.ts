@@ -18,7 +18,17 @@ export type PlatformVisualStyle = 'ios' | 'android';
 
 export type PlatformStylePreference = 'auto' | PlatformVisualStyle;
 
-export type BrandIconVariant = 'blue' | 'plum' | 'gold' | 'green' | 'terracotta';
+export type BrandIconVariant =
+  | 'gold'
+  | 'terracotta'
+  | 'green'
+  | 'blue'
+  | 'sandalwood'
+  | 'indigo-gold'
+  | 'crimson-brass'
+  | 'lavender'
+  | 'royal-saffron'
+  | 'sapphire-saffron';
 
 export interface DevotionalThemeDefinition {
   id: DevotionalThemeId;
@@ -149,7 +159,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeText: '#FFFFFF',
     sketchInk: '#7A5E44',
     sketchOpacity: 0.4,
-    brandIcon: 'terracotta',
+    brandIcon: 'sandalwood',
     swatches: ['#F8F9F7', '#EFECE6', '#8C6A4A', '#688071'],
   },
   {
@@ -191,7 +201,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeText: '#FFFFFF',
     sketchInk: '#E5B85C',
     sketchOpacity: 0.4,
-    brandIcon: 'gold',
+    brandIcon: 'indigo-gold',
     swatches: ['#121624', '#1C2236', '#E5B85C', '#C97A40'],
   },
   {
@@ -233,7 +243,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeText: '#FFFFFF',
     sketchInk: '#7A1F2B',
     sketchOpacity: 0.39,
-    brandIcon: 'plum',
+    brandIcon: 'crimson-brass',
     swatches: ['#FAF6F0', '#F2E8DF', '#7A1F2B', '#B88A44'],
   },
   {
@@ -401,7 +411,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeText: '#FFFFFF',
     sketchInk: '#C2B6E0',
     sketchOpacity: 0.4,
-    brandIcon: 'plum',
+    brandIcon: 'lavender',
     swatches: ['#2A2735', '#3C394D', '#A49BC2', '#8877A8'],
   },
   {
@@ -485,7 +495,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeText: '#FFFFFF',
     sketchInk: '#E8BE68',
     sketchOpacity: 0.4,
-    brandIcon: 'gold',
+    brandIcon: 'indigo-gold',
     swatches: ['#111521', '#1A2032', '#E5B85C', '#C97A40'],
   },
   {
@@ -527,7 +537,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeText: '#FFFFFF',
     sketchInk: '#0D4C8B',
     sketchOpacity: 0.39,
-    brandIcon: 'blue',
+    brandIcon: 'royal-saffron',
     swatches: ['#F9FAFC', '#EEF3F8', '#0D4C8B', '#DF6B1B'],
   },
   {
@@ -569,7 +579,7 @@ export const DEVOTIONAL_THEMES: readonly DevotionalThemeDefinition[] = [
     youtubeText: '#FFFFFF',
     sketchInk: '#F0822E',
     sketchOpacity: 0.4,
-    brandIcon: 'blue',
+    brandIcon: 'sapphire-saffron',
     swatches: ['#0A192F', '#112645', '#4A90E2', '#F0822E'],
   },
 ] as const;
