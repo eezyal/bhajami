@@ -344,6 +344,7 @@ class TestTransliterateBhajans(unittest.TestCase):
         self.assertIn("Narayana", prompt)
         self.assertIn("राम्", prompt)
         self.assertIn("Ram", prompt)
+        self.assertIn("रामा", prompt)
 
         attempts = {"n": 0}
 
@@ -361,6 +362,64 @@ class TestTransliterateBhajans(unittest.TestCase):
         )
         self.assertEqual(attempts["n"], 2)
         self.assertEqual(res["jagadodharini"], ["जगदोद्धारिणि माता दुर्गा जगदोद्धारिणि मा"])
+
+    def test_spend_cap_circuit_breaker_halts_immediately_without_retries(self) -> None:
+        quota_attempts = {"n": 0}
+
+        def spend_cap_fail(_items):
+            quota_attempts["n"] += 1
+            raise RuntimeError("Error code: 429 - Your project has exceeded its monthly spending cap.")
+
+        with self.assertRaises(tb.QuotaExhaustedError):
+            tb._call_batch_with_retry(
+                spend_cap_fail,
+                [{"id": "b1", "lines": ["Sai Ram"]}],
+                retries=3,
+                sleep_fn=lambda _: None,
+            )
+        self.assertEqual(quota_attempts["n"], 1)
+
+        fake_docs = [
+            {
+                "id": "b-1",
+                "title": "B 1",
+                "language": "Sanskrit / Hindi",
+                "trackType": "bhajan",
+                "lyricsSets": [{"language": "Original", "script": "roman", "lines": ["Om Sai Ram"]}],
+            },
+            {
+                "id": "b-2",
+                "title": "B 2",
+                "language": "Sanskrit / Hindi",
+                "trackType": "bhajan",
+                "lyricsSets": [{"language": "Original", "script": "roman", "lines": ["Jaya Sai Ram"]}],
+            },
+        ]
+        orig_loader = tb._load_all_docs_rest
+        tb._load_all_docs_rest = lambda *args, **kwargs: list(fake_docs)
+        try:
+            call_count = {"n": 0}
+
+            def first_ok_second_quota(batch):
+                call_count["n"] += 1
+                if call_count["n"] == 1:
+                    return {batch[0]["id"]: ["ओम् साईं राम्"]}
+                raise RuntimeError("Your project has exceeded its monthly spending cap.")
+
+            out = tb.run_transliteration_pipeline(
+                source="rest",
+                mode="sanskrit_hindi",
+                limit=2,
+                batch_size=1,
+                workers=1,
+                transliterate_fn=first_ok_second_quota,
+            )
+        finally:
+            tb._load_all_docs_rest = orig_loader
+
+        self.assertTrue(out["stoppedByQuota"])
+        self.assertEqual(out["verifiedCount"], 1)
+        self.assertEqual(out["rejectedCount"], 0)
 
 
 if __name__ == "__main__":

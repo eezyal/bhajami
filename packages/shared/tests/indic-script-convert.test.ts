@@ -147,3 +147,35 @@ test('resolveBhajanLyricsSets normalizes mislabeled sets, skips non-Indic songs,
   });
   assert.equal(assameseNoRW.script, 'assamese');
 });
+
+test('ram = రామ్, mid-line rama = రామ, line-end rama = రామా across all Indic scripts', () => {
+  assert.equal(convertDevanagariToIndicScript('साईं राम्', 'telugu'), 'సాయి రామ్');
+  assert.equal(convertDevanagariToIndicScript('साईं राम्', 'tamil').includes('ராம்'), true);
+  assert.equal(convertDevanagariToIndicScript('राम नाम भजो', 'telugu'), 'రామ నామ భజో');
+  assert.equal(convertDevanagariToIndicScript('जय सीता राम (2)', 'telugu'), 'జయ సీతా రామా (2)');
+
+  const expectedLineEndEnding: Record<string, string> = {
+    telugu: 'రామా',
+    tamil: 'ராமா',
+    kannada: 'ರಾಮಾ',
+    malayalam: 'രാമാ',
+    gujarati: 'રામા',
+    gurmukhi: 'ਰਾਮਾ',
+    bengali: 'রামা',
+    assamese: 'ৰামা',
+  };
+  for (const script of DERIVED_INDIC_SCRIPTS) {
+    const lineEnd = convertDevanagariToIndicScript('जय सीता राम', script);
+    assert.equal(
+      lineEnd.endsWith(expectedLineEndEnding[script]),
+      true,
+      `${script} line-end Rama should end with ${expectedLineEndEnding[script]}, got ${lineEnd}`,
+    );
+    const ramCrisp = convertDevanagariToIndicScript('साईं राम्', script);
+    assert.equal(
+      ramCrisp.endsWith(expectedLineEndEnding[script]),
+      false,
+      `${script} consonant-ending Ram must not lengthen: ${ramCrisp}`,
+    );
+  }
+});

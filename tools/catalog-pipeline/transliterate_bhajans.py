@@ -25,6 +25,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 from typing import Any, Callable, Iterable, Mapping, Sequence
@@ -575,10 +576,10 @@ def build_transliteration_prompt(batch_items: Sequence[Mapping[str, Any]]) -> st
         "4. **`Narayana` heuristic**: Always transliterate `Narayana` (and compounds such as `Adi Narayana`, `Sai Narayana`, `Lakshmi Narayana`, `Sathya Narayana`) as `नारायण` (`nārāyaṇa` — long `ना`, long `रा`, retroflex `ण`).\n"
         "5. Use authentic Sanskrit/Hindi devotional orthography (e.g., `शरणम्`, `विट्ठल`, `गणपति`, `पाहि माम्`, `नारायण`, `प्रशान्ति`, `ईश्वर`, `साईं`).\n"
         "6. **Consonant-ending vs `-a`-ending heuristic (`Ram` vs `Rama`)**: Whenever a word in the Roman lyrics ends in a **consonant** (NOT `-a`), ALWAYS put an explicit Devanagari halant (`्`) on the final consonant so South Indian scripts (Telugu/Tamil/Kannada/Malayalam) render the crisp consonant ending cleanly instead of adding an extra `-a` vowel:\n"
-        "   - `Ram` -> `राम्` (Telugu `రామ్`), whereas `Rama` -> `राम` (Telugu `రామ`)\n"
-        "   - `Shyam` -> `श्याम्` (Telugu `శ్యామ్`), whereas `Shyama` -> `श्याम` (Telugu `శ్యామ`)\n"
+        "   - `Ram` -> `राम्` (Telugu `రామ్`), whereas mid-line `Rama` -> `राम` (Telugu `రామ`), and line-end `Rama` -> `रामा` (Telugu `రాमा`)\n"
+        "   - `Shyam` -> `श्याम्` (Telugu `శ్యామ్`), whereas mid-line `Shyama` -> `श्याम` (Telugu `శ్యామ`)\n"
         "   - `Bhagawan` -> `भगवान्`, `Pranam` -> `प्रणाम्`, `Ganesh` -> `गणेश्`, `Gopal` -> `गोपाल्`, `Man` -> `मन्`, `Sagar` -> `सागर्`, `Nidhan` -> `निधान्`, `Nath` -> `नाथ्`, `Sab` -> `सब्`, `Hum` -> `हम्`.\n"
-        "   ONLY omit the final halant when the Roman word explicitly ends in `-a` (e.g., `Rama` -> `राम`, `Shyama` -> `श्याम`, `Gopala` -> `गोपाल`, `Ganesha` -> `गणेश`, `Narayana` -> `नारायण`, `Deva` -> `देव`, `Shiva` -> `शिव`).\n"
+        "   ONLY omit the final halant when the Roman word explicitly ends in `-a` (e.g., `Rama` -> `राम`/`रामा`, `Shyama` -> `श्याम`, `Gopala` -> `गोपाल`, `Ganesha` -> `गणेश`, `Narayana` -> `नारायण`, `Deva` -> `देव`, `Shiva` -> `शिव`).\n"
         "7. Do NOT translate into Hindi or English — strictly phonetic script transliteration.\n"
         "8. Output ONLY valid JSON matching exactly:\n"
         '{"results": [{"id": "<id>", "lines": ["<line1>", "<line2>"]}]}'
@@ -945,6 +946,15 @@ def _load_all_docs_firestore() -> tuple[Any, list[dict[str, Any]]]:
     return db, docs
 
 
+class QuotaExhaustedError(RuntimeError):
+    """Raised immediately when the API reports a hard project spend cap or quota exhaustion."""
+
+
+def _is_hard_quota_error(exc: BaseException) -> bool:
+    msg = str(exc or "").lower()
+    return "spending cap" in msg or "insufficient_quota" in msg or "exceeded its monthly spending" in msg
+
+
 def _call_batch_with_retry(
     call_fn: Callable[[Sequence[Mapping[str, Any]]], dict[str, list[str]]],
     batch_payload: Sequence[Mapping[str, Any]],
@@ -960,6 +970,8 @@ def _call_batch_with_retry(
             res = call_fn(batch_payload)
             return res if isinstance(res, dict) else {}
         except Exception as exc:  # noqa: BLE001
+            if _is_hard_quota_error(exc):
+                raise QuotaExhaustedError(str(exc)) from exc
             last_exc = exc
             if attempt + 1 < retries:
                 sleep_fn(delays[min(attempt, len(delays) - 1)])
@@ -1110,6 +1122,7 @@ def run_transliteration_pipeline(
 
     target_indic = eligible_indic[:effective_limit] if effective_limit is not None else eligible_indic
     target_jp = eligible_jp[:resolved_jp_limit] if resolved_jp_limit is not None else eligible_jp
+    quota_event = threading.Event()
 
     def _run_mode_chunks(
         targets: Sequence[tuple[dict[str, Any], list[str], str]],
@@ -1121,7 +1134,7 @@ def run_transliteration_pipeline(
         verify_fn: Callable[[Sequence[str], Sequence[str]], tuple[bool, float, str]],
         apply_fn: Callable[..., tuple[dict[str, Any], bool]],
     ) -> None:
-        if not targets:
+        if not targets or quota_event.is_set():
             return
         step = max(1, batch_size)
         chunks = [targets[i : i + step] for i in range(0, len(targets), step)]
@@ -1140,11 +1153,28 @@ def run_transliteration_pipeline(
 
         processed = 0
 
+        def _invoke_or_skip(payload: Sequence[Mapping[str, Any]]) -> dict[str, list[str]] | None:
+            if quota_event.is_set():
+                return None
+            try:
+                return _call_batch_with_retry(call_fn, payload)
+            except QuotaExhaustedError as exc:
+                if not quota_event.is_set():
+                    quota_event.set()
+                    print(
+                        f"[transliterate] Halting remaining batches due to API spend cap / quota: {exc}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                return None
+
         def _process_pair(
             chunk: Sequence[tuple[dict[str, Any], list[str], str]],
-            ai_results: Mapping[str, list[str]],
+            ai_results: Mapping[str, list[str]] | None,
         ) -> None:
             nonlocal processed
+            if ai_results is None:
+                return
             for doc, src_lines, elig_reason in chunk:
                 processed += 1
                 bid = str(doc["id"])
@@ -1195,14 +1225,13 @@ def run_transliteration_pipeline(
 
         if workers > 1 and len(payloads) > 1:
             with ThreadPoolExecutor(max_workers=workers) as pool:
-                for chunk, ai_results in zip(
-                    chunks,
-                    pool.map(lambda p: _call_batch_with_retry(call_fn, p), payloads),
-                ):
+                for chunk, ai_results in zip(chunks, pool.map(_invoke_or_skip, payloads)):
                     _process_pair(chunk, ai_results)
         else:
             for chunk, payload in zip(chunks, payloads):
-                _process_pair(chunk, _call_batch_with_retry(call_fn, payload))
+                if quota_event.is_set():
+                    break
+                _process_pair(chunk, _invoke_or_skip(payload))
 
     if not only_normalize_mislabeled and target_indic:
         call_fn = transliterate_fn or (
@@ -1269,6 +1298,7 @@ def run_transliteration_pipeline(
         "rejectedCount": len(rejected_rows),
         "plannedPatches": len(patches),
         "firestoreWrites": firestore_writes,
+        "stoppedByQuota": quota_event.is_set(),
         "preview": preview_rows,
         "rejected": rejected_rows,
     }

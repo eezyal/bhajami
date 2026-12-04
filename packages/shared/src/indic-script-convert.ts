@@ -705,6 +705,20 @@ const SOUTH_INDIAN_SCRIPTS = new Set<DerivedIndicScriptKind>([
   'malayalam',
 ]);
 
+const LINE_END_RAMA_RE =
+  /(^|[^\u0900-\u097F])राम(?=(?:\s*(?:\(\d+\)|\[[^\]]*\]|[.,!?;:\-।॥])*)\s*$)/g;
+
+/**
+ * Applies zero-API devotional singing heuristics to Devanagari lines:
+ * - `राम्` (Roman `Ram`) stays crisp consonant-ending (`రామ్`, `ராம்`, etc.).
+ * - Mid-line `राम` (Roman `Rama`) stays short (`రామ`, `ராம`, etc.).
+ * - Line-final `राम` (ignoring trailing punctuation or `(2)` / `[ ... ]` cues) lengthens to `रामा` (`రామా`, `ராமா`, etc.).
+ */
+export function applyIndicLineEndHeuristics(text: string): string {
+  if (!text || !text.includes('राम')) return text;
+  return text.replace(LINE_END_RAMA_RE, '$1रामा');
+}
+
 /**
  * Converts Devanagari lyrics text into any of the 8 supported derived Indic scripts
  * (`telugu`, `tamil`, `kannada`, `malayalam`, `gujarati`, `gurmukhi`, `bengali`, `assamese`),
@@ -715,11 +729,12 @@ export function convertDevanagariToIndicScript(
   target: DerivedIndicScriptKind,
 ): string {
   if (!text || !DEVANAGARI_RE.test(text)) return text;
+  const withLineEnd = applyIndicLineEndHeuristics(text);
   const normalized = SOUTH_INDIAN_SCRIPTS.has(target)
-    ? text
+    ? withLineEnd
         .replace(/साईं?(?=$|[^\u0900-\u097F]|[\u0915-\u0939])/g, 'सायि')
         .replace(/माँ(?=$|[^\u0900-\u097F])/g, 'मा')
-    : text;
+    : withLineEnd;
   if (target === 'tamil') return convertDevanagariToTamil(normalized);
   if (target === 'gurmukhi') return convertDevanagariToGurmukhi(normalized);
   return convertDevanagariToBrahmi(normalized, target);
@@ -754,7 +769,20 @@ export function resolveBhajanLyricsSets(
   const authentic = filterAuthenticLyricsSets(rawSets);
   if (authentic.length === 0) return [];
 
-  const normalized = authentic.map((item) => normalizeLyricsSetScript(item));
+  const normalized = authentic.map((item) => {
+    const base = normalizeLyricsSetScript(item);
+    if (
+      base.script === 'devanagari' &&
+      base.source === 'ai_transliterated' &&
+      containsDevanagari(base.lines.join('\n'))
+    ) {
+      return {
+        ...base,
+        lines: base.lines.map(applyIndicLineEndHeuristics),
+      };
+    }
+    return base;
+  });
   const resolved: LyricsSet[] = [...normalized];
   const presentScripts = new Set<LyricsScriptKind>(normalized.map((item) => item.script));
 
