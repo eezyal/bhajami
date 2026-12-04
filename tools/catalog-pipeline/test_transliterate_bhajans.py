@@ -342,6 +342,8 @@ class TestTransliterateBhajans(unittest.TestCase):
         self.assertIn("जगदोद्धारिणि", prompt)
         self.assertIn("नारायण", prompt)
         self.assertIn("Narayana", prompt)
+        self.assertIn("राम्", prompt)
+        self.assertIn("Ram", prompt)
 
         attempts = {"n": 0}
 

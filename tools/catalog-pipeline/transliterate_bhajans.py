@@ -33,6 +33,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
 DEFAULT_FIRESTORE_PROJECT_ID = "saibhajanverse"
 DEFAULT_MODEL = "gemini-4-hydrogen"
+PROMPT_SCHEMA_VERSION = "v2"
 DEFAULT_MIN_SIM = 0.80
 DEFAULT_BATCH_SIZE = 20
 DEFAULT_WORKERS = 4
@@ -438,7 +439,8 @@ def compute_source_lyrics_hash(lines: Sequence[str]) -> str:
     filtered = [line for line in normalized if line]
     if not filtered:
         return ""
-    return hashlib.sha256("\n".join(filtered).encode("utf-8")).hexdigest()[:12]
+    payload = f"{PROMPT_SCHEMA_VERSION}\n" + "\n".join(filtered)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
 
 
 def _has_authentic_japanese(bhajan: Mapping[str, Any]) -> bool:
@@ -568,11 +570,15 @@ def build_transliteration_prompt(batch_items: Sequence[Mapping[str, Any]]) -> st
         "3. **Vowel-length heuristic (`i/u/a` vs `ee/oo/aa`)**: Use long vowels (`आ/ा`, `ई/ी`, `ऊ/ू`) ONLY when:\n"
         "   (a) explicitly spelled long in Roman (`aa`, `ee`, `ii`, `oo`, `uu`, e.g., `Paahi Maam` -> `पाहि माम्`, `Sayeesha` -> `सायीश`, `Roopa` -> `रूप`, `Devee` -> `देवी`), OR\n"
         "   (b) on the **final syllable of a line** when the line ends on a vowel (sung lines sustain line-ending vowels, e.g., `... Janani` at line end -> `जननी`, `... Devi` at line end -> `देवी`, `... Ma` at line end -> `मा`), OR\n"
-        "   (c) unmistakable standard Sanskrit long stems (`Narayana` -> `नारायण`, `Mata` -> `माता`, `Durga` -> `दुर्गा`, `Rama` -> `राम`, `Shyama` -> `श्याम`, `Radha` -> `राधा`, `Sita` -> `सीता`, `Gopala` -> `गोपाल`, `Bhagawan` -> `भगवान`, `Ananda` -> `आनन्द`, `Prashanti` -> `प्रशान्ति`, `Sai` -> `साईं`).\n"
+        "   (c) unmistakable standard Sanskrit long stems (`Narayana` -> `नारायण`, `Mata` -> `माता`, `Durga` -> `दुर्गा`, `Rama` -> `राम`, `Shyama` -> `श्याम`, `Radha` -> `राधा`, `Sita` -> `सीता`, `Gopala` -> `गोपाल`, `Bhagawan` -> `भगवान्`, `Ananda` -> `आनन्द`, `Prashanti` -> `प्रशान्ति`, `Sai` -> `साईं`).\n"
         "   For ALL OTHER **mid-line words** written with a single `i` or `u` (not `ee`/`ii`/`oo`/`uu`), **use the short vowel** (`ि`/`ु`) instead of lengthening it — e.g., mid-line `Jagadodharini` -> `जगदोद्धारिणि` (short final `णि`, NOT `जगदोद्धारिणी`), mid-line `Chandi` -> `चण्डि`, mid-line `Devi` -> `देवि`, mid-line `Parvathi` -> `पार्वति`, mid-line `Ganapathi` -> `गणपति`, mid-line `Hari` -> `हरि`, mid-line `Gowri` -> `गौरि`.\n"
         "4. **`Narayana` heuristic**: Always transliterate `Narayana` (and compounds such as `Adi Narayana`, `Sai Narayana`, `Lakshmi Narayana`, `Sathya Narayana`) as `नारायण` (`nārāyaṇa` — long `ना`, long `रा`, retroflex `ण`).\n"
         "5. Use authentic Sanskrit/Hindi devotional orthography (e.g., `शरणम्`, `विट्ठल`, `गणपति`, `पाहि माम्`, `नारायण`, `प्रशान्ति`, `ईश्वर`, `साईं`).\n"
-        "6. Where Hindi sung cadence ends on a crisp consonant vs schwa-final Sanskrit (e.g. `Man` vs `Mana`, `Ram` vs `Rama`), reflect natural Devanagari usage cleanly (e.g. `मन्` or `मन`, `राम` or `राम्` consistently with the source line).\n"
+        "6. **Consonant-ending vs `-a`-ending heuristic (`Ram` vs `Rama`)**: Whenever a word in the Roman lyrics ends in a **consonant** (NOT `-a`), ALWAYS put an explicit Devanagari halant (`्`) on the final consonant so South Indian scripts (Telugu/Tamil/Kannada/Malayalam) render the crisp consonant ending cleanly instead of adding an extra `-a` vowel:\n"
+        "   - `Ram` -> `राम्` (Telugu `రామ్`), whereas `Rama` -> `राम` (Telugu `రామ`)\n"
+        "   - `Shyam` -> `श्याम्` (Telugu `శ్యామ్`), whereas `Shyama` -> `श्याम` (Telugu `శ్యామ`)\n"
+        "   - `Bhagawan` -> `भगवान्`, `Pranam` -> `प्रणाम्`, `Ganesh` -> `गणेश्`, `Gopal` -> `गोपाल्`, `Man` -> `मन्`, `Sagar` -> `सागर्`, `Nidhan` -> `निधान्`, `Nath` -> `नाथ्`, `Sab` -> `सब्`, `Hum` -> `हम्`.\n"
+        "   ONLY omit the final halant when the Roman word explicitly ends in `-a` (e.g., `Rama` -> `राम`, `Shyama` -> `श्याम`, `Gopala` -> `गोपाल`, `Ganesha` -> `गणेश`, `Narayana` -> `नारायण`, `Deva` -> `देव`, `Shiva` -> `शिव`).\n"
         "7. Do NOT translate into Hindi or English — strictly phonetic script transliteration.\n"
         "8. Output ONLY valid JSON matching exactly:\n"
         '{"results": [{"id": "<id>", "lines": ["<line1>", "<line2>"]}]}'
@@ -1132,16 +1138,13 @@ def run_transliteration_pipeline(
             for chunk in chunks
         ]
 
-        if workers > 1 and len(payloads) > 1:
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                batch_responses = list(
-                    pool.map(lambda p: _call_batch_with_retry(call_fn, p), payloads)
-                )
-        else:
-            batch_responses = [_call_batch_with_retry(call_fn, p) for p in payloads]
-
         processed = 0
-        for chunk, ai_results in zip(chunks, batch_responses):
+
+        def _process_pair(
+            chunk: Sequence[tuple[dict[str, Any], list[str], str]],
+            ai_results: Mapping[str, list[str]],
+        ) -> None:
+            nonlocal processed
             for doc, src_lines, elig_reason in chunk:
                 processed += 1
                 bid = str(doc["id"])
@@ -1189,6 +1192,17 @@ def run_transliteration_pipeline(
                 file=sys.stderr,
                 flush=True,
             )
+
+        if workers > 1 and len(payloads) > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for chunk, ai_results in zip(
+                    chunks,
+                    pool.map(lambda p: _call_batch_with_retry(call_fn, p), payloads),
+                ):
+                    _process_pair(chunk, ai_results)
+        else:
+            for chunk, payload in zip(chunks, payloads):
+                _process_pair(chunk, _call_batch_with_retry(call_fn, payload))
 
     if not only_normalize_mislabeled and target_indic:
         call_fn = transliterate_fn or (
