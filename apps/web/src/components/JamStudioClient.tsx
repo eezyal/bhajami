@@ -104,6 +104,7 @@ import {
   syncSaveUserSetlist,
 } from '@/lib/user-setlists';
 import { ThemeToggle } from './ThemeToggle';
+import { MobileBrandMenu } from './MobileBrandMenu';
 import { RadioWaveIcon } from './RadioWaveIcon';
 import {
   AuthDialog,
@@ -2333,7 +2334,7 @@ export function JamStudioClient({
         <div className="top-header-inner">
           <Link
             href="/"
-            className="brand-lockup"
+            className="brand-lockup brand-lockup-desktop"
             aria-label="bhaJamISai Home"
             onClick={() => setActiveView('home')}
           >
@@ -2342,6 +2343,7 @@ export function JamStudioClient({
               <span className="brand-title">bhaJamISai</span>
             </span>
           </Link>
+          <MobileBrandMenu />
 
           <nav className="app-nav-desktop" aria-label="Primary App Views">
             <button
@@ -3754,6 +3756,10 @@ export function JamStudioClient({
         )}
 
         <footer className="app-site-footer" aria-label="Site Footer">
+          <Link href="/about" className="app-site-footer-link">
+            About Us
+          </Link>
+          <span className="app-site-footer-sep" aria-hidden="true">|</span>
           <a href="mailto:admin@bhajamisai.app" className="app-site-footer-link">
             Contact Us
           </a>

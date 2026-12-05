@@ -5,6 +5,7 @@ import {
   AppState,
   Image,
   InteractionManager,
+  Linking,
   Modal,
   NativeModules,
   PanResponder,
@@ -240,6 +241,11 @@ function formatClockMs(ms: number): string {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
+const ABOUT_US_TEXT =
+  "Sairam dear fellow traveller !! By Swami's pure grace, a few devotees drew inspiration from many bhajan sources and come up with a simpler way to search, listen to and present bhajans for individual learning and a group setting. There is no association with any specific Sai organization at home or overseas - as we want all devotees to get a wonderful experience with bhajans. This is by Sai devotees for all Sai devotees as an offering to our dear Swami. Please use Contact Us to give any suggestions or feedback !  Sairam !!";
+const PUBLIC_CONTACT_MAILTO = 'mailto:admin@bhajamisai.app';
+const PRIVACY_POLICY_URL = 'https://bhajamisai.app/privacy';
+
 export default function App() {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const isPhoneLandscape = windowWidth > windowHeight && windowHeight <= 520;
@@ -247,6 +253,8 @@ export default function App() {
   const systemScheme: 'light' | 'dark' = systemSchemeRaw === 'dark' ? 'dark' : 'light';
   const [themePreference, setThemePreference] = useState<ThemePreference>(DEFAULT_GUEST_THEME_ID);
   const [themePickerOpen, setThemePickerOpen] = useState(false);
+  const [brandMenuOpen, setBrandMenuOpen] = useState(false);
+  const [aboutModalOpen, setAboutModalOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [centersModalOpen, setCentersModalOpen] = useState(false);
   const [suggestLyricsBhajan, setSuggestLyricsBhajan] = useState<Bhajan | null>(null);
@@ -2404,7 +2412,12 @@ export default function App() {
           { backgroundColor: theme.surface, borderBottomColor: theme.border },
         ]}
       >
-        <View style={styles.headerBrand} accessible accessibilityLabel="bhaJamISai Home">
+        <Pressable
+          onPress={() => setBrandMenuOpen(true)}
+          style={styles.headerBrand}
+          accessibilityRole="button"
+          accessibilityLabel="bhaJamISai menu — About Us, Contact Us, Privacy Policy"
+        >
           <Image
             source={BRAND_ICON_ASSETS[theme.brandIcon]}
             style={styles.brandIcon}
@@ -2415,7 +2428,14 @@ export default function App() {
               bhaJamISai
             </Text>
           )}
-        </View>
+          <Text
+            accessible={false}
+            importantForAccessibility="no"
+            style={[styles.brandMenuCaret, { color: theme.textMuted }]}
+          >
+            ▾
+          </Text>
+        </Pressable>
         <View style={styles.headerActions}>
           <Pressable
             onPress={() => setThemePickerOpen(true)}
@@ -5743,6 +5763,109 @@ export default function App() {
         </Modal>
       ) : null}
 
+      {brandMenuOpen ? (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          onRequestClose={() => setBrandMenuOpen(false)}
+        >
+          <Pressable
+            style={styles.brandMenuBackdrop}
+            onPress={() => setBrandMenuOpen(false)}
+            accessibilityLabel="Dismiss bhaJamISai menu"
+          >
+            <Pressable
+              onPress={() => {}}
+              style={[
+                styles.brandMenuCard,
+                { backgroundColor: theme.surface, borderColor: theme.borderStrong },
+              ]}
+            >
+              <Pressable
+                onPress={() => {
+                  setBrandMenuOpen(false);
+                  setAboutModalOpen(true);
+                }}
+                style={styles.brandMenuRow}
+                accessibilityRole="menuitem"
+              >
+                <Text style={[styles.brandMenuRowText, { color: theme.text }]}>About Us</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setBrandMenuOpen(false);
+                  void Linking.openURL(PUBLIC_CONTACT_MAILTO).catch(() => {});
+                }}
+                style={[styles.brandMenuRow, { borderTopWidth: 1, borderTopColor: theme.border }]}
+                accessibilityRole="menuitem"
+              >
+                <Text style={[styles.brandMenuRowText, { color: theme.text }]}>Contact Us</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setBrandMenuOpen(false);
+                  void Linking.openURL(PRIVACY_POLICY_URL).catch(() => {});
+                }}
+                style={[styles.brandMenuRow, { borderTopWidth: 1, borderTopColor: theme.border }]}
+                accessibilityRole="menuitem"
+              >
+                <Text style={[styles.brandMenuRowText, { color: theme.text }]}>Privacy Policy</Text>
+              </Pressable>
+            </Pressable>
+          </Pressable>
+        </Modal>
+      ) : null}
+
+      {aboutModalOpen ? (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          onRequestClose={() => setAboutModalOpen(false)}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={styles.modalScroll}>
+              <View
+                style={[
+                  styles.modalSheet,
+                  { backgroundColor: theme.surface, borderColor: theme.borderStrong },
+                ]}
+              >
+                <Text style={[styles.heroTitle, { color: theme.text }]}>About Us</Text>
+                <Text style={[styles.aboutBodyText, { color: theme.text }]}>
+                  {ABOUT_US_TEXT}
+                </Text>
+                <View style={styles.recActionsRow}>
+                  <Pressable
+                    onPress={() => {
+                      setAboutModalOpen(false);
+                      void Linking.openURL(PUBLIC_CONTACT_MAILTO).catch(() => {});
+                    }}
+                    style={[
+                      styles.smallBtn,
+                      {
+                        borderWidth: 1,
+                        borderColor: theme.border,
+                        backgroundColor: theme.surfaceRaised,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.smallBtnText, { color: theme.accent }]}>Contact Us</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setAboutModalOpen(false)}
+                    style={[styles.smallBtn, { backgroundColor: theme.accent }]}
+                  >
+                    <Text style={[styles.smallBtnText, { color: theme.accentText }]}>Close</Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      ) : null}
+
       <SlideshowModal
         visible={Boolean(slideshowState?.open)}
         onClose={() => setSlideshowState(null)}
@@ -6642,5 +6765,42 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     minWidth: 22,
     textAlign: 'center',
+  },
+  brandMenuCaret: {
+    fontSize: 11,
+    lineHeight: 14,
+    marginLeft: -2,
+  },
+  brandMenuBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.18)',
+    paddingTop: Platform.OS === 'ios' ? 96 : 62,
+    paddingHorizontal: 14,
+  },
+  brandMenuCard: {
+    alignSelf: 'flex-start',
+    minWidth: 196,
+    borderRadius: 16,
+    borderWidth: 1,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOpacity: 0.2,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 8,
+  },
+  brandMenuRow: {
+    minHeight: 46,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    justifyContent: 'center',
+  },
+  brandMenuRowText: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  aboutBodyText: {
+    fontSize: 15,
+    lineHeight: 23,
   },
 });
