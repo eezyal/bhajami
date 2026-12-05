@@ -405,6 +405,7 @@ export default function App() {
   const [streamLoadingDetail, setStreamLoadingDetail] = useState(false);
   const [streamDetailFailed, setStreamDetailFailed] = useState(false);
   const [showStreamLyrics, setShowStreamLyrics] = useState(false);
+  const [streamMoreOpen, setStreamMoreOpen] = useState(false);
   const [selectedStreamRecording, setSelectedStreamRecording] = useState<{
     bhajanId: string;
     recordingId: string;
@@ -2515,7 +2516,12 @@ export default function App() {
       <View
         style={{
           flex: 1,
-          flexDirection: activeTab === 'stream' ? 'column-reverse' : 'column',
+          flexDirection:
+            activeTab === 'stream'
+              ? isPhoneLandscape
+                ? 'row-reverse'
+                : 'column-reverse'
+              : 'column',
         }}
       >
         <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.container}>
@@ -2580,8 +2586,19 @@ export default function App() {
                   )}
                   {isSignedInAccount && (
                     <Pressable
-                      onPress={() => setActiveTab('liked')}
-                      accessibilityLabel="Open Liked bhajans"
+                      onPress={() => {
+                        setTempPlaylist(null);
+                        setActiveUserEntry(null);
+                        setStreamMode('liked_only');
+                        setStreamDeity('All');
+                        setStreamRaga('');
+                        setStreamBeat('');
+                        setStreamTempo('');
+                        setStreamSeed((s) => createRandomShuffleSeed(s));
+                        setStreamSessionActive(true);
+                        setActiveTab('stream');
+                      }}
+                      accessibilityLabel="Play Liked Radio stream"
                       style={[
                         styles.greetingActionPill,
                         { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
@@ -3269,199 +3286,203 @@ export default function App() {
           {/* STREAM CONTROLS + 3-TAB NOW PLAYING (Lyrics default / Up Next / Same Raga) */}
           {activeTab === 'stream' && (
             <View style={styles.sectionStack}>
-              <View
-                style={[
-                  styles.card,
-                  { backgroundColor: withHexAlpha(theme.surface, 0.72), borderColor: theme.border },
-                ]}
-              >
+              {tempPlaylist && (
                 <View
                   style={[
-                    styles.segmentedPillRow,
-                    {
-                      backgroundColor:
-                        Platform.OS === 'android' ? theme.tonalContainer : theme.glassBg,
-                      borderColor:
-                        Platform.OS === 'android' ? theme.border : theme.glassBorder,
-                      borderRadius: Platform.OS === 'android' ? 16 : 999,
-                    },
+                    styles.tempPlaylistBanner,
+                    { backgroundColor: theme.surface, borderColor: theme.accent },
                   ]}
                 >
-                  <DevotionalButton
-                    theme={theme}
-                    variant="pill"
-                    size="sm"
-                    active={!tempPlaylist && streamMode === 'discovery'}
+                  <View style={{ flex: 1, minWidth: 170 }}>
+                    <Text style={[styles.tempPlaylistTitle, { color: theme.text }]}>
+                      Playlist · {tempPlaylist.label} ({streamQueue.length})
+                    </Text>
+                  </View>
+                  <Pressable
                     onPress={() => {
                       setTempPlaylist(null);
-                      setStreamMode('discovery');
-                      setStreamSeed((s) => createRandomShuffleSeed(s));
+                      setStreamIdx(0);
                     }}
-                  >
-                    <Text
-                      style={[
-                        styles.smallBtnText,
-                        {
-                          color:
-                            !tempPlaylist && streamMode === 'discovery'
-                              ? theme.accentText
-                              : theme.text,
-                        },
-                      ]}
-                    >
-                      Random Stream
-                    </Text>
-                  </DevotionalButton>
-                  {canShowForYou && (
-                    <DevotionalButton
-                      theme={theme}
-                      variant="pill"
-                      size="sm"
-                      active={!tempPlaylist && streamMode === 'for_you'}
-                      onPress={() => {
-                        setTempPlaylist(null);
-                        setStreamMode('for_you');
-                        setStreamSeed((s) => createRandomShuffleSeed(s));
-                      }}
-                    >
-                      <Text
-                        style={[
-                          styles.smallBtnText,
-                          {
-                            color:
-                              !tempPlaylist && streamMode === 'for_you'
-                                ? theme.accentText
-                                : theme.text,
-                          },
-                        ]}
-                      >
-                        For You
-                      </Text>
-                    </DevotionalButton>
-                  )}
-                  {isSignedInAccount && (
-                    <DevotionalButton
-                      theme={theme}
-                      variant="pill"
-                      size="sm"
-                      active={!tempPlaylist && streamMode === 'liked_only'}
-                      onPress={() => {
-                        setTempPlaylist(null);
-                        setStreamMode('liked_only');
-                      }}
-                    >
-                      <Text
-                        style={[
-                          styles.smallBtnText,
-                          {
-                            color:
-                              !tempPlaylist && streamMode === 'liked_only'
-                                ? theme.accentText
-                                : theme.text,
-                          },
-                        ]}
-                      >
-                        Liked Radio ({likedSet.size})
-                      </Text>
-                    </DevotionalButton>
-                  )}
-                </View>
-
-                <View style={styles.heroActions}>
-                  <Pressable
-                    onPress={() => setStreamAutoPlay((v) => !v)}
                     style={[
                       styles.smallBtn,
                       {
-                        backgroundColor: streamAutoPlay ? theme.accent : theme.surfaceRaised,
                         borderWidth: 1,
                         borderColor: theme.border,
+                        backgroundColor: theme.surfaceRaised,
                       },
                     ]}
                   >
-                    <Text
-                      style={[
-                        styles.smallBtnText,
-                        { color: streamAutoPlay ? theme.accentText : theme.text },
-                      ]}
-                    >
-                      {streamAutoPlay ? 'Auto: ON' : 'Auto: OFF'}
+                    <Text style={[styles.smallBtnText, { color: theme.text }]}>
+                      Exit Playlist
                     </Text>
                   </Pressable>
-                  <Pressable
-                    onPress={() => {
-                      if (tempPlaylist) {
-                        setTempPlaylist((prev) =>
-                          prev
-                            ? { ...prev, shuffleSeed: createRandomShuffleSeed(prev.shuffleSeed) }
-                            : null,
-                        );
-                        setStreamIdx(0);
-                      } else {
-                        setStreamSeed((s) => createRandomShuffleSeed(s));
-                      }
-                    }}
-                    style={[
-                      styles.smallBtn,
-                      { borderWidth: 1, borderColor: theme.border, backgroundColor: theme.bg },
-                    ]}
-                  >
-                    <Text style={[styles.smallBtnText, { color: theme.text }]}>Reshuffle</Text>
-                  </Pressable>
-                  {hasCustomStreamFilters && (
-                    <Pressable
-                      onPress={resetStreamFilters}
-                      style={[
-                        styles.smallBtn,
-                        {
-                          borderWidth: 1,
-                          borderColor: theme.border,
-                          backgroundColor: theme.surfaceRaised,
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.smallBtnText, { color: theme.accent }]}>
-                        Reset Filters
-                      </Text>
-                    </Pressable>
-                  )}
                 </View>
+              )}
 
-                {tempPlaylist && (
+              {(streamMoreOpen || !activeStreamEntry) && (
+                <View
+                  style={[
+                    styles.card,
+                    { backgroundColor: withHexAlpha(theme.surface, 0.72), borderColor: theme.border },
+                  ]}
+                >
                   <View
                     style={[
-                      styles.tempPlaylistBanner,
-                      { backgroundColor: theme.bg, borderColor: theme.accent },
+                      styles.segmentedPillRow,
+                      {
+                        backgroundColor:
+                          Platform.OS === 'android' ? theme.tonalContainer : theme.glassBg,
+                        borderColor:
+                          Platform.OS === 'android' ? theme.border : theme.glassBorder,
+                        borderRadius: Platform.OS === 'android' ? 16 : 999,
+                      },
                     ]}
                   >
-                    <View style={{ flex: 1, minWidth: 170 }}>
-                      <Text style={[styles.tempPlaylistTitle, { color: theme.text }]}>
-                        Temporary Playlist · {tempPlaylist.label} ({streamQueue.length})
-                      </Text>
-                      <Text style={[styles.listMeta, { color: theme.textMuted }]}>
-                        Clears automatically when you switch streams or leave
-                      </Text>
-                    </View>
-                    <Pressable
+                    <DevotionalButton
+                      theme={theme}
+                      variant="pill"
+                      size="sm"
+                      active={!tempPlaylist && streamMode === 'discovery'}
                       onPress={() => {
                         setTempPlaylist(null);
-                        setStreamIdx(0);
+                        setStreamMode('discovery');
+                        setStreamSeed((s) => createRandomShuffleSeed(s));
                       }}
+                    >
+                      <Text
+                        style={[
+                          styles.smallBtnText,
+                          {
+                            color:
+                              !tempPlaylist && streamMode === 'discovery'
+                                ? theme.accentText
+                                : theme.text,
+                          },
+                        ]}
+                      >
+                        Random Stream
+                      </Text>
+                    </DevotionalButton>
+                    {canShowForYou && (
+                      <DevotionalButton
+                        theme={theme}
+                        variant="pill"
+                        size="sm"
+                        active={!tempPlaylist && streamMode === 'for_you'}
+                        onPress={() => {
+                          setTempPlaylist(null);
+                          setStreamMode('for_you');
+                          setStreamSeed((s) => createRandomShuffleSeed(s));
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.smallBtnText,
+                            {
+                              color:
+                                !tempPlaylist && streamMode === 'for_you'
+                                  ? theme.accentText
+                                  : theme.text,
+                            },
+                          ]}
+                        >
+                          For You
+                        </Text>
+                      </DevotionalButton>
+                    )}
+                    {isSignedInAccount && (
+                      <DevotionalButton
+                        theme={theme}
+                        variant="pill"
+                        size="sm"
+                        active={!tempPlaylist && streamMode === 'liked_only'}
+                        onPress={() => {
+                          setTempPlaylist(null);
+                          setStreamMode('liked_only');
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.smallBtnText,
+                            {
+                              color:
+                                !tempPlaylist && streamMode === 'liked_only'
+                                  ? theme.accentText
+                                  : theme.text,
+                            },
+                          ]}
+                        >
+                          Liked Radio ({likedSet.size})
+                        </Text>
+                      </DevotionalButton>
+                    )}
+                  </View>
+
+                  <View style={styles.heroActions}>
+                    <Pressable
+                      onPress={() => setStreamAutoPlay((v) => !v)}
                       style={[
                         styles.smallBtn,
                         {
+                          backgroundColor: streamAutoPlay ? theme.accent : theme.surfaceRaised,
                           borderWidth: 1,
                           borderColor: theme.border,
-                          backgroundColor: theme.surfaceRaised,
                         },
                       ]}
                     >
-                      <Text style={[styles.smallBtnText, { color: theme.text }]}>
-                        Exit Playlist
+                      <Text
+                        style={[
+                          styles.smallBtnText,
+                          { color: streamAutoPlay ? theme.accentText : theme.text },
+                        ]}
+                      >
+                        {streamAutoPlay ? 'Auto: ON' : 'Auto: OFF'}
                       </Text>
                     </Pressable>
+                    <Pressable
+                      onPress={() => void shareCurrentMobileBhajan('stream')}
+                      style={[
+                        styles.smallBtn,
+                        { borderWidth: 1, borderColor: theme.border, backgroundColor: theme.bg },
+                      ]}
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.text }]}>↗ Share</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={openSuggestLyricsForActive}
+                      style={[
+                        styles.smallBtn,
+                        { borderWidth: 1, borderColor: theme.border, backgroundColor: theme.bg },
+                      ]}
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.text }]}>✎ Suggest</Text>
+                    </Pressable>
+                    {hasCustomStreamFilters && (
+                      <Pressable
+                        onPress={resetStreamFilters}
+                        style={[
+                          styles.smallBtn,
+                          {
+                            borderWidth: 1,
+                            borderColor: theme.border,
+                            backgroundColor: theme.surfaceRaised,
+                          },
+                        ]}
+                      >
+                        <Text style={[styles.smallBtnText, { color: theme.accent }]}>
+                          Reset Filters
+                        </Text>
+                      </Pressable>
+                    )}
+                    {streamMoreOpen && (
+                      <Pressable
+                        onPress={() => setStreamMoreOpen(false)}
+                        style={[styles.smallBtn, { backgroundColor: theme.accent }]}
+                      >
+                        <Text style={[styles.smallBtnText, { color: theme.accentText }]}>Done</Text>
+                      </Pressable>
+                    )}
                   </View>
-                )}
 
                 {!tempPlaylist && streamMode === 'discovery' && (
                   <ScrollView
@@ -3649,22 +3670,34 @@ export default function App() {
                   </ScrollView>
                 )}
 
-                {!activeStreamEntry && (
-                  <Text style={[styles.metaLine, { color: theme.textMuted }]}>
-                    {streamMode === 'liked_only'
-                      ? 'Tap ♥ Like on any bhajan first to listen to your Liked Radio.'
-                      : 'No playable bhajans match your current Language/Deity/Raga/Beat/Speed filters.'}
-                  </Text>
-                )}
-              </View>
+                  {!activeStreamEntry && (
+                    <View style={{ gap: 8 }}>
+                      <Text style={[styles.metaLine, { color: theme.textMuted }]}>
+                        {streamMode === 'liked_only'
+                          ? 'Tap ♥ Like on any bhajan first to listen to your Liked Radio.'
+                          : 'No playable bhajans match your current Language/Deity/Raga/Beat/Speed filters.'}
+                      </Text>
+                      {streamMode !== 'discovery' && (
+                        <Pressable
+                          onPress={() => {
+                            setTempPlaylist(null);
+                            setStreamMode('discovery');
+                            setStreamSeed((s) => createRandomShuffleSeed(s));
+                          }}
+                          style={[styles.smallBtn, { backgroundColor: theme.accent, alignSelf: 'flex-start' }]}
+                        >
+                          <Text style={[styles.smallBtnText, { color: theme.accentText }]}>
+                            ▶ Switch to Random Stream
+                          </Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  )}
+                </View>
+              )}
 
               {activeStreamEntry && (
-                <View
-                  style={[
-                  styles.card,
-                  { backgroundColor: withHexAlpha(theme.surface, 0.72), borderColor: theme.border },
-                ]}
-                >
+                <View style={styles.sectionStack}>
                   <View
                     style={[
                       styles.segmentedPillRow,
@@ -3715,16 +3748,12 @@ export default function App() {
                         <SkeletonLyricsBlock theme={theme} />
                       ) : activeStreamLyricsSet?.lines?.length ? (
                         <View style={styles.lyricsBox}>
-                          <View
-                            style={[
-                              styles.lyricsSizeBox,
-                              { backgroundColor: theme.bg, borderColor: theme.border },
-                            ]}
-                          >
-                            {streamLyricsSets.length > 1 && (
+                          <View style={styles.practiceLyricsToolbar}>
+                            {streamLyricsSets.length > 1 ? (
                               <ScrollView
                                 horizontal
                                 showsHorizontalScrollIndicator={false}
+                                style={{ flex: 1 }}
                                 contentContainerStyle={{
                                   flexDirection: 'row',
                                   alignItems: 'center',
@@ -3757,58 +3786,33 @@ export default function App() {
                                   </DevotionalButton>
                                 ))}
                               </ScrollView>
+                            ) : (
+                              <View style={{ flex: 1 }} />
                             )}
-                            <View style={styles.inlineRow}>
-                              <Text style={[styles.statusText, { color: theme.textMuted }]}>
-                                Verse Size: {lyricsFontSize}px
+                            <View
+                              style={[
+                                styles.practiceStepperPill,
+                                { backgroundColor: theme.surface, borderColor: theme.border },
+                              ]}
+                            >
+                              <Pressable
+                                onPress={() => handleLyricsFontSizeChange(lyricsFontSize - 2)}
+                                disabled={lyricsFontSize <= MIN_LYRICS_FONT_SIZE}
+                                style={styles.practiceStepperBtn}
+                                accessibilityLabel="Decrease lyrics size"
+                              >
+                                <Text style={[styles.smallBtnText, { color: theme.text }]}>A−</Text>
+                              </Pressable>
+                              <Text style={[styles.practiceStepperVal, { color: theme.textMuted }]}>
+                                {lyricsFontSize}
                               </Text>
-                              <View style={{ flex: 1 }}>
-                                <DevotionalSlider
-                                  theme={theme}
-                                  min={MIN_LYRICS_FONT_SIZE}
-                                  max={MAX_LYRICS_FONT_SIZE}
-                                  step={1}
-                                  value={lyricsFontSize}
-                                  accessibilityLabel="Lyrics verse text size"
-                                  formatValueText={(v) => `${Math.round(v)} pixels`}
-                                  onChange={handleLyricsFontSizeChange}
-                                />
-                              </View>
                               <Pressable
-                                onPress={openLiveStreamSlideshow}
-                                style={[
-                                  styles.miniLyricsActionBtn,
-                                  { borderColor: theme.accent, backgroundColor: theme.surfaceRaised },
-                                ]}
-                                accessibilityLabel="Open full-screen lyrics projector"
+                                onPress={() => handleLyricsFontSizeChange(lyricsFontSize + 2)}
+                                disabled={lyricsFontSize >= MAX_LYRICS_FONT_SIZE}
+                                style={styles.practiceStepperBtn}
+                                accessibilityLabel="Increase lyrics size"
                               >
-                                <Text style={[styles.miniLyricsActionText, { color: theme.accent }]}>
-                                  ⛶ Projector
-                                </Text>
-                              </Pressable>
-                              <Pressable
-                                onPress={() => void shareCurrentMobileBhajan('stream')}
-                                style={[
-                                  styles.miniLyricsActionBtn,
-                                  { borderColor: theme.border, backgroundColor: theme.bg },
-                                ]}
-                                accessibilityLabel="Share current bhajan link"
-                              >
-                                <Text style={[styles.miniLyricsActionText, { color: theme.text }]}>
-                                  ↗ Share
-                                </Text>
-                              </Pressable>
-                              <Pressable
-                                onPress={openSuggestLyricsForActive}
-                                style={[
-                                  styles.miniLyricsActionBtn,
-                                  { borderColor: theme.border, backgroundColor: theme.bg },
-                                ]}
-                                accessibilityLabel="Suggest lyrics correction or addition"
-                              >
-                                <Text style={[styles.miniLyricsActionText, { color: theme.text }]}>
-                                  ✎ Suggest Change
-                                </Text>
+                                <Text style={[styles.smallBtnText, { color: theme.text }]}>A+</Text>
                               </Pressable>
                             </View>
                           </View>
@@ -4357,7 +4361,7 @@ export default function App() {
           )}
         </ScrollView>
 
-        {/* PERSISTENT STREAM PLAYER SLOT — expands at top of Stream tab OR docks as minimized bottom bar on all other tabs WITHOUT unmounting */}
+        {/* PERSISTENT STREAM PLAYER SLOT — Option 3 Practice Console when expanded OR floating minimized bottom bar on all other tabs WITHOUT unmounting */}
         {showPersistentStream && activeStreamEntry && (
           <View
             style={[
@@ -4374,16 +4378,19 @@ export default function App() {
                         ? styles.miniDockCardLandscape
                         : undefined,
                     ]
-                : styles.streamStageCard,
+                : [
+                    styles.practiceStageHost,
+                    isPhoneLandscape && styles.practiceStageHostLandscape,
+                  ],
               {
-                backgroundColor: streamIsMinimized ? 'transparent' : theme.surface,
+                backgroundColor: 'transparent',
                 borderColor:
                   streamIsMinimized && miniDockFlashing
                     ? theme.accent
                     : streamIsMinimized
                       ? theme.glassBorder
-                      : theme.border,
-                borderWidth: streamIsMinimized && miniDockFlashing ? 2.5 : 1,
+                      : 'transparent',
+                borderWidth: streamIsMinimized ? (miniDockFlashing ? 2.5 : 1) : 0,
                 overflow: streamIsMinimized ? 'hidden' : 'visible',
               },
             ]}
@@ -5129,182 +5136,22 @@ export default function App() {
               )
             ) : (
               <View style={styles.sectionStack}>
-                <View style={styles.chipWrap}>
-                  <View style={[styles.badge, { backgroundColor: theme.chipBg }]}>
-                    <Text style={[styles.badgeText, { color: theme.text }]}>
-                      {activeUserEntry
-                        ? 'Queued'
-                        : `Track ${safeStreamIdx + 1} of ${streamQueue.length}`}
-                    </Text>
-                  </View>
-                  {activeStreamEntry.deity ? (
-                    <View style={[styles.badge, { backgroundColor: theme.chipBg }]}>
-                      <Text style={[styles.badgeText, { color: theme.text }]}>
-                        {activeStreamEntry.deity}
-                      </Text>
-                    </View>
-                  ) : null}
-                  {(activeStreamEntry.language || activeStreamBhajan?.language) ? (
-                    <View style={[styles.badge, { backgroundColor: theme.chipBg }]}>
-                      <Text style={[styles.badgeText, { color: theme.text }]}>
-                        {activeStreamEntry.language || activeStreamBhajan?.language}
-                      </Text>
-                    </View>
-                  ) : null}
-                  {activeStreamEntry.ragaName ? (
-                    <View style={[styles.badge, { backgroundColor: theme.chipBg }]}>
-                      <Text style={[styles.badgeText, { color: theme.text }]}>
-                        Raga: {activeStreamEntry.ragaName}
-                      </Text>
-                    </View>
-                  ) : null}
-                  {activeStreamEntry.beat ? (
-                    <View style={[styles.badge, { backgroundColor: theme.chipBg }]}>
-                      <Text style={[styles.badgeText, { color: theme.text }]}>
-                        {activeStreamEntry.beat}
-                      </Text>
-                    </View>
-                  ) : null}
-                  {streamHasAudioOption && !streamHasVideoOption && (
-                    <View style={[styles.badge, { backgroundColor: theme.badgeSuccessBg }]}>
-                      <Text style={[styles.badgeText, { color: theme.badgeSuccessText }]}>
-                        Audio-only
-                      </Text>
-                    </View>
-                  )}
-                  {!streamHasAudioOption && streamHasVideoOption && streamMediaMode === 'audio' && (
-                    <View style={[styles.badge, { backgroundColor: theme.chipBg }]}>
-                      <Text style={[styles.badgeText, { color: theme.textMuted }]}>
-                        YouTube-only
-                      </Text>
-                    </View>
-                  )}
-                </View>
-
-                <Text style={[styles.bhajanTitle, { color: theme.text }]}>
-                  {activeStreamEntry.title}
-                </Text>
-                {(activeStreamBhajan?.gentsPitch?.raw || activeStreamBhajan?.ladiesPitch?.raw) ? (
-                  <Text style={[styles.listMeta, { color: theme.textMuted }]}>
-                    {activeStreamBhajan.gentsPitch?.raw ? (
-                      <Text
-                        style={
-                          practicePrefs.preferredPitchVoice === 'gents'
-                            ? { color: theme.accent, fontWeight: '700' }
-                            : undefined
-                        }
-                      >
-                        Gents: {activeStreamBhajan.gentsPitch.raw}
-                      </Text>
-                    ) : null}
-                    {activeStreamBhajan.gentsPitch?.raw && activeStreamBhajan.ladiesPitch?.raw
-                      ? ' · '
-                      : ''}
-                    {activeStreamBhajan.ladiesPitch?.raw ? (
-                      <Text
-                        style={
-                          practicePrefs.preferredPitchVoice === 'ladies'
-                            ? { color: theme.accent, fontWeight: '700' }
-                            : undefined
-                        }
-                      >
-                        Ladies: {activeStreamBhajan.ladiesPitch.raw}
-                      </Text>
-                    ) : null}
+                <View style={styles.practiceTitleRow}>
+                  <Text numberOfLines={2} style={[styles.bhajanTitle, { color: theme.text, flex: 1 }]}>
+                    {activeStreamEntry.title}
                   </Text>
-                ) : null}
-
-                <View style={styles.npControlsCluster}>
-                  <View
-                    style={[
-                      styles.segmentedPillRow,
-                      {
-                        backgroundColor:
-                          Platform.OS === 'android' ? theme.tonalContainer : theme.glassBg,
-                        borderColor:
-                          Platform.OS === 'android' ? theme.border : theme.glassBorder,
-                        borderRadius: Platform.OS === 'android' ? 14 : 999,
-                      },
-                    ]}
-                  >
-                    <DevotionalButton
-                      theme={theme}
-                      variant="pill"
-                      size="sm"
-                      active={streamMediaMode === 'audio'}
-                      onPress={() => handleMediaModeChange('audio')}
-                    >
-                      <Text
-                        style={[
-                          styles.smallBtnText,
-                          {
-                            color: streamMediaMode === 'audio' ? theme.accentText : theme.text,
-                          },
-                        ]}
-                      >
-                        Audio
-                      </Text>
-                    </DevotionalButton>
-                    <DevotionalButton
-                      theme={theme}
-                      variant="pill"
-                      size="sm"
-                      active={streamMediaMode === 'video'}
-                      onPress={() => handleMediaModeChange('video')}
-                    >
-                      <Text
-                        style={[
-                          styles.smallBtnText,
-                          {
-                            color: streamMediaMode === 'video' ? theme.accentText : theme.text,
-                          },
-                        ]}
-                      >
-                        Video{streamHasVideoOption ? '' : ' ·'}
-                      </Text>
-                    </DevotionalButton>
-                  </View>
-
-                  {hasMultipleStreamVersions && (
-                    <Pressable
-                      onPress={() => setVersionsModalOpen(true)}
-                      style={[
-                        styles.smallBtn,
-                        {
-                          borderWidth: 1,
-                          borderColor: theme.accent,
-                          backgroundColor: theme.surfaceRaised,
-                        },
-                      ]}
-                      accessibilityLabel={`Switch audio or video version (${activeStreamRecIdx + 1} of ${streamRecordings.length})`}
-                    >
-                      <Text style={[styles.smallBtnText, { color: theme.accent }]}>
-                        ♫ Versions ({activeStreamRecIdx + 1}/{streamRecordings.length})
-                      </Text>
-                    </Pressable>
-                  )}
-
-                  <View style={styles.recActionsRow}>
-                    <Pressable
-                      onPress={() => advanceStream(-1)}
-                      style={[
-                        styles.smallBtn,
-                        { borderWidth: 1, borderColor: theme.border, backgroundColor: theme.bg },
-                      ]}
-                    >
-                      <Text style={[styles.smallBtnText, { color: theme.text }]}>◀ Prev</Text>
-                    </Pressable>
+                  <View style={styles.practiceHeroActions}>
                     {isSignedInAccount && (
                       <Pressable
                         onPress={() => handleToggleLike(activeStreamEntry.id)}
                         style={[
-                          styles.smallBtn,
+                          styles.practiceIconBtn,
                           {
-                            borderWidth: 1,
                             borderColor: activeStreamLiked ? theme.accent : theme.border,
-                            backgroundColor: theme.bg,
+                            backgroundColor: theme.surface,
                           },
                         ]}
+                        accessibilityLabel={activeStreamLiked ? 'Unlike bhajan' : 'Like bhajan'}
                       >
                         <Text
                           style={[
@@ -5312,17 +5159,244 @@ export default function App() {
                             { color: activeStreamLiked ? theme.accent : theme.text },
                           ]}
                         >
-                          {activeStreamLiked ? '♥ Liked' : '♡ Like'}
+                          {activeStreamLiked ? '♥' : '♡'}
                         </Text>
                       </Pressable>
                     )}
                     <Pressable
-                      onPress={() => advanceStream(1)}
-                      style={[styles.smallBtn, { backgroundColor: theme.accent }]}
+                      onPress={openLiveStreamSlideshow}
+                      style={[
+                        styles.practiceIconBtn,
+                        { borderColor: theme.accent, backgroundColor: theme.accent },
+                      ]}
+                      accessibilityLabel="Open full-screen lyrics projector"
                     >
-                      <Text style={[styles.smallBtnText, { color: theme.accentText }]}>Next ▶</Text>
+                      <Text style={[styles.smallBtnText, { color: theme.accentText }]}>⛶</Text>
                     </Pressable>
                   </View>
+                </View>
+
+                {(activeStreamBhajan?.gentsPitch?.raw || activeStreamBhajan?.ladiesPitch?.raw) ? (
+                  <View
+                    style={[
+                      styles.practicePitchPill,
+                      {
+                        backgroundColor: withHexAlpha(theme.accent, 0.1),
+                        borderColor: withHexAlpha(theme.accent, 0.28),
+                      },
+                    ]}
+                  >
+                    <Text numberOfLines={1} style={[styles.listMeta, { color: theme.text, marginTop: 0 }]}>
+                      {activeStreamBhajan.gentsPitch?.raw ? (
+                        <Text
+                          style={
+                            practicePrefs.preferredPitchVoice === 'gents'
+                              ? { color: theme.accent, fontWeight: '700' }
+                              : undefined
+                          }
+                        >
+                          Gents: {activeStreamBhajan.gentsPitch.raw}
+                        </Text>
+                      ) : null}
+                      {activeStreamBhajan.gentsPitch?.raw && activeStreamBhajan.ladiesPitch?.raw
+                        ? ' · '
+                        : ''}
+                      {activeStreamBhajan.ladiesPitch?.raw ? (
+                        <Text
+                          style={
+                            practicePrefs.preferredPitchVoice === 'ladies'
+                              ? { color: theme.accent, fontWeight: '700' }
+                              : undefined
+                          }
+                        >
+                          Ladies: {activeStreamBhajan.ladiesPitch.raw}
+                        </Text>
+                      ) : null}
+                    </Text>
+                  </View>
+                ) : null}
+
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipsRow}>
+                  {!tempPlaylist && streamMode === 'liked_only' && (
+                    <View style={[styles.badge, { backgroundColor: theme.badgeSuccessBg, marginRight: 6 }]}>
+                      <Text style={[styles.badgeText, { color: theme.badgeSuccessText }]}>
+                        ♥ Liked Radio
+                      </Text>
+                    </View>
+                  )}
+                  {!tempPlaylist && streamMode === 'for_you' && (
+                    <View style={[styles.badge, { backgroundColor: theme.badgeSuccessBg, marginRight: 6 }]}>
+                      <Text style={[styles.badgeText, { color: theme.badgeSuccessText }]}>
+                        ✨ For You
+                      </Text>
+                    </View>
+                  )}
+                  {activeStreamEntry.deity ? (
+                    <View style={[styles.badge, { backgroundColor: theme.chipBg, marginRight: 6 }]}>
+                      <Text style={[styles.badgeText, { color: theme.text }]}>
+                        {activeStreamEntry.deity}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {activeStreamEntry.ragaName ? (
+                    <View style={[styles.badge, { backgroundColor: theme.chipBg, marginRight: 6 }]}>
+                      <Text style={[styles.badgeText, { color: theme.text }]}>
+                        {activeStreamEntry.ragaName}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {activeStreamEntry.beat ? (
+                    <View style={[styles.badge, { backgroundColor: theme.chipBg, marginRight: 6 }]}>
+                      <Text style={[styles.badgeText, { color: theme.text }]}>
+                        {activeStreamEntry.beat}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {(activeStreamEntry.language || activeStreamBhajan?.language) ? (
+                    <View style={[styles.badge, { backgroundColor: theme.chipBg, marginRight: 6 }]}>
+                      <Text style={[styles.badgeText, { color: theme.text }]}>
+                        {activeStreamEntry.language || activeStreamBhajan?.language}
+                      </Text>
+                    </View>
+                  ) : null}
+                </ScrollView>
+
+                <View
+                  style={[
+                    styles.practiceActionBar,
+                    { backgroundColor: theme.surface, borderColor: theme.border },
+                  ]}
+                >
+                  <Pressable
+                    onPress={() => advanceStream(-1)}
+                    style={[
+                      styles.practiceBarBtn,
+                      { borderWidth: 1, borderColor: theme.border, backgroundColor: theme.bg },
+                    ]}
+                    accessibilityLabel="Previous bhajan"
+                  >
+                    <Text style={[styles.smallBtnText, { color: theme.text }]}>◀</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={handleToggleStreamPlayPause}
+                    style={[styles.practiceBarBtn, { backgroundColor: theme.accent }]}
+                    accessibilityLabel={effectiveStreamPlaying ? 'Pause' : 'Play'}
+                  >
+                    <Text style={[styles.smallBtnText, { color: theme.accentText }]}>
+                      {effectiveStreamPlaying ? '⏸' : '▶'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => advanceStream(1)}
+                    style={[
+                      styles.practiceBarBtn,
+                      { borderWidth: 1, borderColor: theme.border, backgroundColor: theme.bg },
+                    ]}
+                    accessibilityLabel="Next bhajan"
+                  >
+                    <Text style={[styles.smallBtnText, { color: theme.text }]}>▶▶</Text>
+                  </Pressable>
+
+                  {streamHasVideoOption && (
+                    <View
+                      style={[
+                        styles.segmentedPillRow,
+                        {
+                          backgroundColor: theme.bg,
+                          borderColor: theme.border,
+                          borderRadius: 999,
+                          padding: 2,
+                        },
+                      ]}
+                    >
+                      <DevotionalButton
+                        theme={theme}
+                        variant="pill"
+                        size="sm"
+                        active={streamMediaMode === 'audio'}
+                        onPress={() => handleMediaModeChange('audio')}
+                      >
+                        <Text
+                          style={[
+                            styles.smallBtnText,
+                            { color: streamMediaMode === 'audio' ? theme.accentText : theme.text },
+                          ]}
+                        >
+                          Audio
+                        </Text>
+                      </DevotionalButton>
+                      <DevotionalButton
+                        theme={theme}
+                        variant="pill"
+                        size="sm"
+                        active={streamMediaMode === 'video'}
+                        onPress={() => handleMediaModeChange('video')}
+                      >
+                        <Text
+                          style={[
+                            styles.smallBtnText,
+                            { color: streamMediaMode === 'video' ? theme.accentText : theme.text },
+                          ]}
+                        >
+                          Video
+                        </Text>
+                      </DevotionalButton>
+                    </View>
+                  )}
+
+                  {hasMultipleStreamVersions && (
+                    <Pressable
+                      onPress={() => setVersionsModalOpen(true)}
+                      style={[
+                        styles.practiceBarBtn,
+                        { borderWidth: 1, borderColor: theme.accent, backgroundColor: theme.bg },
+                      ]}
+                      accessibilityLabel={`Switch version (${activeStreamRecIdx + 1} of ${streamRecordings.length})`}
+                    >
+                      <Text style={[styles.smallBtnText, { color: theme.accent }]}>
+                        ♫ {activeStreamRecIdx + 1}/{streamRecordings.length}
+                      </Text>
+                    </Pressable>
+                  )}
+
+                  <Pressable
+                    onPress={() => {
+                      if (tempPlaylist) {
+                        setTempPlaylist((prev) =>
+                          prev
+                            ? { ...prev, shuffleSeed: createRandomShuffleSeed(prev.shuffleSeed) }
+                            : null,
+                        );
+                        setStreamIdx(0);
+                      } else {
+                        setStreamSeed((s) => createRandomShuffleSeed(s));
+                      }
+                    }}
+                    style={[
+                      styles.practiceBarBtn,
+                      { borderWidth: 1, borderColor: theme.border, backgroundColor: theme.bg },
+                    ]}
+                    accessibilityLabel="Reshuffle stream"
+                  >
+                    <Text style={[styles.smallBtnText, { color: theme.text }]}>🔀</Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => setStreamMoreOpen((v) => !v)}
+                    style={[
+                      styles.practiceBarBtn,
+                      {
+                        borderWidth: 1,
+                        borderColor: streamMoreOpen ? theme.accent : theme.border,
+                        backgroundColor: streamMoreOpen ? theme.surfaceRaised : theme.bg,
+                      },
+                    ]}
+                    accessibilityLabel="Filters, Share, and Suggest"
+                  >
+                    <Text style={[styles.smallBtnText, { color: theme.text }]}>
+                      ⋯{hasCustomStreamFilters ? ' ●' : ''}
+                    </Text>
+                  </Pressable>
                 </View>
               </View>
             )}
@@ -5375,26 +5449,12 @@ export default function App() {
               </View>
             ) : streamPlayback.kind === 'audio' ? (
               <View style={styles.sectionStack}>
-                <DevotionalButton
-                  theme={theme}
-                  variant="primary"
-                  accessibilityLabel={isAudioPlaying ? 'Pause audio' : 'Play audio'}
-                  onPress={() => void playAudioUri(streamPlayback.uri)}
-                >
-                  {isLoadingAudio ? (
-                    <ActivityIndicator color={theme.accentText} />
-                  ) : (
-                    <Text style={[styles.playBtnText, { color: theme.accentText }]}>
-                      {isAudioPlaying ? '⏸' : '▶'}
-                    </Text>
-                  )}
-                </DevotionalButton>
                 <View
                   style={[
                     styles.scrubberBox,
                     {
                       backgroundColor:
-                        Platform.OS === 'android' ? theme.tonalContainer : theme.glassBg,
+                        Platform.OS === 'android' ? theme.tonalContainer : theme.surface,
                       borderColor:
                         Platform.OS === 'android' ? theme.border : theme.glassBorder,
                     },
@@ -5438,25 +5498,6 @@ export default function App() {
               </Text>
             )}
 
-            {!streamIsMinimized && hasMultipleStreamVersions && (
-              <Pressable
-                onPress={() => setVersionsModalOpen(true)}
-                style={[
-                  styles.smallBtn,
-                  {
-                    borderWidth: 1,
-                    borderColor: theme.border,
-                    backgroundColor: theme.surfaceRaised,
-                    alignSelf: 'flex-start',
-                  },
-                ]}
-              >
-                <Text style={[styles.smallBtnText, { color: theme.accent }]}>
-                  ♫ Playing {activeStreamRecIdx + 1}/{streamRecordings.length}:{' '}
-                  {streamPreferredRec?.label || streamPreferredRec?.id || 'Version'} · Switch
-                </Text>
-              </Pressable>
-            )}
             {streamIsMinimized &&
               streamPlayback.kind === 'audio' &&
               audioDurationMs > 0 &&
@@ -6516,5 +6557,90 @@ const styles = StyleSheet.create({
     gap: 5,
     minHeight: 38,
     paddingVertical: 4,
+  },
+  practiceStageHost: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  practiceStageHostLandscape: {
+    width: '45%',
+    borderRightWidth: 1,
+  },
+  practiceTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  practiceHeroActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
+  },
+  practiceIconBtn: {
+    minWidth: 34,
+    minHeight: 34,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+  },
+  practicePitchPill: {
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  practiceActionBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+  practiceBarBtn: {
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    minHeight: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  practiceLyricsToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 4,
+  },
+  practiceStepperPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+    gap: 2,
+  },
+  practiceStepperBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    minHeight: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  practiceStepperVal: {
+    fontSize: 12,
+    fontWeight: '700',
+    minWidth: 22,
+    textAlign: 'center',
   },
 });

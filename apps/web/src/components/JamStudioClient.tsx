@@ -2805,6 +2805,7 @@ export function JamStudioClient({
                         setStreamBeat('');
                         setStreamTempo('');
                         setStreamSeed((s) => createRandomShuffleSeed(s));
+                        setStreamSessionActive(true);
                         setActiveView('stream');
                       }}
                     >
@@ -2820,6 +2821,7 @@ export function JamStudioClient({
                           setActiveUserEntry(null);
                           setStreamMode('for_you');
                           setStreamSeed((s) => createRandomShuffleSeed(s));
+                          setStreamSessionActive(true);
                           setActiveView('stream');
                         }}
                       >
@@ -2830,7 +2832,18 @@ export function JamStudioClient({
                       <button
                         type="button"
                         className="btn btn-sm"
-                        onClick={() => setActiveView('liked')}
+                        onClick={() => {
+                          setTempPlaylist(null);
+                          setActiveUserEntry(null);
+                          setStreamMode('liked_only');
+                          setStreamDeity('All');
+                          setStreamRaga('');
+                          setStreamBeat('');
+                          setStreamTempo('');
+                          setStreamSeed((s) => createRandomShuffleSeed(s));
+                          setStreamSessionActive(true);
+                          setActiveView('stream');
+                        }}
                       >
                         ♥ Liked
                       </button>
@@ -2852,6 +2865,7 @@ export function JamStudioClient({
                         setStreamBeat('');
                         setStreamTempo('');
                         setStreamSeed((s) => createRandomShuffleSeed(s));
+                        setStreamSessionActive(true);
                         setActiveView('stream');
                       }}
                     >
@@ -2866,6 +2880,7 @@ export function JamStudioClient({
                           setActiveUserEntry(null);
                           setStreamMode('for_you');
                           setStreamSeed((s) => createRandomShuffleSeed(s));
+                          setStreamSessionActive(true);
                           setActiveView('stream');
                         }}
                       >
@@ -2876,7 +2891,18 @@ export function JamStudioClient({
                       <button
                         type="button"
                         className="btn"
-                        onClick={() => setActiveView('liked')}
+                        onClick={() => {
+                          setTempPlaylist(null);
+                          setActiveUserEntry(null);
+                          setStreamMode('liked_only');
+                          setStreamDeity('All');
+                          setStreamRaga('');
+                          setStreamBeat('');
+                          setStreamTempo('');
+                          setStreamSeed((s) => createRandomShuffleSeed(s));
+                          setStreamSessionActive(true);
+                          setActiveView('stream');
+                        }}
                       >
                         ♥ Liked Radio ({likedEntries.length})
                       </button>

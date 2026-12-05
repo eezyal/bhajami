@@ -241,6 +241,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     const [miniLyricsSetIdx, setMiniLyricsSetIdx] = useState(0);
     const [internalSelectedRecId, setInternalSelectedRecId] = useState<string | null>(null);
     const [versionsModalOpen, setVersionsModalOpen] = useState(false);
+    const [practiceMoreOpen, setPracticeMoreOpen] = useState(false);
     const selectedRecordingId =
       controlledRecordingId !== undefined ? controlledRecordingId : internalSelectedRecId;
     const setSelectedRecordingId = useCallback(
@@ -788,7 +789,22 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
   return (
     <div className={minimized ? 'mini-stream-host' : 'app-stage'}>
       {!minimized && (
-        <div className="stream-stage-card" style={{ marginBottom: '0.9rem' }}>
+        <>
+          {tempPlaylistLabel && (
+            <div className="stream-mobile-playlist-strip">
+              <span className="stream-mobile-context-pill">Playlist · {tempPlaylistLabel}</span>
+              {onExitTempPlaylist && (
+                <button
+                  type="button"
+                  className="btn btn-sm stream-mobile-mini-btn"
+                  onClick={onExitTempPlaylist}
+                >
+                  Exit
+                </button>
+              )}
+            </div>
+          )}
+          <div className="stream-stage-card stream-desktop-filter-card" style={{ marginBottom: '0.9rem' }}>
           <div
             style={{
               display: 'flex',
@@ -978,6 +994,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
             </button>
           </div>
         </div>
+        </>
       )}
 
       {currentEntry ? (
@@ -1148,8 +1165,8 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
             </div>
           ) : (
             <div className="np-header">
-              <div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.35rem' }}>
+              <div className="np-practice-header-block">
+                <div className="np-meta-chips-desktop" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.35rem' }}>
                   {playingFromUserQueue ? (
                     <span className="badge badge-pending">Queued</span>
                   ) : (
@@ -1177,9 +1194,50 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                     <span className="badge">YouTube-only</span>
                   )}
                 </div>
-                <h2 style={{ margin: '0 0 0.25rem', fontSize: '1.4rem' }}>{currentEntry.title}</h2>
+
+                <div className="np-practice-title-row">
+                  <h2 className="np-song-title">{currentEntry.title}</h2>
+                  <div className="np-practice-hero-actions">
+                    {canLike && (
+                      <button
+                        type="button"
+                        className="like-btn np-practice-icon-btn"
+                        aria-pressed={isLiked}
+                        aria-label={isLiked ? `Unlike ${currentEntry.title}` : `Like ${currentEntry.title}`}
+                        onClick={() => onToggleLike(currentEntry.id)}
+                      >
+                        {isLiked ? '♥' : '♡'}
+                      </button>
+                    )}
+                    {onOpenProjector && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary np-practice-proj-btn"
+                        onClick={onOpenProjector}
+                        aria-label="Open full-screen projector"
+                        title="Open full-screen projector"
+                      >
+                        <svg
+                          width="15"
+                          height="15"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.75"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <rect x="1.5" y="2.5" width="13" height="9" rx="1.6" />
+                          <path d="M5.5 14h5M8 11.5V14" />
+                        </svg>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 {currentBhajan?.gentsPitch?.raw || currentBhajan?.ladiesPitch?.raw ? (
-                  <p className="field-hint" style={{ margin: 0 }}>
+                  <p className="field-hint np-pitch-line" style={{ margin: 0 }}>
                     {currentBhajan.gentsPitch?.raw ? (
                       <span
                         style={
@@ -1205,9 +1263,257 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                     ) : null}
                   </p>
                 ) : null}
+
+                <div className="np-practice-meta-rail" aria-label="Bhajan metadata">
+                  {!tempPlaylistLabel && mode === 'liked_only' && (
+                    <span className="badge badge-pending">♥ Liked Radio</span>
+                  )}
+                  {!tempPlaylistLabel && mode === 'for_you' && (
+                    <span className="badge badge-pending">✨ For You</span>
+                  )}
+                  {currentEntry.deity && <span className="badge">{currentEntry.deity}</span>}
+                  {currentEntry.ragaName && <span className="badge">{currentEntry.ragaName}</span>}
+                  {currentEntry.beat && <span className="badge">{currentEntry.beat}</span>}
+                  {(currentBhajan?.tempo || currentEntry.tempo) && (
+                    <span className="badge">{currentBhajan?.tempo || currentEntry.tempo}</span>
+                  )}
+                  {(currentEntry.language || currentBhajan?.language) && (
+                    <span className="badge">{currentEntry.language || currentBhajan?.language}</span>
+                  )}
+                </div>
+
+                {/* Single Unified Mobile Practice Action Bar */}
+                <div className="np-practice-action-bar">
+                  <div className="np-practice-transport-group">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={onPrev}
+                      disabled={queue.length <= 1 && !playingFromUserQueue}
+                      aria-label="Previous bhajan"
+                    >
+                      ◀
+                    </button>
+                    <button
+                      type="button"
+                      data-play-toggle="true"
+                      className="btn btn-sm btn-primary"
+                      onClick={handleTogglePlayPause}
+                      aria-label={effectivePlaying ? 'Pause' : 'Play'}
+                    >
+                      {effectivePlaying ? '⏸' : '▶'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={onNext}
+                      disabled={queue.length <= 1 && userQueue.length === 0}
+                      aria-label="Next bhajan"
+                    >
+                      ▶▶
+                    </button>
+                  </div>
+
+                  {hasVideoOption && (
+                    <div className="segmented-pills" role="group" aria-label="Playback media mode">
+                      <button
+                        type="button"
+                        className="segmented-pill-btn"
+                        aria-pressed={mediaMode === 'audio'}
+                        onClick={() => handleSwitchMediaMode('audio')}
+                      >
+                        Audio
+                      </button>
+                      <button
+                        type="button"
+                        className="segmented-pill-btn"
+                        aria-pressed={mediaMode === 'video'}
+                        onClick={() => handleSwitchMediaMode('video')}
+                      >
+                        Video
+                      </button>
+                    </div>
+                  )}
+
+                  {hasMultipleVersions && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setVersionsModalOpen(true)}
+                    >
+                      ♫ {activeRecIdx + 1}/{availableRecordings.length}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={onReshuffle}
+                    aria-label="Reshuffle queue"
+                    title="Reshuffle"
+                  >
+                    🔀
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    aria-expanded={practiceMoreOpen}
+                    aria-label="Filters, Share, and Suggest Change"
+                    title="More options & filters"
+                    onClick={() => setPracticeMoreOpen((v) => !v)}
+                  >
+                    ⋯{hasCustomFilters ? ' ●' : ''}
+                  </button>
+                </div>
+
+                {practiceMoreOpen && (
+                  <div className="stream-mobile-filter-sheet" role="region" aria-label="More stream options and filters">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                      <div className="segmented-pills" role="group" aria-label="Stream radio mode">
+                        <button
+                          type="button"
+                          className="segmented-pill-btn"
+                          aria-pressed={!tempPlaylistLabel && mode === 'discovery'}
+                          onClick={() => onModeChange('discovery')}
+                        >
+                          Random
+                        </button>
+                        {canLike && likedSet.size >= 3 && (
+                          <button
+                            type="button"
+                            className="segmented-pill-btn"
+                            aria-pressed={!tempPlaylistLabel && mode === 'for_you'}
+                            onClick={() => onModeChange('for_you')}
+                          >
+                            For You
+                          </button>
+                        )}
+                        {canLike && (
+                          <button
+                            type="button"
+                            className="segmented-pill-btn"
+                            aria-pressed={!tempPlaylistLabel && mode === 'liked_only'}
+                            onClick={() => onModeChange('liked_only')}
+                          >
+                            Liked
+                          </button>
+                        )}
+                      </div>
+                      <div style={{ display: 'inline-flex', gap: '0.35rem' }}>
+                        {onShareCurrent && (
+                          <button type="button" className="btn btn-sm" onClick={onShareCurrent}>
+                            ↗ Share
+                          </button>
+                        )}
+                        {onSuggestLyrics && currentEntry && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => {
+                              setPracticeMoreOpen(false);
+                              onSuggestLyrics(currentEntry.id, 'lyric_correction');
+                            }}
+                          >
+                            ✎ Suggest
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {!tempPlaylistLabel && (
+                      <div className="stream-mobile-filter-grid">
+                        {mode === 'discovery' && (
+                          <select
+                            aria-label="Language filter"
+                            className="select-control"
+                            value={languageFilter}
+                            onChange={(e) => onLanguageFilterChange(e.target.value as StreamLanguageFilter)}
+                          >
+                            {STREAM_LANGUAGE_OPTIONS.map((opt) => (
+                              <option key={`p-mob-${opt.value}`} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <select
+                          aria-label="Deity filter"
+                          className="select-control"
+                          value={deityFilter}
+                          onChange={(e) => onDeityFilterChange(e.target.value)}
+                        >
+                          {deityChoices.map((d) => (
+                            <option key={`p-d-${d}`} value={d}>
+                              Deity: {d}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label="Raga filter"
+                          className="select-control"
+                          value={ragaFilter}
+                          onChange={(e) => onRagaFilterChange(e.target.value)}
+                        >
+                          <option value="">All Ragas</option>
+                          {availableRagas.map((r) => (
+                            <option key={`p-r-${r}`} value={r}>
+                              {r}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label="Beat filter"
+                          className="select-control"
+                          value={beatFilter}
+                          onChange={(e) => onBeatFilterChange(e.target.value)}
+                        >
+                          {STREAM_BEAT_OPTIONS.map((opt) => (
+                            <option key={`p-b-${opt.value || 'all'}`} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label="Speed filter"
+                          className="select-control"
+                          value={tempoFilter}
+                          onChange={(e) => onTempoFilterChange(e.target.value)}
+                        >
+                          {STREAM_TEMPO_OPTIONS.map((opt) => (
+                            <option key={`p-t-${opt.value || 'all'}`} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div className="stream-mobile-filter-footer">
+                      <label className="stream-mobile-autoadvance">
+                        <input type="checkbox" checked={autoPlay} onChange={onToggleAutoPlay} />
+                        <span>Auto-advance</span>
+                      </label>
+                      <div style={{ display: 'flex', gap: '0.4rem' }}>
+                        {hasCustomFilters && onResetFilters && (
+                          <button type="button" className="btn btn-sm" onClick={onResetFilters}>
+                            Reset
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          onClick={() => setPracticeMoreOpen(false)}
+                        >
+                          Done
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div className="np-header-controls">
+              <div className="np-header-controls np-header-controls-desktop">
                 <div className="segmented-pills" role="group" aria-label="Playback media mode">
                   <button
                     type="button"
@@ -1656,9 +1962,9 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                     </div>
                   ) : activeLyricsSet?.lines?.length ? (
                     <>
-                      <div className="devotional-lyrics-size-row" style={{ marginTop: 0 }}>
+                      <div className="devotional-lyrics-size-row np-practice-lyrics-bar" style={{ marginTop: 0 }}>
                         {lyricsSets.length > 3 ? (
-                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'nowrap' }}>
                             <select
                               className="lyrics-script-select"
                               aria-label="Lyrics script (temporary for this bhajan)"
@@ -1706,14 +2012,14 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                         ) : null}
                         <label
                           htmlFor={`lyrics-size-${currentBhajan?.id || 'stream'}`}
-                          className="devotional-lyrics-size-label"
+                          className="devotional-lyrics-size-label lyrics-slider-desktop"
                         >
                           Verse Size: {lyricsFontSize}px
                         </label>
                         <input
                           id={`lyrics-size-${currentBhajan?.id || 'stream'}`}
                           type="range"
-                          className="devotional-slider"
+                          className="devotional-slider lyrics-slider-desktop"
                           min={MIN_LYRICS_FONT_SIZE}
                           max={MAX_LYRICS_FONT_SIZE}
                           step={1}
@@ -1730,10 +2036,31 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                           }
                           onChange={(e) => handleLyricsFontSizeChange(Number(e.currentTarget.value))}
                         />
-                        {onOpenProjector && (
+                        <div className="lyrics-stepper-mobile" role="group" aria-label="Adjust verse font size">
                           <button
                             type="button"
                             className="btn btn-sm"
+                            onClick={() => handleLyricsFontSizeChange(lyricsFontSize - 2)}
+                            disabled={lyricsFontSize <= MIN_LYRICS_FONT_SIZE}
+                            aria-label="Decrease lyrics size"
+                          >
+                            A−
+                          </button>
+                          <span className="lyrics-stepper-val">{lyricsFontSize}</span>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => handleLyricsFontSizeChange(lyricsFontSize + 2)}
+                            disabled={lyricsFontSize >= MAX_LYRICS_FONT_SIZE}
+                            aria-label="Increase lyrics size"
+                          >
+                            A+
+                          </button>
+                        </div>
+                        {onOpenProjector && (
+                          <button
+                            type="button"
+                            className="btn btn-sm np-projector-desktop"
                             onClick={onOpenProjector}
                             title="Open full-screen lyrics projector (stays active across Prev/Next and auto-advance)"
                             aria-label="Projector view"
@@ -1759,7 +2086,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                         {onSuggestLyrics && currentEntry && (
                           <button
                             type="button"
-                            className="btn btn-sm"
+                            className="btn btn-sm np-suggest-desktop"
                             onClick={() => onSuggestLyrics(currentEntry.id, 'lyric_correction')}
                             title="Suggest a lyric, metadata, or audio change for admin review"
                           >
@@ -2148,16 +2475,22 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                 ? 'Your Liked Radio playlist is empty — tap ♡ Like on any bhajan while streaming to build your playlist.'
                 : 'No bhajans matched the selected Language, Deity, Raga, Beat, or Speed filters.'}
             </p>
-            {hasCustomFilters && onResetFilters && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                style={{ marginTop: '0.6rem' }}
-                onClick={onResetFilters}
-              >
-                Reset Filters
-              </button>
-            )}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.6rem' }}>
+              {mode !== 'discovery' && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => onModeChange('discovery')}
+                >
+                  ▶ Switch to Random Stream
+                </button>
+              )}
+              {hasCustomFilters && onResetFilters && (
+                <button type="button" className="btn btn-sm" onClick={onResetFilters}>
+                  Reset Filters
+                </button>
+              )}
+            </div>
           </div>
         </div>
       ) : null}
