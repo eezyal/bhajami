@@ -7,6 +7,7 @@ import {
   isSafeSketchMaskUrl,
   isValidCustomSketchId,
   isValidDevotionalSketchId,
+  normalizeSketchDeityTags,
   type DevotionalSketchAsset,
 } from '@bhajami/shared';
 import { getAdminStorageBucket } from './firebase-admin';
@@ -21,6 +22,14 @@ interface SketchManifestFile {
   version: 1;
   updatedAt: string;
   items: DevotionalSketchAsset[];
+  builtinTags?: Record<string, string[]>;
+  hiddenBuiltinIds?: string[];
+}
+
+interface ParsedSketchManifest {
+  items: DevotionalSketchAsset[];
+  builtinTags: Record<string, string[]>;
+  hiddenBuiltinIds: string[];
 }
 
 let cachedList: { key: string; expiresAt: number; items: DevotionalSketchAsset[] } | null = null;
@@ -108,6 +117,7 @@ function sanitizeSketchAsset(raw: unknown): DevotionalSketchAsset | null {
   const lightUrl = `/api/sketches/asset?id=${encodeURIComponent(id)}&variant=light${vSuffix}`;
   const darkUrl = `/api/sketches/asset?id=${encodeURIComponent(id)}&variant=dark${vSuffix}`;
   if (!isSafeSketchMaskUrl(lightUrl) || !isSafeSketchMaskUrl(darkUrl)) return null;
+  const deityTags = normalizeSketchDeityTags(src.deityTags);
   return {
     id,
     label,
@@ -116,73 +126,112 @@ function sanitizeSketchAsset(raw: unknown): DevotionalSketchAsset | null {
     source: 'custom',
     ...(typeof src.createdAt === 'string' && src.createdAt ? { createdAt: src.createdAt } : {}),
     ...(rev ? { rev } : {}),
+    ...(deityTags.length > 0 ? { deityTags } : {}),
   };
 }
 
-function parseManifestJson(text: string): DevotionalSketchAsset[] {
+function sanitizeBuiltinTags(raw: unknown): Record<string, string[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    const cleanId = key.trim();
+    if (!isValidDevotionalSketchId(cleanId)) continue;
+    const tags = normalizeSketchDeityTags(val);
+    if (tags.length > 0) {
+      out[cleanId] = tags;
+    }
+  }
+  return out;
+}
+
+function sanitizeHiddenBuiltinIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== 'string') continue;
+    const cleanId = entry.trim();
+    if (!isValidDevotionalSketchId(cleanId) || seen.has(cleanId)) continue;
+    seen.add(cleanId);
+    out.push(cleanId);
+  }
+  return out;
+}
+
+function parseManifestData(text: string): ParsedSketchManifest {
   try {
     const parsed = JSON.parse(text) as Partial<SketchManifestFile> | null;
-    if (!parsed || !Array.isArray(parsed.items)) return [];
+    if (!parsed) return { items: [], builtinTags: {}, hiddenBuiltinIds: [] };
     const seen = new Set<string>();
-    const out: DevotionalSketchAsset[] = [];
-    for (const raw of parsed.items) {
-      const clean = sanitizeSketchAsset(raw);
-      if (clean && !seen.has(clean.id)) {
-        seen.add(clean.id);
-        out.push(clean);
+    const items: DevotionalSketchAsset[] = [];
+    if (Array.isArray(parsed.items)) {
+      for (const raw of parsed.items) {
+        const clean = sanitizeSketchAsset(raw);
+        if (clean && !seen.has(clean.id)) {
+          seen.add(clean.id);
+          items.push(clean);
+        }
       }
     }
-    return out;
+    return {
+      items,
+      builtinTags: sanitizeBuiltinTags(parsed.builtinTags),
+      hiddenBuiltinIds: sanitizeHiddenBuiltinIds(parsed.hiddenBuiltinIds),
+    };
   } catch {
-    return [];
+    return { items: [], builtinTags: {}, hiddenBuiltinIds: [] };
   }
 }
 
-async function readLocalCustomManifest(): Promise<DevotionalSketchAsset[]> {
-  try {
-    const raw = await fsp.readFile(resolveLocalManifestPath(), 'utf-8');
-    return parseManifestJson(raw);
-  } catch {
-    return [];
-  }
-}
-
-async function writeLocalCustomManifest(items: DevotionalSketchAsset[]): Promise<void> {
-  const payload: SketchManifestFile = {
+function buildManifestPayload(data: ParsedSketchManifest): SketchManifestFile {
+  const cleanTags = sanitizeBuiltinTags(data.builtinTags);
+  const cleanHidden = sanitizeHiddenBuiltinIds(data.hiddenBuiltinIds);
+  return {
     version: 1,
     updatedAt: new Date().toISOString(),
-    items,
+    items: data.items,
+    ...(Object.keys(cleanTags).length > 0 ? { builtinTags: cleanTags } : {}),
+    ...(cleanHidden.length > 0 ? { hiddenBuiltinIds: cleanHidden } : {}),
   };
+}
+
+async function readLocalManifestData(): Promise<ParsedSketchManifest> {
+  try {
+    const raw = await fsp.readFile(resolveLocalManifestPath(), 'utf-8');
+    return parseManifestData(raw);
+  } catch {
+    return { items: [], builtinTags: {}, hiddenBuiltinIds: [] };
+  }
+}
+
+async function writeLocalManifestData(data: ParsedSketchManifest): Promise<void> {
+  const payload = buildManifestPayload(data);
   await fsp.writeFile(resolveLocalManifestPath(), `${JSON.stringify(payload, null, 2)}\n`, 'utf-8');
 }
 
-async function readCloudCustomManifest(): Promise<DevotionalSketchAsset[]> {
+async function readCloudManifestData(): Promise<ParsedSketchManifest> {
   const bucket = getAdminStorageBucket();
-  if (!bucket) return [];
+  if (!bucket) return { items: [], builtinTags: {}, hiddenBuiltinIds: [] };
   try {
     const file = bucket.file(CLOUD_MANIFEST_OBJECT);
     const [exists] = await file.exists();
-    if (!exists) return [];
+    if (!exists) return { items: [], builtinTags: {}, hiddenBuiltinIds: [] };
     const [buf] = await file.download();
-    return parseManifestJson(buf.toString('utf-8'));
+    return parseManifestData(buf.toString('utf-8'));
   } catch (err) {
     logEvent('warn', {
       route: 'sketch-store',
       errCode: 'cloud_manifest_read_failed',
       message: err instanceof Error ? err.message : 'Unable to read cloud sketch manifest',
     });
-    return [];
+    return { items: [], builtinTags: {}, hiddenBuiltinIds: [] };
   }
 }
 
-async function writeCloudCustomManifest(items: DevotionalSketchAsset[]): Promise<void> {
+async function writeCloudManifestData(data: ParsedSketchManifest): Promise<void> {
   const bucket = getAdminStorageBucket();
   if (!bucket) return;
-  const payload: SketchManifestFile = {
-    version: 1,
-    updatedAt: new Date().toISOString(),
-    items,
-  };
+  const payload = buildManifestPayload(data);
   await bucket.file(CLOUD_MANIFEST_OBJECT).save(JSON.stringify(payload, null, 2), {
     resumable: false,
     contentType: 'application/json',
@@ -205,7 +254,8 @@ function mergeCustomManifests(
 }
 
 /**
- * Lists built-in devotional sketches plus all admin-uploaded custom theme sketches.
+ * Lists built-in devotional sketches (with persisted deity tags & hidden exclusions)
+ * plus all admin-uploaded custom theme sketches.
  */
 export async function listAllDevotionalSketches(): Promise<DevotionalSketchAsset[]> {
   const cacheKey = process.env.BHAJAMI_DATA_DIR?.trim() || 'default';
@@ -213,12 +263,31 @@ export async function listAllDevotionalSketches(): Promise<DevotionalSketchAsset
     return cachedList.items;
   }
 
-  const [cloudItems, localItems] = await Promise.all([
-    readCloudCustomManifest(),
-    readLocalCustomManifest(),
+  const hasBucket = Boolean(getAdminStorageBucket());
+  const [cloudData, localData] = await Promise.all([
+    readCloudManifestData(),
+    readLocalManifestData(),
   ]);
-  const customItems = mergeCustomManifests(cloudItems, localItems);
-  const combined = [...BUILTIN_DEVOTIONAL_SKETCHES, ...customItems];
+
+  const activeBuiltinTags =
+    hasBucket && (Object.keys(cloudData.builtinTags).length > 0 || cloudData.items.length > 0)
+      ? cloudData.builtinTags
+      : { ...localData.builtinTags, ...cloudData.builtinTags };
+  const activeHiddenSet = new Set<string>(
+    hasBucket && (cloudData.hiddenBuiltinIds.length > 0 || cloudData.items.length > 0)
+      ? cloudData.hiddenBuiltinIds
+      : [...localData.hiddenBuiltinIds, ...cloudData.hiddenBuiltinIds],
+  );
+
+  const visibleBuiltins: DevotionalSketchAsset[] = BUILTIN_DEVOTIONAL_SKETCHES.filter(
+    (item) => !activeHiddenSet.has(item.id),
+  ).map((item) => {
+    const tags = activeBuiltinTags[item.id];
+    return tags && tags.length > 0 ? { ...item, deityTags: tags } : item;
+  });
+
+  const customItems = mergeCustomManifests(cloudData.items, localData.items);
+  const combined = [...visibleBuiltins, ...customItems];
 
   cachedList = {
     key: cacheKey,
@@ -271,9 +340,11 @@ export async function saveCustomSketch(params: {
         metadata: { cacheControl: 'public, max-age=31536000, immutable' },
       }),
     ]);
-    const existingCloud = await readCloudCustomManifest();
-    const nextCloud = [sketch, ...existingCloud.filter((item) => item.id !== id)];
-    await writeCloudCustomManifest(nextCloud);
+    const existingCloud = await readCloudManifestData();
+    await writeCloudManifestData({
+      ...existingCloud,
+      items: [sketch, ...existingCloud.items.filter((item) => item.id !== id)],
+    });
   }
 
   // Best-effort local disk mirror (works on local Mac dev & BHAJAMI_DATA_DIR tests; skipped if read-only)
@@ -285,9 +356,11 @@ export async function saveCustomSketch(params: {
         fsp.writeFile(path.join(publicDir, darkName), params.darkMaskPng),
       ]);
     }
-    const existingLocal = await readLocalCustomManifest();
-    const nextLocal = [sketch, ...existingLocal.filter((item) => item.id !== id)];
-    await writeLocalCustomManifest(nextLocal);
+    const existingLocal = await readLocalManifestData();
+    await writeLocalManifestData({
+      ...existingLocal,
+      items: [sketch, ...existingLocal.items.filter((item) => item.id !== id)],
+    });
   } catch (err) {
     if (!bucket) {
       throw err;
@@ -305,26 +378,142 @@ export async function saveCustomSketch(params: {
 }
 
 /**
- * Deletes an admin-uploaded custom sketch from Cloud Storage and local disk.
+ * Atomically updates deity tags for one or more portraits (custom or built-in).
+ * Empty tag lists remove the `deityTags` constraint so the portrait becomes Untagged (usable anywhere).
+ */
+export async function updateSketchDeityTagsBatch(
+  rawUpdates: Record<string, unknown>,
+): Promise<{ updatedCount: number; total: number; sketches: DevotionalSketchAsset[] }> {
+  const entries = Object.entries(rawUpdates);
+  if (entries.length === 0) {
+    throw new Error('At least one portrait update is required.');
+  }
+
+  const normalizedUpdates = new Map<string, string[]>();
+  for (const [rawId, rawTags] of entries) {
+    const id = rawId.trim();
+    if (!isValidDevotionalSketchId(id) && !isValidCustomSketchId(id)) {
+      throw new Error(`Invalid portrait id "${rawId}".`);
+    }
+    normalizedUpdates.set(id, normalizeSketchDeityTags(rawTags));
+  }
+
+  const applyToManifest = (manifest: ParsedSketchManifest): ParsedSketchManifest => {
+    const nextBuiltinTags = { ...manifest.builtinTags };
+    const nextItems = manifest.items.map((item) => {
+      const updated = normalizedUpdates.get(item.id);
+      if (!updated) return item;
+      const copy: DevotionalSketchAsset = { ...item };
+      if (updated.length > 0) {
+        copy.deityTags = updated;
+      } else {
+        delete copy.deityTags;
+      }
+      return copy;
+    });
+
+    for (const [id, tags] of normalizedUpdates.entries()) {
+      if (isValidDevotionalSketchId(id)) {
+        if (tags.length > 0) {
+          nextBuiltinTags[id] = tags;
+        } else {
+          delete nextBuiltinTags[id];
+        }
+      }
+    }
+
+    return {
+      items: nextItems,
+      builtinTags: nextBuiltinTags,
+      hiddenBuiltinIds: manifest.hiddenBuiltinIds,
+    };
+  };
+
+  const bucket = getAdminStorageBucket();
+  if (bucket) {
+    const existingCloud = await readCloudManifestData();
+    await writeCloudManifestData(applyToManifest(existingCloud));
+  }
+
+  try {
+    const existingLocal = await readLocalManifestData();
+    await writeLocalManifestData(applyToManifest(existingLocal));
+  } catch (err) {
+    if (!bucket) throw err;
+    logEvent('warn', {
+      route: 'sketch-store',
+      errCode: 'local_manifest_tag_sync_skipped',
+      message: err instanceof Error ? err.message : 'Unable to write local manifest tags',
+    });
+  }
+
+  invalidateSketchStoreCache();
+  const sketches = await listAllDevotionalSketches();
+  return {
+    updatedCount: normalizedUpdates.size,
+    total: sketches.length,
+    sketches,
+  };
+}
+
+/**
+ * Deletes an admin-uploaded custom sketch (from Cloud Storage + local disk)
+ * or hides a built-in portrait from the active portrait pool via `hiddenBuiltinIds`.
  */
 export async function deleteCustomSketch(rawId: string): Promise<{ id: string; total: number }> {
   const id = rawId.trim();
-  if (!isValidCustomSketchId(id) || isValidDevotionalSketchId(id)) {
-    throw new Error('Only custom uploaded sketches can be deleted.');
+  const isBuiltin = isValidDevotionalSketchId(id);
+  const isCustom = !isBuiltin && isValidCustomSketchId(id);
+  if (!isBuiltin && !isCustom) {
+    throw new Error('Invalid sketch id.');
+  }
+
+  const bucket = getAdminStorageBucket();
+
+  if (isBuiltin) {
+    const applyHide = (manifest: ParsedSketchManifest): ParsedSketchManifest => {
+      const nextBuiltinTags = { ...manifest.builtinTags };
+      delete nextBuiltinTags[id];
+      const nextHidden = manifest.hiddenBuiltinIds.includes(id)
+        ? manifest.hiddenBuiltinIds
+        : [...manifest.hiddenBuiltinIds, id];
+      return {
+        items: manifest.items,
+        builtinTags: nextBuiltinTags,
+        hiddenBuiltinIds: nextHidden,
+      };
+    };
+
+    if (bucket) {
+      const existingCloud = await readCloudManifestData();
+      await writeCloudManifestData(applyHide(existingCloud));
+    }
+
+    try {
+      const existingLocal = await readLocalManifestData();
+      await writeLocalManifestData(applyHide(existingLocal));
+    } catch (err) {
+      if (!bucket) throw err;
+    }
+
+    invalidateSketchStoreCache();
+    const all = await listAllDevotionalSketches();
+    return { id, total: all.length };
   }
 
   const lightName = `mask-${id}.png`;
   const darkName = `mask-dark-${id}.png`;
-  const bucket = getAdminStorageBucket();
 
   if (bucket) {
     await Promise.all([
       bucket.file(`sketches/${lightName}`).delete({ ignoreNotFound: true }),
       bucket.file(`sketches/${darkName}`).delete({ ignoreNotFound: true }),
     ]);
-    const existingCloud = await readCloudCustomManifest();
-    const nextCloud = existingCloud.filter((item) => item.id !== id);
-    await writeCloudCustomManifest(nextCloud);
+    const existingCloud = await readCloudManifestData();
+    await writeCloudManifestData({
+      ...existingCloud,
+      items: existingCloud.items.filter((item) => item.id !== id),
+    });
   }
 
   try {
@@ -335,9 +524,11 @@ export async function deleteCustomSketch(rawId: string): Promise<{ id: string; t
         fsp.rm(path.join(publicDir, darkName), { force: true }),
       ]);
     }
-    const existingLocal = await readLocalCustomManifest();
-    const nextLocal = existingLocal.filter((item) => item.id !== id);
-    await writeLocalCustomManifest(nextLocal);
+    const existingLocal = await readLocalManifestData();
+    await writeLocalManifestData({
+      ...existingLocal,
+      items: existingLocal.items.filter((item) => item.id !== id),
+    });
   } catch {
     // Non-fatal on read-only cloud containers
   }

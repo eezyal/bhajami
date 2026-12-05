@@ -2223,8 +2223,9 @@ dialog:modal,
     bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
     z-index: 30;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.28rem;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 0.24rem;
     background: var(--glass-bg);
     border: 1px solid var(--glass-border);
     border-radius: 999px;
@@ -4085,11 +4086,284 @@ input[type="range"].devotional-slider::-moz-range-thumb {
   color: var(--ink);
 }
 
-@media (max-width: 767px) {
+.home-greeting-mobile-actions,
+.intent-rows-mobile,
+.admin-count-compact {
+  display: none;
+}
+
+.rec-shelf-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.header-account-name {
+  display: inline-block;
+  vertical-align: bottom;
+}
+
+@media (max-width: 767px), (max-height: 500px) and (orientation: landscape) {
+  html {
+    scroll-padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .app-nav-desktop,
+  .brand-sub {
+    display: none;
+  }
+
+  .app-header-inner {
+    padding-block: 0.45rem;
+    gap: 0.42rem 0.5rem;
+  }
+
+  .brand-title {
+    font-size: 1rem;
+  }
+
+  .header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
+  .theme-toggle-btn {
+    padding: 0.28rem 0.42rem;
+    min-block-size: 34px;
+    position: relative;
+  }
+
+  .theme-toggle-btn .theme-trigger-text {
+    display: none;
+  }
+
+  .header-admin-btn {
+    padding: 0.28rem 0.5rem;
+    font-size: 0.78rem;
+    min-block-size: 34px;
+    white-space: nowrap;
+    position: relative;
+  }
+
+  .header-admin-btn .admin-label-suffix,
+  .header-admin-btn .admin-count-full {
+    display: none;
+  }
+
+  .header-admin-btn .admin-count-compact {
+    display: inline-flex;
+    margin-left: 0.22rem;
+    padding: 0.05rem 0.34rem;
+    font-size: 0.68rem;
+  }
+
+  .header-avatar-btn {
+    padding: 0.24rem 0.5rem;
+    font-size: 0.78rem;
+    min-block-size: 34px;
+    gap: 0.28rem;
+    max-width: 126px;
+    position: relative;
+  }
+
+  .header-account-name {
+    max-width: 64px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .header-actions .btn::after,
+  .home-greeting-mobile-actions .btn::after,
+  .rec-refresh-btn::after,
+  .chip-compact::after {
+    content: '';
+    position: absolute;
+    inset: -5px -2px;
+  }
+
   .header-search-form {
     order: 3;
     flex: 1 0 100%;
     max-width: none;
+  }
+
+  .header-search-input {
+    min-height: 38px;
+    padding-block: 0.35rem;
+    font-size: 0.9rem;
+  }
+
+  .home-intent-bar {
+    padding: 0.68rem 0.75rem;
+    gap: 0.5rem;
+  }
+
+  .home-devotional-greeting {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem;
+    flex-wrap: nowrap;
+  }
+
+  .home-devotional-greeting-title {
+    font-size: 1rem;
+    margin: 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .home-greeting-mobile-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.32rem;
+    flex-shrink: 0;
+  }
+
+  .home-greeting-mobile-actions .btn {
+    position: relative;
+    min-block-size: 34px;
+    padding: 0.24rem 0.52rem;
+    font-size: 0.76rem;
+    white-space: nowrap;
+  }
+
+  .home-mobile-radio-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28rem;
+  }
+
+  .home-intent-top,
+  .intent-pill-rail {
+    display: none;
+  }
+
+  .intent-rows-mobile {
+    display: flex;
+    flex-direction: column;
+    gap: 0.36rem;
+  }
+
+  .intent-row-rail {
+    display: flex;
+    align-items: center;
+    gap: 0.36rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+    padding-block: 0.08rem;
+  }
+
+  .intent-row-rail::-webkit-scrollbar {
+    display: none;
+  }
+
+  .chip-compact {
+    position: relative;
+    min-block-size: 30px;
+    padding: 0.24rem 0.62rem;
+    font-size: 0.77rem;
+    line-height: 1.15;
+    white-space: nowrap;
+    flex-shrink: 0;
+    scroll-snap-align: start;
+  }
+
+  .rec-shelf-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: nowrap;
+  }
+
+  .rec-shelf-header h2 {
+    font-size: 1.02rem;
+    margin: 0;
+    text-wrap: balance;
+  }
+
+  .rec-shelf-explore-hint,
+  .rec-refresh-btn .refresh-picks-label {
+    display: none;
+  }
+
+  .rec-refresh-btn {
+    position: relative;
+    min-inline-size: 36px;
+    min-block-size: 34px;
+    padding: 0.24rem 0.52rem;
+  }
+
+  .app-bottom-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 0.24rem;
+    padding: 0.32rem max(0.5rem, env(safe-area-inset-left, 0px))
+      calc(0.32rem + env(safe-area-inset-bottom, 0px)) max(0.5rem, env(safe-area-inset-right, 0px));
+  }
+
+  .app-bottom-nav-btn {
+    padding: 0.28rem 0.25rem;
+    font-size: 0.72rem;
+    min-block-size: 44px;
+    white-space: nowrap;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .app-header {
+    position: static;
+  }
+
+  .app-header-inner {
+    flex-wrap: nowrap;
+    padding-block: 0.35rem;
+  }
+
+  .header-search-form {
+    order: 0;
+    flex: 1 1 180px;
+    min-width: 130px;
+    max-width: 340px;
+  }
+
+  .intent-rows-mobile {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.34rem 0.55rem;
+  }
+
+  .app-bottom-nav-btn {
+    flex-direction: row;
+    gap: 0.32rem;
+    min-block-size: 38px;
+    padding-block: 0.22rem;
+    font-size: 0.74rem;
+    position: relative;
+  }
+
+  .app-bottom-nav-btn::after {
+    content: '';
+    position: absolute;
+    inset: -3px 0;
   }
 }
 
@@ -5727,4 +6001,88 @@ input.header-search-input::-webkit-search-cancel-button {
     'Hiragino Kaku Gothic ProN',
     'Yu Gothic',
     sans-serif;
+}
+
+/* Admin Picture Updates */
+.picture-updates-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(245px, 1fr));
+  gap: 0.75rem;
+}
+
+.picture-update-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 245px auto 340px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.65rem;
+  background: var(--bg);
+  display: grid;
+  gap: 0.5rem;
+  align-content: start;
+}
+
+@supports not (content-visibility: auto) {
+  .picture-update-card {
+    contain: layout style paint;
+  }
+}
+
+.picture-update-thumb-wrap {
+  height: 124px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+}
+
+.picture-update-thumb {
+  width: 110px;
+  height: 110px;
+  opacity: 0.92;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+}
+
+.deity-tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.deity-tag-chip {
+  appearance: none;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 0.22rem 0.5rem;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.deity-tag-chip:hover {
+  border-color: var(--accent);
+}
+
+.deity-tag-chip[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.deity-tag-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+dialog.picture-delete-dialog {
+  max-width: min(440px, 92vw);
+  padding: 1.2rem;
 }

@@ -15,10 +15,12 @@ import {
   isValidDevotionalSketchId,
   isValidDevotionalThemeId,
   isValidThemePreference,
+  normalizeSketchDeityTags,
   pickRandomSketchAsset,
   pickRandomSketchId,
   resolveDevotionalTheme,
   resolvePlatformVisualStyle,
+  SKETCH_DEITY_TAGS,
   withHexAlpha,
 } from '../src/themes';
 
@@ -221,5 +223,26 @@ describe('Devotional themes & platform style detection', () => {
     assert.equal(pickedCustom.id, 'custom-darshan-a1b2c3');
     const avoidedRepeat = pickRandomSketchAsset(expandedPool, 'custom-darshan-a1b2c3', () => 0.999);
     assert.notEqual(avoidedRepeat.id, 'custom-darshan-a1b2c3');
+  });
+
+  it('normalizes canonical sketch deity tags, aliases, and deduplication', () => {
+    assert.ok(SKETCH_DEITY_TAGS.includes('Sai'));
+    assert.ok(SKETCH_DEITY_TAGS.includes('Krishna'));
+    assert.ok(SKETCH_DEITY_TAGS.includes('Hanuman'));
+
+    assert.deepEqual(
+      normalizeSketchDeityTags([' krishna ', 'SAI', 'anjaneya', 'Krishna', 'ganesh', 'siva']),
+      ['Krishna', 'Sai', 'Hanuman', 'Ganesha', 'Shiva'],
+    );
+    assert.deepEqual(normalizeSketchDeityTags('devi, rama, Subramanya, vitthala'), [
+      'Devi',
+      'Rama',
+      'Subrahmanya',
+      'Vittala',
+    ]);
+    assert.deepEqual(normalizeSketchDeityTags(['Custom Tag', 'custom tag', '', null]), [
+      'Custom Tag',
+    ]);
+    assert.deepEqual(normalizeSketchDeityTags(null), []);
   });
 });

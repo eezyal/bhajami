@@ -105,6 +105,10 @@ Verified directly on **`https://bhajamisai.app`** after the latest rollout:
 
 ## 4. Roadmap for Next Conversation (Beta → Audit → Android & iOS Publishing)
 
+   - **Offline Verification & UX Polish**:
+     - Mobile Home & Navigation Redesign (Web PWA portrait/landscape + Expo Native portrait/landscape): Single-row compact top header (icon-only palette circles, compact `Admin`, ellipsized first name + green sync dot), redundant sync/cloud copy removed (`"Here are some bhajans to explore"` heading + icon-only reshuffle), inline greeting actions (`Radio` icon+label, `For You`, `Liked` without count), 4 categorized horizontal chip rails (Language, Cadence, Deity, Raga — arranged as a `2 × 2` grid in phone landscape), and single-row bottom nav (`Home`, broadcast `Stream`, `Liked` without count, `Centers`).
+   - **Desktop UX Follow-Up (Deferred)**: Revisit the Desktop Home card (`>= 768px`) later to evaluate adapting the 4-row categorized chips (Language, Cadence, Deity, Raga) into a spacious desktop-native layout (left untouched during mobile redesign).
+
 1. **Track A — Web Beta Testing (`https://bhajamisai.app`)**:
    - End-to-end beta pass on Desktop Chrome/Safari, iOS Safari, and Android Chrome:
      - Google Sign-In (`bhajamisai.app` domain display) + Email Sign-In + cross-device preference/setlist/Recently Played sync. *(Optional console tweak: update **App name** from `bhaJami` → `bhaJamISai` in Google Cloud Auth Platform → Branding.)*

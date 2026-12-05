@@ -10,6 +10,7 @@ import {
   groupRecommendationsByRaga,
   isKaraokeOrInstrumentalRecording,
   isSpecialOrInstrumentalTrack,
+  matchesRagaFilter,
   normalizeRagaKey,
   pickStreamRecording,
 } from '../src/recommendations';
@@ -704,5 +705,58 @@ describe('Similar-Raga Recommendations & Stream Queue Engine', () => {
     assert.notDeepEqual(likedA, likedB);
     assert.ok(likedA.every((id) => Number(id.split('-')[1]) <= 10));
     assert.ok(likedB.every((id) => Number(id.split('-')[1]) <= 10));
+  });
+
+  it('matches single and compound slash-separated ragas in matchesRagaFilter and buildStreamQueue', () => {
+    assert.equal(matchesRagaFilter('Mohanam / Bhoop', 'Bhoop'), true);
+    assert.equal(matchesRagaFilter('Mohanam / Bhoop', 'Mohanam'), true);
+    assert.equal(matchesRagaFilter('Major and Minor (~ Charukeshi)', 'Charukeshi'), true);
+    assert.equal(matchesRagaFilter('Hindolam / Malkauns', 'Hindolam'), true);
+    assert.equal(matchesRagaFilter('Abheri / Bhimpalas', 'Bhimpalas'), true);
+    assert.equal(matchesRagaFilter('Bowli', 'Bhoop'), false);
+
+    const ragaPool: BhajanIndexEntry[] = [
+      {
+        ...SAMPLE_ENTRIES[0],
+        id: 'bhoop-1',
+        slug: 'bhoop-1',
+        title: 'Bhoop Compound',
+        ragaName: 'Mohanam / Bhoop',
+      },
+      {
+        ...SAMPLE_ENTRIES[0],
+        id: 'charu-1',
+        slug: 'charu-1',
+        title: 'Charukeshi Entry',
+        ragaName: 'Major and Minor (~ Charukeshi)',
+      },
+      {
+        ...SAMPLE_ENTRIES[0],
+        id: 'bowli-1',
+        slug: 'bowli-1',
+        title: 'Bowli Entry',
+        ragaName: 'Bowli',
+      },
+    ];
+
+    const bhoopQueue = buildStreamQueue(ragaPool, {
+      mode: 'discovery',
+      likedIds: [],
+      ragaFilter: 'Bhoop',
+    });
+    assert.deepEqual(
+      bhoopQueue.map((e) => e.id),
+      ['bhoop-1'],
+    );
+
+    const charuQueue = buildStreamQueue(ragaPool, {
+      mode: 'discovery',
+      likedIds: [],
+      ragaFilter: 'Charukeshi',
+    });
+    assert.deepEqual(
+      charuQueue.map((e) => e.id),
+      ['charu-1'],
+    );
   });
 });

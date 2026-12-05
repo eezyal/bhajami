@@ -48,6 +48,7 @@ import { GET as getPublicSketchesRoute } from '../src/app/api/sketches/route';
 import { GET as getSketchAssetRoute } from '../src/app/api/sketches/asset/route';
 import {
   DELETE as deleteAdminSketchRoute,
+  PATCH as patchAdminSketchesRoute,
   POST as postAdminSketchRoute,
 } from '../src/app/api/admin/sketches/route';
 
@@ -938,13 +939,96 @@ describe('Phase 1 public catalog APIs, script inference & reject validation', ()
         assert.deepEqual(assetBuf, tinyPng);
       }
 
-      // Cannot delete built-in sketch
+      // Batch-save deity tags for both custom and built-in portraits
+      const patchTagsRes = await patchAdminSketchesRoute(
+        new NextRequest('http://localhost:3000/api/admin/sketches', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            updates: {
+              [createJson.sketch.id]: ['Sai', 'Krishna'],
+              '01-krishna-idol': ['krishna', 'Sai'],
+            },
+          }),
+        }),
+      );
+      assert.equal(patchTagsRes.status, 200);
+      const patchTagsJson = (await patchTagsRes.json()) as {
+        ok: boolean;
+        updatedCount: number;
+        sketches: Array<{ id: string; deityTags?: string[] }>;
+      };
+      assert.equal(patchTagsJson.ok, true);
+      assert.equal(patchTagsJson.updatedCount, 2);
+
+      // Persists across cache clear and GET /api/sketches reload
+      invalidateSketchStoreCache();
+      const taggedListRes = await getPublicSketchesRoute();
+      assert.equal(taggedListRes.status, 200);
+      const taggedListJson = (await taggedListRes.json()) as {
+        sketches: Array<{ id: string; deityTags?: string[] }>;
+      };
+      const taggedCustom = taggedListJson.sketches.find((s) => s.id === createJson.sketch.id);
+      const taggedBuiltin = taggedListJson.sketches.find((s) => s.id === '01-krishna-idol');
+      assert.deepEqual(taggedCustom?.deityTags, ['Sai', 'Krishna']);
+      assert.deepEqual(taggedBuiltin?.deityTags, ['Krishna', 'Sai']);
+
+      // Clearing tags ([]) returns a portrait to Untagged (deityTags omitted)
+      const clearTagsRes = await patchAdminSketchesRoute(
+        new NextRequest('http://localhost:3000/api/admin/sketches', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            updates: {
+              [createJson.sketch.id]: [],
+            },
+          }),
+        }),
+      );
+      assert.equal(clearTagsRes.status, 200);
+      invalidateSketchStoreCache();
+      const afterClearRes = await getPublicSketchesRoute();
+      const afterClearJson = (await afterClearRes.json()) as {
+        sketches: Array<{ id: string; deityTags?: string[] }>;
+      };
+      const clearedCustom = afterClearJson.sketches.find((s) => s.id === createJson.sketch.id);
+      assert.equal(clearedCustom?.deityTags, undefined);
+      assert.equal('deityTags' in (clearedCustom ?? {}), false);
+
+      // Rejects invalid sketch ID on DELETE
+      const deleteInvalidRes = await deleteAdminSketchRoute(
+        new NextRequest('http://localhost:3000/api/admin/sketches?id=BAD%20ID!', {
+          method: 'DELETE',
+        }),
+      );
+      assert.equal(deleteInvalidRes.status, 400);
+
+      // Can remove built-in portrait from active pool without deleting git files
       const deleteBuiltinRes = await deleteAdminSketchRoute(
         new NextRequest('http://localhost:3000/api/admin/sketches?id=01-krishna-idol', {
           method: 'DELETE',
         }),
       );
-      assert.equal(deleteBuiltinRes.status, 400);
+      assert.equal(deleteBuiltinRes.status, 200);
+      const deleteBuiltinJson = (await deleteBuiltinRes.json()) as { ok: boolean; total: number };
+      assert.equal(deleteBuiltinJson.ok, true);
+      assert.equal(deleteBuiltinJson.total, 14);
+
+      invalidateSketchStoreCache();
+      const afterBuiltinDeleteRes = await getPublicSketchesRoute();
+      const afterBuiltinDeleteJson = (await afterBuiltinDeleteRes.json()) as {
+        builtinCount: number;
+        customCount: number;
+        total: number;
+        sketches: Array<{ id: string }>;
+      };
+      assert.equal(afterBuiltinDeleteJson.builtinCount, 13);
+      assert.equal(afterBuiltinDeleteJson.customCount, 1);
+      assert.equal(afterBuiltinDeleteJson.total, 14);
+      assert.equal(
+        afterBuiltinDeleteJson.sketches.some((s) => s.id === '01-krishna-idol'),
+        false,
+      );
 
       // Can delete uploaded custom sketch
       const deleteRes = await deleteAdminSketchRoute(
@@ -956,7 +1040,7 @@ describe('Phase 1 public catalog APIs, script inference & reject validation', ()
       assert.equal(deleteRes.status, 200);
       const deleteJson = (await deleteRes.json()) as { ok: boolean; total: number };
       assert.equal(deleteJson.ok, true);
-      assert.equal(deleteJson.total, 14);
+      assert.equal(deleteJson.total, 13);
     } finally {
       invalidateSketchStoreCache();
       fs.rmSync(tmpDir, { recursive: true, force: true });

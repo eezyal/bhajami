@@ -688,6 +688,75 @@ export const DEVOTIONAL_SKETCH_IDS: readonly DevotionalSketchId[] = [
 
 export const DEFAULT_SKETCH_ID: DevotionalSketchId = '01-krishna-idol';
 
+export const SKETCH_DEITY_TAGS = [
+  'Sai',
+  'Krishna',
+  'Shiva',
+  'Devi',
+  'Rama',
+  'Ganesha',
+  'Narayana',
+  'Guru',
+  'Sarva Dharma',
+  'Vittala',
+  'Hanuman',
+  'Subrahmanya',
+  'Jesus',
+  'Universal',
+  'Allah',
+  'Ayyappa',
+  'Buddha',
+] as const;
+
+export type SketchDeityTag = (typeof SKETCH_DEITY_TAGS)[number];
+
+const CANONICAL_SKETCH_DEITY_BY_LOWER = new Map<string, string>(
+  SKETCH_DEITY_TAGS.map((tag) => [tag.toLowerCase(), tag]),
+);
+CANONICAL_SKETCH_DEITY_BY_LOWER.set('anjaneya', 'Hanuman');
+CANONICAL_SKETCH_DEITY_BY_LOWER.set('ganesh', 'Ganesha');
+CANONICAL_SKETCH_DEITY_BY_LOWER.set('vinayaka', 'Ganesha');
+CANONICAL_SKETCH_DEITY_BY_LOWER.set('siva', 'Shiva');
+CANONICAL_SKETCH_DEITY_BY_LOWER.set('shankar', 'Shiva');
+CANONICAL_SKETCH_DEITY_BY_LOWER.set('shankara', 'Shiva');
+CANONICAL_SKETCH_DEITY_BY_LOWER.set('subramanya', 'Subrahmanya');
+CANONICAL_SKETCH_DEITY_BY_LOWER.set('vitthala', 'Vittala');
+
+export const MAX_SKETCH_DEITY_TAGS = 10;
+
+/**
+ * Normalizes portrait deity tags into canonical case, resolving common aliases
+ * (e.g., `Anjaneya -> Hanuman`), deduplicating, and capping at `MAX_SKETCH_DEITY_TAGS`.
+ */
+export function normalizeSketchDeityTags(raw: unknown): string[] {
+  const rawItems: unknown[] = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+      ? raw.split(',')
+      : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+
+  for (const item of rawItems) {
+    if (typeof item !== 'string') continue;
+    const cleaned = item
+      .replace(/[\u0000-\u001F\u007F]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 40);
+    if (!cleaned) continue;
+    const lower = cleaned.toLowerCase();
+    const canonical = CANONICAL_SKETCH_DEITY_BY_LOWER.get(lower) ?? cleaned;
+    const dedupeKey = canonical.toLowerCase();
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    out.push(canonical);
+    if (out.length >= MAX_SKETCH_DEITY_TAGS) break;
+  }
+
+  return out;
+}
+
 export interface DevotionalSketchAsset {
   id: string;
   label: string;
@@ -696,6 +765,7 @@ export interface DevotionalSketchAsset {
   source: 'builtin' | 'custom';
   createdAt?: string;
   rev?: number;
+  deityTags?: string[];
 }
 
 const BUILTIN_SKETCH_LABELS: Record<DevotionalSketchId, string> = {

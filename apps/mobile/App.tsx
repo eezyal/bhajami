@@ -33,6 +33,7 @@ import { DevotionalButton } from './src/components/DevotionalButton';
 import { DevotionalSlider } from './src/components/DevotionalSlider';
 import { GlassSurface } from './src/components/GlassSurface';
 import { RecordingVersionsModal } from './src/components/RecordingVersionsModal';
+import { RadioWaveIcon } from './src/components/RadioWaveIcon';
 import { SkeletonBox, SkeletonLyricsBlock } from './src/components/SkeletonShimmer';
 import { SlideshowModal } from './src/components/SlideshowModal';
 import { SketchBackdrop } from './src/components/SketchBackdrop';
@@ -168,11 +169,51 @@ const MOBILE_INTENT_LANGUAGES: ReadonlyArray<{
   value: StreamLanguageFilter;
   label: string;
 }> = [
-  { value: 'english', label: 'English' },
-  { value: 'tamil', label: 'Tamil' },
-  { value: 'telugu', label: 'Telugu' },
-  { value: 'japanese', label: 'Japanese' },
+  { value: 'english', label: 'English Bhajans' },
   { value: 'spanish', label: 'Spanish' },
+  { value: 'telugu', label: 'Telugu' },
+  { value: 'tamil', label: 'Tamil' },
+  { value: 'japanese', label: 'Japanese' },
+];
+
+const MOBILE_TEMPO_CHIPS: ReadonlyArray<{
+  value: string;
+  label: string;
+}> = [
+  { value: 'Fast', label: 'Fast' },
+  { value: 'Medium Fast', label: 'Medium Fast' },
+  { value: 'Medium', label: 'Medium' },
+  { value: 'Medium Slow', label: 'Medium Slow' },
+  { value: 'Slow', label: 'Slow / Meditative' },
+];
+
+const MOBILE_DEITY_CHIPS = [
+  'Devi',
+  'Sai',
+  'Guru',
+  'Vittala',
+  'Ganesha',
+  'Shiva',
+  'Rama',
+  'Krishna',
+  'Hanuman',
+  'Narayana',
+  'Sarva Dharma',
+] as const;
+
+const MOBILE_RAGA_CHIPS: ReadonlyArray<{
+  value: string;
+  label: string;
+}> = [
+  { value: 'Bhoop', label: 'Bhoop' },
+  { value: 'Charukeshi', label: 'Charukesi' },
+  { value: 'Hindolam', label: 'Hindolam' },
+  { value: 'Yaman', label: 'Yaman' },
+  { value: 'Bhairavi', label: 'Bhairavi' },
+  { value: 'Darbari', label: 'Darbari' },
+  { value: 'Shivaranjani', label: 'Shivaranjani' },
+  { value: 'Bhimpalas', label: 'Bhimpalas' },
+  { value: 'Pahadi', label: 'Pahadi' },
 ];
 
 const DEFAULT_API_BASE = resolveDefaultApiBase({
@@ -201,6 +242,7 @@ function formatClockMs(ms: number): string {
 
 export default function App() {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const isPhoneLandscape = windowWidth > windowHeight && windowHeight <= 520;
   const systemSchemeRaw = useColorScheme();
   const systemScheme: 'light' | 'dark' = systemSchemeRaw === 'dark' ? 'dark' : 'light';
   const [themePreference, setThemePreference] = useState<ThemePreference>(DEFAULT_GUEST_THEME_ID);
@@ -2146,7 +2188,7 @@ export default function App() {
     );
   }
 
-  function renderRecommendationCard(rec: BhajanRecommendation) {
+  function renderRecommendationCard(rec: BhajanRecommendation, extraCardStyle?: ViewStyle) {
     const liked = likedSet.has(rec.entry.id);
     const isCurrent = Boolean(streamSessionActive && activeStreamEntry?.id === rec.entry.id);
     return (
@@ -2154,6 +2196,7 @@ export default function App() {
         key={rec.entry.id}
         style={[
           styles.recCard,
+          extraCardStyle,
           {
             backgroundColor: isCurrent
               ? withHexAlpha(theme.surfaceRaised, 0.78)
@@ -2356,6 +2399,7 @@ export default function App() {
       <View
         style={[
           styles.header,
+          isPhoneLandscape && styles.headerLandscape,
           { backgroundColor: theme.surface, borderBottomColor: theme.border },
         ]}
       >
@@ -2378,6 +2422,7 @@ export default function App() {
             disabled={syncingIndex}
             style={[
               styles.modeButton,
+              styles.headerCompactBtn,
               { backgroundColor: theme.surfaceRaised, borderColor: theme.border },
             ]}
           >
@@ -2390,6 +2435,7 @@ export default function App() {
             accessibilityLabel={`Choose devotional theme palette. Current: ${theme.name}`}
             style={[
               styles.modeButton,
+              styles.headerCompactBtn,
               styles.themeHeaderBtn,
               { backgroundColor: theme.surfaceRaised, borderColor: theme.border },
             ]}
@@ -2409,13 +2455,6 @@ export default function App() {
                 ]}
               />
             </View>
-            <Text
-              numberOfLines={1}
-              ellipsizeMode="tail"
-              style={[styles.modeButtonText, { color: theme.text, maxWidth: 112 }]}
-            >
-              {theme.shortName}
-            </Text>
           </Pressable>
           <Pressable
             onPress={() => setAccountModalOpen(true)}
@@ -2424,6 +2463,7 @@ export default function App() {
             }
             style={[
               styles.modeButton,
+              styles.headerCompactBtn,
               styles.accountHeaderBtn,
               {
                 backgroundColor: authUser ? theme.accent : theme.surfaceRaised,
@@ -2446,10 +2486,19 @@ export default function App() {
                 <Text
                   numberOfLines={1}
                   ellipsizeMode="tail"
-                  style={[styles.modeButtonText, { color: theme.accentText, maxWidth: 82 }]}
+                  style={[
+                    styles.modeButtonText,
+                    { color: theme.accentText, maxWidth: isPhoneLandscape ? 86 : 64 },
+                  ]}
                 >
                   {extractFirstName(authUser.name, authUser.email) || 'Account'}
                 </Text>
+                <View
+                  style={[
+                    styles.accountSyncDot,
+                    { backgroundColor: syncStatus === 'syncing' ? '#f59e0b' : '#22c55e' },
+                  ]}
+                />
               </>
             ) : (
               <Text style={[styles.modeButtonText, { color: theme.text }]}>Sign In</Text>
@@ -2475,18 +2524,71 @@ export default function App() {
                   { backgroundColor: withHexAlpha(theme.surface, 0.72), borderColor: theme.border },
                 ]}
               >
-                <Text style={[styles.greetingTitle, { color: theme.text }]}>
+                <Text
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  style={[styles.greetingTitle, { color: theme.text, flex: 1 }]}
+                >
                   {formatDevotionalGreeting(authUser?.name, authUser?.email)}
                 </Text>
-                <Text style={[styles.metaLine, { color: theme.textMuted }]}>
-                  {authUser
-                    ? syncStatus === 'synced'
-                      ? 'Synced across devices'
-                      : syncStatus === 'syncing'
-                        ? 'Syncing preferences…'
-                        : 'Saved on this device'
-                    : 'Sign in anytime to sync likes & history'}
-                </Text>
+                <View style={styles.greetingActionsRow}>
+                  <Pressable
+                    onPress={() => {
+                      setTempPlaylist(null);
+                      setActiveUserEntry(null);
+                      setStreamMode('discovery');
+                      setStreamLanguage('sanskrit_hindi');
+                      setStreamDeity('All');
+                      setStreamRaga('');
+                      setStreamBeat('');
+                      setStreamTempo('');
+                      setStreamSeed((s) => createRandomShuffleSeed(s));
+                      setStreamSessionActive(true);
+                      setActiveTab('stream');
+                    }}
+                    accessibilityLabel="Start Radio stream"
+                    style={[
+                      styles.greetingActionPill,
+                      { borderColor: theme.accent, backgroundColor: theme.surfaceRaised },
+                    ]}
+                  >
+                    <RadioWaveIcon size={15} waveColor={theme.text} accentColor={theme.accent} />
+                    <Text style={[styles.greetingActionText, { color: theme.text }]}>Radio</Text>
+                  </Pressable>
+                  {canShowForYou && (
+                    <Pressable
+                      onPress={() => {
+                        setTempPlaylist(null);
+                        setActiveUserEntry(null);
+                        setStreamMode('for_you');
+                        setStreamSeed((s) => createRandomShuffleSeed(s));
+                        setStreamSessionActive(true);
+                        setActiveTab('stream');
+                      }}
+                      accessibilityLabel="Play For You stream"
+                      style={[
+                        styles.greetingActionPill,
+                        { borderColor: '#15803d', backgroundColor: '#15803d' },
+                      ]}
+                    >
+                      <Text style={[styles.greetingActionText, { color: '#FFFFFF' }]}>✨ For You</Text>
+                    </Pressable>
+                  )}
+                  {isSignedInAccount && (
+                    <Pressable
+                      onPress={() => setActiveTab('liked')}
+                      accessibilityLabel="Open Liked bhajans"
+                      style={[
+                        styles.greetingActionPill,
+                        { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                      ]}
+                    >
+                      <Text style={[styles.greetingActionText, { color: theme.text }]}>
+                        ♥ Liked
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
               </View>
               <View
                 style={[
@@ -2512,137 +2614,84 @@ export default function App() {
                 />
 
                 {!deferredHomeQuery.trim() && (
-                  <>
-                    <View style={styles.heroActions}>
-                      <DevotionalButton
-                        theme={theme}
-                        variant="primary"
-                        style={{ flexGrow: 1 }}
-                        onPress={() => {
-                          setTempPlaylist(null);
-                          setActiveUserEntry(null);
-                          setStreamMode('discovery');
-                          setStreamLanguage('sanskrit_hindi');
-                          setStreamDeity('All');
-                          setStreamRaga('');
-                          setStreamBeat('');
-                          setStreamTempo('');
-                          setStreamSeed((s) => createRandomShuffleSeed(s));
-                          setStreamSessionActive(true);
-                          setActiveTab('stream');
-                        }}
+                  <View
+                    style={
+                      isPhoneLandscape ? styles.intentRowsGridLandscape : styles.intentRowsStack
+                    }
+                  >
+                    <View style={isPhoneLandscape ? styles.intentGridCellLandscape : undefined}>
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        style={styles.chipsRow}
                       >
-                        <Text style={[styles.playBtnText, { color: theme.accentText }]}>
-                          ▶ Random Stream (Sanskrit/Hindi)
-                        </Text>
-                      </DevotionalButton>
-
-                      {canShowForYou && (
-                        <DevotionalButton
-                          theme={theme}
-                          variant="success"
-                          style={{ flexGrow: 1 }}
-                          onPress={() => {
-                            setTempPlaylist(null);
-                            setActiveUserEntry(null);
-                            setStreamMode('for_you');
-                            setStreamSeed((s) => createRandomShuffleSeed(s));
-                            setStreamSessionActive(true);
-                            setActiveTab('stream');
-                          }}
-                        >
-                          <Text style={[styles.playBtnText, { color: '#FFFFFF' }]}>✨ For You</Text>
-                        </DevotionalButton>
-                      )}
-
-                      {isSignedInAccount && (
-                        <Pressable
-                          onPress={() => setActiveTab('liked')}
-                          style={[
-                            styles.secondaryBtn,
-                            { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
-                          ]}
-                        >
-                          <Text style={[styles.secondaryBtnText, { color: theme.text }]}>
-                            ♥ Liked ({likedEntries.length})
-                          </Text>
-                        </Pressable>
-                      )}
+                        {MOBILE_INTENT_LANGUAGES.map((lang) => (
+                          <Pressable
+                            key={`mob-lang-${lang.value}`}
+                            onPress={() => {
+                              setTempPlaylist(null);
+                              setActiveUserEntry(null);
+                              setStreamMode('discovery');
+                              setStreamLanguage(lang.value);
+                              setStreamDeity('All');
+                              setStreamRaga('');
+                              setStreamBeat('');
+                              setStreamTempo('');
+                              setStreamSeed((s) => createRandomShuffleSeed(s));
+                              setStreamSessionActive(true);
+                              setActiveTab('stream');
+                            }}
+                            style={[styles.chipCompact, { backgroundColor: theme.chipBg }]}
+                          >
+                            <Text style={{ color: theme.text, fontSize: 11.5, fontWeight: '600' }}>
+                              {lang.label}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </ScrollView>
                     </View>
 
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      style={styles.chipsRow}
-                    >
-                      {MOBILE_INTENT_LANGUAGES.map((lang) => (
-                        <Pressable
-                          key={`mob-intent-${lang.value}`}
-                          onPress={() => {
-                            setTempPlaylist(null);
-                            setActiveUserEntry(null);
-                            setStreamMode('discovery');
-                            setStreamLanguage(lang.value);
-                            setStreamDeity('All');
-                            setStreamRaga('');
-                            setStreamBeat('');
-                            setStreamTempo('');
-                            setStreamSeed((s) => createRandomShuffleSeed(s));
-                            setStreamSessionActive(true);
-                            setActiveTab('stream');
-                          }}
-                          style={[styles.chip, { backgroundColor: theme.chipBg }]}
-                        >
-                          <Text style={{ color: theme.text, fontSize: 12, fontWeight: '600' }}>
-                            ▶ {lang.label}
-                          </Text>
-                        </Pressable>
-                      ))}
-                      <Pressable
-                        onPress={() => {
-                          setTempPlaylist(null);
-                          setActiveUserEntry(null);
-                          setStreamMode('discovery');
-                          setStreamLanguage('sanskrit_hindi');
-                          setStreamDeity('All');
-                          setStreamRaga('');
-                          setStreamBeat('');
-                          setStreamTempo('Slow');
-                          setStreamSeed((s) => createRandomShuffleSeed(s));
-                          setStreamSessionActive(true);
-                          setActiveTab('stream');
-                        }}
-                        style={[styles.chip, { backgroundColor: theme.chipBg }]}
+                    <View style={isPhoneLandscape ? styles.intentGridCellLandscape : undefined}>
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        style={styles.chipsRow}
                       >
-                        <Text style={{ color: theme.text, fontSize: 12, fontWeight: '600' }}>
-                          ▶ Slow
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => {
-                          setTempPlaylist(null);
-                          setActiveUserEntry(null);
-                          setStreamMode('discovery');
-                          setStreamLanguage('sanskrit_hindi');
-                          setStreamDeity('All');
-                          setStreamRaga('');
-                          setStreamBeat('');
-                          setStreamTempo('Fast');
-                          setStreamSeed((s) => createRandomShuffleSeed(s));
-                          setStreamSessionActive(true);
-                          setActiveTab('stream');
-                        }}
-                        style={[styles.chip, { backgroundColor: theme.chipBg }]}
-                      >
-                        <Text style={{ color: theme.text, fontSize: 12, fontWeight: '600' }}>
-                          ▶ Fast
-                        </Text>
-                      </Pressable>
-                      {deities
-                        .filter((d) => d !== 'All')
-                        .map((deity) => (
+                        {MOBILE_TEMPO_CHIPS.map((tempo) => (
                           <Pressable
-                            key={`mob-intent-deity-${deity}`}
+                            key={`mob-tempo-${tempo.value}`}
+                            onPress={() => {
+                              setTempPlaylist(null);
+                              setActiveUserEntry(null);
+                              setStreamMode('discovery');
+                              setStreamLanguage('sanskrit_hindi');
+                              setStreamDeity('All');
+                              setStreamRaga('');
+                              setStreamBeat('');
+                              setStreamTempo(tempo.value);
+                              setStreamSeed((s) => createRandomShuffleSeed(s));
+                              setStreamSessionActive(true);
+                              setActiveTab('stream');
+                            }}
+                            style={[styles.chipCompact, { backgroundColor: theme.chipBg }]}
+                          >
+                            <Text style={{ color: theme.text, fontSize: 11.5, fontWeight: '600' }}>
+                              {tempo.label}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </ScrollView>
+                    </View>
+
+                    <View style={isPhoneLandscape ? styles.intentGridCellLandscape : undefined}>
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        style={styles.chipsRow}
+                      >
+                        {MOBILE_DEITY_CHIPS.map((deity) => (
+                          <Pressable
+                            key={`mob-deity-${deity}`}
                             onPress={() => {
                               setTempPlaylist(null);
                               setActiveUserEntry(null);
@@ -2656,15 +2705,48 @@ export default function App() {
                               setStreamSessionActive(true);
                               setActiveTab('stream');
                             }}
-                            style={[styles.chip, { backgroundColor: theme.chipBg }]}
+                            style={[styles.chipCompact, { backgroundColor: theme.chipBg }]}
                           >
-                            <Text style={{ color: theme.text, fontSize: 12, fontWeight: '600' }}>
-                              ▶ {deity}
+                            <Text style={{ color: theme.text, fontSize: 11.5, fontWeight: '600' }}>
+                              {deity}
                             </Text>
                           </Pressable>
                         ))}
-                    </ScrollView>
-                  </>
+                      </ScrollView>
+                    </View>
+
+                    <View style={isPhoneLandscape ? styles.intentGridCellLandscape : undefined}>
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        style={styles.chipsRow}
+                      >
+                        {MOBILE_RAGA_CHIPS.map((raga) => (
+                          <Pressable
+                            key={`mob-raga-${raga.value}`}
+                            onPress={() => {
+                              setTempPlaylist(null);
+                              setActiveUserEntry(null);
+                              setStreamMode('discovery');
+                              setStreamLanguage('all');
+                              setStreamDeity('All');
+                              setStreamRaga(raga.value);
+                              setStreamBeat('');
+                              setStreamTempo('');
+                              setStreamSeed((s) => createRandomShuffleSeed(s));
+                              setStreamSessionActive(true);
+                              setActiveTab('stream');
+                            }}
+                            style={[styles.chipCompact, { backgroundColor: theme.chipBg }]}
+                          >
+                            <Text style={{ color: theme.text, fontSize: 11.5, fontWeight: '600' }}>
+                              {raga.label}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </ScrollView>
+                    </View>
+                  </View>
                 )}
 
                 {deferredHomeQuery.trim().length > 0 && (
@@ -3139,17 +3221,43 @@ export default function App() {
                       <Text style={[styles.smallBtnText, { color: theme.text }]}>Stream Raga</Text>
                     </Pressable>
                   </View>
-                  {shelf.items.slice(0, 4).map(renderRecommendationCard)}
+                  {shelf.items.slice(0, 4).map((rec) => renderRecommendationCard(rec))}
                 </View>
               ))}
 
               <View style={styles.sectionStack}>
-                <Text style={[styles.sectionHeading, { color: theme.text }]}>
-                  {likedEntries.length > 0
-                    ? 'Recommended Based on Your Likes'
-                    : 'Featured Verified Bhajans'}
-                </Text>
-                {similarRecs.slice(0, 6).map(renderRecommendationCard)}
+                <View style={styles.sectionHeaderRow}>
+                  <Text style={[styles.sectionHeading, { color: theme.text, flex: 1 }]}>
+                    {likedEntries.length > 0
+                      ? 'Recommended Based on Your Likes'
+                      : 'Here are some bhajans to explore'}
+                  </Text>
+                  <Pressable
+                    onPress={() => setHomeDiscoverSeed((s) => createRandomShuffleSeed(s))}
+                    accessibilityLabel="Reshuffle bhajans to explore"
+                    style={[
+                      styles.smallBtn,
+                      styles.exploreReshuffleBtn,
+                      {
+                        borderWidth: 1,
+                        borderColor: theme.border,
+                        backgroundColor: theme.surface,
+                      },
+                    ]}
+                  >
+                    <Text style={{ fontSize: 14 }}>🔀</Text>
+                  </Pressable>
+                </View>
+                <View style={isPhoneLandscape ? styles.recCardsLandscapeGrid : styles.sectionStack}>
+                  {similarRecs
+                    .slice(0, 6)
+                    .map((rec) =>
+                      renderRecommendationCard(
+                        rec,
+                        isPhoneLandscape ? { width: '49%' } : undefined,
+                      ),
+                    )}
+                </View>
               </View>
             </View>
           )}
@@ -4238,7 +4346,7 @@ export default function App() {
                   <Text style={[styles.sectionHeading, { color: theme.text }]}>
                     Similar Raga Suggestions
                   </Text>
-                  {similarRecs.slice(0, 6).map(renderRecommendationCard)}
+                  {similarRecs.slice(0, 6).map((rec) => renderRecommendationCard(rec))}
                 </View>
               )}
             </View>
@@ -5400,9 +5508,7 @@ export default function App() {
               [
                 ['home', 'Home'],
                 ['stream', 'Stream'],
-                ...(isSignedInAccount
-                  ? ([['liked', `Liked (${likedEntries.length})`]] as const)
-                  : []),
+                ...(isSignedInAccount ? ([['liked', 'Liked']] as const) : []),
               ] as Array<readonly [AppTab, string]>
             ).map(([tabKey, label]) => {
               const active = activeTab === tabKey;
@@ -5417,6 +5523,7 @@ export default function App() {
                   }
                   style={[
                     styles.bottomTabBtn,
+                    isPhoneLandscape && styles.bottomTabBtnLandscape,
                     active
                       ? {
                           backgroundColor: theme.activeIndicatorBg,
@@ -5425,7 +5532,15 @@ export default function App() {
                       : null,
                   ]}
                 >
+                  {tabKey === 'stream' && (
+                    <RadioWaveIcon
+                      size={15}
+                      waveColor={active ? theme.text : theme.textMuted}
+                      accentColor={theme.accent}
+                    />
+                  )}
                   <Text
+                    numberOfLines={1}
                     style={[
                       styles.bottomTabLabel,
                       { color: active ? theme.text : theme.textMuted },
@@ -5443,9 +5558,11 @@ export default function App() {
                   ? { color: theme.rippleColor, borderless: true }
                   : undefined
               }
-              style={styles.bottomTabBtn}
+              style={[styles.bottomTabBtn, isPhoneLandscape && styles.bottomTabBtnLandscape]}
             >
-              <Text style={[styles.bottomTabLabel, { color: theme.textMuted }]}>Centers</Text>
+              <Text numberOfLines={1} style={[styles.bottomTabLabel, { color: theme.textMuted }]}>
+                Centers
+              </Text>
             </Pressable>
           </View>
         </GlassSurface>
@@ -6344,5 +6461,75 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'flex-end',
     gap: 6,
+  },
+  headerLandscape: {
+    paddingVertical: 6,
+  },
+  headerCompactBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    minHeight: 34,
+  },
+  accountSyncDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  greetingActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
+  },
+  greetingActionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    minHeight: 32,
+  },
+  greetingActionText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  intentRowsStack: {
+    gap: 5,
+  },
+  intentRowsGridLandscape: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  intentGridCellLandscape: {
+    width: '49%',
+  },
+  chipCompact: {
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    marginRight: 6,
+  },
+  exploreReshuffleBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    minHeight: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  recCardsLandscapeGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  bottomTabBtnLandscape: {
+    flexDirection: 'row',
+    gap: 5,
+    minHeight: 38,
+    paddingVertical: 4,
   },
 });

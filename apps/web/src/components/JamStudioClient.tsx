@@ -104,6 +104,7 @@ import {
   syncSaveUserSetlist,
 } from '@/lib/user-setlists';
 import { ThemeToggle } from './ThemeToggle';
+import { RadioWaveIcon } from './RadioWaveIcon';
 import {
   AuthDialog,
   isSessionUserAdmin,
@@ -137,6 +138,8 @@ const DEITY_FILTERS = [
   'Krishna',
   'Hanuman',
   'Sai',
+  'Vittala',
+  'Narayana',
   'Sarva Dharma',
 ] as const;
 
@@ -149,6 +152,57 @@ const HOME_INTENT_LANGUAGES: ReadonlyArray<{
   { value: 'telugu', label: 'Telugu' },
   { value: 'japanese', label: 'Japanese' },
   { value: 'spanish', label: 'Spanish' },
+];
+
+const MOBILE_LANG_CHIPS: ReadonlyArray<{
+  value: StreamLanguageFilter;
+  label: string;
+}> = [
+  { value: 'english', label: 'English Bhajans' },
+  { value: 'spanish', label: 'Spanish' },
+  { value: 'telugu', label: 'Telugu' },
+  { value: 'tamil', label: 'Tamil' },
+  { value: 'japanese', label: 'Japanese' },
+];
+
+const MOBILE_TEMPO_CHIPS: ReadonlyArray<{
+  value: string;
+  label: string;
+}> = [
+  { value: 'Fast', label: 'Fast' },
+  { value: 'Medium Fast', label: 'Medium Fast' },
+  { value: 'Medium', label: 'Medium' },
+  { value: 'Medium Slow', label: 'Medium Slow' },
+  { value: 'Slow', label: 'Slow / Meditative' },
+];
+
+const MOBILE_DEITY_CHIPS = [
+  'Devi',
+  'Sai',
+  'Guru',
+  'Vittala',
+  'Ganesha',
+  'Shiva',
+  'Rama',
+  'Krishna',
+  'Hanuman',
+  'Narayana',
+  'Sarva Dharma',
+] as const;
+
+const MOBILE_RAGA_CHIPS: ReadonlyArray<{
+  value: string;
+  label: string;
+}> = [
+  { value: 'Bhoop', label: 'Bhoop' },
+  { value: 'Charukeshi', label: 'Charukesi' },
+  { value: 'Hindolam', label: 'Hindolam' },
+  { value: 'Yaman', label: 'Yaman' },
+  { value: 'Bhairavi', label: 'Bhairavi' },
+  { value: 'Darbari', label: 'Darbari' },
+  { value: 'Shivaranjani', label: 'Shivaranjani' },
+  { value: 'Bhimpalas', label: 'Bhimpalas' },
+  { value: 'Pahadi', label: 'Pahadi' },
 ];
 
 function bhajanDetailToIndexEntry(doc: Bhajan): BhajanIndexEntry {
@@ -2379,10 +2433,17 @@ export function JamStudioClient({
 
           <div className="header-actions">
             {isAdminUser && (
-              <Link href="/admin/corrections" className="btn">
-                Admin Queue
+              <Link
+                href="/admin/corrections"
+                className="btn header-admin-btn"
+                aria-label={pendingCount > 0 ? `Admin Queue (${pendingCount} waiting)` : 'Admin Queue'}
+              >
+                Admin<span className="admin-label-suffix"> Queue</span>
                 {pendingCount > 0 ? (
-                  <span className="badge badge-pending">{pendingCount} waiting</span>
+                  <>
+                    <span className="badge badge-pending admin-count-full">{pendingCount} waiting</span>
+                    <span className="badge badge-pending admin-count-compact">{pendingCount}</span>
+                  </>
                 ) : null}
               </Link>
             )}
@@ -2403,7 +2464,9 @@ export function JamStudioClient({
                       {getUserInitials(user.name, user.email)}
                     </span>
                   )}
-                  <span>{extractFirstName(user.name, user.email) || user.name}</span>
+                  <span className="header-account-name">
+                    {extractFirstName(user.name, user.email) || user.name}
+                  </span>
                   <span
                     className={`sync-status-dot${likedSyncStatus === 'syncing' ? ' sync-status-dot-syncing' : ''}`}
                     aria-hidden="true"
@@ -2727,15 +2790,51 @@ export function JamStudioClient({
                       ? formatDevotionalGreeting(user?.name, user?.email)
                       : formatDevotionalGreeting(null, null)}
                   </p>
-                  <span className="field-hint" style={{ margin: 0 }}>
-                    {isSignedInAccount
-                      ? likedSyncStatus === 'synced'
-                        ? 'Synced across devices'
-                        : likedSyncStatus === 'syncing'
-                          ? 'Syncing preferences…'
-                          : 'Saved on this device'
-                      : 'Sign in to unlock Liked Radio & history'}
-                  </span>
+                  <div className="home-greeting-mobile-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm home-mobile-radio-btn"
+                      onClick={() => {
+                        setTempPlaylist(null);
+                        setActiveUserEntry(null);
+                        setStreamMode('discovery');
+                        setStreamLanguage('sanskrit_hindi');
+                        setStreamDeity('All');
+                        setStreamRaga('');
+                        setStreamBeat('');
+                        setStreamTempo('');
+                        setStreamSeed((s) => createRandomShuffleSeed(s));
+                        setActiveView('stream');
+                      }}
+                    >
+                      <RadioWaveIcon size={16} />
+                      <span>Radio</span>
+                    </button>
+                    {isSignedInAccount && canShowForYou && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-success"
+                        onClick={() => {
+                          setTempPlaylist(null);
+                          setActiveUserEntry(null);
+                          setStreamMode('for_you');
+                          setStreamSeed((s) => createRandomShuffleSeed(s));
+                          setActiveView('stream');
+                        }}
+                      >
+                        ✨ For You
+                      </button>
+                    )}
+                    {isSignedInAccount && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => setActiveView('liked')}
+                      >
+                        ♥ Liked
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="home-intent-top">
                   <div className="home-hero-actions">
@@ -2782,9 +2881,6 @@ export function JamStudioClient({
                       </button>
                     )}
                   </div>
-                  <span className="field-hint" style={{ margin: 0 }}>
-                    {isSignedInAccount ? 'Cloud-synced library' : 'Sign in anytime for likes & recently played'}
-                  </span>
                 </div>
 
                 <div className="intent-pill-rail" role="group" aria-label="Start stream by language, tempo, or deity">
@@ -2866,6 +2962,101 @@ export function JamStudioClient({
                       ▶ {d}
                     </button>
                   ))}
+                </div>
+
+                <div className="intent-rows-mobile" aria-label="Quick Stream Categories">
+                  <div className="intent-row-rail" role="group" aria-label="Stream by Language">
+                    {MOBILE_LANG_CHIPS.map((lang) => (
+                      <button
+                        key={`m-lang-${lang.value}`}
+                        type="button"
+                        className="chip chip-compact"
+                        onClick={() => {
+                          setTempPlaylist(null);
+                          setActiveUserEntry(null);
+                          setStreamMode('discovery');
+                          setStreamLanguage(lang.value);
+                          setStreamDeity('All');
+                          setStreamRaga('');
+                          setStreamBeat('');
+                          setStreamTempo('');
+                          setStreamSeed((s) => createRandomShuffleSeed(s));
+                          setActiveView('stream');
+                        }}
+                      >
+                        {lang.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="intent-row-rail" role="group" aria-label="Stream by Cadence">
+                    {MOBILE_TEMPO_CHIPS.map((tempo) => (
+                      <button
+                        key={`m-tempo-${tempo.value}`}
+                        type="button"
+                        className="chip chip-compact"
+                        onClick={() => {
+                          setTempPlaylist(null);
+                          setActiveUserEntry(null);
+                          setStreamMode('discovery');
+                          setStreamLanguage('sanskrit_hindi');
+                          setStreamDeity('All');
+                          setStreamRaga('');
+                          setStreamBeat('');
+                          setStreamTempo(tempo.value);
+                          setStreamSeed((s) => createRandomShuffleSeed(s));
+                          setActiveView('stream');
+                        }}
+                      >
+                        {tempo.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="intent-row-rail" role="group" aria-label="Stream by Deity">
+                    {MOBILE_DEITY_CHIPS.map((deity) => (
+                      <button
+                        key={`m-deity-${deity}`}
+                        type="button"
+                        className="chip chip-compact"
+                        onClick={() => {
+                          setTempPlaylist(null);
+                          setActiveUserEntry(null);
+                          setStreamMode('discovery');
+                          setStreamLanguage('sanskrit_hindi');
+                          setStreamDeity(deity);
+                          setStreamRaga('');
+                          setStreamBeat('');
+                          setStreamTempo('');
+                          setStreamSeed((s) => createRandomShuffleSeed(s));
+                          setActiveView('stream');
+                        }}
+                      >
+                        {deity}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="intent-row-rail" role="group" aria-label="Stream by Raga">
+                    {MOBILE_RAGA_CHIPS.map((raga) => (
+                      <button
+                        key={`m-raga-${raga.value}`}
+                        type="button"
+                        className="chip chip-compact"
+                        onClick={() => {
+                          setTempPlaylist(null);
+                          setActiveUserEntry(null);
+                          setStreamMode('discovery');
+                          setStreamLanguage('all');
+                          setStreamDeity('All');
+                          setStreamRaga(raga.value);
+                          setStreamBeat('');
+                          setStreamTempo('');
+                          setStreamSeed((s) => createRandomShuffleSeed(s));
+                          setActiveView('stream');
+                        }}
+                      >
+                        {raga.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </section>
             )}
@@ -2992,20 +3183,22 @@ export function JamStudioClient({
                 <h2>
                   {likedEntries.length > 0
                     ? 'Recommended Based on Your Likes'
-                    : 'Featured Verified Bhajans to Explore'}
+                    : 'Here are some bhajans to explore'}
                 </h2>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-                  <span className="field-hint" style={{ margin: 0 }}>
+                <div className="rec-shelf-actions">
+                  <span className={likedEntries.length > 0 ? 'field-hint' : 'field-hint rec-shelf-explore-hint'} style={{ margin: 0 }}>
                     {likedEntries.length > 0
                       ? 'Ranked by Raga, Deity, and Beat similarity'
                       : 'Tap ▶ on any bhajan to start listening in place'}
                   </span>
                   <button
                     type="button"
-                    className="btn btn-sm"
+                    className="btn btn-sm rec-refresh-btn"
+                    aria-label="Reshuffle bhajans to explore"
                     onClick={() => setHomeDiscoverSeed((s) => createRandomShuffleSeed(s))}
                   >
-                    🔀 Refresh Picks
+                    <span aria-hidden="true">🔀</span>
+                    <span className="refresh-picks-label"> Refresh Picks</span>
                   </button>
                 </div>
               </div>
@@ -3551,7 +3744,7 @@ export function JamStudioClient({
           aria-current={activeView === 'stream' ? 'page' : undefined}
           onClick={() => setActiveView('stream')}
         >
-          <span aria-hidden="true">▶</span>
+          <RadioWaveIcon size={17} />
           <span>Stream</span>
         </button>
         {isSignedInAccount && (
@@ -3562,7 +3755,7 @@ export function JamStudioClient({
             onClick={() => setActiveView('liked')}
           >
             <span aria-hidden="true">♥</span>
-            <span>Liked ({likedEntries.length})</span>
+            <span>Liked</span>
           </button>
         )}
         <button

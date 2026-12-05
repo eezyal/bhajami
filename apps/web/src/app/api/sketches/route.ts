@@ -9,11 +9,12 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
   try {
     const sketches = await listAllDevotionalSketches();
+    const builtinCount = sketches.filter((s) => s.source === 'builtin').length;
     const customCount = sketches.filter((s) => s.source === 'custom').length;
     return NextResponse.json(
       {
         total: sketches.length,
-        builtinCount: BUILTIN_DEVOTIONAL_SKETCHES.length,
+        builtinCount,
         customCount,
         sketches,
       },

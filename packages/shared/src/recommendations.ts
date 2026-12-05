@@ -245,6 +245,39 @@ export function normalizeRagaKey(raga?: string | null): string {
 }
 
 /**
+ * Matches a candidate entry raga against a filter query, supporting multi-raga
+ * compound names (e.g., `"Mohanam / Bhoop"` matching `"Bhoop"`, or
+ * `"Charukeshi"` matching `"Charukesi"` / `"~ Charukeshi"`).
+ */
+export function matchesRagaFilter(entryRaga: string | null | undefined, filterRaga: string): boolean {
+  const wanted = normalizeRagaKey(filterRaga);
+  if (!wanted) return true;
+  const normalizedEntry = normalizeRagaKey(entryRaga);
+  if (!normalizedEntry) return false;
+  if (normalizedEntry === wanted) return true;
+
+  // Match slash-separated segments (e.g. "mohanam bhoop" or "~ charukeshi")
+  const rawSegments = String(entryRaga || '')
+    .split(/[\/,~()+]+/)
+    .map((seg) => normalizeRagaKey(seg))
+    .filter(Boolean);
+  if (rawSegments.some((seg) => seg === wanted)) return true;
+
+  // Whole-token match so short aliases like "bhoop" match "mohanam bhoop"
+  const wantedTokens = wanted.split(' ').filter(Boolean);
+  const entryTokens = normalizedEntry.split(' ').filter(Boolean);
+  if (
+    wantedTokens.length === 1 &&
+    wantedTokens[0].length >= 4 &&
+    entryTokens.some((tok) => tok === wantedTokens[0])
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
  * Resolve any saved liked IDs (including old slugs in `slugAliases`) against current entries.
  */
 export function resolveLikedSet(
@@ -528,7 +561,7 @@ export function buildStreamQueue(
       if (!normalizeDeityToken(e.deity).includes(deityWanted)) return false;
     }
     if (ragaWanted) {
-      if (normalizeRagaKey(e.ragaName) !== ragaWanted) return false;
+      if (!matchesRagaFilter(e.ragaName, ragaWanted)) return false;
     }
     if (beatWanted) {
       if (normalizeBeatFamilyKey(e.beat) !== beatWanted) return false;

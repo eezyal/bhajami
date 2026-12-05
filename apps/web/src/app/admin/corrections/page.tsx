@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
 export default async function AdminCorrectionsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ selected?: string }>;
+  searchParams: Promise<{ selected?: string; tab?: string }>;
 }) {
   const params = await searchParams;
   const cloud = hasCloudConfig();
@@ -29,6 +29,7 @@ export default async function AdminCorrectionsPage({
       initialOutbox={outbox}
       initialRevisions={revisions}
       initialSelectedId={params.selected}
+      initialTab={params.tab}
       cloudMode={cloud}
       catalogVersion={catalogIndex.version}
       catalogStats={catalogIndex.stats}

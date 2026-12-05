@@ -35,6 +35,7 @@ import {
   type FormattedAuthError,
 } from '@/lib/firebase-client';
 import { ThemeToggle } from './ThemeToggle';
+import { AdminPictureUpdates } from './AdminPictureUpdates';
 import { AdminSketchStudio } from './AdminSketchStudio';
 import { YouTubeSegmentPlayer } from './YouTubeSegmentPlayer';
 
@@ -49,7 +50,8 @@ type AdminTab =
   | 'daily_curation'
   | 'pipeline_health'
   | 'center_requests'
-  | 'swami_sketches';
+  | 'swami_sketches'
+  | 'picture_updates';
 
 type CurationQueueView =
   | 'missing_lyrics'
@@ -131,6 +133,7 @@ interface AdminModerationClientProps {
   initialOutbox: OutboxEmailRecord[];
   initialRevisions: BhajanRevision[];
   initialSelectedId?: string;
+  initialTab?: string;
   cloudMode?: boolean;
   catalogVersion?: number;
   catalogStats?: CatalogStats;
@@ -155,6 +158,7 @@ export function AdminModerationClient({
   initialOutbox,
   initialRevisions,
   initialSelectedId,
+  initialTab,
   cloudMode = false,
   catalogVersion,
   catalogStats,
@@ -162,14 +166,17 @@ export function AdminModerationClient({
   const [corrections, setCorrections] = useState(initialCorrections);
   const [outbox, setOutbox] = useState(initialOutbox);
   const [revisions, setRevisions] = useState(initialRevisions);
-  const [activeTab, setActiveTab] = useState<AdminTab>(() =>
-    !initialSelectedId &&
-    !initialCorrections.some((c) => c.status === 'pending') &&
-    ((catalogStats?.needsVerificationCount ?? 0) > 0 ||
-      (catalogStats?.missingTempoCount ?? 0) > 0)
+  const [activeTab, setActiveTab] = useState<AdminTab>(() => {
+    if (initialTab === 'swami_sketches' || initialTab === 'picture_updates') {
+      return initialTab;
+    }
+    return !initialSelectedId &&
+      !initialCorrections.some((c) => c.status === 'pending') &&
+      ((catalogStats?.needsVerificationCount ?? 0) > 0 ||
+        (catalogStats?.missingTempoCount ?? 0) > 0)
       ? 'daily_curation'
-      : 'pending',
-  );
+      : 'pending';
+  });
   const [authResolved, setAuthResolved] = useState(!cloudMode);
   const [isAuthorizedAdmin, setIsAuthorizedAdmin] = useState(!cloudMode);
 
@@ -1164,6 +1171,7 @@ export function AdminModerationClient({
       'pipeline_health',
       'center_requests',
       'swami_sketches',
+      'picture_updates',
     ];
     const idx = order.indexOf(activeTab);
     if (e.key === 'ArrowRight') {
@@ -1239,6 +1247,9 @@ export function AdminModerationClient({
                 Sign in with Google (Cloud Sync)
               </button>
             )}
+            <Link href="/admin/picture-updates" className="btn">
+              Picture Updates
+            </Link>
             <Link href="/" className="btn btn-primary">
               Back to bhaJamISai
             </Link>
@@ -1544,6 +1555,19 @@ export function AdminModerationClient({
               onClick={() => setActiveTab('swami_sketches')}
             >
               Swami Sketches
+            </button>
+            <button
+              id="admin-tab-picture_updates"
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'picture_updates'}
+              {...({ focusgroupstart: activeTab === 'picture_updates' ? '' : undefined } as Record<
+                string,
+                string | undefined
+              >)}
+              onClick={() => setActiveTab('picture_updates')}
+            >
+              Picture Updates
             </button>
           </div>
 
@@ -3047,6 +3071,26 @@ export function AdminModerationClient({
               {activeTab === 'swami_sketches' && (
                 <AdminPanelErrorBoundary panelName="Swami Sketch Studio">
                   <AdminSketchStudio cloudMode={cloudMode} getAuthHeaders={getSketchAuthHeaders} />
+                </AdminPanelErrorBoundary>
+              )}
+            </div>
+          </div>
+
+          <div
+            id="admin-panel-picture_updates"
+            role="tabpanel"
+            aria-labelledby="admin-tab-picture_updates"
+            hidden={activeTab !== 'picture_updates' ? ('until-found' as unknown as boolean) : false}
+            tabIndex={activeTab === 'picture_updates' ? 0 : undefined}
+          >
+            <div className="tabpanel-inner">
+              {activeTab === 'picture_updates' && (
+                <AdminPanelErrorBoundary panelName="Picture Updates">
+                  <AdminPictureUpdates
+                    cloudMode={cloudMode}
+                    getAuthHeaders={getSketchAuthHeaders}
+                    onOpenSketchUpload={() => setActiveTab('swami_sketches')}
+                  />
                 </AdminPanelErrorBoundary>
               )}
             </div>
