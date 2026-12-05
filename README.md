@@ -2,7 +2,7 @@
 
 **bhaJamISai** (`saibhajanverse`, live at **`https://bhajamisai.app`**) is a cross-platform Web (Next.js 15 / React 19 PWA on Firebase App Hosting) and Mobile (Expo 52 / React Native) platform for discovering, listening to, singing, projecting, and crowdsourcing metadata for Sai Bhajans.
 
-For complete system architecture, schemas, algorithms, API contracts, and CI/pipeline internals, see [LDD.md](./LDD.md). For active continuation context, live production status, and pre-beta / Android & iOS publishing roadmap, see [HANDOFF-4.md](./HANDOFF-4.md).
+For complete system architecture, schemas, algorithms, API contracts, and CI/pipeline internals, see [LDD.md](./LDD.md). For active continuation context, live production status (`catalogVersion: 65`, `3,537` bhajans), and pre-beta / Android & iOS publishing roadmap, see [HANDOFF-5.md](./HANDOFF-5.md).
 
 ---
 
@@ -10,13 +10,13 @@ For complete system architecture, schemas, algorithms, API contracts, and CI/pip
 
 - **Cross-Script & Full-Lyrics Indic Search**: Search seamlessly across Roman spelling variations (`Gauri`/`Gowri`, `Paahi`/`Pahi`, `Bhajo Rey`/`Bhajorey`, `Mey`/`May`/`Mei`/`Mein`), 9 native Indic scripts (`Devanagari`, `Telugu`, `Tamil`, `Kannada`, `Malayalam`, `Bengali`, `Gujarati`, `Odia`, `Gurmukhi`), compound phrases, and deduplicated full-bhajan stanza lyrics (`v50` index).
 - **Boolean & Multi-Facet Queries**: Combine filters naturally with `and`, `or`, `in`, and `with` (e.g., `"devi and mohanam"`, `"devi or krishna"`, `"devi or krishna in mohanam"`, `"japanese and 7 beat"`, `"slow and devi"`), with bidirectional paired raga equivalence (`Mohanam <-> Bhoop`, `Kalyani <-> Yaman`, etc.) and 6 canonical speeds (`Slow`, `Medium Slow`, `Medium`, `Medium Fast`, `Fast`, `Very Fast`).
-- **Audio-First Radio, Per-Load & Per-Click Shuffle, High-Contrast Mini-Dock, Multi-Version Switcher, Rich Filters & Up-Next Queue**: Instant Random Stream & Home Discovery seeded uniquely per request/device & reshuffle (`createRandomShuffleSeed`, server `initialShuffleSeed` in `apps/web/src/app/page.tsx`, BFCache re-seed, and `🔀 Refresh Picks`), Language, Deity, Raga, Beat/Tala, and Tempo filters, signed-in `For You`, `Liked Playlist` & `Recently Played`, `+ Next` / `+ Queue` playback queue (`packages/shared/src/queue.ts`), 1-click **Play as Playlist**, and **↗ Share** for Search Results, Saved Setlists, and individual bhajans (Stream or Projector links), with sticky Audio/Video toggle, prominent **Version Switcher (`♫ Versions (idx/N)` / `♫ idx/N`)**, scrollable lyrics, script switching, dual pitch references, and high-contrast theme-tinted minimized player controls across mobile, tablet, and desktop.
-- **Multi-Script Indic & Japanese Transliteration + Preferred Script Correlation (11 Scripts)**: Stores canonical Devanagari masters alongside Romanized lyrics and derives **Telugu**, **Tamil + Grantha**, **Kannada**, **Malayalam**, **Gujarati**, **Punjabi (`gurmukhi`)**, **Bengali**, and **Assamese** instantly offline via `resolveBhajanLyricsSets` (`packages/shared/src/indic-script-convert.ts`, with idiomatic South Indian `साईं`/`माँ` rendering), and converts **Japanese** Romaji bhajans into readable Hiragana/Katakana (`japanese-script-convert.ts`, honoring stored Kanji+Kana overrides when present), correlated globally to the user's `Preferred Lyrics Script` in Account Settings (`LYRICS_SCRIPT_OPTIONS`, including `Japanese (日本語)`) while keeping inline player/projector script switches strictly temporary per bhajan and automating delta/diff `sourceHash` transliteration via twice-daily GitHub Actions (`transliterate_bhajans.py`).
+- **Audio-First Radio, Multi-Select Home Filters, Lyrics-First Practice Console, Per-Load Shuffle & Up-Next Queue**: Instant Random Stream & Home Discovery seeded uniquely per request/device & reshuffle (`createRandomShuffleSeed`, server `initialShuffleSeed` in `apps/web/src/app/page.tsx`, BFCache re-seed, and `🔀 Refresh Picks`). On compact mobile viewports (Web PWA & Expo Mobile), Home presents a compact single-row header, a floating pill bottom navigation bar, and a **4-row multi-select Radio criteria picker** (Language, Tempo, Deity, Raga — **OR** within each row, **AND** across rows via `buildStreamQueue`) with a live `Radio (N)` match count + `Clear` bar that launches the filtered stream from the top `Radio` pill. Stream & Liked views use the Option 3 **Lyrics-First Practice Console** with sticky Audio/Video toggle, prominent **Version Switcher (`♫ Versions (idx/N)` / `♫ idx/N`)**, scrollable lyrics, script switching, dual pitch references, signed-in `For You`, `Liked Playlist` & `Recently Played`, `+ Next` / `+ Queue` playback queue (`packages/shared/src/queue.ts`), 1-click **Play as Playlist**, **↗ Share**, and high-contrast theme-tinted minimized player controls.
+- **Multi-Script Indic & Japanese Transliteration + Instant On-Approve Web Sync (11 Scripts)**: Stores canonical Devanagari masters alongside Romanized lyrics and derives **Telugu**, **Tamil + Grantha**, **Kannada**, **Malayalam**, **Gujarati**, **Punjabi (`gurmukhi`)**, **Bengali**, and **Assamese** instantly offline via `resolveBhajanLyricsSets` (`packages/shared/src/indic-script-convert.ts`, with idiomatic South Indian `साईं`/`माँ` rendering), and converts **Japanese** Romaji bhajans into readable Hiragana/Katakana (`japanese-script-convert.ts`, honoring stored Kanji+Kana overrides when present), correlated globally to the user's `Preferred Lyrics Script` in Account Settings (`LYRICS_SCRIPT_OPTIONS`, including `Japanese (日本語)`) while keeping inline player/projector script switches strictly temporary per bhajan. Newly approved submissions and Admin-published lyrics are transliterated **immediately on approval** via `apps/web/src/lib/transliterate.ts` (`GEMINI_API_KEY` App Hosting runtime secret), backed by an **off-peak once-daily GitHub Actions delta sync (`37 7 * * *`)** running `transliterate_bhajans.py` on **`gemini-3.8-flash`** (`thinking_level="medium"`, `service_tier="flex"` 50% batch discount, persistent `translitRejected` skip tracking, and HTTP `402`/quota circuit breaker).
 - **12 Devotional Themes, Theme-Matched Brand Icons & Borderless Swami Portrait Gallery (Web & Mobile)**: 8 light + 4 dark WCAG AA devotional palettes (`packages/shared/src/themes.ts`, defaulting to **Stillness & Minimalism** for guests) paired with **10 palette-matched `bhaJamISai` brand icons** (`icon-{gold,sandalwood,indigo-gold,crimson-brass,green,terracotta,blue,lavender,royal-saffron,sapphire-saffron}.png` at the top-left of Web & Mobile headers), 14 built-in monochrome pencil portraits (`tools/design/sketches-black/`), and Admin-uploadable custom sketches converted with organic superellipse border-melting (`sketch-converter.ts` & `tools/design/melt_sketch_borders.mjs` synced to Cloud Storage `sketches/`) into light stroke + positive-chiaroscuro dark alpha masks.
 - **Unified Account, Suggest Change & Add Missing Bhajan Flows**: Google & Email Sign-In on Web & Mobile (`authDomain: bhajamisai.app`) with `"Sairam, <first_name>!"` greeting (and **`Sairam !!`** when signed out), gating **Liked** and **Recently Played** history cleanly to signed-in devotees, Account Sheet (`AuthDialog` / `AccountModal` with live **My Suggestions** status & moderator response tracking), offline-safe favorite delta sync, cross-device **Recently Played** history sync, practice preferences, **`✎ Suggest Change`** buttons supporting signed-in and anonymous `"Universal Sairam"` submissions (lyrics, metadata, hosted MP3 streaming, YouTube links, `← Back & Modify` review), and **`+ Add this bhajan`** on empty search results.
 - **Instant Quick-Project, Multi-Song Slideshow & Locked-Landscape Mobile Projector**: Launch full-screen lyrics projection from any track row, the Web/Mobile Stream toolbar (`Projector`), or live Center Sessions (`sessionMode`). Desktop/tablet landscape renders a **1/3 left controls + meaning / 2/3 right auto-fitted lyrics split**, while mobile viewports auto-lock into **landscape picture-left / lyrics-right presentation** (`resolveMobileProjectorViewport`) until closed, alongside dual-screen `/slideshow/projector` (`BroadcastChannel`), blackout (`B`), and owner-only **Saved Setlists**.
 - **Sai Centers Phase A & B Coordination + Universal Shareability**: Devotees can request to register their Sai Center (`name`, `address`, `phoneNumber`) for Website Admin offline verification & approval (`/admin/corrections` -> **Center Requests** tab); approved Coordinators appoint **Bhajan Team Admins** (`bhajan_team`) via email-linked invites/codes, remove them with next-login in-app notifications, and transfer Coordinator leadership self-service. Supports Regular (`8–10`), Short Set (`4–5`), and Festival sessions; guided Slow/Medium + Fast sign-ups supporting unlisted bhajans (`bhajanId: null`), custom lyrics/3rd-speed endings, dual Pancham/Western key selection (`"Unsure"` option); **Devotional Flow** analyzer + 1-click Auto-Arrange; **Manual / Guest** slots; private **1-on-1 Slot Coordination Threads** (`Accept Suggested Key`); case-by-case **`Submit to bhaJamISai Catalog`**; **All-Members Live Follow-Along (`in_progress`)**; and **Shareable Sessions**.
-- **Admin Curation, Sketches & Privacy/Legal Pages**: `/admin/corrections` includes Community Moderation (`Respond to User`), Daily Curation (`Needs Verification`, `Missing Lyrics`, `Tempo / Cadence`, `Ambiguous >6.5m`), and **Sketches** Studio (`AdminSketchStudio.tsx`); `/privacy` and `/terms` support public production and OAuth consent disclosures.
+- **Admin Curation, Sketches, About & Public Contact Identity**: `/admin/corrections` includes Community Moderation (`Respond to User`), Daily Curation (`Needs Verification`, `Missing Lyrics`, `Tempo / Cadence`, `Ambiguous >6.5m`), and **Sketches** Studio (`AdminSketchStudio.tsx`). Public trust and navigation pages include `/about` (`apps/web/src/app/about/page.tsx`), `/privacy`, and `/terms` — surfaced via the desktop footer (`About Us | Contact Us | Privacy Policy`) and a tappable top-left `bhaJamISai` brand icon menu on compact mobile (`MobileBrandMenu.tsx` on mobile web + native dropdown & About modal in `apps/mobile`), using `admin@bhajamisai.app` as the public contact and outbound moderation email identity (`apps/web/src/lib/email.ts`).
 
 ---
 
@@ -25,14 +25,14 @@ For complete system architecture, schemas, algorithms, API contracts, and CI/pip
 | Directory / File | Description |
 | :--- | :--- |
 | `packages/shared/` | Shared TypeScript types, Indic phonetics & 9-script transliterator, deterministic Devanagari-to-8-Indic-script (`indic-script-convert.ts`) & Romaji-to-Japanese-Kana (`japanese-script-convert.ts`) converters, inverted search engine, raga/tempo/beat facet parser, recommendations, pitch math, line diffing, themes (`themes.ts`), queue (`queue.ts`), user prefs (`user-prefs.ts`), setlists (`setlists.ts`), Sai Centers (`centers.ts`) |
-| `apps/web/` | Next.js 15 App Router web frontend (`bhajamisai.app`), REST & Sai Center API routes (`/api/centers/*`, `/api/sketches/*`), `/slideshow/projector`, `/privacy`, `/terms`, IndexedDB & SSR caches, Firestore REST/Admin sync, and Admin Workbench |
-| `apps/mobile/` | Expo 52 / React Native app (iOS, Android, Expo Web) with Firebase Auth (`AccountModal`), `CentersModal`, locked-landscape `SlideshowModal`, `ThemePickerModal`, theme-matched brand icons, offline AsyncStorage cache, and concurrency-safe `SingleActiveAudioController` |
-| `tools/catalog-pipeline/` | Python crawlers (`Sai Rhythms`, `SSS Media Centre`, `YouTube`), track classifier, multi-source missing-lyrics enricher (`enrich_missing_lyrics.py`), `gemini-4-hydrogen` Devanagari & Japanese Kanji/Kana transliterator (`transliterate_bhajans.py`), phonetic duplicate checker & auto-resolver, and sharded Firestore index publisher |
+| `apps/web/` | Next.js 15 App Router web frontend (`bhajamisai.app`), REST & Sai Center API routes (`/api/centers/*`, `/api/sketches/*`), `/slideshow/projector`, `/about`, `/privacy`, `/terms`, `MobileBrandMenu.tsx`, instant on-approve Gemini transliteration (`transliterate.ts`), `admin@bhajamisai.app` outbound email (`email.ts`), IndexedDB & SSR caches, Firestore REST/Admin sync, and Admin Workbench |
+| `apps/mobile/` | Expo 52 / React Native app (iOS, Android, Expo Web) with Firebase Auth (`AccountModal`), `CentersModal`, locked-landscape `SlideshowModal`, `ThemePickerModal`, tappable `bhaJamISai` header brand menu + About modal, 4-row multi-select Home Radio filter picker, Lyrics-First Practice Console, offline AsyncStorage cache, and concurrency-safe `SingleActiveAudioController` |
+| `tools/catalog-pipeline/` | Python crawlers (`Sai Rhythms`, `SSS Media Centre`, `YouTube`), track classifier, multi-source missing-lyrics enricher (`enrich_missing_lyrics.py`), `gemini-3.8-flash` (`medium` thinking + `flex` tier) Devanagari & Japanese Kanji/Kana transliterator (`transliterate_bhajans.py`, with persistent `translitRejected` skip tracking & `402` circuit breaker), phonetic duplicate checker & auto-resolver, and sharded Firestore index publisher |
 | `tools/design/` | Monochrome black pencil portrait masters (`sketches-black/`), Swift Vision mask generator (`generate_theme_sketches.swift`), and batch custom sketch border-melting tool (`melt_sketch_borders.mjs`) |
 | `firestore.rules` & `firestore.indexes.json` | Cloud Firestore security rules and composite indexes for project `saibhajanverse` |
-| `.github/workflows/daily-catalog-sync.yml` | Twice-daily scheduled Cloud Firestore catalog crawl, deduplication, and search shard rebuild |
+| `.github/workflows/daily-catalog-sync.yml` | Once-daily off-peak (`07:37 UTC` / `37 7 * * *`) scheduled Cloud Firestore catalog crawl, deduplication, `gemini-3.8-flash` flex transliteration, and search shard rebuild |
 | `LDD.md` | Full Low-Level Design Document covering architecture, schemas, algorithms, APIs, and constraints |
-| `HANDOFF-4.md` | Live deployment snapshot (`https://bhajamisai.app`), recent work summary, guardrails, and beta / mobile publishing roadmap |
+| `HANDOFF-5.md` | Live deployment snapshot (`https://bhajamisai.app`), recent work summary, guardrails, and beta / mobile publishing roadmap |
 
 ---
 
@@ -80,7 +80,8 @@ Key variables in `apps/web/.env.local`:
 - `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID=saibhajanverse`, `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET`, `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID`, `NEXT_PUBLIC_FIREBASE_APP_ID`
 - `ADMIN_EMAIL=pschax@gmail.com` (and optional `NEXT_PUBLIC_ADMIN_EMAIL`)
 - `NEXT_PUBLIC_APP_URL=http://localhost:3000`
-- Optional email delivery: `RESEND_API_KEY` + `RESEND_FROM`, or `GMAIL_USER` + `GMAIL_APP_PASSWORD` (otherwise emails log to `apps/web/data/email-outbox.json` in dev)
+- Optional email delivery: `RESEND_API_KEY` + `RESEND_FROM`, or `GMAIL_USER` (SMTP auth login) + `GMAIL_APP_PASSWORD` with optional `EMAIL_FROM_ADDRESS=admin@bhajamisai.app` (defaults to `admin@bhajamisai.app` via `PUBLIC_FROM_EMAIL` in `apps/web/src/lib/email.ts`; otherwise emails log to `apps/web/data/email-outbox.json` in dev)
+- Optional instant on-approve transliteration: `GEMINI_API_KEY` (provisioned as a `RUNTIME` secret in App Hosting Secret Manager for production; when absent locally, Admin approvals still save cleanly and daily CI transliterates pending scripts)
 - Optional Admin SDK service account: `GOOGLE_APPLICATION_CREDENTIALS` (not required for local dev — Admin APIs work via Firebase Google Sign-In Bearer ID tokens against Firestore REST)
 - Optional offline-only mode: set `DISABLE_CLOUD_FIRESTORE_SYNC=1` to run purely against `packages/shared/data/catalog.json`
 
@@ -138,11 +139,11 @@ npm run test:phase5
 # Mobile catalog shard loader, playback resolver, responsive mini-dock layout & audio controller races
 npm run test:mobile
 
-# Mobile TypeScript typecheck
-./node_modules/.bin/tsc -p apps/mobile/tsconfig.json --noEmit
+# Mobile TypeScript typecheck (`apps/mobile` has its own lockfile outside root workspaces)
+npm --prefix apps/mobile run typecheck
 
-# Python catalog pipeline tests (crawler, YouTube classifier, SSSMC parser, missing-lyrics enricher, duplicate resolver)
-python3 -m unittest discover -s tools/catalog-pipeline -p 'test_*.py'
+# Python catalog pipeline tests (crawler, YouTube classifier, SSSMC parser, missing-lyrics enricher, transliterator, duplicate resolver)
+python3 -m unittest discover -s tools/catalog-pipeline -p 'test_*.py'   # or .venv/bin/python3
 
 # Read-only dry-run audit of vocal missing-lyrics entries against live catalog shards (zero writes)
 python3 tools/catalog-pipeline/enrich_missing_lyrics.py --source rest --dry-run --format summary
@@ -172,6 +173,18 @@ NEXT_DIST_DIR=.next-verify npm run build && rm -rf apps/web/.next-verify && git 
     -f skip_sairhythms=true \
     -f run_duplicate_check=false \
     -f run_auto_resolve_duplicates=false
+  ```
+- **Run On-Demand Delta Transliteration** (uses `gemini-3.8-flash`, `thinking_level="medium"`, `service_tier="flex"`, and supports optional `transliterate_bhajan_ids` or `transliterate_model`):
+  ```bash
+  gh workflow run daily-catalog-sync.yml \
+    -f skip_sairhythms=true \
+    -f run_youtube=false \
+    -f run_sssmediacentre=false \
+    -f run_enrich_missing_lyrics=false \
+    -f run_duplicate_check=false \
+    -f run_auto_resolve_duplicates=false \
+    -f run_transliterate=true \
+    -f transliterate_limit=200
   ```
 - **Deploy Firestore Rules & Indexes**:
   ```bash
