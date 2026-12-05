@@ -214,7 +214,14 @@ export function ThemeToggle() {
       }
       syncDocumentAppearance(nextPref, platformPref, systemScheme);
       window.dispatchEvent(new CustomEvent<ThemePreference>('bhajami-theme-change', { detail: nextPref }));
-      if (!supportsNativePopover) {
+      if (supportsNativePopover && popoverRef.current) {
+        try {
+          const el = popoverRef.current as HTMLElement & { hidePopover?: () => void };
+          el.hidePopover?.();
+        } catch {
+          setFallbackOpen(false);
+        }
+      } else {
         setFallbackOpen(false);
       }
     },

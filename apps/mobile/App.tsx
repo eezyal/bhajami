@@ -2403,33 +2403,19 @@ export default function App() {
           { backgroundColor: theme.surface, borderBottomColor: theme.border },
         ]}
       >
-        <View style={styles.headerBrand}>
+        <View style={styles.headerBrand} accessible accessibilityLabel="bhaJamISai Home">
           <Image
             source={BRAND_ICON_ASSETS[theme.brandIcon]}
             style={styles.brandIcon}
             accessibilityIgnoresInvertColors
           />
-          <Text numberOfLines={1} style={[styles.brandTitle, { color: theme.text }]}>
-            bhaJamISai · भजामि
-          </Text>
+          {windowWidth > 360 && (
+            <Text numberOfLines={1} style={[styles.brandTitle, { color: theme.text }]}>
+              bhaJamISai
+            </Text>
+          )}
         </View>
         <View style={styles.headerActions}>
-          <Pressable
-            onPress={() => {
-              void refreshCloudCatalog();
-              void pullLatestMobileCloudProfile(true);
-            }}
-            disabled={syncingIndex}
-            style={[
-              styles.modeButton,
-              styles.headerCompactBtn,
-              { backgroundColor: theme.surfaceRaised, borderColor: theme.border },
-            ]}
-          >
-            <Text style={[styles.modeButtonText, { color: theme.text }]}>
-              {syncingIndex ? 'Syncing...' : 'Sync'}
-            </Text>
-          </Pressable>
           <Pressable
             onPress={() => setThemePickerOpen(true)}
             accessibilityLabel={`Choose devotional theme palette. Current: ${theme.name}`}
@@ -2457,6 +2443,22 @@ export default function App() {
             </View>
           </Pressable>
           <Pressable
+            onPress={() => {
+              void refreshCloudCatalog();
+              void pullLatestMobileCloudProfile(true);
+            }}
+            disabled={syncingIndex}
+            style={[
+              styles.modeButton,
+              styles.headerCompactBtn,
+              { backgroundColor: theme.surfaceRaised, borderColor: theme.border },
+            ]}
+          >
+            <Text style={[styles.modeButtonText, { color: theme.text }]}>
+              {syncingIndex ? 'Syncing...' : 'Sync'}
+            </Text>
+          </Pressable>
+          <Pressable
             onPress={() => setAccountModalOpen(true)}
             accessibilityLabel={
               authUser ? `Open account settings for ${authUser.name}` : 'Sign in to bhaJamISai'
@@ -2473,16 +2475,18 @@ export default function App() {
           >
             {authUser ? (
               <>
-                <View
-                  style={[
-                    styles.accountHeaderAvatar,
-                    { backgroundColor: theme.bg, borderColor: theme.accentText },
-                  ]}
-                >
-                  <Text style={[styles.accountHeaderAvatarText, { color: theme.accent }]}>
-                    {getUserInitials(authUser.name, authUser.email)}
-                  </Text>
-                </View>
+                {windowWidth > 440 && (
+                  <View
+                    style={[
+                      styles.accountHeaderAvatar,
+                      { backgroundColor: theme.bg, borderColor: theme.accentText },
+                    ]}
+                  >
+                    <Text style={[styles.accountHeaderAvatarText, { color: theme.accent }]}>
+                      {getUserInitials(authUser.name, authUser.email)}
+                    </Text>
+                  </View>
+                )}
                 <Text
                   numberOfLines={1}
                   ellipsizeMode="tail"
@@ -5485,24 +5489,9 @@ export default function App() {
         )}
       </View>
 
-      {/* Bottom Tab Navigation Bar (>= 46pt touch targets, floating Liquid Glass on iOS / M3 tonal bar on Android) */}
-      <View
-        style={[
-          styles.bottomTabsHost,
-          Platform.OS === 'android'
-            ? [styles.bottomTabsAndroidHost, { borderTopColor: theme.border, backgroundColor: theme.tonalContainer }]
-            : styles.bottomTabsIosHost,
-        ]}
-      >
-        <GlassSurface
-          theme={theme}
-          borderRadius={Platform.OS === 'ios' ? 999 : 0}
-          style={
-            Platform.OS === 'android'
-              ? { borderWidth: 0, elevation: 0, shadowOpacity: 0 }
-              : undefined
-          }
-        >
+      {/* Bottom Tab Navigation Bar (>= 46pt touch targets, floating rounded pill across iOS & Android) */}
+      <View style={[styles.bottomTabsHost, styles.bottomTabsIosHost]}>
+        <GlassSurface theme={theme} borderRadius={999}>
           <View style={styles.bottomTabsInner}>
             {(
               [
@@ -5834,10 +5823,9 @@ const styles = StyleSheet.create({
   safe: { flex: 1, position: 'relative' },
   header: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    rowGap: 8,
     columnGap: 8,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -5857,7 +5845,7 @@ const styles = StyleSheet.create({
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
     justifyContent: 'flex-end',
     gap: 6,
     flexShrink: 1,
@@ -6380,10 +6368,7 @@ const styles = StyleSheet.create({
   },
   bottomTabsIosHost: {
     paddingHorizontal: 12,
-    paddingBottom: 6,
-  },
-  bottomTabsAndroidHost: {
-    borderTopWidth: 1,
+    paddingBottom: 8,
   },
   bottomTabsInner: {
     flexDirection: 'row',

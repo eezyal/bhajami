@@ -2334,6 +2334,7 @@ export function JamStudioClient({
           <Link
             href="/"
             className="brand-lockup"
+            aria-label="bhaJamISai Home"
             onClick={() => setActiveView('home')}
           >
             <span className="brand-mark" aria-hidden="true" />

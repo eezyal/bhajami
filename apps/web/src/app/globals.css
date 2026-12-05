@@ -793,6 +793,7 @@ html,
 body {
   margin: 0;
   padding: 0;
+  overflow-x: clip;
   background-color: var(--bg);
   color: var(--ink);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
@@ -2207,7 +2208,7 @@ dialog:modal,
   display: none;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (orientation: landscape) {
   .app-nav-desktop {
     display: none;
   }
@@ -2221,34 +2222,20 @@ dialog:modal,
     left: max(0.6rem, env(safe-area-inset-left, 0px));
     right: max(0.6rem, env(safe-area-inset-right, 0px));
     bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
-    z-index: 30;
+    z-index: 60;
+    max-width: calc(100vw - max(1.2rem, env(safe-area-inset-left, 0px) + env(safe-area-inset-right, 0px)));
+    box-sizing: border-box;
     display: grid;
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
-    gap: 0.24rem;
+    gap: 0.2rem;
     background: var(--glass-bg);
     border: 1px solid var(--glass-border);
     border-radius: 999px;
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
     box-shadow: inset 0 1px 1px var(--specular-rim), 0 10px 28px rgba(0, 0, 0, 0.18);
-    padding: 0.3rem;
-  }
-
-  :root[data-platform-style="android"] .app-bottom-nav {
-    left: 0;
-    right: 0;
-    bottom: 0;
-    border-radius: 0;
-    border-left: 0;
-    border-right: 0;
-    border-bottom: 0;
-    background: var(--tonal-container);
-    border-top: 1px solid var(--border);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-    box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.08);
-    padding: 0.4rem max(0.5rem, env(safe-area-inset-right, 0px)) max(0.5rem, env(safe-area-inset-bottom, 0px)) max(0.5rem, env(safe-area-inset-left, 0px));
+    padding: 0.26rem;
   }
 
   .app-bottom-nav-btn {
@@ -2257,14 +2244,16 @@ dialog:modal,
     align-items: center;
     justify-content: center;
     gap: 0.1rem;
+    min-width: 0;
     min-block-size: 44px;
-    padding: 0.25rem 0.2rem;
+    padding: 0.22rem 0.2rem;
     border-radius: 999px;
     border: 1px solid transparent;
     background: transparent;
     color: var(--muted);
-    font-size: 0.72rem;
+    font-size: 0.7rem;
     font-weight: 600;
+    white-space: nowrap;
     cursor: pointer;
     transition: transform 0.18s var(--spring-easing), background 0.18s ease, color 0.18s ease;
   }
@@ -4104,269 +4093,6 @@ input[type="range"].devotional-slider::-moz-range-thumb {
   vertical-align: bottom;
 }
 
-@media (max-width: 767px), (max-height: 500px) and (orientation: landscape) {
-  html {
-    scroll-padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px));
-  }
-
-  .app-nav-desktop,
-  .brand-sub {
-    display: none;
-  }
-
-  .app-header-inner {
-    padding-block: 0.45rem;
-    gap: 0.42rem 0.5rem;
-  }
-
-  .brand-title {
-    font-size: 1rem;
-  }
-
-  .header-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-    margin-left: auto;
-    flex-shrink: 0;
-  }
-
-  .theme-toggle-btn {
-    padding: 0.28rem 0.42rem;
-    min-block-size: 34px;
-    position: relative;
-  }
-
-  .theme-toggle-btn .theme-trigger-text {
-    display: none;
-  }
-
-  .header-admin-btn {
-    padding: 0.28rem 0.5rem;
-    font-size: 0.78rem;
-    min-block-size: 34px;
-    white-space: nowrap;
-    position: relative;
-  }
-
-  .header-admin-btn .admin-label-suffix,
-  .header-admin-btn .admin-count-full {
-    display: none;
-  }
-
-  .header-admin-btn .admin-count-compact {
-    display: inline-flex;
-    margin-left: 0.22rem;
-    padding: 0.05rem 0.34rem;
-    font-size: 0.68rem;
-  }
-
-  .header-avatar-btn {
-    padding: 0.24rem 0.5rem;
-    font-size: 0.78rem;
-    min-block-size: 34px;
-    gap: 0.28rem;
-    max-width: 126px;
-    position: relative;
-  }
-
-  .header-account-name {
-    max-width: 64px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .header-actions .btn::after,
-  .home-greeting-mobile-actions .btn::after,
-  .rec-refresh-btn::after,
-  .chip-compact::after {
-    content: '';
-    position: absolute;
-    inset: -5px -2px;
-  }
-
-  .header-search-form {
-    order: 3;
-    flex: 1 0 100%;
-    max-width: none;
-  }
-
-  .header-search-input {
-    min-height: 38px;
-    padding-block: 0.35rem;
-    font-size: 0.9rem;
-  }
-
-  .home-intent-bar {
-    padding: 0.68rem 0.75rem;
-    gap: 0.5rem;
-  }
-
-  .home-devotional-greeting {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.45rem;
-    flex-wrap: nowrap;
-  }
-
-  .home-devotional-greeting-title {
-    font-size: 1rem;
-    margin: 0;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .home-greeting-mobile-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.32rem;
-    flex-shrink: 0;
-  }
-
-  .home-greeting-mobile-actions .btn {
-    position: relative;
-    min-block-size: 34px;
-    padding: 0.24rem 0.52rem;
-    font-size: 0.76rem;
-    white-space: nowrap;
-  }
-
-  .home-mobile-radio-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.28rem;
-  }
-
-  .home-intent-top,
-  .intent-pill-rail {
-    display: none;
-  }
-
-  .intent-rows-mobile {
-    display: flex;
-    flex-direction: column;
-    gap: 0.36rem;
-  }
-
-  .intent-row-rail {
-    display: flex;
-    align-items: center;
-    gap: 0.36rem;
-    overflow-x: auto;
-    scrollbar-width: none;
-    scroll-snap-type: x proximity;
-    -webkit-overflow-scrolling: touch;
-    padding-block: 0.08rem;
-  }
-
-  .intent-row-rail::-webkit-scrollbar {
-    display: none;
-  }
-
-  .chip-compact {
-    position: relative;
-    min-block-size: 30px;
-    padding: 0.24rem 0.62rem;
-    font-size: 0.77rem;
-    line-height: 1.15;
-    white-space: nowrap;
-    flex-shrink: 0;
-    scroll-snap-align: start;
-  }
-
-  .rec-shelf-header {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    flex-wrap: nowrap;
-  }
-
-  .rec-shelf-header h2 {
-    font-size: 1.02rem;
-    margin: 0;
-    text-wrap: balance;
-  }
-
-  .rec-shelf-explore-hint,
-  .rec-refresh-btn .refresh-picks-label {
-    display: none;
-  }
-
-  .rec-refresh-btn {
-    position: relative;
-    min-inline-size: 36px;
-    min-block-size: 34px;
-    padding: 0.24rem 0.52rem;
-  }
-
-  .app-bottom-nav {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 60;
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
-    gap: 0.24rem;
-    padding: 0.32rem max(0.5rem, env(safe-area-inset-left, 0px))
-      calc(0.32rem + env(safe-area-inset-bottom, 0px)) max(0.5rem, env(safe-area-inset-right, 0px));
-  }
-
-  .app-bottom-nav-btn {
-    padding: 0.28rem 0.25rem;
-    font-size: 0.72rem;
-    min-block-size: 44px;
-    white-space: nowrap;
-  }
-}
-
-@media (max-height: 500px) and (orientation: landscape) {
-  .app-header {
-    position: static;
-  }
-
-  .app-header-inner {
-    flex-wrap: nowrap;
-    padding-block: 0.35rem;
-  }
-
-  .header-search-form {
-    order: 0;
-    flex: 1 1 180px;
-    min-width: 130px;
-    max-width: 340px;
-  }
-
-  .intent-rows-mobile {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.34rem 0.55rem;
-  }
-
-  .app-bottom-nav-btn {
-    flex-direction: row;
-    gap: 0.32rem;
-    min-block-size: 38px;
-    padding-block: 0.22rem;
-    font-size: 0.74rem;
-    position: relative;
-  }
-
-  .app-bottom-nav-btn::after {
-    content: '';
-    position: absolute;
-    inset: -3px 0;
-  }
-}
-
 .home-intent-bar {
   background: var(--surface);
   background: color-mix(in oklab, var(--surface) 72%, transparent);
@@ -4374,6 +4100,10 @@ input[type="range"].devotional-slider::-moz-range-thumb {
   border-radius: 16px;
   padding: 0.85rem 1rem;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   gap: 0.65rem;
   margin-bottom: 1.15rem;
 }
@@ -6085,4 +5815,336 @@ input.header-search-input::-webkit-search-cancel-button {
 dialog.picture-delete-dialog {
   max-width: min(440px, 92vw);
   padding: 1.2rem;
+}
+
+/* Mobile Portrait & Phone Landscape Layout Overrides (Desktop >=768px & >500px tall untouched) */
+@media (max-width: 767px), (max-height: 500px) and (orientation: landscape) {
+  html {
+    scroll-padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .app-nav-desktop,
+  .brand-sub {
+    display: none;
+  }
+
+  .top-header {
+    padding: 0.45rem 0.65rem;
+  }
+
+  .top-header-inner {
+    gap: 0.4rem 0.45rem;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .brand-lockup {
+    gap: 0.45rem;
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+
+  .brand-mark {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+  }
+
+  .brand-title {
+    font-size: 0.98rem;
+    white-space: nowrap;
+  }
+
+  .header-actions {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 0.28rem;
+    margin-left: auto;
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .theme-toggle-btn {
+    order: 1;
+    padding: 0.28rem 0.42rem;
+    min-block-size: 34px;
+    position: relative;
+    flex-shrink: 0;
+  }
+
+  .theme-toggle-btn .theme-trigger-text {
+    display: none;
+  }
+
+  .header-admin-btn {
+    order: 2;
+    padding: 0.28rem 0.5rem;
+    font-size: 0.78rem;
+    min-block-size: 34px;
+    white-space: nowrap;
+    position: relative;
+    flex-shrink: 0;
+  }
+
+  .header-admin-btn .admin-label-suffix,
+  .header-admin-btn .admin-count-full {
+    display: none;
+  }
+
+  .header-admin-btn .admin-count-compact {
+    display: inline-flex;
+    margin-left: 0.22rem;
+    padding: 0.05rem 0.34rem;
+    font-size: 0.68rem;
+  }
+
+  .header-actions > button.btn-primary,
+  .header-avatar-btn {
+    order: 3;
+    padding: 0.22rem 0.48rem 0.22rem 0.3rem;
+    font-size: 0.78rem;
+    min-block-size: 34px;
+    gap: 0.26rem;
+    max-width: 122px;
+    min-width: 0;
+    position: relative;
+    flex-shrink: 1;
+  }
+
+  .header-avatar-btn .header-avatar-img,
+  .header-avatar-btn .header-avatar-circle {
+    width: 20px;
+    height: 20px;
+    font-size: 0.65rem;
+  }
+
+  .header-account-name {
+    max-width: 66px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .header-actions .btn::after,
+  .home-greeting-mobile-actions .btn::after,
+  .rec-refresh-btn::after {
+    content: '';
+    position: absolute;
+    inset: -5px -2px;
+  }
+
+  .header-search-form {
+    order: 3;
+    flex: 1 0 100%;
+    max-width: none;
+    width: 100%;
+  }
+
+  .header-search-input {
+    min-height: 38px;
+    padding-block: 0.35rem;
+    font-size: 0.9rem;
+  }
+
+  .home-intent-bar {
+    padding: 0.65rem 0.75rem;
+    gap: 0.48rem;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  .home-devotional-greeting {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    gap: 0.4rem;
+    min-width: 0;
+    width: 100%;
+    padding-bottom: 0.4rem;
+    margin-bottom: 0.05rem;
+  }
+
+  .home-devotional-greeting-title {
+    font-size: 0.98rem;
+    margin: 0;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .home-greeting-mobile-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    flex-shrink: 0;
+  }
+
+  .home-greeting-mobile-actions .btn {
+    position: relative;
+    min-block-size: 34px;
+    padding: 0.22rem 0.5rem;
+    font-size: 0.76rem;
+    white-space: nowrap;
+  }
+
+  .home-mobile-radio-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28rem;
+  }
+
+  .home-intent-top,
+  .intent-pill-rail {
+    display: none;
+  }
+
+  .intent-rows-mobile {
+    display: flex;
+    flex-direction: column;
+    gap: 0.42rem;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  .intent-row-rail {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 0.36rem;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+    padding: 0.06rem 1.1rem 0.06rem 0.05rem;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent 100%);
+  }
+
+  .intent-row-rail::-webkit-scrollbar {
+    display: none;
+  }
+
+  .chip-compact {
+    min-block-size: 32px;
+    padding: 0.24rem 0.64rem;
+    font-size: 0.77rem;
+    line-height: 1.15;
+    white-space: nowrap;
+    flex: 0 0 auto;
+    scroll-snap-align: start;
+  }
+
+  .rec-shelf-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: nowrap;
+  }
+
+  .rec-shelf-header h2 {
+    font-size: 1rem;
+    margin: 0;
+    text-wrap: balance;
+  }
+
+  .rec-shelf-explore-hint,
+  .rec-refresh-btn .refresh-picks-label {
+    display: none;
+  }
+
+  .rec-refresh-btn {
+    position: relative;
+    min-inline-size: 36px;
+    min-block-size: 34px;
+    padding: 0.24rem 0.52rem;
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 440px) {
+  .header-avatar-btn .header-avatar-img,
+  .header-avatar-btn .header-avatar-circle {
+    display: none;
+  }
+
+  .header-avatar-btn {
+    padding-left: 0.52rem;
+  }
+
+  .header-account-name {
+    max-width: 58px;
+  }
+}
+
+@media (max-width: 360px) {
+  .top-header .brand-title {
+    display: none;
+  }
+
+  .top-header .brand-mark {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .top-header {
+    position: static;
+    padding: 0.35rem 0.65rem;
+  }
+
+  .top-header-inner {
+    flex-wrap: nowrap;
+  }
+
+  .header-search-form {
+    order: 0;
+    flex: 1 1 160px;
+    min-width: 120px;
+    max-width: 340px;
+  }
+
+  .intent-rows-mobile {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.42rem 0.9rem;
+  }
+
+  .app-bottom-nav-btn {
+    flex-direction: row;
+    gap: 0.3rem;
+    min-block-size: 38px;
+    padding-block: 0.2rem;
+    font-size: 0.72rem;
+    position: relative;
+  }
+
+  .app-bottom-nav-btn::after {
+    content: '';
+    position: absolute;
+    inset: -3px 0;
+  }
+}
+
+@media (max-width: 680px) and (max-height: 500px) and (orientation: landscape) {
+  .top-header .brand-title {
+    display: none;
+  }
 }
