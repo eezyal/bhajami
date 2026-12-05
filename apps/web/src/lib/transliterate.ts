@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import {
+  INDIC_TRANSLIT_LANGUAGE_TOKENS,
   computeIndicLyricsSimilarity,
+  isIndicTranslitLanguage,
   transliterateIndicScriptToRoman,
   type LyricsSet,
 } from '@bhajami/shared';
@@ -12,6 +14,8 @@ const DEFAULT_MIN_SIM = 0.8;
 const REQUEST_TIMEOUT_MS = 25_000;
 
 const DEVANAGARI_RE = /[\u0900-\u097F]/;
+const JAPANESE_UNICODE_RE = /[\u3040-\u30FF\u4E00-\u9FFF]/;
+const NON_LATIN_SCRIPT_RE = /[\u0400-\u04FF\u0600-\u06FF\u3040-\u30FF\u4E00-\u9FFF]/;
 const BOILERPLATE_CTA_LINE_RE =
   /(?:click\s+on\s+the\s+link|to\s+learn\s+this\s+bhajan|subscribe\s+to\s+our|watch\s+the\s+video|https?:\/\/|www\.)/i;
 const PLACEHOLDER_RE = /(?:lyrics\s+are\s+not\s+available|awaiting\s+sai\s+rhythms|lyrics\s+will\s+be\s+added)/i;
@@ -35,16 +39,62 @@ function isPlaceholderLyricsSet(item: LyricsSet): boolean {
 }
 
 function extractPrimaryRomanLines(lyricsSets: readonly LyricsSet[]): string[] | null {
+  const scored: Array<{ priority: number; lines: string[] }> = [];
   for (const item of lyricsSets) {
     if (isPlaceholderLyricsSet(item)) continue;
     const joined = (item.lines ?? []).join('\n');
-    if (DEVANAGARI_RE.test(joined)) continue;
+    if (DEVANAGARI_RE.test(joined) || NON_LATIN_SCRIPT_RE.test(joined)) continue;
     if (!/[A-Za-z]/.test(joined)) continue;
     const lines = (item.lines ?? [])
       .map((l) => String(l ?? '').trimEnd())
       .filter((l) => l.trim() && !BOILERPLATE_CTA_LINE_RE.test(l));
-    if (lines.length > 0) {
-      return lines;
+    if (lines.length === 0) continue;
+    const lang = String(item.language ?? '').trim().toLowerCase();
+    let priority = 2;
+    if (
+      lang === 'original' ||
+      lang === 'roman' ||
+      INDIC_TRANSLIT_LANGUAGE_TOKENS.some((tok) => lang.includes(tok))
+    ) {
+      priority = 0;
+    } else if (lang.includes('variation')) {
+      priority = 1;
+    } else if (/^(english|japanese|spanish|french|german|portuguese|dutch|arabic)$/i.test(lang)) {
+      priority = 5;
+    }
+    scored.push({ priority, lines });
+  }
+  if (scored.length === 0) return null;
+  scored.sort((a, b) => a.priority - b.priority);
+  return scored[0].lines;
+}
+
+function extractPrimaryJapaneseRomanLines(
+  lyricsSets: readonly LyricsSet[],
+  bhajanLanguage?: string | null,
+): string[] | null {
+  for (const item of lyricsSets) {
+    if (isPlaceholderLyricsSet(item)) continue;
+    const setLang = String(item.language ?? '').trim().toLowerCase();
+    if (!setLang.includes('japanese')) continue;
+    const joined = (item.lines ?? []).join('\n');
+    if (JAPANESE_UNICODE_RE.test(joined) || !/[A-Za-z]/.test(joined)) continue;
+    const lines = (item.lines ?? [])
+      .map((l) => String(l ?? '').trimEnd())
+      .filter((l) => l.trim() && !BOILERPLATE_CTA_LINE_RE.test(l));
+    if (lines.length > 0) return lines;
+  }
+  if ((bhajanLanguage ?? '').toLowerCase().includes('japanese')) {
+    for (const item of lyricsSets) {
+      if (isPlaceholderLyricsSet(item)) continue;
+      const setLang = String(item.language ?? '').trim().toLowerCase();
+      if (/(sanskrit|hindi|english|spanish|french|german|arabic)/i.test(setLang)) continue;
+      const joined = (item.lines ?? []).join('\n');
+      if (JAPANESE_UNICODE_RE.test(joined) || !/[A-Za-z]/.test(joined)) continue;
+      const lines = (item.lines ?? [])
+        .map((l) => String(l ?? '').trimEnd())
+        .filter((l) => l.trim() && !BOILERPLATE_CTA_LINE_RE.test(l));
+      if (lines.length > 0) return lines;
     }
   }
   return null;
@@ -107,6 +157,32 @@ export function verifyDevanagariLines(
   return { ok: true, sim, reason: 'ok' };
 }
 
+export function verifyJapaneseLines(
+  romajiLines: readonly string[],
+  jpLines: readonly string[],
+): { ok: boolean; ratio: number; reason: string } {
+  if (jpLines.length !== romajiLines.length || jpLines.length === 0) {
+    return {
+      ok: false,
+      ratio: 0,
+      reason: `line_count_mismatch:${jpLines.length}!=${romajiLines.length}`,
+    };
+  }
+  const joined = jpLines.join('\n');
+  const alphaChars = [...joined].filter(
+    (ch) => /\p{L}/u.test(ch) || JAPANESE_UNICODE_RE.test(ch),
+  );
+  if (alphaChars.length === 0) {
+    return { ok: false, ratio: 0, reason: 'empty_japanese_text' };
+  }
+  const jpCount = alphaChars.filter((ch) => JAPANESE_UNICODE_RE.test(ch)).length;
+  const ratio = jpCount / alphaChars.length;
+  if (ratio < 0.4) {
+    return { ok: false, ratio, reason: `low_japanese_ratio:${ratio.toFixed(2)}` };
+  }
+  return { ok: true, ratio, reason: 'ok' };
+}
+
 function buildTransliterationPrompt(item: {
   id: string;
   title: string;
@@ -122,16 +198,45 @@ function buildTransliterationPrompt(item: {
     },
   ];
   return (
-    'You are an expert Sanskrit and Hindi scholar specializing in Sathya Sai Baba devotional bhajans.\n' +
-    "Transliterate each bhajan's informal Romanized `lines` array line-by-line into accurate Devanagari script.\n\n" +
+    'You are an expert Indian languages scholar specializing in Sathya Sai Baba devotional bhajans across Sanskrit, Hindi, Tamil, Telugu, Kannada, Malayalam, Marathi, Gujarati, Bengali, and Punjabi.\n' +
+    "Transliterate each bhajan's informal Romanized `lines` array line-by-line into accurate Devanagari script (the canonical Indic master script used to derive regional Indian scripts).\n\n" +
     'Strict rules:\n' +
     '1. Preserve the EXACT number of lines per bhajan — never merge, split, or omit lines.\n' +
     '2. Preserve parenthetical cues verbatim (or numerals as-is), e.g., `(2)`, `(3)`, `(4)`, `[ ... ]`.\n' +
     '3. **Vowel-length heuristic (`i/u/a` vs `ee/oo/aa`)**: Use long vowels (`आ/ा`, `ई/ी`, `ऊ/ू`) ONLY when explicitly spelled long in Roman (`aa`, `ee`, `ii`, `oo`, `uu`), on the final syllable of a vowel-ending line, or unmistakable standard Sanskrit long stems (`Narayana` -> `नारायण`, `Mata` -> `माता`, `Durga` -> `दुर्गा`, `Rama` -> `राम`, `Shyama` -> `श्याम`, `Radha` -> `राधा`, `Sita` -> `सीता`, `Gopala` -> `गोपाल`, `Bhagawan` -> `भगवान्`, `Ananda` -> `आनन्द`, `Prashanti` -> `प्रशान्ति`, `Sai` -> `साईं`). For other mid-line single `i`/`u`, keep short `ि`/`ु`.\n' +
     '4. Always transliterate `Narayana` as `नारायण`.\n' +
-    '5. Whenever a Roman word ends in a consonant (NOT `-a`), put an explicit Devanagari halant (`्`) on the final consonant (`Bhagawan` -> `भगवान्`, `Ram` -> `राम्`).\n' +
+    '5. Whenever a Roman word ends in a consonant (NOT `-a`), put an explicit Devanagari halant (`्`) on the final consonant (`Bhagawan` -> `भगवान्`, `Ram` -> `राम्`). For Tamil/Telugu/Kannada/Malayalam bhajans, capture short `e/o` vs long `ee/oo` and crisp endings cleanly (`Ganapathiye` -> `गणपतये`, `Neevey` -> `नीवे`).\n' +
     '6. Do NOT translate into Hindi or English — strictly phonetic script transliteration.\n' +
     '7. Output ONLY valid JSON matching exactly:\n' +
+    '{"results": [{"id": "<id>", "lines": ["<line1>", "<line2>"]}]}\n\n' +
+    'Input bhajans JSON:\n' +
+    JSON.stringify(payload)
+  );
+}
+
+function buildJapaneseTransliterationPrompt(item: {
+  id: string;
+  title: string;
+  language: string;
+  lines: readonly string[];
+}): string {
+  const payload = [
+    {
+      id: item.id,
+      title: item.title,
+      language: item.language,
+      lines: [...item.lines],
+    },
+  ];
+  return (
+    'You are an expert Japanese translator and Sathya Sai Baba devotional bhajan singer.\n' +
+    "Convert each Japanese bhajan's Romaji `lines` array line-by-line into natural Japanese script (Kanji + Hiragana, plus Katakana for foreign/Sanskrit devotional words).\n\n" +
+    'Strict rules:\n' +
+    '1. Preserve the EXACT number of lines per bhajan — never merge, split, or omit lines.\n' +
+    '2. Preserve bracketed refrain cues (`[ ... ]`) and numeric cues (`(2)`, `(3)`) verbatim.\n' +
+    '3. Use natural devotional Japanese Kanji+Kana (e.g., `愛の光でハート満たす`, `全ての命の神`, `サイ・ババ`).\n' +
+    '4. Preserve genuine English phrases cleanly (e.g., `We Love You`).\n' +
+    '5. Output ONLY valid JSON matching exactly:\n' +
     '{"results": [{"id": "<id>", "lines": ["<line1>", "<line2>"]}]}\n\n' +
     'Input bhajans JSON:\n' +
     JSON.stringify(payload)
@@ -212,33 +317,41 @@ export async function maybeAutoTransliterateLyricsSets(params: {
   }
 
   const lang = String(params.language ?? '').trim().toLowerCase();
-  if (!lang.includes('sanskrit') && !lang.includes('hindi')) {
-    return { lyricsSets: originalSets, transliterated: false, reason: 'non_indic_language' };
+  const isIndic = isIndicTranslitLanguage(params.language);
+  const isJapanese = !isIndic && lang.includes('japanese');
+  if (!isIndic && !isJapanese) {
+    return { lyricsSets: originalSets, transliterated: false, reason: 'non_translit_language' };
   }
 
-  const romanLines = extractPrimaryRomanLines(originalSets);
-  if (!romanLines) {
+  const sourceLines = isIndic
+    ? extractPrimaryRomanLines(originalSets)
+    : extractPrimaryJapaneseRomanLines(originalSets, params.language);
+  if (!sourceLines) {
     return { lyricsSets: originalSets, transliterated: false, reason: 'no_roman_lyrics' };
   }
 
-  const hasHumanDeva = originalSets.some(
-    (s) =>
-      !isPlaceholderLyricsSet(s) &&
-      DEVANAGARI_RE.test((s.lines ?? []).join('\n')) &&
-      String(s.source ?? '').trim().toLowerCase() !== 'ai_transliterated',
-  );
-  if (hasHumanDeva) {
-    return { lyricsSets: originalSets, transliterated: false, reason: 'human_devanagari_exists' };
+  const hasHumanNative = originalSets.some((s) => {
+    if (isPlaceholderLyricsSet(s)) return false;
+    const joined = (s.lines ?? []).join('\n');
+    const matchesScript = isIndic ? DEVANAGARI_RE.test(joined) : JAPANESE_UNICODE_RE.test(joined);
+    return matchesScript && String(s.source ?? '').trim().toLowerCase() !== 'ai_transliterated';
+  });
+  if (hasHumanNative) {
+    return {
+      lyricsSets: originalSets,
+      transliterated: false,
+      reason: isIndic ? 'human_devanagari_exists' : 'human_japanese_exists',
+    };
   }
 
-  const sourceHash = computeTranslitSourceHash(romanLines);
-  const existingAiDevaIdx = originalSets.findIndex(
-    (s) =>
-      !isPlaceholderLyricsSet(s) &&
-      DEVANAGARI_RE.test((s.lines ?? []).join('\n')) &&
-      String(s.source ?? '').trim().toLowerCase() === 'ai_transliterated',
-  );
-  if (existingAiDevaIdx >= 0 && originalSets[existingAiDevaIdx]?.sourceHash === sourceHash) {
+  const sourceHash = computeTranslitSourceHash(sourceLines);
+  const existingAiIdx = originalSets.findIndex((s) => {
+    if (isPlaceholderLyricsSet(s)) return false;
+    const joined = (s.lines ?? []).join('\n');
+    const matchesScript = isIndic ? DEVANAGARI_RE.test(joined) : JAPANESE_UNICODE_RE.test(joined);
+    return matchesScript && String(s.source ?? '').trim().toLowerCase() === 'ai_transliterated';
+  });
+  if (existingAiIdx >= 0 && originalSets[existingAiIdx]?.sourceHash === sourceHash) {
     return { lyricsSets: originalSets, transliterated: false, reason: 'already_current_hash' };
   }
 
@@ -250,6 +363,20 @@ export async function maybeAutoTransliterateLyricsSets(params: {
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
+    const promptInput = isIndic
+      ? buildTransliterationPrompt({
+          id: params.bhajanId,
+          title: params.title,
+          language: params.language?.trim() || 'Sanskrit / Hindi',
+          lines: sourceLines,
+        })
+      : buildJapaneseTransliterationPrompt({
+          id: params.bhajanId,
+          title: params.title,
+          language: params.language?.trim() || 'Japanese',
+          lines: sourceLines,
+        });
+
     const res = await fetchFn('https://generativelanguage.googleapis.com/v1/interactions', {
       method: 'POST',
       headers: {
@@ -259,12 +386,7 @@ export async function maybeAutoTransliterateLyricsSets(params: {
       },
       body: JSON.stringify({
         model,
-        input: buildTransliterationPrompt({
-          id: params.bhajanId,
-          title: params.title,
-          language: params.language?.trim() || 'Sanskrit / Hindi',
-          lines: romanLines,
-        }),
+        input: promptInput,
         store: false,
         generation_config: {
           thinking_level: resolveThinkingLevel(model),
@@ -286,8 +408,8 @@ export async function maybeAutoTransliterateLyricsSets(params: {
 
     const body = (await res.json()) as unknown;
     const rawText = extractInteractionOutputText(body);
-    const devaLines = parseTransliterationJson(rawText, params.bhajanId);
-    if (!devaLines) {
+    const parsedLines = parseTransliterationJson(rawText, params.bhajanId);
+    if (!parsedLines) {
       logEvent('warn', {
         route: 'transliterate.maybeAutoTransliterateLyricsSets',
         errCode: 'gemini_parse_empty',
@@ -297,28 +419,45 @@ export async function maybeAutoTransliterateLyricsSets(params: {
       return { lyricsSets: originalSets, transliterated: false, reason: 'parse_failed' };
     }
 
-    const check = verifyDevanagariLines(romanLines, devaLines);
-    if (!check.ok) {
-      logEvent('warn', {
-        route: 'transliterate.maybeAutoTransliterateLyricsSets',
-        errCode: 'gemini_verify_rejected',
-        docPath: `bhajans/${params.bhajanId}`,
-        message: `Instant transliteration rejected: ${check.reason} (sim=${check.sim.toFixed(3)})`,
-      });
-      return { lyricsSets: originalSets, transliterated: false, reason: check.reason };
+    if (isIndic) {
+      const check = verifyDevanagariLines(sourceLines, parsedLines);
+      if (!check.ok) {
+        logEvent('warn', {
+          route: 'transliterate.maybeAutoTransliterateLyricsSets',
+          errCode: 'gemini_verify_rejected',
+          docPath: `bhajans/${params.bhajanId}`,
+          message: `Instant transliteration rejected: ${check.reason} (sim=${check.sim.toFixed(3)})`,
+        });
+        return { lyricsSets: originalSets, transliterated: false, reason: check.reason };
+      }
+    } else {
+      const check = verifyJapaneseLines(sourceLines, parsedLines);
+      if (!check.ok) {
+        logEvent('warn', {
+          route: 'transliterate.maybeAutoTransliterateLyricsSets',
+          errCode: 'gemini_verify_rejected',
+          docPath: `bhajans/${params.bhajanId}`,
+          message: `Instant Japanese transliteration rejected: ${check.reason} (ratio=${check.ratio.toFixed(2)})`,
+        });
+        return { lyricsSets: originalSets, transliterated: false, reason: check.reason };
+      }
     }
 
+    const devaLabel =
+      lang.includes('sanskrit') || lang.includes('hindi') || !lang
+        ? 'Sanskrit / Hindi (Devanagari)'
+        : 'Devanagari';
     const nextEntry: LyricsSet = {
-      language: 'Sanskrit / Hindi (Devanagari)',
-      script: 'devanagari',
-      lines: devaLines,
+      language: isIndic ? devaLabel : 'Japanese (日本語)',
+      script: isIndic ? 'devanagari' : 'japanese',
+      lines: parsedLines,
       source: 'ai_transliterated',
       ...(sourceHash ? { sourceHash } : {}),
     };
 
     const nextSets = [...originalSets];
-    if (existingAiDevaIdx >= 0) {
-      nextSets[existingAiDevaIdx] = nextEntry;
+    if (existingAiIdx >= 0) {
+      nextSets[existingAiIdx] = nextEntry;
     } else {
       nextSets.push(nextEntry);
     }

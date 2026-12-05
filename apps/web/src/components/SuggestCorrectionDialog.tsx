@@ -7,10 +7,15 @@ import {
   UNIVERSAL_SAIRAM_EMAIL,
   UNIVERSAL_SAIRAM_NAME,
   computeLyricsDiff,
+  findResolvedLyricsSetForScript,
   isPlaceholderLyricsSet,
+  mapScriptLabelToKind,
+  resolveBhajanLyricsSets,
+  scriptKindToFormChoice,
   type AudioSubmissionInfo,
   type Bhajan,
   type LyricCorrection,
+  type LyricsScriptKind,
   type MissingFieldKey,
   type ProposedMetadataPatch,
   type SubmissionType,
@@ -27,6 +32,7 @@ interface SuggestCorrectionDialogProps {
   bhajan?: Bhajan | null;
   activeScriptIndex: number;
   initialMode?: SubmissionType;
+  initialScript?: LyricsScriptKind | null;
   initialNewTitle?: string;
   focusFields?: MissingFieldKey[];
   respondToCorrection?: LyricCorrection | null;
@@ -85,7 +91,7 @@ const SCRIPT_CHOICES = [
   'Russian (Cyrillic)',
   'Greek',
   'Arabic / Urdu',
-  'Japanese',
+  'Japanese (日本語)',
   'Chinese',
   'Korean',
   'Thai',
@@ -113,6 +119,7 @@ export function SuggestCorrectionDialog({
   bhajan = null,
   activeScriptIndex,
   initialMode = 'lyric_correction',
+  initialScript = null,
   initialNewTitle = '',
   focusFields = [],
   respondToCorrection = null,
@@ -120,7 +127,12 @@ export function SuggestCorrectionDialog({
   onSubmitted,
 }: SuggestCorrectionDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const activeSet = bhajan ? bhajan.lyricsSets[activeScriptIndex] || bhajan.lyricsSets[0] : undefined;
+  const resolvedSets = useMemo(() => resolveBhajanLyricsSets(bhajan), [bhajan]);
+  const romanSet = useMemo(
+    () => findResolvedLyricsSetForScript(bhajan, 'roman') ?? resolvedSets[0],
+    [bhajan, resolvedSets],
+  );
+  const activeSet = bhajan ? resolvedSets[activeScriptIndex] || romanSet || bhajan.lyricsSets[0] : undefined;
   const isAnonymousGuest = !user || user.provider === 'guest';
   const isAdminUser = Boolean(
     user &&
@@ -195,20 +207,34 @@ export function SuggestCorrectionDialog({
       return;
     }
 
-    const resolvedMode: SubmissionType = !bhajan ? 'new_bhajan' : initialMode;
+    const requestedNonRoman =
+      bhajan && initialScript && initialScript !== 'roman' ? initialScript : null;
+    const resolvedMode: SubmissionType = !bhajan
+      ? 'new_bhajan'
+      : requestedNonRoman
+        ? 'alternate_lyrics'
+        : initialMode;
     setMode(resolvedMode);
-    if (resolvedMode === 'lyric_correction' && bhajan) {
+
+    const nextAltChoice = requestedNonRoman
+      ? scriptKindToFormChoice(requestedNonRoman)
+      : !hasAuthenticLyrics(bhajan, romanSet?.lines)
+        ? 'Sanskrit / Hindi (Roman)'
+        : 'Devanagari (Hindi / Sanskrit)';
+    setAltScript(nextAltChoice);
+
+    if (resolvedMode === 'alternate_lyrics' && bhajan) {
+      const targetKind = requestedNonRoman ?? mapScriptLabelToKind(nextAltChoice);
+      const targetSet = findResolvedLyricsSetForScript(bhajan, targetKind ?? nextAltChoice);
+      setLyricsText(targetSet?.lines?.length ? targetSet.lines.join('\n') : '');
+    } else if (resolvedMode === 'lyric_correction' && bhajan) {
+      const baseSet = activeSet?.script === 'roman' ? activeSet : romanSet;
       setLyricsText(
-        hasAuthenticLyrics(bhajan, activeSet?.lines) ? (activeSet?.lines || []).join('\n') : '',
+        hasAuthenticLyrics(bhajan, baseSet?.lines) ? (baseSet?.lines || []).join('\n') : '',
       );
     } else {
       setLyricsText('');
     }
-    setAltScript(
-      !hasAuthenticLyrics(bhajan, activeSet?.lines)
-        ? 'Sanskrit / Hindi (Roman)'
-        : 'Devanagari (Hindi / Sanskrit)',
-    );
     setAltScriptKind('');
     setNewTitle(resolvedMode === 'new_bhajan' ? initialNewTitle.trim() : '');
     setDeity('');
@@ -234,8 +260,10 @@ export function SuggestCorrectionDialog({
     open,
     bhajan,
     activeSet,
+    romanSet,
     activeScriptIndex,
     initialMode,
+    initialScript,
     initialNewTitle,
     respondToCorrection,
   ]);
@@ -244,9 +272,16 @@ export function SuggestCorrectionDialog({
     setMode(nextMode);
     setErrorMsg(null);
     if (nextMode === 'lyric_correction' && bhajan) {
+      const baseSet = activeSet?.script === 'roman' ? activeSet : romanSet;
       setLyricsText(
-        hasAuthenticLyrics(bhajan, activeSet?.lines) ? (activeSet?.lines || []).join('\n') : '',
+        hasAuthenticLyrics(bhajan, baseSet?.lines) ? (baseSet?.lines || []).join('\n') : '',
       );
+    } else if (nextMode === 'alternate_lyrics' && bhajan) {
+      const targetSet = findResolvedLyricsSetForScript(
+        bhajan,
+        mapScriptLabelToKind(altScript) ?? altScript,
+      );
+      setLyricsText(targetSet?.lines?.length ? targetSet.lines.join('\n') : '');
     } else if (nextMode === 'alternate_lyrics' || nextMode === 'new_bhajan') {
       setLyricsText('');
     }
@@ -314,10 +349,57 @@ export function SuggestCorrectionDialog({
     [lyricsText],
   );
 
-  const baselineLines = useMemo(
-    () => (hasAuthenticLyrics(bhajan, activeSet?.lines) ? activeSet?.lines || [] : []),
-    [activeSet, bhajan],
-  );
+  const activeTargetScriptKind: LyricsScriptKind = useMemo(() => {
+    if (mode === 'alternate_lyrics') {
+      return mapScriptLabelToKind(altScript) ?? 'other';
+    }
+    if (mode === 'lyric_correction') {
+      if (!hasAuthenticLyrics(bhajan, romanSet?.lines)) {
+        return mapScriptLabelToKind(altScript) ?? 'roman';
+      }
+      return romanSet?.script ?? 'roman';
+    }
+    return mapScriptLabelToKind(language.trim()) ?? 'roman';
+  }, [altScript, bhajan, language, mode, romanSet]);
+
+  const targetBaselineSet = useMemo(() => {
+    if (!bhajan || mode === 'new_bhajan') return undefined;
+    if (mode === 'alternate_lyrics') {
+      return findResolvedLyricsSetForScript(bhajan, mapScriptLabelToKind(altScript) ?? altScript);
+    }
+    return activeSet?.script === 'roman' ? activeSet : romanSet;
+  }, [activeSet, altScript, bhajan, mode, romanSet]);
+
+  const baselineLines = useMemo(() => {
+    if (!bhajan) return [];
+    if (mode === 'alternate_lyrics') {
+      return targetBaselineSet?.lines ?? [];
+    }
+    return hasAuthenticLyrics(bhajan, targetBaselineSet?.lines)
+      ? targetBaselineSet?.lines || []
+      : [];
+  }, [bhajan, mode, targetBaselineSet]);
+
+  const targetScriptLabel =
+    mode === 'alternate_lyrics'
+      ? altScript
+      : mode === 'new_bhajan'
+        ? language.trim() || 'Sanskrit / Hindi'
+        : hasAuthenticLyrics(bhajan, romanSet?.lines)
+          ? romanSet?.language || 'Roman'
+          : altScript;
+
+  const handleAltScriptChange = (nextChoice: string) => {
+    const prevNormalized = proposedLines.join('\n');
+    const prevBaseNormalized = baselineLines.map((l) => l.trim()).filter(Boolean).join('\n');
+    setAltScript(nextChoice);
+    setErrorMsg(null);
+    if (bhajan && mode === 'alternate_lyrics' && (prevNormalized === '' || prevNormalized === prevBaseNormalized)) {
+      const nextKind = mapScriptLabelToKind(nextChoice);
+      const nextSet = findResolvedLyricsSetForScript(bhajan, nextKind ?? nextChoice);
+      setLyricsText(nextSet?.lines?.length ? nextSet.lines.join('\n') : '');
+    }
+  };
 
   const diffPreview = useMemo(
     () => computeLyricsDiff(baselineLines, proposedLines),
@@ -513,7 +595,11 @@ export function SuggestCorrectionDialog({
       }
     } else if (mode === 'alternate_lyrics') {
       if (proposedLines.length === 0) {
-        setErrorMsg('Please enter at least one line of alternate lyrics.');
+        setErrorMsg(`Please enter at least one line of ${altScript} lyrics.`);
+        return;
+      }
+      if (baselineLines.length > 0 && !diffPreview.hasChanges) {
+        setErrorMsg(`No changes detected in ${altScript} yet. Edit at least one line before reviewing.`);
         return;
       }
     } else if (mode === 'metadata_addition') {
@@ -568,11 +654,11 @@ export function SuggestCorrectionDialog({
       const useUniversalSairam = isAnonymousGuest || !idToken;
       const effectiveScript =
         submitMode === 'alternate_lyrics' ||
-        (submitMode === 'lyric_correction' && !hasAuthenticLyrics(bhajan, activeSet?.lines))
+        (submitMode === 'lyric_correction' && !hasAuthenticLyrics(bhajan, romanSet?.lines))
           ? altScript
           : submitMode === 'new_bhajan'
             ? language.trim() || 'Sanskrit / Hindi'
-            : activeSet?.language || 'Roman';
+            : romanSet?.language || 'Roman';
       const effectiveReason = useUniversalSairam
         ? reasonOrSource.trim() || 'Suggested via Universal Sairam community change request'
         : reasonOrSource.trim() || 'Submitted via bhaJamISai';
@@ -724,7 +810,8 @@ export function SuggestCorrectionDialog({
                 'Fill in bhajan title & lyrics (required); metadata & audio/video links are optional'
               ) : (
                 <>
-                  Bhajan: <strong>{bhajan?.title || 'Catalog Entry'}</strong> ({activeSet?.language || 'Roman'})
+                  Bhajan: <strong>{bhajan?.title || 'Catalog Entry'}</strong> · Script:{' '}
+                  <strong>{targetScriptLabel}</strong>
                 </>
               )}
             </span>
@@ -867,6 +954,10 @@ export function SuggestCorrectionDialog({
                 <span className="badge badge-verified">
                   {mode === 'new_bhajan' ? 'New Bhajan' : 'Change Request'}
                 </span>
+                <span className="badge badge-pending">Script: {targetScriptLabel}</span>
+                {mode === 'alternate_lyrics' && activeTargetScriptKind !== 'roman' && (
+                  <span className="badge">Roman lyrics preserved</span>
+                )}
                 <span className="badge">
                   Submitter: {isAnonymousGuest ? `${UNIVERSAL_SAIRAM_NAME} (Anonymous)` : submitterName}
                 </span>
@@ -881,12 +972,14 @@ export function SuggestCorrectionDialog({
                   <strong>
                     {mode === 'new_bhajan'
                       ? `Lyrics (${proposedLines.length} lines):`
-                      : diffPreview.hasChanges
-                        ? `Lyrics Diff (+${diffPreview.addedCount} / −${diffPreview.removedCount}):`
-                        : 'Lyrics (unchanged):'}
+                      : (mode === 'lyric_correction' || (mode === 'alternate_lyrics' && baselineLines.length > 0)) &&
+                          diffPreview.hasChanges
+                        ? `${targetScriptLabel} Diff (+${diffPreview.addedCount} / −${diffPreview.removedCount}):`
+                        : `${targetScriptLabel} Lyrics (${proposedLines.length} lines):`}
                   </strong>
                   <div className="diff-box" style={{ maxHeight: '180px', overflowY: 'auto', marginTop: '0.35rem' }}>
-                    {mode === 'lyric_correction' && diffPreview.hasChanges ? (
+                    {(mode === 'lyric_correction' || (mode === 'alternate_lyrics' && baselineLines.length > 0)) &&
+                    diffPreview.hasChanges ? (
                       diffPreview.lines.map((d, i) => (
                         <div
                           key={`${i}-${d.type}`}
@@ -1079,18 +1172,38 @@ export function SuggestCorrectionDialog({
               </div>
             </div>
 
+            {mode === 'alternate_lyrics' && bhajan && (
+              <div
+                className="control-box"
+                style={{
+                  marginBottom: '0.75rem',
+                  borderColor: 'var(--accent)',
+                  background: 'var(--active-indicator-bg)',
+                  fontSize: '0.84rem',
+                }}
+              >
+                {activeTargetScriptKind === 'devanagari'
+                  ? 'Editing Devanagari script — your fix replaces the auto-transliterated Devanagari version and improves derived regional Indic scripts. Roman lyrics will remain unchanged.'
+                  : activeTargetScriptKind === 'japanese'
+                    ? 'Editing Japanese (日本語) script — your fix saves a curated Japanese version. Romaji (Roman) lyrics will remain unchanged.'
+                    : activeTargetScriptKind !== 'roman'
+                      ? `Editing ${altScript} script only — your fix saves a curated ${altScript} version. Roman lyrics and other scripts will remain unchanged.`
+                      : 'Adding an alternate Roman / choir variant alongside the primary lyrics.'}
+              </div>
+            )}
+
             {(mode === 'alternate_lyrics' ||
-              (mode === 'lyric_correction' && !hasAuthenticLyrics(bhajan, activeSet?.lines))) && (
+              (mode === 'lyric_correction' && !hasAuthenticLyrics(bhajan, romanSet?.lines))) && (
               <div className="pitch-grid" style={{ marginBottom: '0.6rem' }}>
                 <div className="form-field">
                   <label htmlFor="corr-alt-script">
-                    {mode === 'alternate_lyrics' ? 'Alternate Script / Language' : 'Lyrics Script / Language'}
+                    {mode === 'alternate_lyrics' ? 'Target Script / Writing System' : 'Lyrics Script / Language'}
                   </label>
                   <select
                     id="corr-alt-script"
                     className="select-control"
                     value={altScript}
-                    onChange={(e) => setAltScript(e.target.value)}
+                    onChange={(e) => handleAltScriptChange(e.target.value)}
                   >
                     {SCRIPT_CHOICES.map((sc) => (
                       <option key={sc} value={sc}>
@@ -1121,8 +1234,8 @@ export function SuggestCorrectionDialog({
                   {mode === 'new_bhajan'
                     ? 'Bhajan Lyrics (required — one line per verse)'
                     : mode === 'alternate_lyrics'
-                      ? `Alternate Lyrics in ${altScript}`
-                      : 'Lyrics (optional if only suggesting metadata or audio changes)'}
+                      ? `Lyrics in ${altScript}`
+                      : 'Roman / Primary Lyrics (optional if only suggesting metadata or audio changes)'}
                 </label>
                 <textarea
                   id="corr-lyrics"
@@ -1136,10 +1249,10 @@ export function SuggestCorrectionDialog({
               </div>
             )}
 
-            {mode === 'lyric_correction' && bhajan && (
+            {(mode === 'lyric_correction' || (mode === 'alternate_lyrics' && baselineLines.length > 0)) && bhajan && (
               <div style={{ marginBottom: '0.9rem' }}>
                 <div className="control-label">
-                  Live Diff Preview (+{diffPreview.addedCount} / −{diffPreview.removedCount})
+                  Live Diff Preview — {targetScriptLabel} (+{diffPreview.addedCount} / −{diffPreview.removedCount})
                 </div>
                 <div className="diff-box" style={{ maxHeight: '140px', overflowY: 'auto' }}>
                   {diffPreview.lines.map((d, i) => (
@@ -1159,6 +1272,11 @@ export function SuggestCorrectionDialog({
                   ))}
                 </div>
               </div>
+            )}
+            {mode === 'alternate_lyrics' && baselineLines.length === 0 && bhajan && (
+              <p className="field-hint" style={{ margin: '0 0 0.85rem' }}>
+                Adding new <strong>{altScript}</strong> script alongside Roman lyrics (Roman lyrics will not be replaced).
+              </p>
             )}
 
             {renderAudioSection(

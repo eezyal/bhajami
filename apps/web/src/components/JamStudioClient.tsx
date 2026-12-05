@@ -53,6 +53,7 @@ import {
   type CatalogStats,
   type DevotionalSketchAsset,
   type LyricCorrection,
+  type LyricsScriptKind,
   type PreferredScriptPreference,
   type SetlistItem,
   type StreamLanguageFilter,
@@ -240,6 +241,8 @@ export function JamStudioClient({
   const [correctionTargetId, setCorrectionTargetId] = useState<string | null>(null);
   const [correctionInitialMode, setCorrectionInitialMode] =
     useState<SubmissionType>('lyric_correction');
+  const [correctionInitialScript, setCorrectionInitialScript] =
+    useState<LyricsScriptKind | null>(null);
   const [correctionInitialNewTitle, setCorrectionInitialNewTitle] = useState('');
   const [respondToCorrection, setRespondToCorrection] = useState<LyricCorrection | null>(null);
   const [user, setUser] = useState<SessionUser | null>(null);
@@ -2301,11 +2304,16 @@ export function JamStudioClient({
   }, [bhajanCache, targetId, targetIndexEntry]);
 
   const handleOpenSuggestLyrics = useCallback(
-    (bhajanId: string, preferredMode: 'lyric_correction' | 'alternate_lyrics' = 'lyric_correction') => {
+    (
+      bhajanId: string,
+      preferredMode: 'lyric_correction' | 'alternate_lyrics' = 'lyric_correction',
+      targetScript?: LyricsScriptKind,
+    ) => {
       setRespondToCorrection(null);
       setCorrectionTargetId(bhajanId);
       setCorrectionInitialNewTitle('');
       setCorrectionInitialMode(preferredMode);
+      setCorrectionInitialScript(targetScript ?? null);
       setCorrectionOpen(true);
       if (!bhajanCache[bhajanId]) {
         void fetchAndCacheBhajanDetail(bhajanId);
@@ -2319,6 +2327,7 @@ export function JamStudioClient({
     setCorrectionTargetId(null);
     setCorrectionInitialNewTitle(prefillTitle.trim());
     setCorrectionInitialMode('new_bhajan');
+    setCorrectionInitialScript(null);
     setCorrectionOpen(true);
   }, []);
 
@@ -3850,6 +3859,7 @@ export function JamStudioClient({
             setCorrectionOpen(false);
             setCorrectionTargetId(null);
             setCorrectionInitialNewTitle('');
+            setCorrectionInitialScript(null);
             setRespondToCorrection(null);
           }}
           bhajan={
@@ -3857,6 +3867,7 @@ export function JamStudioClient({
           }
           activeScriptIndex={0}
           initialMode={respondToCorrection ? 'lyric_correction' : correctionInitialMode}
+          initialScript={respondToCorrection ? null : correctionInitialScript}
           initialNewTitle={correctionInitialNewTitle}
           focusFields={[]}
           respondToCorrection={respondToCorrection}

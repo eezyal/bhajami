@@ -50,6 +50,27 @@ import enrich_missing_lyrics as enricher  # noqa: E402
 import index_builder  # noqa: E402
 import phonetics  # noqa: E402
 
+_INDIC_TRANSLIT_LANGUAGE_TOKENS = (
+    "sanskrit",
+    "hindi",
+    "tamil",
+    "telugu",
+    "kannada",
+    "malayalam",
+    "marathi",
+    "gujarati",
+    "bengali",
+    "punjabi",
+    "odia",
+    "oriya",
+    "assamese",
+    "awadhi",
+    "braj",
+    "bhojpuri",
+    "maithili",
+    "konkani",
+    "nepali",
+)
 _INDIC_UNICODE_RE = re.compile(r"[\u0900-\u0D7F]")
 _DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 _JAPANESE_UNICODE_RE = re.compile(r"[\u3040-\u30FF\u4E00-\u9FFF]")
@@ -337,11 +358,11 @@ def normalize_mislabeled_lyrics_sets(
 
 
 def extract_primary_roman_lyrics(bhajan: Mapping[str, Any]) -> list[str] | None:
-    """Returns the best authentic Roman Sanskrit/Hindi `lines` array for transliteration."""
+    """Returns the best authentic Roman Indic-language `lines` array for Devanagari transliteration."""
     raw_sets = bhajan.get("lyricsSets") or []
     normalized, _ = normalize_mislabeled_lyrics_sets(raw_sets)
 
-    # Prefer Original / Sanskrit / Hindi Roman sets over Variation or English translations
+    # Prefer Original / Indian-language Roman sets over Variation or English/Spanish translations
     scored: list[tuple[int, list[str]]] = []
     for item in normalized:
         if _is_placeholder_set(item):
@@ -361,11 +382,14 @@ def extract_primary_roman_lyrics(bhajan: Mapping[str, Any]) -> list[str] | None:
             continue
         lang = str(item.get("language") or "").strip().lower()
         priority = 2
-        if lang in ("original", "roman", "sanskrit", "hindi", "sanskrit / hindi"):
+        if (
+            lang in ("original", "roman", "sanskrit", "hindi", "sanskrit / hindi")
+            or any(tok in lang for tok in _INDIC_TRANSLIT_LANGUAGE_TOKENS)
+        ):
             priority = 0
         elif "variation" in lang:
             priority = 1
-        elif lang in ("english", "japanese", "spanish", "french", "german", "arabic"):
+        elif lang in ("english", "japanese", "spanish", "french", "german", "portuguese", "dutch", "arabic"):
             priority = 5
         scored.append((priority, lines))
 
@@ -593,7 +617,7 @@ def is_eligible_for_devanagari_transliteration(
         return False
 
     lang = str(bhajan.get("language") or "").strip().lower()
-    is_target_lang = ("sanskrit" in lang or "hindi" in lang) or (
+    is_target_lang = any(tok in lang for tok in _INDIC_TRANSLIT_LANGUAGE_TOKENS) or (
         include_untagged and not lang and _looks_like_indic_roman(roman_lines)
     )
     if not is_target_lang:
@@ -622,8 +646,8 @@ def build_transliteration_prompt(batch_items: Sequence[Mapping[str, Any]]) -> st
         for item in batch_items
     ]
     return (
-        "You are an expert Sanskrit and Hindi scholar specializing in Sathya Sai Baba devotional bhajans.\n"
-        "Transliterate each bhajan's informal Romanized `lines` array line-by-line into accurate Devanagari script.\n\n"
+        "You are an expert Indian languages scholar specializing in Sathya Sai Baba devotional bhajans across Sanskrit, Hindi, Tamil, Telugu, Kannada, Malayalam, Marathi, Gujarati, Bengali, and Punjabi.\n"
+        "Transliterate each bhajan's informal Romanized `lines` array line-by-line into accurate Devanagari script (the canonical Indic master script used to derive regional Indian scripts).\n\n"
         "Strict rules:\n"
         "1. Preserve the EXACT number of lines per bhajan — never merge, split, or omit lines.\n"
         "2. Preserve parenthetical cues verbatim (or numerals as-is), e.g., `(2)`, `(3)`, `(4)`, `[ ... ]`.\n"
@@ -633,7 +657,7 @@ def build_transliteration_prompt(batch_items: Sequence[Mapping[str, Any]]) -> st
         "   (c) unmistakable standard Sanskrit long stems (`Narayana` -> `नारायण`, `Mata` -> `माता`, `Durga` -> `दुर्गा`, `Rama` -> `राम`, `Shyama` -> `श्याम`, `Radha` -> `राधा`, `Sita` -> `सीता`, `Gopala` -> `गोपाल`, `Bhagawan` -> `भगवान्`, `Ananda` -> `आनन्द`, `Prashanti` -> `प्रशान्ति`, `Sai` -> `साईं`).\n"
         "   For ALL OTHER **mid-line words** written with a single `i` or `u` (not `ee`/`ii`/`oo`/`uu`), **use the short vowel** (`ि`/`ु`) instead of lengthening it — e.g., mid-line `Jagadodharini` -> `जगदोद्धारिणि` (short final `णि`, NOT `जगदोद्धारिणी`), mid-line `Chandi` -> `चण्डि`, mid-line `Devi` -> `देवि`, mid-line `Parvathi` -> `पार्वति`, mid-line `Ganapathi` -> `गणपति`, mid-line `Hari` -> `हरि`, mid-line `Gowri` -> `गौरि`.\n"
         "4. **`Narayana` heuristic**: Always transliterate `Narayana` (and compounds such as `Adi Narayana`, `Sai Narayana`, `Lakshmi Narayana`, `Sathya Narayana`) as `नारायण` (`nārāyaṇa` — long `ना`, long `रा`, retroflex `ण`).\n"
-        "5. Use authentic Sanskrit/Hindi devotional orthography (e.g., `शरणम्`, `विट्ठल`, `गणपति`, `पाहि माम्`, `नारायण`, `प्रशान्ति`, `ईश्वर`, `साईं`).\n"
+        "5. Use authentic devotional orthography (e.g., `शरणम्`, `विट्ठल`, `गणपति`, `पाहि माम्`, `नारायण`, `प्रशान्ति`, `ईश्वर`, `साईं`). For Tamil/Telugu/Kannada/Malayalam bhajans, capture short `e/o` vs long `ee/oo` and crisp consonant endings cleanly (`Ganapathiye` -> `गणपतये`, `Neevey` -> `नीवे`, `Charithamu` -> `चरितमु`, `Muruga` -> `मुरुग`).\n"
         "6. **Consonant-ending vs `-a`-ending heuristic (`Ram` vs `Rama`)**: Whenever a word in the Roman lyrics ends in a **consonant** (NOT `-a`), ALWAYS put an explicit Devanagari halant (`्`) on the final consonant so South Indian scripts (Telugu/Tamil/Kannada/Malayalam) render the crisp consonant ending cleanly instead of adding an extra `-a` vowel:\n"
         "   - `Ram` -> `राम्` (Telugu `రామ్`), whereas mid-line `Rama` -> `राम` (Telugu `రామ`), and line-end `Rama` -> `रामा` (Telugu `రాमा`)\n"
         "   - `Shyam` -> `श्याम्` (Telugu `శ్యామ్`), whereas mid-line `Shyama` -> `श्याम` (Telugu `శ్యామ`)\n"
@@ -980,10 +1004,16 @@ def apply_devanagari_to_bhajan_doc(
     source_hash: str | None = None,
 ) -> tuple[dict[str, Any], bool]:
     """Returns `(updated_doc, changed)` normalizing mislabeled scripts & upserting Devanagari."""
+    lang = str(doc.get("language") or "").strip().lower()
+    language_label = (
+        "Sanskrit / Hindi (Devanagari)"
+        if (not lang or "sanskrit" in lang or "hindi" in lang)
+        else "Devanagari"
+    )
     return _upsert_ai_script_set(
         doc,
         deva_lines,
-        language_label="Sanskrit / Hindi (Devanagari)",
+        language_label=language_label,
         script_name="devanagari",
         unicode_predicate=contains_devanagari,
         extract_source_lines_fn=extract_primary_roman_lyrics,

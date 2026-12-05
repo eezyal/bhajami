@@ -87,15 +87,85 @@ export function formatLyricsSetLabel(
       return 'Roman';
     }
     if (/^english$/i.test(lang)) return 'English';
+    if (/^spanish$/i.test(lang)) return 'Spanish';
     if (/^japanese$/i.test(lang)) {
       return mode === 'short' ? 'Romaji' : 'Romaji (Japanese)';
     }
     if (/^variation$/i.test(lang)) {
       return mode === 'short' ? 'Roman (Alt)' : 'Roman · Alternate Wording';
     }
+    if (/^(tamil|telugu|kannada|malayalam|marathi|gujarati|bengali|punjabi|assamese|odia|oriya)$/i.test(lang)) {
+      return mode === 'short' ? 'Roman' : `Roman (${lang})`;
+    }
     return mode === 'short' ? lang.slice(0, 10) : lang;
   }
   return lang || script || 'Script';
+}
+
+const LATIN_ROMAN_LABEL_RE =
+  /\(roman\)|\bromaji\b|\broman\b|\benglish\b|\bspanish\b|\bfrench\b|\bportuguese\b|\bgerman\b|\bitalian\b|\bdutch\b|\bpolish\b|\bindonesian\b|\bmalay\b|\bvariation\b/;
+
+/**
+ * Maps a UI script dropdown label or raw `LyricsScriptKind` into a canonical `LyricsScriptKind`.
+ * Checks Latin/Roman markers first so labels like `"Sanskrit / Hindi (Roman)"` or `"English"`
+ * never misresolve to Indic scripts.
+ */
+export function mapScriptLabelToKind(scriptLabel?: string | null): LyricsScriptKind | null {
+  const cleaned = String(scriptLabel ?? '').trim().toLowerCase();
+  if (!cleaned) return null;
+  if (VALID_LYRICS_SCRIPT_KINDS.has(cleaned)) {
+    return cleaned as LyricsScriptKind;
+  }
+  if (LATIN_ROMAN_LABEL_RE.test(cleaned)) {
+    return 'roman';
+  }
+  if (
+    cleaned.includes('devanagari') ||
+    cleaned.includes('hindi') ||
+    cleaned.includes('sanskrit') ||
+    cleaned.includes('marathi') ||
+    cleaned.includes('nepali')
+  ) {
+    return 'devanagari';
+  }
+  if (cleaned.includes('telugu')) return 'telugu';
+  if (cleaned.includes('tamil')) return 'tamil';
+  if (cleaned.includes('kannada')) return 'kannada';
+  if (cleaned.includes('malayalam')) return 'malayalam';
+  if (cleaned.includes('assamese')) return 'assamese';
+  if (cleaned.includes('bengali')) return 'bengali';
+  if (cleaned.includes('gujarati')) return 'gujarati';
+  if (cleaned.includes('odia') || cleaned.includes('oriya')) return 'odia';
+  if (cleaned.includes('gurmukhi') || cleaned.includes('punjabi')) return 'gurmukhi';
+  if (cleaned.includes('japanese') || cleaned.includes('日本語')) return 'japanese';
+  if (cleaned.includes('chinese') || cleaned.includes('cjk') || cleaned.includes('中文')) return 'cjk';
+  if (cleaned.includes('russian') || cleaned.includes('cyrillic')) return 'cyrillic';
+  if (cleaned.includes('arabic') || cleaned.includes('urdu') || cleaned.includes('farsi')) return 'arabic';
+  return null;
+}
+
+const SCRIPT_KIND_FORM_CHOICES: Record<LyricsScriptKind, string> = {
+  roman: 'Sanskrit / Hindi (Roman)',
+  devanagari: 'Devanagari (Hindi / Sanskrit)',
+  telugu: 'Telugu',
+  tamil: 'Tamil',
+  kannada: 'Kannada',
+  malayalam: 'Malayalam',
+  bengali: 'Bengali',
+  gujarati: 'Gujarati',
+  odia: 'Odia',
+  gurmukhi: 'Gurmukhi (Punjabi)',
+  assamese: 'Assamese',
+  arabic: 'Arabic / Urdu',
+  cyrillic: 'Russian (Cyrillic)',
+  japanese: 'Japanese (日本語)',
+  cjk: 'Chinese',
+  other: 'Alternate Choir Variant',
+};
+
+/** Maps a canonical `LyricsScriptKind` to its Suggest Change form dropdown option label. */
+export function scriptKindToFormChoice(kind: LyricsScriptKind): string {
+  return SCRIPT_KIND_FORM_CHOICES[kind] ?? 'Alternate Choir Variant';
 }
 
 const SCRIPT_NOTICE_NAMES: Record<string, string> = {

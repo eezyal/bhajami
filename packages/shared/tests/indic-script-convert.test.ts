@@ -7,6 +7,8 @@ import {
   convertDevanagariToIndicScript,
   DERIVED_INDIC_SCRIPTS,
   detectActualUnicodeScript,
+  findResolvedLyricsSetForScript,
+  isIndicTranslitLanguage,
   normalizeLyricsSetScript,
   resolveBhajanLyricsSets,
   transliterateIndicScriptToRoman,
@@ -178,4 +180,33 @@ test('ram = రామ్, mid-line rama = రామ, line-end rama = రామ�
       `${script} consonant-ending Ram must not lengthen: ${ramCrisp}`,
     );
   }
+});
+
+test('isIndicTranslitLanguage covers all Indian languages and findResolvedLyricsSetForScript never falls back to Roman', () => {
+  assert.equal(isIndicTranslitLanguage('Sanskrit / Hindi'), true);
+  assert.equal(isIndicTranslitLanguage('Tamil'), true);
+  assert.equal(isIndicTranslitLanguage('Telugu'), true);
+  assert.equal(isIndicTranslitLanguage('Kannada'), true);
+  assert.equal(isIndicTranslitLanguage('Malayalam'), true);
+  assert.equal(isIndicTranslitLanguage('Marathi'), true);
+  assert.equal(isIndicTranslitLanguage('Punjabi'), true);
+  assert.equal(isIndicTranslitLanguage('Bengali'), true);
+  assert.equal(isIndicTranslitLanguage('English'), false);
+  assert.equal(isIndicTranslitLanguage('Spanish'), false);
+  assert.equal(isIndicTranslitLanguage('Japanese'), false);
+
+  const bhajan = {
+    language: 'Tamil',
+    lyricsSets: [
+      { language: 'Tamil', script: 'roman' as const, lines: ['Adi Mudalvane Ganapathiye'] },
+      { language: 'Devanagari', script: 'devanagari' as const, lines: ['आदि मुदल्वने गणपतये'], source: 'ai_transliterated' as const },
+    ],
+  };
+  const tamilNative = findResolvedLyricsSetForScript(bhajan, 'tamil');
+  assert.ok(tamilNative);
+  assert.equal(tamilNative.script, 'tamil');
+  assert.equal(tamilNative.source, 'derived');
+
+  // Missing script must return undefined rather than falling back to Roman
+  assert.equal(findResolvedLyricsSetForScript(bhajan, 'cyrillic'), undefined);
 });

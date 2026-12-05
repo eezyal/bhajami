@@ -14,10 +14,15 @@ import {
   CANONICAL_TEMPO_OPTIONS,
   UNIVERSAL_SAIRAM_EMAIL,
   UNIVERSAL_SAIRAM_NAME,
+  findResolvedLyricsSetForScript,
   hasAuthenticBhajanLyrics,
+  mapScriptLabelToKind,
+  resolveBhajanLyricsSets,
+  scriptKindToFormChoice,
   type AudioSubmissionInfo,
   type Bhajan,
   type DevotionalThemeDefinition,
+  type LyricsScriptKind,
   type ProposedMetadataPatch,
   type SubmissionType,
 } from '@bhajami/shared';
@@ -31,7 +36,13 @@ const MOBILE_SCRIPT_OPTIONS = [
   'Tamil',
   'Kannada',
   'Malayalam',
+  'Gujarati',
+  'Gurmukhi (Punjabi)',
+  'Bengali',
+  'Assamese',
+  'Japanese (日本語)',
   'English',
+  'Spanish',
 ] as const;
 
 interface SuggestLyricsModalProps {
@@ -41,6 +52,7 @@ interface SuggestLyricsModalProps {
   bhajan: Bhajan | null;
   activeScriptIndex?: number;
   initialMode?: SubmissionType;
+  initialScript?: LyricsScriptKind | null;
   initialNewTitle?: string;
   user: MobileSessionUser | null;
   apiBaseUrl: string;
@@ -54,13 +66,19 @@ export function SuggestLyricsModal({
   bhajan,
   activeScriptIndex = 0,
   initialMode = 'lyric_correction',
+  initialScript = null,
   initialNewTitle = '',
   user,
   apiBaseUrl,
   onSubmitted,
 }: SuggestLyricsModalProps) {
   const hasExisting = useMemo(() => hasAuthenticBhajanLyrics(bhajan), [bhajan]);
-  const activeSet = bhajan?.lyricsSets?.[activeScriptIndex] ?? bhajan?.lyricsSets?.[0] ?? null;
+  const resolvedSets = useMemo(() => resolveBhajanLyricsSets(bhajan), [bhajan]);
+  const romanSet = useMemo(
+    () => findResolvedLyricsSetForScript(bhajan, 'roman') ?? resolvedSets[0] ?? null,
+    [bhajan, resolvedSets],
+  );
+  const activeSet = resolvedSets[activeScriptIndex] ?? romanSet ?? bhajan?.lyricsSets?.[0] ?? null;
 
   const [step, setStep] = useState<'edit' | 'summary'>('edit');
   const [mode, setMode] = useState<SubmissionType>(initialMode);
@@ -93,19 +111,33 @@ export function SuggestLyricsModal({
     setStep('edit');
     setErrorMsg(null);
     setSubmittedId(null);
-    const resolvedMode: SubmissionType = !bhajan ? 'new_bhajan' : initialMode;
+    const requestedNonRoman =
+      bhajan && initialScript && initialScript !== 'roman' ? initialScript : null;
+    const resolvedMode: SubmissionType = !bhajan
+      ? 'new_bhajan'
+      : requestedNonRoman
+        ? 'alternate_lyrics'
+        : initialMode;
     setMode(resolvedMode);
     setTitleField(resolvedMode === 'new_bhajan' ? initialNewTitle.trim() : '');
-    setScript(
-      hasExisting
-        ? activeSet?.language || 'Sanskrit / Hindi (Roman)'
-        : 'Sanskrit / Hindi (Roman)',
-    );
-    setLyricsText(
-      resolvedMode === 'lyric_correction' && hasExisting && activeSet?.lines?.length
-        ? activeSet.lines.join('\n')
-        : '',
-    );
+    const nextScriptChoice = requestedNonRoman
+      ? scriptKindToFormChoice(requestedNonRoman)
+      : resolvedMode === 'alternate_lyrics'
+        ? 'Devanagari (Hindi / Sanskrit)'
+        : hasExisting
+          ? romanSet?.language || 'Sanskrit / Hindi (Roman)'
+          : 'Sanskrit / Hindi (Roman)';
+    setScript(nextScriptChoice);
+    if (resolvedMode === 'alternate_lyrics' && bhajan) {
+      const targetKind = requestedNonRoman ?? mapScriptLabelToKind(nextScriptChoice);
+      const targetSet = findResolvedLyricsSetForScript(bhajan, targetKind ?? nextScriptChoice);
+      setLyricsText(targetSet?.lines?.length ? targetSet.lines.join('\n') : '');
+    } else if (resolvedMode === 'lyric_correction' && hasExisting) {
+      const baseSet = activeSet?.script === 'roman' ? activeSet : romanSet;
+      setLyricsText(baseSet?.lines?.length ? baseSet.lines.join('\n') : '');
+    } else {
+      setLyricsText('');
+    }
     setDeity('');
     setLanguage('');
     setRagaName('');
@@ -119,17 +151,55 @@ export function SuggestLyricsModal({
     setAudioMimeType(undefined);
     setAudioSourceKind('external_url');
     setReasonOrSource('');
-  }, [activeSet, bhajan, hasExisting, initialMode, initialNewTitle, visible]);
+  }, [activeSet, bhajan, hasExisting, initialMode, initialNewTitle, initialScript, romanSet, visible]);
 
   const handleModeChange = (nextMode: SubmissionType) => {
     setMode(nextMode);
     setErrorMsg(null);
     if (nextMode === 'lyric_correction') {
-      setScript(hasExisting ? activeSet?.language || 'Sanskrit / Hindi (Roman)' : 'Sanskrit / Hindi (Roman)');
-      setLyricsText(hasExisting && activeSet?.lines?.length ? activeSet.lines.join('\n') : '');
-    } else if (nextMode === 'alternate_lyrics' || nextMode === 'new_bhajan') {
-      setScript('Devanagari (Hindi / Sanskrit)');
+      const baseSet = activeSet?.script === 'roman' ? activeSet : romanSet;
+      setScript(hasExisting ? baseSet?.language || 'Sanskrit / Hindi (Roman)' : 'Sanskrit / Hindi (Roman)');
+      setLyricsText(hasExisting && baseSet?.lines?.length ? baseSet.lines.join('\n') : '');
+    } else if (nextMode === 'alternate_lyrics') {
+      const nextChoice =
+        initialScript && initialScript !== 'roman'
+          ? scriptKindToFormChoice(initialScript)
+          : 'Devanagari (Hindi / Sanskrit)';
+      setScript(nextChoice);
+      const targetSet = bhajan
+        ? findResolvedLyricsSetForScript(bhajan, mapScriptLabelToKind(nextChoice) ?? nextChoice)
+        : undefined;
+      setLyricsText(targetSet?.lines?.length ? targetSet.lines.join('\n') : '');
+    } else if (nextMode === 'new_bhajan') {
+      setScript('Sanskrit / Hindi (Roman)');
       setLyricsText('');
+    }
+  };
+
+  const targetBaselineSet = useMemo(() => {
+    if (!bhajan || mode === 'new_bhajan') return null;
+    if (mode === 'alternate_lyrics') {
+      return findResolvedLyricsSetForScript(bhajan, mapScriptLabelToKind(script) ?? script) ?? null;
+    }
+    return (activeSet?.script === 'roman' ? activeSet : romanSet) ?? null;
+  }, [activeSet, bhajan, mode, romanSet, script]);
+
+  const targetScriptKind = useMemo(
+    () => mapScriptLabelToKind(script) ?? 'roman',
+    [script],
+  );
+
+  const handleSelectAltScript = (nextChoice: string) => {
+    const prevNorm = lines.join('\n');
+    const prevBaseNorm = (targetBaselineSet?.lines ?? []).map((l) => l.trim()).filter(Boolean).join('\n');
+    setScript(nextChoice);
+    setErrorMsg(null);
+    if (bhajan && mode === 'alternate_lyrics' && (prevNorm === '' || prevNorm === prevBaseNorm)) {
+      const nextSet = findResolvedLyricsSetForScript(
+        bhajan,
+        mapScriptLabelToKind(nextChoice) ?? nextChoice,
+      );
+      setLyricsText(nextSet?.lines?.length ? nextSet.lines.join('\n') : '');
     }
   };
 
@@ -230,8 +300,18 @@ export function SuggestLyricsModal({
       }
     } else if (mode === 'alternate_lyrics') {
       if (lines.length === 0) {
-        setErrorMsg('Please enter at least one line of alternate lyrics.');
+        setErrorMsg(`Please enter at least one line of ${script} lyrics.`);
         return;
+      }
+      const origLines = targetBaselineSet?.lines ?? [];
+      if (origLines.length > 0) {
+        const changed =
+          lines.length !== origLines.length ||
+          lines.some((line, i) => line !== (origLines[i] || '').trim());
+        if (!changed) {
+          setErrorMsg(`No changes detected in ${script} yet. Edit at least one line before reviewing.`);
+          return;
+        }
       }
     } else if (mode === 'metadata_addition') {
       if (!meta && !audio) {
@@ -239,7 +319,7 @@ export function SuggestLyricsModal({
         return;
       }
     } else {
-      const origLines = activeSet?.lines ?? [];
+      const origLines = targetBaselineSet?.lines ?? [];
       const lyricsChanged =
         lines.length !== origLines.length ||
         lines.some((line, i) => line !== (origLines[i] || '').trim());
@@ -256,7 +336,7 @@ export function SuggestLyricsModal({
     if (submitting) return;
     const meta = buildProposedMetadata();
     const audio = buildAudioSubmission();
-    const origLines = activeSet?.lines ?? [];
+    const origLines = targetBaselineSet?.lines ?? [];
     const lyricsChanged =
       lines.length !== origLines.length ||
       lines.some((line, i) => line !== (origLines[i] || '').trim());
@@ -392,13 +472,19 @@ export function SuggestLyricsModal({
                 <Text style={[styles.copy, { color: theme.text }]}>
                   Title: {mode === 'new_bhajan' ? titleField.trim() : titleField.trim() || bhajan?.title}
                 </Text>
+                <Text style={[styles.copy, { color: theme.accent, fontWeight: '700' }]}>
+                  Target Script: {mode === 'new_bhajan' ? language.trim() || script : script}
+                  {mode === 'alternate_lyrics' && targetScriptKind !== 'roman'
+                    ? ' (Roman lyrics preserved)'
+                    : ''}
+                </Text>
                 <Text style={[styles.copy, { color: theme.textMuted }]}>
                   Submitter: {isAnonymous ? `${UNIVERSAL_SAIRAM_NAME} (Anonymous)` : user?.name || user?.email}
                 </Text>
                 {lines.length > 0 && mode !== 'metadata_addition' ? (
                   <View style={styles.fieldGroup}>
                     <Text style={[styles.label, { color: theme.text }]}>
-                      Lyrics ({lines.length} lines)
+                      {script} Lyrics ({lines.length} lines)
                     </Text>
                     <Text style={[styles.copy, { color: theme.text }]}>{lines.join('\n')}</Text>
                   </View>
@@ -530,7 +616,14 @@ export function SuggestLyricsModal({
 
               {(mode === 'alternate_lyrics' || (!hasExisting && mode !== 'metadata_addition')) && (
                 <View style={styles.fieldGroup}>
-                  <Text style={[styles.label, { color: theme.text }]}>Lyrics Script</Text>
+                  {mode === 'alternate_lyrics' && bhajan && targetScriptKind !== 'roman' ? (
+                    <Text style={[styles.copy, { color: theme.accent, fontWeight: '600' }]}>
+                      {targetScriptKind === 'devanagari'
+                        ? 'Editing Devanagari script only — improves regional Indic scripts while keeping Roman lyrics unchanged.'
+                        : `Editing ${script} script only — saves a curated ${script} version while keeping Roman lyrics unchanged.`}
+                    </Text>
+                  ) : null}
+                  <Text style={[styles.label, { color: theme.text }]}>Target Script / Writing System</Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                     <View style={styles.chipRow}>
                       {MOBILE_SCRIPT_OPTIONS.map((opt) => {
@@ -538,7 +631,7 @@ export function SuggestLyricsModal({
                         return (
                           <Pressable
                             key={opt}
-                            onPress={() => setScript(opt)}
+                            onPress={() => handleSelectAltScript(opt)}
                             style={[
                               styles.chip,
                               {

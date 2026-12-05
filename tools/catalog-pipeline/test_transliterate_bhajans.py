@@ -473,6 +473,56 @@ class TestTransliterateBhajans(unittest.TestCase):
         self.assertTrue(healed)
         self.assertNotIn("devanagari", healed_doc.get("translitRejected", {}))
 
+    def test_indic_languages_eligible_for_devanagari_while_non_indic_excluded(self) -> None:
+        roman = ["Om Sai Ram Jaya Sai Ram", "Parthi Pureesha Sai Maheshwara"]
+        for lang in ("Tamil", "Telugu", "Kannada", "Malayalam", "Marathi", "Punjabi", "Bengali", "Hindi / Telugu"):
+            doc = {
+                "id": f"bhajan-{lang.lower().replace(' ', '-')}",
+                "title": f"Test {lang}",
+                "language": lang,
+                "trackType": "bhajan",
+                "lyricsSets": [{"language": lang, "script": "roman", "lines": roman}],
+            }
+            self.assertTrue(
+                tb.is_eligible_for_devanagari_transliteration(doc),
+                f"Expected {lang} bhajan to be eligible for Devanagari transliteration",
+            )
+            applied, changed = tb.apply_devanagari_to_bhajan_doc(
+                doc, ["ओम् साईं राम् जय साईं राम्", "पर्थी पुरीश साईं महेश्वरा"]
+            )
+            self.assertTrue(changed)
+            deva_sets = [ls for ls in applied["lyricsSets"] if ls.get("script") == "devanagari"]
+            self.assertEqual(len(deva_sets), 1)
+            expected_label = (
+                "Sanskrit / Hindi (Devanagari)"
+                if ("hindi" in lang.lower() or "sanskrit" in lang.lower())
+                else "Devanagari"
+            )
+            self.assertEqual(deva_sets[0]["language"], expected_label)
+            self.assertEqual(deva_sets[0]["source"], "ai_transliterated")
+
+        for non_indic in ("English", "Spanish", "Japanese", "Chinese"):
+            doc = {
+                "id": f"bhajan-{non_indic.lower()}",
+                "title": f"Test {non_indic}",
+                "language": non_indic,
+                "trackType": "bhajan",
+                "lyricsSets": [{"language": non_indic, "script": "roman", "lines": roman}],
+            }
+            self.assertFalse(
+                tb.is_eligible_for_devanagari_transliteration(doc),
+                f"Expected {non_indic} bhajan NOT to be eligible for Devanagari transliteration",
+            )
+
+        jp_doc = {
+            "id": "bhajan-jp-1",
+            "title": "Test Japanese",
+            "language": "Japanese",
+            "trackType": "bhajan",
+            "lyricsSets": [{"language": "Japanese", "script": "roman", "lines": roman}],
+        }
+        self.assertTrue(tb.is_eligible_for_japanese_transliteration(jp_doc))
+
 
 if __name__ == "__main__":
     unittest.main()

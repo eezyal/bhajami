@@ -8,11 +8,13 @@ import {
   getPreferredScriptFallbackNotice,
   getUserInitials,
   LYRICS_SCRIPT_OPTIONS,
+  mapScriptLabelToKind,
   mergeFavoriteIds,
   mergeUserPreferencesOnSignIn,
   pickPreferredLyricsSetIndex,
   recordFavoriteDelta,
   sanitizeSyncedUserPreferences,
+  scriptKindToFormChoice,
 } from '../src/user-prefs';
 
 test('recordFavoriteDelta & mergeFavoriteIds preserve unlikes across devices and merge guest likes once', () => {
@@ -144,6 +146,17 @@ test('pickPreferredLyricsSetIndex selects matching scriptKind, label, or languag
   assert.equal(formatLyricsSetLabel({ script: 'roman', language: 'Variation' }, 'short'), 'Roman (Alt)');
   assert.equal(formatLyricsSetLabel({ script: 'roman', language: 'Variation' }, 'full'), 'Roman · Alternate Wording');
   assert.equal(formatLyricsSetLabel({ script: 'roman', language: 'Sanskrit / Hindi' }, 'short'), 'Roman');
+  assert.equal(formatLyricsSetLabel({ script: 'roman', language: 'Tamil' }, 'short'), 'Roman');
+  assert.equal(formatLyricsSetLabel({ script: 'roman', language: 'Tamil' }, 'full'), 'Roman (Tamil)');
+  assert.equal(formatLyricsSetLabel({ script: 'roman', language: 'Spanish' }, 'full'), 'Spanish');
+
+  assert.equal(mapScriptLabelToKind('Sanskrit / Hindi (Roman)'), 'roman');
+  assert.equal(mapScriptLabelToKind('Devanagari (Hindi / Sanskrit)'), 'devanagari');
+  assert.equal(mapScriptLabelToKind('Telugu'), 'telugu');
+  assert.equal(mapScriptLabelToKind('Japanese (日本語)'), 'japanese');
+  assert.equal(mapScriptLabelToKind('Spanish'), 'roman');
+  assert.equal(scriptKindToFormChoice('telugu'), 'Telugu');
+  assert.equal(scriptKindToFormChoice('japanese'), 'Japanese (日本語)');
 
   assert.equal(
     getPreferredScriptFallbackNotice([{ script: 'roman', language: 'Original' }], 'telugu'),

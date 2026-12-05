@@ -17,6 +17,7 @@ import {
   type Bhajan,
   type BhajanIndexEntry,
   type BhajanRecommendation,
+  type LyricsScriptKind,
   type PreferredScriptPreference,
   type StreamLanguageFilter,
   type StreamMediaMode,
@@ -98,7 +99,11 @@ interface StreamRadioViewProps {
   miniDockFlashToken?: number;
   onOpenProjector?: () => void;
   onShareCurrent?: () => void;
-  onSuggestLyrics?: (bhajanId: string, preferredMode?: 'lyric_correction' | 'alternate_lyrics') => void;
+  onSuggestLyrics?: (
+    bhajanId: string,
+    preferredMode?: 'lyric_correction' | 'alternate_lyrics',
+    targetScript?: LyricsScriptKind,
+  ) => void;
   selectedRecordingId?: string | null;
   onSelectRecording?: (recordingId: string | null) => void;
 }
@@ -1424,7 +1429,13 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                             className="btn btn-sm"
                             onClick={() => {
                               setPracticeMoreOpen(false);
-                              onSuggestLyrics(currentEntry.id, 'lyric_correction');
+                              onSuggestLyrics(
+                                currentEntry.id,
+                                activeLyricsSet && activeLyricsSet.script !== 'roman'
+                                  ? 'alternate_lyrics'
+                                  : 'lyric_correction',
+                                activeLyricsSet?.script,
+                              );
                             }}
                           >
                             ✎ Suggest
@@ -1841,7 +1852,13 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                           <button
                             type="button"
                             className="mini-lyrics-script-btn"
-                            onClick={() => onSuggestLyrics(currentEntry.id, 'lyric_correction')}
+                            onClick={() =>
+                              onSuggestLyrics(
+                                currentEntry.id,
+                                'lyric_correction',
+                                activeLyricsSet?.script,
+                              )
+                            }
                           >
                             + Suggest Change
                           </button>
@@ -2106,7 +2123,15 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                           <button
                             type="button"
                             className="btn btn-sm np-suggest-desktop"
-                            onClick={() => onSuggestLyrics(currentEntry.id, 'lyric_correction')}
+                            onClick={() =>
+                              onSuggestLyrics(
+                                currentEntry.id,
+                                activeLyricsSet && activeLyricsSet.script !== 'roman'
+                                  ? 'alternate_lyrics'
+                                  : 'lyric_correction',
+                                activeLyricsSet?.script,
+                              )
+                            }
                             title="Suggest a lyric, metadata, or audio change for admin review"
                           >
                             ✎ Suggest Change
@@ -2140,7 +2165,13 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                                 {' · '}
                                 <button
                                   type="button"
-                                  onClick={() => onSuggestLyrics(currentEntry.id, 'alternate_lyrics')}
+                                  onClick={() =>
+                                    onSuggestLyrics(
+                                      currentEntry.id,
+                                      'alternate_lyrics',
+                                      activeLyricsSet.script,
+                                    )
+                                  }
                                   style={{
                                     background: 'none',
                                     border: 'none',

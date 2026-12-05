@@ -8,6 +8,7 @@ import {
   UNIVERSAL_SAIRAM_EMAIL,
   UNIVERSAL_SAIRAM_NAME,
   computeLyricsDiff,
+  mapScriptLabelToKind,
   type Bhajan,
   type BhajanRevision,
   type CanonicalTempoValue,
@@ -3259,13 +3260,28 @@ export function AdminModerationClient({
               </div>
             )}
 
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', alignItems: 'center', marginBottom: '0.6rem' }}>
+              <span className="badge badge-pending">
+                Target Script: {selected.script || 'Roman'}
+                {selected.alternateScriptKind ? ` (${selected.alternateScriptKind})` : ''}
+              </span>
+              {(selected.submissionType === 'alternate_lyrics' ||
+                (mapScriptLabelToKind(selected.script) ?? 'roman') !== 'roman') && (
+                <span className="field-hint" style={{ margin: 0 }}>
+                  Preserves Roman lyrics — updates or adds curated {selected.script || 'target'} script
+                </span>
+              )}
+            </div>
+
             <div className="pitch-grid">
               <div>
                 <div className="control-label">
                   {selected.submissionType === 'metadata_addition' &&
                   selected.proposedLyrics.length === 0
                     ? 'Existing Lyrics (Unchanged for Metadata/Audio Addition)'
-                    : `Line-by-Line Diff (+${diff?.addedCount ?? 0} / −${diff?.removedCount ?? 0})`}
+                    : selected.originalLyrics.length === 0 && selected.submissionType === 'alternate_lyrics'
+                      ? `New ${selected.script || 'Alternate'} Script (added alongside Roman)`
+                      : `Line-by-Line Diff (+${diff?.addedCount ?? 0} / −${diff?.removedCount ?? 0})`}
                 </div>
                 <div className="diff-box">
                   {selected.submissionType === 'metadata_addition' &&

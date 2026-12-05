@@ -92,6 +92,7 @@ import {
   type BhajanIndexEntry,
   type BhajanRecommendation,
   type CatalogIndexPayload,
+  type LyricsScriptKind,
   type SetlistItem,
   type StreamLanguageFilter,
   type StreamMediaMode,
@@ -268,6 +269,8 @@ export default function App() {
     useState<'lyric_correction' | 'alternate_lyrics' | 'metadata_addition' | 'new_bhajan'>(
       'lyric_correction',
     );
+  const [suggestModalInitialScript, setSuggestModalInitialScript] =
+    useState<LyricsScriptKind | null>(null);
   const [suggestModalPrefillTitle, setSuggestModalPrefillTitle] = useState('');
   const [authUser, setAuthUser] = useState<MobileSessionUser | null>(null);
   const [syncStatus, setSyncStatus] = useState<'device' | 'syncing' | 'synced'>('device');
@@ -2353,6 +2356,7 @@ export default function App() {
       metadataSource: entry.metadataSource,
     };
     setSuggestModalInitialMode('lyric_correction');
+    setSuggestModalInitialScript(null);
     setSuggestModalPrefillTitle('');
     setSuggestLyricsBhajan(target);
     setSuggestModalOpen(true);
@@ -2365,12 +2369,16 @@ export default function App() {
 
   const openAddNewBhajanModal = (prefillTitle = '') => {
     setSuggestModalInitialMode('new_bhajan');
+    setSuggestModalInitialScript(null);
     setSuggestModalPrefillTitle(prefillTitle.trim());
     setSuggestLyricsBhajan(null);
     setSuggestModalOpen(true);
   };
 
-  const openSuggestLyricsForActive = () => {
+  const openSuggestLyricsForActive = (
+    preferredMode: 'lyric_correction' | 'alternate_lyrics' = 'lyric_correction',
+    targetScript?: LyricsScriptKind,
+  ) => {
     const target: Bhajan | null =
       activeStreamBhajan ??
       (activeStreamEntry
@@ -2391,7 +2399,8 @@ export default function App() {
           }
         : null);
     if (target) {
-      setSuggestModalInitialMode('lyric_correction');
+      setSuggestModalInitialMode(preferredMode);
+      setSuggestModalInitialScript(targetScript ?? null);
       setSuggestModalPrefillTitle('');
       setSuggestLyricsBhajan(target);
       setSuggestModalOpen(true);
@@ -3635,7 +3644,14 @@ export default function App() {
                       <Text style={[styles.smallBtnText, { color: theme.text }]}>↗ Share</Text>
                     </Pressable>
                     <Pressable
-                      onPress={openSuggestLyricsForActive}
+                      onPress={() =>
+                        openSuggestLyricsForActive(
+                          activeStreamLyricsSet && activeStreamLyricsSet.script !== 'roman'
+                            ? 'alternate_lyrics'
+                            : 'lyric_correction',
+                          activeStreamLyricsSet?.script,
+                        )
+                      }
                       style={[
                         styles.smallBtn,
                         { borderWidth: 1, borderColor: theme.border, backgroundColor: theme.bg },
@@ -4024,14 +4040,27 @@ export default function App() {
                           ))}
                           {(activeStreamLyricsSet.source === 'ai_transliterated' ||
                             activeStreamLyricsSet.source === 'derived') ? (
-                            <Text
-                              style={[
-                                styles.statusText,
-                                { color: theme.textMuted, fontSize: 12, marginTop: 4 },
-                              ]}
+                            <Pressable
+                              onPress={() =>
+                                openSuggestLyricsForActive(
+                                  'alternate_lyrics',
+                                  activeStreamLyricsSet.script,
+                                )
+                              }
+                              style={{ marginTop: 4 }}
                             >
-                              Auto-transliterated script · Tap Suggest Change above to refine
-                            </Text>
+                              <Text
+                                style={[
+                                  styles.statusText,
+                                  { color: theme.textMuted, fontSize: 12 },
+                                ]}
+                              >
+                                Auto-transliterated script ·{' '}
+                                <Text style={{ color: theme.accent, fontWeight: '700', textDecorationLine: 'underline' }}>
+                                  Suggest fix
+                                </Text>
+                              </Text>
+                            </Pressable>
                           ) : null}
                           {streamScriptFallbackNotice ? (
                             <Text
@@ -4074,7 +4103,7 @@ export default function App() {
                               theme={theme}
                               variant="primary"
                               size="sm"
-                              onPress={openSuggestLyricsForActive}
+                              onPress={() => openSuggestLyricsForActive()}
                             >
                               <Text style={{ color: theme.accentText, fontWeight: '700', fontSize: 12 }}>
                                 + Suggest Change
@@ -4811,7 +4840,7 @@ export default function App() {
                           Lyrics are not yet available for this bhajan.
                         </Text>
                         <Pressable
-                          onPress={openSuggestLyricsForActive}
+                          onPress={() => openSuggestLyricsForActive()}
                           style={[
                             styles.miniLyricsActionBtn,
                             { alignSelf: 'flex-start', borderColor: theme.accent, backgroundColor: theme.surfaceRaised },
@@ -6133,12 +6162,14 @@ export default function App() {
         onClose={() => {
           setSuggestModalOpen(false);
           setSuggestLyricsBhajan(null);
+          setSuggestModalInitialScript(null);
           setSuggestModalPrefillTitle('');
         }}
         theme={theme}
         bhajan={suggestLyricsBhajan}
         activeScriptIndex={safeStreamLyricsIdx}
         initialMode={suggestModalInitialMode}
+        initialScript={suggestModalInitialScript}
         initialNewTitle={suggestModalPrefillTitle}
         user={authUser}
         apiBaseUrl={apiBaseUrl}

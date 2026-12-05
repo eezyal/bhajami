@@ -3,6 +3,9 @@ import {
   UNIVERSAL_SAIRAM_EMAIL,
   UNIVERSAL_SAIRAM_NAME,
   computeLyricsDiff,
+  detectActualUnicodeScript,
+  findResolvedLyricsSetForScript,
+  mapScriptLabelToKind,
   type AudioSubmissionInfo,
   type LyricCorrection,
   type ProposedMetadataPatch,
@@ -271,10 +274,16 @@ export async function POST(request: NextRequest) {
       resolvedBhajanId = bhajan.id;
       resolvedTitle = bhajan.title;
       scriptLabel = scriptLabel || bhajan.lyricsSets[0]?.language || 'Roman';
-      const matchingSet =
-        bhajan.lyricsSets.find((ls) => ls.language.toLowerCase() === scriptLabel.toLowerCase()) ||
-        bhajan.lyricsSets[0];
-      originalLines = matchingSet?.lines ?? (bhajan.lyricsMissing ? [] : [bhajan.title]);
+      const targetKind = mapScriptLabelToKind(scriptLabel) ?? detectActualUnicodeScript(lines);
+      const matchingSet = findResolvedLyricsSetForScript(bhajan, targetKind ?? scriptLabel);
+      if (submissionType === 'alternate_lyrics' || (targetKind && targetKind !== 'roman')) {
+        originalLines = matchingSet?.lines ?? [];
+      } else {
+        originalLines =
+          matchingSet?.lines ??
+          bhajan.lyricsSets[0]?.lines ??
+          (bhajan.lyricsMissing ? [] : [bhajan.title]);
+      }
 
       const diff = computeLyricsDiff(originalLines, lines);
       if (submissionType === 'lyric_correction') {

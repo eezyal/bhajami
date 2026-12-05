@@ -4,7 +4,9 @@ import path from 'node:path';
 import {
   filterAuthenticLyricsSets,
   getMissingBhajanFields,
+  mapScriptLabelToKind,
   normalizeCanonicalTempo,
+  normalizeLyricsSetScript,
   parsePitchString,
   parsePitchStringOptional,
   UNIVERSAL_SAIRAM_EMAIL,
@@ -272,7 +274,8 @@ export function inferScriptKind(
   if (/[\u0A00-\u0A7F]/.test(joined)) return 'gurmukhi';
   if (/[\u0600-\u06FF]/.test(joined)) return 'arabic';
   if (/[\u0400-\u04FF]/.test(joined)) return 'cyrillic';
-  if (/[\u3040-\u30FF\u4E00-\u9FFF]/.test(joined)) return 'cjk';
+  if (/[\u3040-\u30FF]/.test(joined)) return 'japanese';
+  if (/[\u4E00-\u9FFF]/.test(joined)) return 'cjk';
 
   // Detect non-Latin Unicode scripts outside Latin-1 / Latin Extended / IAST blocks
   for (const ch of joined) {
@@ -287,32 +290,15 @@ export function inferScriptKind(
     }
   }
 
+  // Pure Latin/Roman text (e.g., "Sanskrit / Hindi", "Tamil", "Spanish") stays 'roman'
+  if (joined.trim().length > 0 && /[A-Za-z]/.test(joined)) {
+    return 'roman';
+  }
+
+  const labelKind = mapScriptLabelToKind(`${scriptLabel || ''} ${alternateKind || ''}`);
+  if (labelKind) return labelKind;
+
   const combined = `${scriptLabel || ''} ${alternateKind || ''}`.toLowerCase();
-  if (
-    combined.includes('devanagari') ||
-    combined.includes('hindi') ||
-    combined.includes('sanskrit') ||
-    combined.includes('marathi') ||
-    combined.includes('nepali')
-  ) {
-    return 'devanagari';
-  }
-  if (combined.includes('telugu')) return 'telugu';
-  if (combined.includes('tamil')) return 'tamil';
-  if (combined.includes('kannada')) return 'kannada';
-  if (combined.includes('malayalam')) return 'malayalam';
-  if (combined.includes('assamese')) return 'assamese';
-  if (combined.includes('bengali')) return 'bengali';
-  if (combined.includes('gujarati')) return 'gujarati';
-  if (combined.includes('odia') || combined.includes('oriya')) return 'odia';
-  if (combined.includes('gurmukhi') || combined.includes('punjabi')) return 'gurmukhi';
-  if (combined.includes('arabic') || combined.includes('urdu') || combined.includes('farsi')) {
-    return 'arabic';
-  }
-  if (combined.includes('cyrillic') || combined.includes('russian')) return 'cyrillic';
-  if (combined.includes('cjk') || combined.includes('japanese') || combined.includes('chinese')) {
-    return 'cjk';
-  }
   if (
     combined.includes('korean') ||
     combined.includes('hangul') ||
@@ -1292,29 +1278,6 @@ function buildUpdatedLyricsSets(
 ): Bhajan['lyricsSets'] {
   if (finalLyrics.length === 0) return existingSets;
 
-  if (current.submissionType === 'alternate_lyrics') {
-    const label = current.alternateScriptKind
-      ? `${current.script} (${current.alternateScriptKind})`
-      : current.script || 'Alternate';
-    const nextSets = [...existingSets];
-    const sameIdx = nextSets.findIndex(
-      (ls) => ls.language.toLowerCase() === label.toLowerCase(),
-    );
-    const altKind = inferScriptKind(finalLyrics, current.script, current.alternateScriptKind);
-    const altEntry: Bhajan['lyricsSets'][number] = {
-      language: label,
-      script: altKind,
-      lines: finalLyrics,
-      ...(altKind !== 'roman' ? { source: 'curated' as const } : {}),
-    };
-    if (sameIdx >= 0) {
-      nextSets[sameIdx] = altEntry;
-    } else {
-      nextSets.push(altEntry);
-    }
-    return nextSets;
-  }
-
   if (current.submissionType === 'metadata_addition') {
     const sameAsOriginal =
       finalLyrics.length === current.originalLyrics.length &&
@@ -1323,29 +1286,61 @@ function buildUpdatedLyricsSets(
   }
 
   const nextSets = [...existingSets];
-  const targetIdx = nextSets.findIndex(
-    (ls) => ls.language.toLowerCase() === (current.script || 'Roman').toLowerCase(),
-  );
-  if (targetIdx >= 0) {
-    const nextKind = inferScriptKind(finalLyrics, current.script, nextSets[targetIdx].script);
-    const { sourceHash: _omittedHash, source: prevSource, ...restSet } = nextSets[targetIdx];
-    nextSets[targetIdx] = {
-      ...restSet,
-      script: nextKind,
+  const targetKind = inferScriptKind(finalLyrics, current.script, current.alternateScriptKind);
+  const normalizedKindOf = (ls: Bhajan['lyricsSets'][number]) => normalizeLyricsSetScript(ls).script;
+
+  if (targetKind !== 'roman') {
+    const label = current.alternateScriptKind
+      ? `${current.script} (${current.alternateScriptKind})`
+      : current.script || targetKind;
+    const matchIdx = current.alternateScriptKind
+      ? nextSets.findIndex((ls) => ls.language.toLowerCase() === label.toLowerCase())
+      : nextSets.findIndex((ls) => {
+          const kind = normalizedKindOf(ls);
+          if (targetKind === 'japanese') {
+            return kind === 'japanese' || kind === 'cjk';
+          }
+          return kind === targetKind;
+        });
+
+    const curatedEntry: Bhajan['lyricsSets'][number] = {
+      language:
+        matchIdx >= 0 && nextSets[matchIdx].source !== 'ai_transliterated'
+          ? nextSets[matchIdx].language
+          : label,
+      script: targetKind,
       lines: finalLyrics,
-      ...(nextKind !== 'roman'
-        ? { source: 'curated' as const }
-        : prevSource
-          ? { source: prevSource }
-          : {}),
+      source: 'curated',
+    };
+    if (matchIdx >= 0) {
+      nextSets[matchIdx] = curatedEntry;
+    } else {
+      nextSets.push(curatedEntry);
+    }
+    return nextSets;
+  }
+
+  const wantedLang = (current.script || 'Roman').toLowerCase();
+  let romanIdx = nextSets.findIndex(
+    (ls) => normalizedKindOf(ls) === 'roman' && ls.language.toLowerCase() === wantedLang,
+  );
+  if (romanIdx < 0) {
+    romanIdx = nextSets.findIndex((ls) => normalizedKindOf(ls) === 'roman');
+  }
+
+  if (romanIdx >= 0) {
+    const { sourceHash: _omittedHash, source: prevSource, ...restSet } = nextSets[romanIdx];
+    nextSets[romanIdx] = {
+      ...restSet,
+      script: 'roman',
+      lines: finalLyrics,
+      ...(prevSource ? { source: prevSource } : {}),
     };
   } else {
-    const nextKind = inferScriptKind(finalLyrics, current.script);
     nextSets.unshift({
       language: current.script || 'Roman',
-      script: nextKind,
+      script: 'roman',
       lines: finalLyrics,
-      ...(nextKind !== 'roman' ? { source: 'curated' as const } : {}),
     });
   }
   return nextSets;

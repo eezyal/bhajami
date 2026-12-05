@@ -31,6 +31,7 @@ import {
   computeTranslitSourceHash,
   maybeAutoTransliterateLyricsSets,
   verifyDevanagariLines,
+  verifyJapaneseLines,
 } from '../src/lib/transliterate';
 import { GET as getBhajansRoute } from '../src/app/api/bhajans/route';
 import { GET as getBhajanByIdRoute } from '../src/app/api/bhajans/[id]/route';
@@ -515,7 +516,10 @@ describe('Phase 1 public catalog APIs, script inference & reject validation', ()
     assert.equal(inferScriptKind(['സായി ഭജൻ'], 'Roman'), 'malayalam');
     assert.equal(inferScriptKind(['ساي'], 'Roman'), 'arabic');
     assert.equal(inferScriptKind(['Саи Бхаджан'], 'Roman'), 'cyrillic');
-    assert.equal(inferScriptKind(['サイ・バジャン'], 'Roman'), 'cjk');
+    assert.equal(inferScriptKind(['サイ・バジャン'], 'Roman'), 'japanese');
+    assert.equal(inferScriptKind(['汉字'], 'Roman'), 'cjk');
+    assert.equal(inferScriptKind(['Om Sai Ram'], 'Sanskrit / Hindi'), 'roman');
+    assert.equal(inferScriptKind(['Om Sai Ram'], 'Tamil'), 'roman');
     assert.equal(inferScriptKind(['Om Śrī Sāī Nārāyaṇa'], 'Roman IAST'), 'roman');
   });
 
@@ -870,6 +874,188 @@ describe('Phase 1 public catalog APIs, script inference & reject validation', ()
       });
       assert.equal(fallback402.transliterated, false);
       assert.equal(fallback402.lyricsSets.length, 1);
+
+      // 6b) Script-scoped "Suggest fix" (Devanagari & derived Telugu) diffs against target script & preserves Roman on approval
+      // Step 1: Suggest Devanagari when only Roman exists -> originalLyrics must be [] (never Roman fallback)
+      const fixDevaRes = await postCorrectionsRoute(
+        new NextRequest('http://localhost:3000/api/corrections', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            bhajanId: 'aao-aao-nandalala',
+            submissionType: 'alternate_lyrics',
+            script: 'Devanagari',
+            proposedLyrics: ['आओ आओ नन्दलाला (संशोधित)'],
+            reasonOrSource: 'Fixed Devanagari spelling',
+            universalSairam: true,
+          }),
+        }),
+      );
+      assert.equal(fixDevaRes.status, 201);
+      const fixDevaJson = (await fixDevaRes.json()) as {
+        correction: { id: string; originalLyrics: string[] };
+      };
+      assert.deepEqual(fixDevaJson.correction.originalLyrics, []);
+
+      const approveDevaRes = await patchCorrectionByIdRoute(
+        new NextRequest(`http://localhost:3000/api/corrections/${fixDevaJson.correction.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'approve', reviewNote: 'Curated Devanagari' }),
+        }),
+        { params: Promise.resolve({ id: fixDevaJson.correction.id }) },
+      );
+      assert.equal(approveDevaRes.status, 200);
+
+      // Step 2: Now that Devanagari exists, suggesting a Telugu fix diffs against derived Telugu (never Roman!)
+      const derivedTeluguRes = await postCorrectionsRoute(
+        new NextRequest('http://localhost:3000/api/corrections', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            bhajanId: 'aao-aao-nandalala',
+            submissionType: 'alternate_lyrics',
+            script: 'Telugu',
+            proposedLyrics: ['ఆఓ ఆఓ నందలాలా'],
+            reasonOrSource: 'Fixed Telugu vowel',
+            universalSairam: true,
+          }),
+        }),
+      );
+      assert.equal(derivedTeluguRes.status, 201);
+      const derivedTeluguJson = (await derivedTeluguRes.json()) as {
+        correction: { id: string; script?: string; originalLyrics: string[] };
+      };
+      assert.equal(derivedTeluguJson.correction.script, 'Telugu');
+      assert.ok(
+        derivedTeluguJson.correction.originalLyrics.length > 0 &&
+          /[\u0C00-\u0C7F]/.test(derivedTeluguJson.correction.originalLyrics.join('\n')),
+        'Expected originalLyrics to contain derived Telugu script, never Roman fallback',
+      );
+      assert.equal(
+        derivedTeluguJson.correction.originalLyrics.some((l) => /Aao Aao Nandalala/i.test(l)),
+        false,
+      );
+
+      // Approving Telugu fix adds curated Telugu without removing/overwriting Roman or Devanagari
+      const approveTeluguRes = await patchCorrectionByIdRoute(
+        new NextRequest(`http://localhost:3000/api/corrections/${derivedTeluguJson.correction.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'approve', reviewNote: 'Curated Telugu' }),
+        }),
+        { params: Promise.resolve({ id: derivedTeluguJson.correction.id }) },
+      );
+      assert.equal(approveTeluguRes.status, 200);
+
+      const afterScriptsRes = await getBhajanByIdRoute(
+        new Request('http://localhost:3000/api/bhajans/aao-aao-nandalala'),
+        { params: Promise.resolve({ id: 'aao-aao-nandalala' }) },
+      );
+      assert.equal(afterScriptsRes.status, 200);
+      const afterScriptsJson = (await afterScriptsRes.json()) as {
+        bhajan: { lyricsSets: Array<{ script: string; source?: string; lines: string[] }> };
+      };
+      assert.equal(afterScriptsJson.bhajan.lyricsSets[0].script, 'roman');
+      assert.ok(afterScriptsJson.bhajan.lyricsSets[0].lines.some((l) => /Nandalala/i.test(l)));
+      const devaSetsAfter = afterScriptsJson.bhajan.lyricsSets.filter((s) => s.script === 'devanagari');
+      assert.equal(devaSetsAfter.length, 1);
+      assert.equal(devaSetsAfter[0].source, 'curated');
+      assert.deepEqual(devaSetsAfter[0].lines, ['आओ आओ नन्दलाला (संशोधित)']);
+      const teSetsAfter = afterScriptsJson.bhajan.lyricsSets.filter((s) => s.script === 'telugu');
+      assert.equal(teSetsAfter.length, 1);
+      assert.equal(teSetsAfter[0].source, 'curated');
+      assert.deepEqual(teSetsAfter[0].lines, ['ఆఓ ఆఓ నందలాలా']);
+
+      // 6c) Multi-language transliteration scope: Tamil/Telugu accepted, English/Spanish skipped, Japanese instant supported
+      const tamilInstantOk = await maybeAutoTransliterateLyricsSets({
+        bhajanId: 'b-tamil-1',
+        title: 'Adi Mudalvane',
+        language: 'Tamil',
+        lyricsSets: [{ language: 'Tamil', script: 'roman', lines: romanLines }],
+        apiKey: 'test-gemini-key',
+        fetchImpl: (async () =>
+          new Response(
+            JSON.stringify({
+              steps: [
+                {
+                  type: 'model_output',
+                  content: [
+                    {
+                      type: 'text',
+                      text: JSON.stringify({
+                        results: [{ id: 'b-tamil-1', lines: goodDeva }],
+                      }),
+                    },
+                  ],
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )) as typeof fetch,
+      });
+      assert.equal(tamilInstantOk.transliterated, true);
+      assert.equal(tamilInstantOk.lyricsSets[1].script, 'devanagari');
+      assert.equal(tamilInstantOk.lyricsSets[1].language, 'Devanagari');
+
+      const englishSkipped = await maybeAutoTransliterateLyricsSets({
+        bhajanId: 'b-english-1',
+        title: 'Love All Serve All',
+        language: 'English',
+        lyricsSets: [{ language: 'English', script: 'roman', lines: ['Love All Serve All', 'Help Ever Hurt Never'] }],
+        apiKey: 'test-gemini-key',
+        fetchImpl: (async () => {
+          throw new Error('Should not call API for English bhajans');
+        }) as typeof fetch,
+      });
+      assert.equal(englishSkipped.transliterated, false);
+      assert.equal(englishSkipped.reason, 'non_translit_language');
+
+      const spanishSkipped = await maybeAutoTransliterateLyricsSets({
+        bhajanId: 'b-spanish-1',
+        title: 'Dios Es Amor',
+        language: 'Spanish',
+        lyricsSets: [{ language: 'Spanish', script: 'roman', lines: ['¡Señor Sai, tú eres mi luz!', 'Corazón de compasión'] }],
+        apiKey: 'test-gemini-key',
+        fetchImpl: (async () => {
+          throw new Error('Should not call API for Spanish bhajans');
+        }) as typeof fetch,
+      });
+      assert.equal(spanishSkipped.transliterated, false);
+      assert.equal(spanishSkipped.reason, 'non_translit_language');
+
+      const jpRoman = ['Heiwa no hikari yo', 'Kokoro ni Sai wo'];
+      const jpLines = ['平和の光よ', '心にサイを'];
+      assert.equal(verifyJapaneseLines(jpRoman, jpLines).ok, true);
+      const jpInstantOk = await maybeAutoTransliterateLyricsSets({
+        bhajanId: 'b-jp-1',
+        title: 'Heiwa No Hikari',
+        language: 'Japanese',
+        lyricsSets: [{ language: 'Japanese', script: 'roman', lines: jpRoman }],
+        apiKey: 'test-gemini-key',
+        fetchImpl: (async () =>
+          new Response(
+            JSON.stringify({
+              steps: [
+                {
+                  type: 'model_output',
+                  content: [
+                    {
+                      type: 'text',
+                      text: JSON.stringify({
+                        results: [{ id: 'b-jp-1', lines: jpLines }],
+                      }),
+                    },
+                  ],
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )) as typeof fetch,
+      });
+      assert.equal(jpInstantOk.transliterated, true);
+      assert.equal(jpInstantOk.lyricsSets[1].script, 'japanese');
+      assert.equal(jpInstantOk.lyricsSets[1].language, 'Japanese (日本語)');
 
       // 7) Multi-select Radio filter: OR within a row, AND across rows
       const multiEntries: BhajanIndexEntry[] = [

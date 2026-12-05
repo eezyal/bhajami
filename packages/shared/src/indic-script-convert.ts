@@ -1,6 +1,40 @@
 import { containsJapaneseScript, convertRomajiLinesToJapaneseKana } from './japanese-script-convert';
 import { filterAuthenticLyricsSets } from './missing-fields';
 import type { LyricsScriptKind, LyricsSet } from './types';
+import { mapScriptLabelToKind } from './user-prefs';
+
+export const INDIC_TRANSLIT_LANGUAGE_TOKENS = [
+  'sanskrit',
+  'hindi',
+  'tamil',
+  'telugu',
+  'kannada',
+  'malayalam',
+  'marathi',
+  'gujarati',
+  'bengali',
+  'punjabi',
+  'odia',
+  'oriya',
+  'assamese',
+  'awadhi',
+  'braj',
+  'bhojpuri',
+  'maithili',
+  'konkani',
+  'nepali',
+] as const;
+
+/**
+ * Returns true when a bhajan's catalog language includes any Indian/Indic language
+ * eligible for Devanagari master transliteration -> 9-script offline derivation.
+ * Pure English, Spanish, Japanese, French, Portuguese, etc. return false.
+ */
+export function isIndicTranslitLanguage(language?: string | null): boolean {
+  const lower = String(language ?? '').trim().toLowerCase();
+  if (!lower) return false;
+  return INDIC_TRANSLIT_LANGUAGE_TOKENS.some((tok) => lower.includes(tok));
+}
 
 export const DERIVED_INDIC_SCRIPTS = [
   'telugu',
@@ -831,4 +865,36 @@ export function resolveBhajanLyricsSets(
   }
 
   return resolved;
+}
+
+/**
+ * Finds the resolved `LyricsSet` (including derived Indic/Japanese scripts) matching a target
+ * `LyricsScriptKind` or UI script label without falling back to Roman.
+ */
+export function findResolvedLyricsSetForScript(
+  input:
+    | { lyricsSets?: readonly LyricsSet[] | null; language?: string | null }
+    | readonly LyricsSet[]
+    | null
+    | undefined,
+  scriptKindOrLabel?: LyricsScriptKind | string | null,
+): LyricsSet | undefined {
+  const resolved = resolveBhajanLyricsSets(input);
+  if (resolved.length === 0) return undefined;
+  const raw = String(scriptKindOrLabel ?? '').trim();
+  if (!raw) return undefined;
+
+  const wantedKind = mapScriptLabelToKind(raw);
+  if (wantedKind) {
+    const exactMatch = resolved.find((item) => {
+      if (wantedKind === 'japanese') {
+        return item.script === 'japanese' || item.script === 'cjk';
+      }
+      return item.script === wantedKind;
+    });
+    if (exactMatch) return exactMatch;
+    if (wantedKind !== 'other') return undefined;
+  }
+
+  return resolved.find((item) => item.language.toLowerCase() === raw.toLowerCase());
 }
