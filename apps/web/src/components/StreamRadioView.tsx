@@ -49,6 +49,12 @@ interface StreamRadioViewProps {
   onBeatFilterChange: (next: string) => void;
   tempoFilter: string;
   onTempoFilterChange: (next: string) => void;
+  activeMultiFilters?: {
+    languages: readonly StreamLanguageFilter[];
+    deities: readonly string[];
+    ragas: readonly string[];
+    tempos: readonly string[];
+  };
   onResetFilters?: () => void;
   deityChoices: readonly string[];
   availableRagas: string[];
@@ -175,6 +181,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
       onBeatFilterChange,
       tempoFilter,
       onTempoFilterChange,
+      activeMultiFilters,
       onResetFilters,
       deityChoices,
       availableRagas,
@@ -760,8 +767,31 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     setShowMiniLyrics(true);
   }, [hasExpandedMinimizedYt, onExpand]);
 
+  const multiFilterSummary = useMemo(() => {
+    if (!activeMultiFilters) return '';
+    const langLabels = activeMultiFilters.languages.map(
+      (code) => STREAM_LANGUAGE_OPTIONS.find((opt) => opt.value === code)?.label ?? code,
+    );
+    const groups = [
+      langLabels.join(', '),
+      activeMultiFilters.tempos.join(', '),
+      activeMultiFilters.deities.join(', '),
+      activeMultiFilters.ragas.join(', '),
+    ].filter(Boolean);
+    return groups.join(' · ');
+  }, [activeMultiFilters]);
+
+  const hasMultiFilters = Boolean(
+    activeMultiFilters &&
+      (activeMultiFilters.languages.length > 0 ||
+        activeMultiFilters.deities.length > 0 ||
+        activeMultiFilters.ragas.length > 0 ||
+        activeMultiFilters.tempos.length > 0),
+  );
+
   const hasCustomFilters = Boolean(
-    deityFilter !== 'All' ||
+    hasMultiFilters ||
+      deityFilter !== 'All' ||
       ragaFilter !== '' ||
       beatFilter !== '' ||
       tempoFilter !== '' ||
@@ -771,6 +801,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
   const upNextBadgeCount = userQueue.length + Math.max(0, queue.length - queueIndex - 1);
   const sameRagaItems: BhajanIndexEntry[] =
     sameRagaEntries.length > 0 ? sameRagaEntries : similarRecs.slice(0, 10).map((r) => r.entry);
+  const isDesktopVideoStage = Boolean(!minimized && !audioUrl && activeRec?.youtubeVideoId);
 
   const handleNpTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, current: NowPlayingTab) => {
     const order: NowPlayingTab[] = ['lyrics', 'up_next', 'same_raga'];
@@ -804,89 +835,78 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
               )}
             </div>
           )}
-          <div className="stream-stage-card stream-desktop-filter-card" style={{ marginBottom: '0.9rem' }}>
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: '0.75rem',
-            }}
-          >
-            <div>
-              <h1 style={{ margin: 0, fontSize: '1.45rem' }}>Continuous Bhajan Stream</h1>
-              <p className="field-hint" style={{ margin: '0.2rem 0 0' }}>
-                Plays all bhajans audio-first whenever a direct MP3 exists; YouTube-only tracks play inline and switch cleanly between Audio and Video.
-              </p>
-            </div>
-            <div className="segmented-pills" role="group" aria-label="Stream radio mode">
-              <button
-                type="button"
-                className="segmented-pill-btn"
-                aria-pressed={!tempPlaylistLabel && mode === 'discovery'}
-                onClick={() => onModeChange('discovery')}
-              >
-                Random Stream
-              </button>
-              {canLike && likedSet.size >= 3 && (
-                <button
-                  type="button"
-                  className="segmented-pill-btn"
-                  aria-pressed={!tempPlaylistLabel && mode === 'for_you'}
-                  onClick={() => onModeChange('for_you')}
-                >
-                  For You
-                </button>
-              )}
-              {canLike && (
-                <button
-                  type="button"
-                  className="segmented-pill-btn"
-                  aria-pressed={!tempPlaylistLabel && mode === 'liked_only'}
-                  onClick={() => onModeChange('liked_only')}
-                >
-                  Liked Radio ({likedSet.size})
-                </button>
-              )}
-            </div>
-          </div>
-
-          {tempPlaylistLabel && (
-            <div className="temp-playlist-banner" role="status" aria-live="polite">
-              <div className="temp-playlist-banner-text">
-                <span className="temp-playlist-banner-title">
-                  Temporary Playlist · {tempPlaylistLabel} ({queue.length}{' '}
-                  {queue.length === 1 ? 'bhajan' : 'bhajans'})
-                </span>
-                <span className="temp-playlist-banner-sub">
-                  Temporary queue — clears automatically when you switch streams or leave
-                </span>
+          <div className="stream-stage-card stream-desktop-filter-card">
+            {tempPlaylistLabel && (
+              <div className="temp-playlist-banner" role="status" aria-live="polite">
+                <div className="temp-playlist-banner-text">
+                  <span className="temp-playlist-banner-title">
+                    Temporary Playlist · {tempPlaylistLabel} ({queue.length}{' '}
+                    {queue.length === 1 ? 'bhajan' : 'bhajans'})
+                  </span>
+                  <span className="temp-playlist-banner-sub">
+                    Temporary queue — clears automatically when you switch streams or leave
+                  </span>
+                </div>
+                {onExitTempPlaylist && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={onExitTempPlaylist}
+                  >
+                    Exit Playlist
+                  </button>
+                )}
               </div>
-              {onExitTempPlaylist && (
+            )}
+
+            <div className="stream-desktop-toolbar">
+              <div className="segmented-pills" role="group" aria-label="Stream radio mode">
                 <button
                   type="button"
-                  className="btn btn-sm"
-                  onClick={onExitTempPlaylist}
+                  className="segmented-pill-btn"
+                  aria-pressed={!tempPlaylistLabel && mode === 'discovery'}
+                  onClick={() => onModeChange('discovery')}
                 >
-                  Exit Playlist
+                  Random
                 </button>
-              )}
-            </div>
-          )}
+                {canLike && likedSet.size >= 3 && (
+                  <button
+                    type="button"
+                    className="segmented-pill-btn"
+                    aria-pressed={!tempPlaylistLabel && mode === 'for_you'}
+                    onClick={() => onModeChange('for_you')}
+                  >
+                    For You
+                  </button>
+                )}
+                {canLike && (
+                  <button
+                    type="button"
+                    className="segmented-pill-btn"
+                    aria-pressed={!tempPlaylistLabel && mode === 'liked_only'}
+                    onClick={() => onModeChange('liked_only')}
+                  >
+                    Liked ({likedSet.size})
+                  </button>
+                )}
+              </div>
 
-          <div className="stream-controls-row">
-            {!tempPlaylistLabel && (
-              <>
-                {mode === 'discovery' && (
-                  <>
-                    <label htmlFor="stream-language-filter" className="field-hint" style={{ margin: 0 }}>
-                      Language:
-                    </label>
+              {!tempPlaylistLabel && (
+                <>
+                  {multiFilterSummary ? (
+                    <span
+                      className="badge badge-pending stream-multi-filter-pill"
+                      title={`Active multi-select filters: ${multiFilterSummary}`}
+                    >
+                      Filters: {multiFilterSummary}
+                    </span>
+                  ) : null}
+
+                  {mode === 'discovery' && (
                     <select
                       id="stream-language-filter"
+                      aria-label="Language filter"
                       className="select-control"
-                      style={{ width: 'auto', maxWidth: '170px' }}
                       value={languageFilter}
                       onChange={(e) => onLanguageFilterChange(e.target.value as StreamLanguageFilter)}
                     >
@@ -896,104 +916,94 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                         </option>
                       ))}
                     </select>
-                  </>
-                )}
+                  )}
 
-                <label htmlFor="stream-deity-filter" className="field-hint" style={{ margin: 0 }}>
-                  Deity:
-                </label>
-                <select
-                  id="stream-deity-filter"
-                  className="select-control"
-                  style={{ width: 'auto', maxWidth: '160px' }}
-                  value={deityFilter}
-                  onChange={(e) => onDeityFilterChange(e.target.value)}
+                  <select
+                    id="stream-deity-filter"
+                    aria-label="Deity filter"
+                    className="select-control"
+                    value={deityFilter}
+                    onChange={(e) => onDeityFilterChange(e.target.value)}
+                  >
+                    {deityChoices.map((d) => (
+                      <option key={d} value={d}>
+                        {d === 'All' ? 'All Deities' : d}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    id="stream-raga-filter"
+                    aria-label="Raga filter"
+                    className="select-control"
+                    value={ragaFilter}
+                    onChange={(e) => onRagaFilterChange(e.target.value)}
+                  >
+                    <option value="">All Ragas</option>
+                    {availableRagas.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    id="stream-beat-filter"
+                    aria-label="Beat filter"
+                    className="select-control"
+                    value={beatFilter}
+                    onChange={(e) => onBeatFilterChange(e.target.value)}
+                  >
+                    {STREAM_BEAT_OPTIONS.map((opt) => (
+                      <option key={opt.value || 'all-beats'} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    id="stream-tempo-filter"
+                    aria-label="Speed filter"
+                    className="select-control"
+                    value={tempoFilter}
+                    onChange={(e) => onTempoFilterChange(e.target.value)}
+                  >
+                    {STREAM_TEMPO_OPTIONS.map((opt) => (
+                      <option key={opt.value || 'all-speeds'} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  {hasCustomFilters && onResetFilters && (
+                    <button type="button" className="btn btn-sm" onClick={onResetFilters}>
+                      Reset
+                    </button>
+                  )}
+                </>
+              )}
+
+              <div className="stream-desktop-toolbar-end">
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    fontSize: '0.8rem',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
                 >
-                  {deityChoices.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-
-                <label htmlFor="stream-raga-filter" className="field-hint" style={{ margin: 0 }}>
-                  Raga:
+                  <input type="checkbox" checked={autoPlay} onChange={onToggleAutoPlay} />
+                  <span>Auto-advance</span>
                 </label>
-                <select
-                  id="stream-raga-filter"
-                  className="select-control"
-                  style={{ width: 'auto', maxWidth: '185px' }}
-                  value={ragaFilter}
-                  onChange={(e) => onRagaFilterChange(e.target.value)}
-                >
-                  <option value="">All Ragas</option>
-                  {availableRagas.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
 
-                <label htmlFor="stream-beat-filter" className="field-hint" style={{ margin: 0 }}>
-                  Beat:
-                </label>
-                <select
-                  id="stream-beat-filter"
-                  className="select-control"
-                  style={{ width: 'auto', maxWidth: '175px' }}
-                  value={beatFilter}
-                  onChange={(e) => onBeatFilterChange(e.target.value)}
-                >
-                  {STREAM_BEAT_OPTIONS.map((opt) => (
-                    <option key={opt.value || 'all-beats'} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-
-                <label htmlFor="stream-tempo-filter" className="field-hint" style={{ margin: 0 }}>
-                  Speed:
-                </label>
-                <select
-                  id="stream-tempo-filter"
-                  className="select-control"
-                  style={{ width: 'auto', maxWidth: '150px' }}
-                  value={tempoFilter}
-                  onChange={(e) => onTempoFilterChange(e.target.value)}
-                >
-                  {STREAM_TEMPO_OPTIONS.map((opt) => (
-                    <option key={opt.value || 'all-speeds'} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-
-                {hasCustomFilters && onResetFilters && (
-                  <button type="button" className="btn btn-sm" onClick={onResetFilters}>
-                    Reset Filters
-                  </button>
-                )}
-              </>
-            )}
-
-            <label
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-                fontSize: '0.84rem',
-                cursor: 'pointer',
-              }}
-            >
-              <input type="checkbox" checked={autoPlay} onChange={onToggleAutoPlay} />
-              <span>Auto-advance</span>
-            </label>
-
-            <button type="button" className="btn btn-sm" onClick={onReshuffle}>
-              Reshuffle
-            </button>
+                <button type="button" className="btn btn-sm" onClick={onReshuffle}>
+                  🔀 Reshuffle
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
         </>
       )}
 
@@ -1009,7 +1019,9 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                 ]
                   .filter(Boolean)
                   .join(' ')
-              : 'stream-stage-card stream-now-playing-card'
+              : `stream-stage-card stream-now-playing-card ${
+                  isDesktopVideoStage ? 'stream-np-video-layout' : 'stream-np-audio-layout'
+                }`
           }
           role={minimized ? 'region' : undefined}
           aria-label={minimized ? `Minimized Bhajan Player: ${currentEntry.title}` : undefined}
@@ -1422,7 +1434,13 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                     </div>
 
                     {!tempPlaylistLabel && (
-                      <div className="stream-mobile-filter-grid">
+                      <>
+                        {multiFilterSummary ? (
+                          <div className="field-hint" style={{ margin: 0, fontSize: '0.74rem' }}>
+                            Active filters: <strong>{multiFilterSummary}</strong>
+                          </div>
+                        ) : null}
+                        <div className="stream-mobile-filter-grid">
                         {mode === 'discovery' && (
                           <select
                             aria-label="Language filter"
@@ -1487,6 +1505,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                           ))}
                         </select>
                       </div>
+                      </>
                     )}
 
                     <div className="stream-mobile-filter-footer">
@@ -2422,44 +2441,49 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
             ) : null
           ) : (
             <div className="np-versions-slot">
-              {(currentBhajan?.recordings?.length ?? 0) > 1 && (
-                <details className="versions-disclosure">
-                  <summary className="versions-summary">
-                    More Versions ({currentBhajan!.recordings.length}) · Playing:{' '}
-                    {activeRec?.label || activeRec?.id || 'Version'}
-                  </summary>
-                  <ul className="versions-list" aria-label="Available bhajan versions">
-                    {currentBhajan!.recordings.map((rec) => {
-                      const isActive = rec.id === activeRec?.id;
-                      const isDefault = Boolean(rec.isDefault || rec.id === defaultRecordingId);
-                      const isYt = Boolean(rec.youtubeVideoId);
-                      const dur =
-                        typeof rec.durationSec === 'number' && rec.durationSec > 0
-                          ? `${Math.floor(rec.durationSec / 60)}:${String(rec.durationSec % 60).padStart(2, '0')}`
-                          : null;
-                      return (
-                        <li key={rec.id}>
-                          <button
-                            type="button"
-                            className="version-option-btn"
-                            aria-pressed={isActive}
-                            onClick={() => setSelectedRecordingId(rec.id)}
-                          >
-                            <span>
-                              <strong>{rec.label || rec.id}</strong>
-                              {dur ? <span className="field-hint"> · {dur}</span> : null}
-                            </span>
-                            <span className="version-option-badges">
-                              <span className="badge">{isYt ? 'Video' : 'Audio'}</span>
-                              {isDefault && <span className="badge badge-pending">Default</span>}
-                              {isActive && <span className="badge badge-verified">Playing</span>}
-                            </span>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </details>
+              {(userQueue.length > 0 || upNextUpcoming.length > 0) && (
+                <section className="np-desktop-audio-upnext" aria-label="Coming Up Next">
+                  <div className="np-desktop-audio-upnext-head">
+                    <span className="np-desktop-audio-upnext-title">
+                      Coming Up Next ({upNextBadgeCount})
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setNowPlayingTab('up_next')}
+                    >
+                      View all
+                    </button>
+                  </div>
+                  <div className="np-desktop-audio-upnext-list">
+                    {userQueue.slice(0, 3).map((entry, idx) => (
+                      <button
+                        key={`rail-uq-${entry.id}`}
+                        type="button"
+                        className="np-desktop-upnext-row"
+                        onClick={() => onSelectUserQueueIndex?.(idx)}
+                      >
+                        <span className="np-desktop-upnext-title">{entry.title}</span>
+                        <span className="badge badge-pending">Queued</span>
+                      </button>
+                    ))}
+                    {upNextUpcoming
+                      .slice(0, Math.max(0, 5 - Math.min(3, userQueue.length)))
+                      .map((entry, offset) => (
+                        <button
+                          key={`rail-up-${entry.id}-${offset}`}
+                          type="button"
+                          className="np-desktop-upnext-row"
+                          onClick={() => onSelectQueueIndex(queueIndex + 1 + offset)}
+                        >
+                          <span className="np-desktop-upnext-title">{entry.title}</span>
+                          <span className="np-desktop-upnext-meta">
+                            {[entry.ragaName, entry.tempo].filter(Boolean).join(' · ') || 'Next'}
+                          </span>
+                        </button>
+                      ))}
+                  </div>
+                </section>
               )}
               <p className="kbd-shortcuts-hint">
                 Shortcuts: <kbd>Space</kbd> Play/Pause · <kbd>N</kbd>/<kbd>P</kbd> Next/Prev · {canLike ? <><kbd>L</kbd> Like · </> : null}<kbd>M</kbd> Mute · <kbd>/</kbd> Search

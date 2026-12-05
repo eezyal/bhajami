@@ -144,17 +144,6 @@ const DEITY_FILTERS = [
   'Sarva Dharma',
 ] as const;
 
-const HOME_INTENT_LANGUAGES: ReadonlyArray<{
-  value: StreamLanguageFilter;
-  label: string;
-}> = [
-  { value: 'english', label: 'English Bhajans' },
-  { value: 'tamil', label: 'Tamil' },
-  { value: 'telugu', label: 'Telugu' },
-  { value: 'japanese', label: 'Japanese' },
-  { value: 'spanish', label: 'Spanish' },
-];
-
 const MOBILE_LANG_CHIPS: ReadonlyArray<{
   value: StreamLanguageFilter;
   label: string;
@@ -1217,6 +1206,54 @@ export function JamStudioClient({
     setStreamRagas([]);
     setStreamTempos([]);
     setStreamSeed((s) => createRandomShuffleSeed(s));
+  }, []);
+
+  const handleLaunchHomeRadio = useCallback(() => {
+    setTempPlaylist(null);
+    setActiveUserEntry(null);
+    setStreamMode('discovery');
+    if (homeSelectedCount > 0) {
+      setStreamLanguages(homeSelectedLanguages);
+      setStreamTempos(homeSelectedTempos);
+      setStreamDeities(homeSelectedDeities);
+      setStreamRagas(homeSelectedRagas);
+      setStreamLanguage(
+        homeSelectedLanguages.length === 1
+          ? homeSelectedLanguages[0]
+          : homeSelectedLanguages.length === 0 && homeSelectedRagas.length > 0
+            ? 'all'
+            : 'sanskrit_hindi',
+      );
+      setStreamDeity(homeSelectedDeities.length === 1 ? homeSelectedDeities[0] : 'All');
+      setStreamRaga(homeSelectedRagas.length === 1 ? homeSelectedRagas[0] : '');
+      setStreamTempo(homeSelectedTempos.length === 1 ? homeSelectedTempos[0] : '');
+    } else {
+      setStreamLanguages([]);
+      setStreamDeities([]);
+      setStreamRagas([]);
+      setStreamTempos([]);
+      setStreamLanguage('sanskrit_hindi');
+      setStreamDeity('All');
+      setStreamRaga('');
+      setStreamTempo('');
+    }
+    setStreamBeat('');
+    setStreamSeed((s) => createRandomShuffleSeed(s));
+    setStreamSessionActive(true);
+    setActiveView('stream');
+  }, [
+    homeSelectedCount,
+    homeSelectedDeities,
+    homeSelectedLanguages,
+    homeSelectedRagas,
+    homeSelectedTempos,
+  ]);
+
+  const handleClearHomeFilters = useCallback(() => {
+    setHomeSelectedLanguages([]);
+    setHomeSelectedTempos([]);
+    setHomeSelectedDeities([]);
+    setHomeSelectedRagas([]);
   }, []);
 
   const streamQueueRef = useRef(streamQueue);
@@ -2433,7 +2470,7 @@ export function JamStudioClient({
               aria-current={activeView === 'stream' ? 'page' : undefined}
               onClick={() => setActiveView('stream')}
             >
-              Stream Radio
+              Stream<span className="nav-label-desktop-wide"> Radio</span>
             </button>
             {isSignedInAccount && (
               <button
@@ -2870,46 +2907,8 @@ export function JamStudioClient({
                     <button
                       type="button"
                       className={`btn btn-sm home-mobile-radio-btn${homeSelectedCount > 0 ? ' home-mobile-radio-btn-armed' : ''}`}
-                      onClick={() => {
-                        setTempPlaylist(null);
-                        setActiveUserEntry(null);
-                        setStreamMode('discovery');
-                        if (homeSelectedCount > 0) {
-                          setStreamLanguages(homeSelectedLanguages);
-                          setStreamTempos(homeSelectedTempos);
-                          setStreamDeities(homeSelectedDeities);
-                          setStreamRagas(homeSelectedRagas);
-                          setStreamLanguage(
-                            homeSelectedLanguages.length === 1
-                              ? homeSelectedLanguages[0]
-                              : homeSelectedLanguages.length === 0 && homeSelectedRagas.length > 0
-                                ? 'all'
-                                : 'sanskrit_hindi',
-                          );
-                          setStreamDeity(
-                            homeSelectedDeities.length === 1 ? homeSelectedDeities[0] : 'All',
-                          );
-                          setStreamRaga(
-                            homeSelectedRagas.length === 1 ? homeSelectedRagas[0] : '',
-                          );
-                          setStreamTempo(
-                            homeSelectedTempos.length === 1 ? homeSelectedTempos[0] : '',
-                          );
-                        } else {
-                          setStreamLanguages([]);
-                          setStreamDeities([]);
-                          setStreamRagas([]);
-                          setStreamTempos([]);
-                          setStreamLanguage('sanskrit_hindi');
-                          setStreamDeity('All');
-                          setStreamRaga('');
-                          setStreamTempo('');
-                        }
-                        setStreamBeat('');
-                        setStreamSeed((s) => createRandomShuffleSeed(s));
-                        setStreamSessionActive(true);
-                        setActiveView('stream');
-                      }}
+                      title="Start Radio Stream (Sanskrit / Hindi by default, or using selected filters)"
+                      onClick={handleLaunchHomeRadio}
                     >
                       <RadioWaveIcon size={16} />
                       <span>
@@ -2960,243 +2959,121 @@ export function JamStudioClient({
                         }}
                       >
                         ♥ Liked
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div className="home-intent-top">
-                  <div className="home-hero-actions">
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      onClick={() => {
-                        setTempPlaylist(null);
-                        setActiveUserEntry(null);
-                        setStreamMode('discovery');
-                        setStreamLanguage('sanskrit_hindi');
-                        setStreamDeity('All');
-                        setStreamRaga('');
-                        setStreamBeat('');
-                        setStreamTempo('');
-                        setStreamSeed((s) => createRandomShuffleSeed(s));
-                        setStreamSessionActive(true);
-                        setActiveView('stream');
-                      }}
-                    >
-                      ▶ Random Stream (Sanskrit / Hindi)
-                    </button>
-                    {isSignedInAccount && canShowForYou && (
-                      <button
-                        type="button"
-                        className="btn btn-success"
-                        onClick={() => {
-                          setTempPlaylist(null);
-                          setActiveUserEntry(null);
-                          setStreamMode('for_you');
-                          setStreamSeed((s) => createRandomShuffleSeed(s));
-                          setStreamSessionActive(true);
-                          setActiveView('stream');
-                        }}
-                      >
-                        ✨ For You
-                      </button>
-                    )}
-                    {isSignedInAccount && (
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => {
-                          setTempPlaylist(null);
-                          setActiveUserEntry(null);
-                          setStreamMode('liked_only');
-                          setStreamDeity('All');
-                          setStreamRaga('');
-                          setStreamBeat('');
-                          setStreamTempo('');
-                          setStreamSeed((s) => createRandomShuffleSeed(s));
-                          setStreamSessionActive(true);
-                          setActiveView('stream');
-                        }}
-                      >
-                        ♥ Liked Radio ({likedEntries.length})
+                        <span className="desktop-only-inline"> ({likedEntries.length})</span>
                       </button>
                     )}
                   </div>
                 </div>
 
-                <div className="intent-pill-rail" role="group" aria-label="Start stream by language, tempo, or deity">
-                  {HOME_INTENT_LANGUAGES.map((lang) => (
-                    <button
-                      key={`lang-${lang.value}`}
-                      type="button"
-                      className="chip"
-                      onClick={() => {
-                        setTempPlaylist(null);
-                        setActiveUserEntry(null);
-                        setStreamMode('discovery');
-                        setStreamLanguage(lang.value);
-                        setStreamDeity('All');
-                        setStreamRaga('');
-                        setStreamBeat('');
-                        setStreamTempo('');
-                        setStreamSeed((s) => createRandomShuffleSeed(s));
-                        setActiveView('stream');
-                      }}
-                    >
-                      ▶ {lang.label}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    className="chip"
-                    onClick={() => {
-                      setTempPlaylist(null);
-                      setActiveUserEntry(null);
-                      setStreamMode('discovery');
-                      setStreamLanguage('sanskrit_hindi');
-                      setStreamDeity('All');
-                      setStreamRaga('');
-                      setStreamBeat('');
-                      setStreamTempo('Slow');
-                      setStreamSeed((s) => createRandomShuffleSeed(s));
-                      setActiveView('stream');
-                    }}
-                  >
-                    ▶ Slow &amp; Meditative
-                  </button>
-                  <button
-                    type="button"
-                    className="chip"
-                    onClick={() => {
-                      setTempPlaylist(null);
-                      setActiveUserEntry(null);
-                      setStreamMode('discovery');
-                      setStreamLanguage('sanskrit_hindi');
-                      setStreamDeity('All');
-                      setStreamRaga('');
-                      setStreamBeat('');
-                      setStreamTempo('Fast');
-                      setStreamSeed((s) => createRandomShuffleSeed(s));
-                      setActiveView('stream');
-                    }}
-                  >
-                    ▶ Fast &amp; Upbeat
-                  </button>
-                  {DEITY_FILTERS.filter((d) => d !== 'All').map((d) => (
-                    <button
-                      key={`intent-deity-${d}`}
-                      type="button"
-                      className="chip"
-                      onClick={() => {
-                        setTempPlaylist(null);
-                        setActiveUserEntry(null);
-                        setStreamMode('discovery');
-                        setStreamLanguage('sanskrit_hindi');
-                        setStreamDeity(d);
-                        setStreamRaga('');
-                        setStreamBeat('');
-                        setStreamTempo('');
-                        setStreamSeed((s) => createRandomShuffleSeed(s));
-                        setActiveView('stream');
-                      }}
-                    >
-                      ▶ {d}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="intent-rows-mobile" aria-label="Quick Stream Criteria Filters">
-                  <div className="intent-row-rail" role="group" aria-label="Filter by Language (multiple choice)">
-                    {MOBILE_LANG_CHIPS.map((lang) => {
-                      const selected = homeSelectedLanguages.includes(lang.value);
-                      return (
-                        <button
-                          key={`m-lang-${lang.value}`}
-                          type="button"
-                          className="chip chip-compact"
-                          aria-pressed={selected}
-                          onClick={() =>
-                            setHomeSelectedLanguages((prev) => toggleFilterValue(prev, lang.value))
-                          }
-                        >
-                          {lang.label}
-                        </button>
-                      );
-                    })}
+                <div className="intent-rows-mobile intent-criteria-grid" aria-label="Quick Stream Criteria Filters">
+                  <div className="intent-criteria-group">
+                    <span className="intent-group-label">Language</span>
+                    <div className="intent-row-rail" role="group" aria-label="Filter by Language (multiple choice)">
+                      {MOBILE_LANG_CHIPS.map((lang) => {
+                        const selected = homeSelectedLanguages.includes(lang.value);
+                        return (
+                          <button
+                            key={`m-lang-${lang.value}`}
+                            type="button"
+                            className="chip chip-compact"
+                            aria-pressed={selected}
+                            onClick={() =>
+                              setHomeSelectedLanguages((prev) => toggleFilterValue(prev, lang.value))
+                            }
+                          >
+                            {lang.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="intent-row-rail" role="group" aria-label="Filter by Cadence (multiple choice)">
-                    {MOBILE_TEMPO_CHIPS.map((tempo) => {
-                      const selected = homeSelectedTempos.includes(tempo.value);
-                      return (
-                        <button
-                          key={`m-tempo-${tempo.value}`}
-                          type="button"
-                          className="chip chip-compact"
-                          aria-pressed={selected}
-                          onClick={() =>
-                            setHomeSelectedTempos((prev) => toggleFilterValue(prev, tempo.value))
-                          }
-                        >
-                          {tempo.label}
-                        </button>
-                      );
-                    })}
+                  <div className="intent-criteria-group">
+                    <span className="intent-group-label">Cadence</span>
+                    <div className="intent-row-rail" role="group" aria-label="Filter by Cadence (multiple choice)">
+                      {MOBILE_TEMPO_CHIPS.map((tempo) => {
+                        const selected = homeSelectedTempos.includes(tempo.value);
+                        return (
+                          <button
+                            key={`m-tempo-${tempo.value}`}
+                            type="button"
+                            className="chip chip-compact"
+                            aria-pressed={selected}
+                            onClick={() =>
+                              setHomeSelectedTempos((prev) => toggleFilterValue(prev, tempo.value))
+                            }
+                          >
+                            {tempo.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="intent-row-rail" role="group" aria-label="Filter by Deity (multiple choice)">
-                    {MOBILE_DEITY_CHIPS.map((deity) => {
-                      const selected = homeSelectedDeities.includes(deity);
-                      return (
-                        <button
-                          key={`m-deity-${deity}`}
-                          type="button"
-                          className="chip chip-compact"
-                          aria-pressed={selected}
-                          onClick={() =>
-                            setHomeSelectedDeities((prev) => toggleFilterValue(prev, deity))
-                          }
-                        >
-                          {deity}
-                        </button>
-                      );
-                    })}
+                  <div className="intent-criteria-group">
+                    <span className="intent-group-label">Deity</span>
+                    <div className="intent-row-rail" role="group" aria-label="Filter by Deity (multiple choice)">
+                      {MOBILE_DEITY_CHIPS.map((deity) => {
+                        const selected = homeSelectedDeities.includes(deity);
+                        return (
+                          <button
+                            key={`m-deity-${deity}`}
+                            type="button"
+                            className="chip chip-compact"
+                            aria-pressed={selected}
+                            onClick={() =>
+                              setHomeSelectedDeities((prev) => toggleFilterValue(prev, deity))
+                            }
+                          >
+                            {deity}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="intent-row-rail" role="group" aria-label="Filter by Raga (multiple choice)">
-                    {MOBILE_RAGA_CHIPS.map((raga) => {
-                      const selected = homeSelectedRagas.includes(raga.value);
-                      return (
-                        <button
-                          key={`m-raga-${raga.value}`}
-                          type="button"
-                          className="chip chip-compact"
-                          aria-pressed={selected}
-                          onClick={() =>
-                            setHomeSelectedRagas((prev) => toggleFilterValue(prev, raga.value))
-                          }
-                        >
-                          {raga.label}
-                        </button>
-                      );
-                    })}
+                  <div className="intent-criteria-group">
+                    <span className="intent-group-label">Raga</span>
+                    <div className="intent-row-rail" role="group" aria-label="Filter by Raga (multiple choice)">
+                      {MOBILE_RAGA_CHIPS.map((raga) => {
+                        const selected = homeSelectedRagas.includes(raga.value);
+                        return (
+                          <button
+                            key={`m-raga-${raga.value}`}
+                            type="button"
+                            className="chip chip-compact"
+                            aria-pressed={selected}
+                            onClick={() =>
+                              setHomeSelectedRagas((prev) => toggleFilterValue(prev, raga.value))
+                            }
+                          >
+                            {raga.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                   {homeSelectedCount > 0 && (
                     <div className="home-intent-selection-bar" aria-live="polite">
                       <span>
                         {homeIntentMatchCount ?? 0}{' '}
-                        {homeIntentMatchCount === 1 ? 'bhajan matches' : 'bhajans match'} · Tap{' '}
-                        <strong>Radio</strong> above
+                        {homeIntentMatchCount === 1 ? 'bhajan matches' : 'bhajans match'}
+                        <span className="desktop-only-inline"> · OR within group, AND across</span>
+                        <span className="mobile-only-inline"> · Tap <strong>Radio</strong> above</span>
                       </span>
-                      <button
-                        type="button"
-                        className="chip chip-compact"
-                        onClick={() => {
-                          setHomeSelectedLanguages([]);
-                          setHomeSelectedTempos([]);
-                          setHomeSelectedDeities([]);
-                          setHomeSelectedRagas([]);
-                        }}
-                      >
-                        Clear
-                      </button>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary desktop-only-inline"
+                          onClick={handleLaunchHomeRadio}
+                        >
+                          ▶ Start Radio
+                        </button>
+                        <button
+                          type="button"
+                          className="chip chip-compact"
+                          onClick={handleClearHomeFilters}
+                        >
+                          Clear
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -3452,6 +3329,12 @@ export function JamStudioClient({
               setActiveUserEntry(null);
               setStreamTempos([]);
               setStreamTempo(next);
+            }}
+            activeMultiFilters={{
+              languages: streamLanguages,
+              deities: streamDeities,
+              ragas: streamRagas,
+              tempos: streamTempos,
             }}
             onResetFilters={resetStreamFilters}
             deityChoices={DEITY_FILTERS}

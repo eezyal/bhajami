@@ -260,10 +260,10 @@ export function ThemeToggle() {
     setFallbackOpen((prev) => !prev);
   };
 
-  const triggerLabel =
+  const themeShortLabel =
     themePref === 'system'
-      ? `Theme: Auto (${systemResolvedTheme.shortName})`
-      : `Theme: ${activeTheme.shortName}`;
+      ? `Auto (${systemResolvedTheme.shortName})`
+      : activeTheme.shortName;
 
   const anchorStyle = { '--theme-anchor': `--theme-trigger-${rawId}` } as React.CSSProperties;
 
@@ -282,7 +282,10 @@ export function ThemeToggle() {
           <span className="theme-swatch-dot" style={{ backgroundColor: activeTheme.bg }} />
           <span className="theme-swatch-dot" style={{ backgroundColor: activeTheme.accent }} />
         </span>
-        <span className="theme-trigger-text">{triggerLabel}</span>
+        <span className="theme-trigger-text">
+          <span className="theme-trigger-prefix">Theme: </span>
+          {themeShortLabel}
+        </span>
       </button>
 
       <div

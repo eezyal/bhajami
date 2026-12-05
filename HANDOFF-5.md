@@ -61,6 +61,10 @@
 7. **Multi-Select 4-Row Mobile Home Radio Criteria Picker (`f43b92b`)**:
    - Extended `buildStreamQueue` ([recommendations.ts](./packages/shared/src/recommendations.ts)) with `languageFilters`, `tempoFilters`, `deityFilters`, and `ragaFilters` (**OR** within each row, **AND** across rows).
    - Updated Web mobile ([JamStudioClient.tsx](./apps/web/src/components/JamStudioClient.tsx), [globals.css](./apps/web/src/app/globals.css)) and Expo Native ([apps/mobile/App.tsx](./apps/mobile/App.tsx)): tapping chips toggles multi-select pills (now including `Sanskrit / Hindi` in Row 1) with a live match count + `Clear` bar, and tapping the top **`Radio`** button queries & launches the filtered Radio stream.
+8. **Desktop Space Optimization & Home Multi-Select Parity (Web)**:
+   - Unified Web Home ([JamStudioClient.tsx](./apps/web/src/components/JamStudioClient.tsx), [globals.css](./apps/web/src/app/globals.css)) so Desktop adopts the single greeting + `Radio (N)` / `For You` / `Liked` top row and a `2 × 2` labeled multi-select criteria grid (`Language`, `Cadence`, `Deity`, `Raga` — wrapping all chips visibly with OR/AND semantics and `▶ Start Radio` / `Clear`).
+   - Compacted the `1024px+` sticky header into a single non-wrapping row (progressive `ThemeToggle` & `Admin` label compacting in [ThemeToggle.tsx](./apps/web/src/components/ThemeToggle.tsx), [JamStudioClient.tsx](./apps/web/src/components/JamStudioClient.tsx), and [globals.css](./apps/web/src/app/globals.css)).
+   - Overhauled Desktop Stream Radio ([StreamRadioView.tsx](./apps/web/src/components/StreamRadioView.tsx), [globals.css](./apps/web/src/app/globals.css)) with a slim 1-row filter toolbar (displaying any active Home multi-select `Filters:` summary badge) and an adaptive `>= 1024px` grid (`stream-np-audio-layout` ~35%/65% Audio player + inline **Coming Up Next** rail beside a taller `calc(100dvh - 175px)` Lyrics panel vs balanced `stream-np-video-layout` for `16:9` YouTube).
 
 ---
 
@@ -68,8 +72,8 @@
 
 ### Quick Optional Tweaks
 1. **Gmail Sender Avatar for `admin@bhajamisai.app`**: Create a free non-Gmail Google Account at `https://accounts.google.com/signup` choosing *"Use your existing email"* (`admin@bhajamisai.app`), verify via Cloudflare forwarding code, set name to `bhaJamISai Moderation`, and upload [icon-gold.png](./apps/web/public/images/brand/icon-gold.png) as the public Google profile photo.
-2. **Desktop Home Parity (if desired)**: Evaluate whether Desktop (`>= 768px`) should keep its quick 1-click chips or also adopt the 4-row multi-select criteria bar.
-3. **Exact-Minute Cloud Sync (optional, \$0)**: Currently off-peak GitHub cron is `37 7 * * *`; if exact timing is ever needed instead of GitHub's best-effort queue, create a free Google Cloud Scheduler job in `saibhajanverse` triggering GitHub `workflow_dispatch`.
+2. **Exact-Minute Cloud Sync (optional, \$0)**: Currently off-peak GitHub cron is `37 7 * * *`; if exact timing is ever needed instead of GitHub's best-effort queue, create a free Google Cloud Scheduler job in `saibhajanverse` triggering GitHub `workflow_dispatch`.
+3. **Remaining Wide-Screen Desktop Density (if desired)**: Multi-column Liked + Saved Setlists split, compact `✎` icon on Home `.rec-card`, and 2-column `.centers-pool-grid` remain optional future polish.
 
 ### Next Major Tracks
 1. **Track A — Web Beta QA (`https://bhajamisai.app`)**:
