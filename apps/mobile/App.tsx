@@ -170,12 +170,17 @@ const MOBILE_INTENT_LANGUAGES: ReadonlyArray<{
   value: StreamLanguageFilter;
   label: string;
 }> = [
+  { value: 'sanskrit_hindi', label: 'Sanskrit / Hindi' },
   { value: 'english', label: 'English Bhajans' },
   { value: 'spanish', label: 'Spanish' },
   { value: 'telugu', label: 'Telugu' },
   { value: 'tamil', label: 'Tamil' },
   { value: 'japanese', label: 'Japanese' },
 ];
+
+function toggleFilterValue<T>(list: readonly T[], value: T): T[] {
+  return list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
+}
 
 const MOBILE_TEMPO_CHIPS: ReadonlyArray<{
   value: string;
@@ -394,6 +399,14 @@ export default function App() {
   const [streamRaga, setStreamRaga] = useState<string>('');
   const [streamBeat, setStreamBeat] = useState<string>('');
   const [streamTempo, setStreamTempo] = useState<string>('');
+  const [streamLanguages, setStreamLanguages] = useState<StreamLanguageFilter[]>([]);
+  const [streamDeities, setStreamDeities] = useState<string[]>([]);
+  const [streamRagas, setStreamRagas] = useState<string[]>([]);
+  const [streamTempos, setStreamTempos] = useState<string[]>([]);
+  const [homeSelectedLanguages, setHomeSelectedLanguages] = useState<StreamLanguageFilter[]>([]);
+  const [homeSelectedTempos, setHomeSelectedTempos] = useState<string[]>([]);
+  const [homeSelectedDeities, setHomeSelectedDeities] = useState<string[]>([]);
+  const [homeSelectedRagas, setHomeSelectedRagas] = useState<string[]>([]);
   const [homeDiscoverSeed, setHomeDiscoverSeed] = useState(() => createRandomShuffleSeed());
   const [streamSeed, setStreamSeed] = useState(() => createRandomShuffleSeed());
   const [nowPlayingTab, setNowPlayingTab] = useState<MobileNowPlayingTab>('lyrics');
@@ -1042,10 +1055,14 @@ export default function App() {
       mode: streamMode,
       likedIds: likedIdsRef.current,
       languageFilter: streamMode === 'discovery' ? streamLanguage : 'all',
+      languageFilters: streamMode === 'discovery' ? streamLanguages : [],
       deityFilter: streamDeity,
+      deityFilters: streamDeities,
       ragaFilter: streamRaga,
+      ragaFilters: streamRagas,
       beatFilter: streamBeat,
       tempoFilter: streamTempo,
+      tempoFilters: streamTempos,
       seed: streamSeed,
     });
     if (!pinnedStreamEntry) return base;
@@ -1054,12 +1071,16 @@ export default function App() {
     catalogIndex.entries,
     pinnedStreamEntry,
     streamBeat,
+    streamDeities,
     streamDeity,
     streamLanguage,
+    streamLanguages,
     streamMode,
     streamRaga,
+    streamRagas,
     streamSeed,
     streamTempo,
+    streamTempos,
     tempPlaylist,
   ]);
 
@@ -1067,7 +1088,47 @@ export default function App() {
     setPinnedStreamEntry(null);
     setActiveUserEntry(null);
     setStreamIdx(0);
-  }, [streamBeat, streamDeity, streamLanguage, streamMode, streamRaga, streamSeed, streamTempo]);
+  }, [
+    streamBeat,
+    streamDeities,
+    streamDeity,
+    streamLanguage,
+    streamLanguages,
+    streamMode,
+    streamRaga,
+    streamRagas,
+    streamSeed,
+    streamTempo,
+    streamTempos,
+  ]);
+
+  const homeSelectedCount =
+    homeSelectedLanguages.length +
+    homeSelectedTempos.length +
+    homeSelectedDeities.length +
+    homeSelectedRagas.length;
+
+  const homeIntentMatchCount = useMemo(() => {
+    if (homeSelectedCount === 0) return null;
+    return buildStreamQueue(catalogIndex.entries, {
+      mode: 'discovery',
+      likedIds: likedIdsRef.current,
+      languageFilter:
+        homeSelectedLanguages.length === 0 && homeSelectedRagas.length > 0 ? 'all' : 'sanskrit_hindi',
+      languageFilters: homeSelectedLanguages,
+      deityFilters: homeSelectedDeities,
+      ragaFilters: homeSelectedRagas,
+      tempoFilters: homeSelectedTempos,
+      seed: 1,
+    }).length;
+  }, [
+    catalogIndex.entries,
+    homeSelectedCount,
+    homeSelectedDeities,
+    homeSelectedLanguages,
+    homeSelectedRagas,
+    homeSelectedTempos,
+  ]);
 
   const safeStreamIdx =
     streamQueue.length > 0 ? Math.min(streamIdx, streamQueue.length - 1) : 0;
@@ -1091,6 +1152,10 @@ export default function App() {
       streamRaga !== '' ||
       streamBeat !== '' ||
       streamTempo !== '' ||
+      streamDeities.length > 0 ||
+      streamRagas.length > 0 ||
+      streamTempos.length > 0 ||
+      streamLanguages.length > 0 ||
       (streamMode === 'discovery' && streamLanguage !== 'sanskrit_hindi'),
   );
 
@@ -1102,6 +1167,10 @@ export default function App() {
     setStreamRaga('');
     setStreamBeat('');
     setStreamTempo('');
+    setStreamLanguages([]);
+    setStreamDeities([]);
+    setStreamRagas([]);
+    setStreamTempos([]);
     setStreamSeed((s) => createRandomShuffleSeed(s));
   }, []);
 
@@ -2567,29 +2636,77 @@ export default function App() {
                       setTempPlaylist(null);
                       setActiveUserEntry(null);
                       setStreamMode('discovery');
-                      setStreamLanguage('sanskrit_hindi');
-                      setStreamDeity('All');
-                      setStreamRaga('');
+                      if (homeSelectedCount > 0) {
+                        setStreamLanguages(homeSelectedLanguages);
+                        setStreamTempos(homeSelectedTempos);
+                        setStreamDeities(homeSelectedDeities);
+                        setStreamRagas(homeSelectedRagas);
+                        setStreamLanguage(
+                          homeSelectedLanguages.length === 1
+                            ? homeSelectedLanguages[0]
+                            : homeSelectedLanguages.length === 0 && homeSelectedRagas.length > 0
+                              ? 'all'
+                              : 'sanskrit_hindi',
+                        );
+                        setStreamDeity(
+                          homeSelectedDeities.length === 1 ? homeSelectedDeities[0] : 'All',
+                        );
+                        setStreamRaga(
+                          homeSelectedRagas.length === 1 ? homeSelectedRagas[0] : '',
+                        );
+                        setStreamTempo(
+                          homeSelectedTempos.length === 1 ? homeSelectedTempos[0] : '',
+                        );
+                      } else {
+                        setStreamLanguages([]);
+                        setStreamDeities([]);
+                        setStreamRagas([]);
+                        setStreamTempos([]);
+                        setStreamLanguage('sanskrit_hindi');
+                        setStreamDeity('All');
+                        setStreamRaga('');
+                        setStreamTempo('');
+                      }
                       setStreamBeat('');
-                      setStreamTempo('');
                       setStreamSeed((s) => createRandomShuffleSeed(s));
                       setStreamSessionActive(true);
                       setActiveTab('stream');
                     }}
-                    accessibilityLabel="Start Radio stream"
+                    accessibilityLabel={
+                      homeSelectedCount > 0
+                        ? `Start Radio stream matching ${homeIntentMatchCount ?? 0} bhajans`
+                        : 'Start Radio stream'
+                    }
                     style={[
                       styles.greetingActionPill,
-                      { borderColor: theme.accent, backgroundColor: theme.surfaceRaised },
+                      homeSelectedCount > 0
+                        ? { borderColor: theme.accent, backgroundColor: theme.accent }
+                        : { borderColor: theme.accent, backgroundColor: theme.surfaceRaised },
                     ]}
                   >
-                    <RadioWaveIcon size={15} waveColor={theme.text} accentColor={theme.accent} />
-                    <Text style={[styles.greetingActionText, { color: theme.text }]}>Radio</Text>
+                    <RadioWaveIcon
+                      size={15}
+                      waveColor={homeSelectedCount > 0 ? theme.accentText : theme.text}
+                      accentColor={homeSelectedCount > 0 ? theme.accentText : theme.accent}
+                    />
+                    <Text
+                      style={[
+                        styles.greetingActionText,
+                        { color: homeSelectedCount > 0 ? theme.accentText : theme.text },
+                      ]}
+                    >
+                      {homeSelectedCount > 0 ? `Radio (${homeIntentMatchCount ?? 0})` : 'Radio'}
+                    </Text>
                   </Pressable>
                   {canShowForYou && (
                     <Pressable
                       onPress={() => {
                         setTempPlaylist(null);
                         setActiveUserEntry(null);
+                        setStreamLanguages([]);
+                        setStreamDeities([]);
+                        setStreamRagas([]);
+                        setStreamTempos([]);
                         setStreamMode('for_you');
                         setStreamSeed((s) => createRandomShuffleSeed(s));
                         setStreamSessionActive(true);
@@ -2609,6 +2726,10 @@ export default function App() {
                       onPress={() => {
                         setTempPlaylist(null);
                         setActiveUserEntry(null);
+                        setStreamLanguages([]);
+                        setStreamDeities([]);
+                        setStreamRagas([]);
+                        setStreamTempos([]);
                         setStreamMode('liked_only');
                         setStreamDeity('All');
                         setStreamRaga('');
@@ -2655,138 +2776,183 @@ export default function App() {
                 />
 
                 {!deferredHomeQuery.trim() && (
-                  <View
-                    style={
-                      isPhoneLandscape ? styles.intentRowsGridLandscape : styles.intentRowsStack
-                    }
-                  >
-                    <View style={isPhoneLandscape ? styles.intentGridCellLandscape : undefined}>
-                      <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        style={styles.chipsRow}
-                      >
-                        {MOBILE_INTENT_LANGUAGES.map((lang) => (
-                          <Pressable
-                            key={`mob-lang-${lang.value}`}
-                            onPress={() => {
-                              setTempPlaylist(null);
-                              setActiveUserEntry(null);
-                              setStreamMode('discovery');
-                              setStreamLanguage(lang.value);
-                              setStreamDeity('All');
-                              setStreamRaga('');
-                              setStreamBeat('');
-                              setStreamTempo('');
-                              setStreamSeed((s) => createRandomShuffleSeed(s));
-                              setStreamSessionActive(true);
-                              setActiveTab('stream');
-                            }}
-                            style={[styles.chipCompact, { backgroundColor: theme.chipBg }]}
-                          >
-                            <Text style={{ color: theme.text, fontSize: 11.5, fontWeight: '600' }}>
-                              {lang.label}
-                            </Text>
-                          </Pressable>
-                        ))}
-                      </ScrollView>
-                    </View>
+                  <View style={{ gap: 6 }}>
+                    <View
+                      style={
+                        isPhoneLandscape ? styles.intentRowsGridLandscape : styles.intentRowsStack
+                      }
+                    >
+                      <View style={isPhoneLandscape ? styles.intentGridCellLandscape : undefined}>
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          style={styles.chipsRow}
+                        >
+                          {MOBILE_INTENT_LANGUAGES.map((lang) => {
+                            const selected = homeSelectedLanguages.includes(lang.value);
+                            return (
+                              <Pressable
+                                key={`mob-lang-${lang.value}`}
+                                onPress={() =>
+                                  setHomeSelectedLanguages((prev) =>
+                                    toggleFilterValue(prev, lang.value),
+                                  )
+                                }
+                                accessibilityRole="button"
+                                accessibilityState={{ selected }}
+                                style={[
+                                  styles.chipCompact,
+                                  { backgroundColor: selected ? theme.accent : theme.chipBg },
+                                ]}
+                              >
+                                <Text
+                                  style={{
+                                    color: selected ? theme.accentText : theme.text,
+                                    fontSize: 11.5,
+                                    fontWeight: '600',
+                                  }}
+                                >
+                                  {lang.label}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </ScrollView>
+                      </View>
 
-                    <View style={isPhoneLandscape ? styles.intentGridCellLandscape : undefined}>
-                      <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        style={styles.chipsRow}
-                      >
-                        {MOBILE_TEMPO_CHIPS.map((tempo) => (
-                          <Pressable
-                            key={`mob-tempo-${tempo.value}`}
-                            onPress={() => {
-                              setTempPlaylist(null);
-                              setActiveUserEntry(null);
-                              setStreamMode('discovery');
-                              setStreamLanguage('sanskrit_hindi');
-                              setStreamDeity('All');
-                              setStreamRaga('');
-                              setStreamBeat('');
-                              setStreamTempo(tempo.value);
-                              setStreamSeed((s) => createRandomShuffleSeed(s));
-                              setStreamSessionActive(true);
-                              setActiveTab('stream');
-                            }}
-                            style={[styles.chipCompact, { backgroundColor: theme.chipBg }]}
-                          >
-                            <Text style={{ color: theme.text, fontSize: 11.5, fontWeight: '600' }}>
-                              {tempo.label}
-                            </Text>
-                          </Pressable>
-                        ))}
-                      </ScrollView>
-                    </View>
+                      <View style={isPhoneLandscape ? styles.intentGridCellLandscape : undefined}>
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          style={styles.chipsRow}
+                        >
+                          {MOBILE_TEMPO_CHIPS.map((tempo) => {
+                            const selected = homeSelectedTempos.includes(tempo.value);
+                            return (
+                              <Pressable
+                                key={`mob-tempo-${tempo.value}`}
+                                onPress={() =>
+                                  setHomeSelectedTempos((prev) =>
+                                    toggleFilterValue(prev, tempo.value),
+                                  )
+                                }
+                                accessibilityRole="button"
+                                accessibilityState={{ selected }}
+                                style={[
+                                  styles.chipCompact,
+                                  { backgroundColor: selected ? theme.accent : theme.chipBg },
+                                ]}
+                              >
+                                <Text
+                                  style={{
+                                    color: selected ? theme.accentText : theme.text,
+                                    fontSize: 11.5,
+                                    fontWeight: '600',
+                                  }}
+                                >
+                                  {tempo.label}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </ScrollView>
+                      </View>
 
-                    <View style={isPhoneLandscape ? styles.intentGridCellLandscape : undefined}>
-                      <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        style={styles.chipsRow}
-                      >
-                        {MOBILE_DEITY_CHIPS.map((deity) => (
-                          <Pressable
-                            key={`mob-deity-${deity}`}
-                            onPress={() => {
-                              setTempPlaylist(null);
-                              setActiveUserEntry(null);
-                              setStreamMode('discovery');
-                              setStreamLanguage('sanskrit_hindi');
-                              setStreamDeity(deity);
-                              setStreamRaga('');
-                              setStreamBeat('');
-                              setStreamTempo('');
-                              setStreamSeed((s) => createRandomShuffleSeed(s));
-                              setStreamSessionActive(true);
-                              setActiveTab('stream');
-                            }}
-                            style={[styles.chipCompact, { backgroundColor: theme.chipBg }]}
-                          >
-                            <Text style={{ color: theme.text, fontSize: 11.5, fontWeight: '600' }}>
-                              {deity}
-                            </Text>
-                          </Pressable>
-                        ))}
-                      </ScrollView>
-                    </View>
+                      <View style={isPhoneLandscape ? styles.intentGridCellLandscape : undefined}>
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          style={styles.chipsRow}
+                        >
+                          {MOBILE_DEITY_CHIPS.map((deity) => {
+                            const selected = homeSelectedDeities.includes(deity);
+                            return (
+                              <Pressable
+                                key={`mob-deity-${deity}`}
+                                onPress={() =>
+                                  setHomeSelectedDeities((prev) => toggleFilterValue(prev, deity))
+                                }
+                                accessibilityRole="button"
+                                accessibilityState={{ selected }}
+                                style={[
+                                  styles.chipCompact,
+                                  { backgroundColor: selected ? theme.accent : theme.chipBg },
+                                ]}
+                              >
+                                <Text
+                                  style={{
+                                    color: selected ? theme.accentText : theme.text,
+                                    fontSize: 11.5,
+                                    fontWeight: '600',
+                                  }}
+                                >
+                                  {deity}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </ScrollView>
+                      </View>
 
-                    <View style={isPhoneLandscape ? styles.intentGridCellLandscape : undefined}>
-                      <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        style={styles.chipsRow}
-                      >
-                        {MOBILE_RAGA_CHIPS.map((raga) => (
-                          <Pressable
-                            key={`mob-raga-${raga.value}`}
-                            onPress={() => {
-                              setTempPlaylist(null);
-                              setActiveUserEntry(null);
-                              setStreamMode('discovery');
-                              setStreamLanguage('all');
-                              setStreamDeity('All');
-                              setStreamRaga(raga.value);
-                              setStreamBeat('');
-                              setStreamTempo('');
-                              setStreamSeed((s) => createRandomShuffleSeed(s));
-                              setStreamSessionActive(true);
-                              setActiveTab('stream');
-                            }}
-                            style={[styles.chipCompact, { backgroundColor: theme.chipBg }]}
-                          >
-                            <Text style={{ color: theme.text, fontSize: 11.5, fontWeight: '600' }}>
-                              {raga.label}
-                            </Text>
-                          </Pressable>
-                        ))}
-                      </ScrollView>
+                      <View style={isPhoneLandscape ? styles.intentGridCellLandscape : undefined}>
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          style={styles.chipsRow}
+                        >
+                          {MOBILE_RAGA_CHIPS.map((raga) => {
+                            const selected = homeSelectedRagas.includes(raga.value);
+                            return (
+                              <Pressable
+                                key={`mob-raga-${raga.value}`}
+                                onPress={() =>
+                                  setHomeSelectedRagas((prev) =>
+                                    toggleFilterValue(prev, raga.value),
+                                  )
+                                }
+                                accessibilityRole="button"
+                                accessibilityState={{ selected }}
+                                style={[
+                                  styles.chipCompact,
+                                  { backgroundColor: selected ? theme.accent : theme.chipBg },
+                                ]}
+                              >
+                                <Text
+                                  style={{
+                                    color: selected ? theme.accentText : theme.text,
+                                    fontSize: 11.5,
+                                    fontWeight: '600',
+                                  }}
+                                >
+                                  {raga.label}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </ScrollView>
+                      </View>
                     </View>
+                    {homeSelectedCount > 0 && (
+                      <View style={styles.homeSelectionBar}>
+                        <Text style={[styles.homeSelectionText, { color: theme.textMuted }]}>
+                          {homeIntentMatchCount ?? 0}{' '}
+                          {homeIntentMatchCount === 1 ? 'bhajan matches' : 'bhajans match'} · Tap Radio above
+                        </Text>
+                        <Pressable
+                          onPress={() => {
+                            setHomeSelectedLanguages([]);
+                            setHomeSelectedTempos([]);
+                            setHomeSelectedDeities([]);
+                            setHomeSelectedRagas([]);
+                          }}
+                          style={[styles.chipCompact, { backgroundColor: theme.chipBg, marginRight: 0 }]}
+                        >
+                          <Text style={{ color: theme.text, fontSize: 11.5, fontWeight: '600' }}>
+                            Clear
+                          </Text>
+                        </Pressable>
+                      </View>
+                    )}
                   </View>
                 )}
 
@@ -3515,6 +3681,7 @@ export default function App() {
                         key={`stream-lang-${lang.value}`}
                         onPress={() => {
                           setTempPlaylist(null);
+                          setStreamLanguages([]);
                           setStreamLanguage(lang.value);
                         }}
                         style={[
@@ -3550,6 +3717,7 @@ export default function App() {
                         key={deity}
                         onPress={() => {
                           setTempPlaylist(null);
+                          setStreamDeities([]);
                           setStreamDeity(deity);
                         }}
                         style={[
@@ -3614,6 +3782,7 @@ export default function App() {
                         key={`tempo-${opt.value || 'all'}`}
                         onPress={() => {
                           setTempPlaylist(null);
+                          setStreamTempos([]);
                           setStreamTempo(opt.value);
                         }}
                         style={[
@@ -3647,6 +3816,7 @@ export default function App() {
                     <Pressable
                       onPress={() => {
                         setTempPlaylist(null);
+                        setStreamRagas([]);
                         setStreamRaga('');
                       }}
                       style={[
@@ -3669,6 +3839,7 @@ export default function App() {
                         key={raga}
                         onPress={() => {
                           setTempPlaylist(null);
+                          setStreamRagas([]);
                           setStreamRaga(raga);
                         }}
                         style={[
@@ -6661,6 +6832,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     marginRight: 6,
+  },
+  homeSelectionBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingTop: 2,
+  },
+  homeSelectionText: {
+    fontSize: 12,
+    flexShrink: 1,
   },
   exploreReshuffleBtn: {
     paddingHorizontal: 10,

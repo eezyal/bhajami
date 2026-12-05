@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { NextRequest } from 'next/server';
-import { isSafeSketchMaskUrl, type Bhajan } from '@bhajami/shared';
+import { buildStreamQueue, isSafeSketchMaskUrl, type Bhajan, type BhajanIndexEntry } from '@bhajami/shared';
 import {
   isAdminIdentity,
   verifyAdminBearerToken,
@@ -870,6 +870,98 @@ describe('Phase 1 public catalog APIs, script inference & reject validation', ()
       });
       assert.equal(fallback402.transliterated, false);
       assert.equal(fallback402.lyricsSets.length, 1);
+
+      // 7) Multi-select Radio filter: OR within a row, AND across rows
+      const multiEntries: BhajanIndexEntry[] = [
+        {
+          id: 'shiva-fast-sanskrit',
+          slug: 'shiva-fast-sanskrit',
+          title: 'Shiva Fast Sanskrit',
+          searchText: 'shiva',
+          phoneticTokens: [],
+          lyricsMissing: false,
+          matchStatus: 'verified',
+          missingFields: [],
+          recordingCount: 1,
+          metadataSource: 'sairhythms_verified',
+          deity: 'Shiva',
+          tempo: 'Fast',
+          language: 'Sanskrit / Hindi',
+          ragaName: 'Bhoop',
+        },
+        {
+          id: 'rama-medfast-telugu',
+          slug: 'rama-medfast-telugu',
+          title: 'Rama MedFast Telugu',
+          searchText: 'rama',
+          phoneticTokens: [],
+          lyricsMissing: false,
+          matchStatus: 'verified',
+          missingFields: [],
+          recordingCount: 1,
+          metadataSource: 'sairhythms_verified',
+          deity: 'Rama',
+          tempo: 'Medium Fast',
+          language: 'Telugu',
+          ragaName: 'Yaman',
+        },
+        {
+          id: 'devi-fast-sanskrit',
+          slug: 'devi-fast-sanskrit',
+          title: 'Devi Fast Sanskrit',
+          searchText: 'devi',
+          phoneticTokens: [],
+          lyricsMissing: false,
+          matchStatus: 'verified',
+          missingFields: [],
+          recordingCount: 1,
+          metadataSource: 'sairhythms_verified',
+          deity: 'Devi',
+          tempo: 'Fast',
+          language: 'Sanskrit / Hindi',
+          ragaName: 'Bhoop',
+        },
+        {
+          id: 'rama-slow-sanskrit',
+          slug: 'rama-slow-sanskrit',
+          title: 'Rama Slow Sanskrit',
+          searchText: 'rama',
+          phoneticTokens: [],
+          lyricsMissing: false,
+          matchStatus: 'verified',
+          missingFields: [],
+          recordingCount: 1,
+          metadataSource: 'sairhythms_verified',
+          deity: 'Rama',
+          tempo: 'Slow',
+          language: 'Sanskrit / Hindi',
+          ragaName: 'Bhoop',
+        },
+      ];
+      const orWithinDeity = buildStreamQueue(multiEntries, {
+        mode: 'discovery',
+        likedIds: [],
+        languageFilter: 'all',
+        deityFilters: ['Shiva', 'Rama'],
+        seed: 1,
+      }).map((e) => e.id);
+      assert.deepEqual(
+        orWithinDeity.sort(),
+        ['rama-medfast-telugu', 'rama-slow-sanskrit', 'shiva-fast-sanskrit'],
+      );
+
+      const andAcrossRows = buildStreamQueue(multiEntries, {
+        mode: 'discovery',
+        likedIds: [],
+        deityFilters: ['Shiva', 'Rama'],
+        tempoFilters: ['Fast', 'Medium Fast'],
+        languageFilters: ['sanskrit_hindi', 'telugu'],
+        seed: 1,
+      }).map((e) => e.id);
+      assert.deepEqual(
+        andAcrossRows.sort(),
+        ['rama-medfast-telugu', 'shiva-fast-sanskrit'],
+      );
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

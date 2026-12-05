@@ -6001,6 +6001,22 @@ dialog.picture-delete-dialog {
     gap: 0.28rem;
   }
 
+  .home-mobile-radio-btn-armed {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-color: var(--accent);
+  }
+
+  .home-intent-selection-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.15rem 0.15rem 0;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+
   .home-intent-top,
   .intent-pill-rail {
     display: none;

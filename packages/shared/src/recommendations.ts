@@ -524,10 +524,14 @@ export function buildStreamQueue(
     mode: StreamModeKind;
     likedIds: readonly string[];
     deityFilter?: string;
+    deityFilters?: readonly string[];
     ragaFilter?: string;
+    ragaFilters?: readonly string[];
     languageFilter?: StreamLanguageFilter;
+    languageFilters?: readonly StreamLanguageFilter[];
     beatFilter?: string;
     tempoFilter?: string;
+    tempoFilters?: readonly string[];
     mediaMode?: StreamMediaMode;
     includeTrackTypes?: readonly TrackType[];
     seed?: number;
@@ -535,13 +539,23 @@ export function buildStreamQueue(
 ): BhajanIndexEntry[] {
   const rng = makeRng(options.seed);
   const deityWanted = normalizeDeityToken(options.deityFilter);
+  const deityWantedList = (options.deityFilters ?? [])
+    .map((d) => normalizeDeityToken(d))
+    .filter((d) => Boolean(d) && d !== 'all');
   const ragaWanted = normalizeRagaKey(options.ragaFilter);
+  const ragaWantedList = (options.ragaFilters ?? [])
+    .map((r) => normalizeRagaKey(r))
+    .filter(Boolean);
   const beatWanted = normalizeBeatFamilyKey(options.beatFilter);
   const tempoWanted = normalizeTempoFilterKey(options.tempoFilter);
+  const tempoWantedList = (options.tempoFilters ?? [])
+    .map((t) => normalizeTempoFilterKey(t))
+    .filter(Boolean);
   const allowedTrackTypes =
     options.includeTrackTypes && options.includeTrackTypes.length > 0
       ? new Set<TrackType>(options.includeTrackTypes)
       : null;
+  const languageWantedList = (options.languageFilters ?? []).filter(Boolean);
   const effectiveLangFilter: StreamLanguageFilter =
     options.languageFilter ??
     (options.mode === 'discovery' && !allowedTrackTypes ? 'sanskrit_hindi' : 'all');
@@ -554,19 +568,31 @@ export function buildStreamQueue(
     } else if (options.mode !== 'liked_only' && isSpecialOrInstrumentalTrack(e)) {
       return false;
     }
-    if (!matchesStreamLanguageFilter(e.language, effectiveLangFilter)) {
+    if (languageWantedList.length > 0) {
+      if (!languageWantedList.some((lf) => matchesStreamLanguageFilter(e.language, lf))) {
+        return false;
+      }
+    } else if (!matchesStreamLanguageFilter(e.language, effectiveLangFilter)) {
       return false;
     }
-    if (deityWanted && deityWanted !== 'all') {
+    if (deityWantedList.length > 0) {
+      const entryDeity = normalizeDeityToken(e.deity);
+      if (!deityWantedList.some((d) => entryDeity.includes(d))) return false;
+    } else if (deityWanted && deityWanted !== 'all') {
       if (!normalizeDeityToken(e.deity).includes(deityWanted)) return false;
     }
-    if (ragaWanted) {
+    if (ragaWantedList.length > 0) {
+      if (!ragaWantedList.some((r) => matchesRagaFilter(e.ragaName, r))) return false;
+    } else if (ragaWanted) {
       if (!matchesRagaFilter(e.ragaName, ragaWanted)) return false;
     }
     if (beatWanted) {
       if (normalizeBeatFamilyKey(e.beat) !== beatWanted) return false;
     }
-    if (tempoWanted) {
+    if (tempoWantedList.length > 0) {
+      const entryTempo = normalizeTempoFilterKey(e.tempo);
+      if (!tempoWantedList.includes(entryTempo)) return false;
+    } else if (tempoWanted) {
       if (normalizeTempoFilterKey(e.tempo) !== tempoWanted) return false;
     }
     return true;
