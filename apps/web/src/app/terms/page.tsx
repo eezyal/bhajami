@@ -69,8 +69,8 @@ export default function TermsPage() {
           <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>4. Contact</h2>
           <p style={{ margin: 0 }}>
             Questions about these terms may be directed to{' '}
-            <a href="mailto:pschax@gmail.com" style={{ color: 'var(--accent)' }}>
-              pschax@gmail.com
+            <a href="mailto:admin@bhajamisai.app" style={{ color: 'var(--accent)' }}>
+              admin@bhajamisai.app
             </a>
             .
           </p>

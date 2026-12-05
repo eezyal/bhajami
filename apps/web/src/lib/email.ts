@@ -11,6 +11,17 @@ import { getAdminFirestore } from './firebase-admin';
 import { logEvent } from './logger';
 
 export const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'pschax@gmail.com';
+export const PUBLIC_FROM_EMAIL =
+  process.env.EMAIL_FROM_ADDRESS?.trim() || 'admin@bhajamisai.app';
+export const PUBLIC_FROM_NAME =
+  process.env.EMAIL_FROM_NAME?.trim() || 'bhaJamISai Moderation';
+
+export function resolveOutboundFromHeader(overrideFrom?: string): string {
+  const trimmed = overrideFrom?.trim();
+  if (trimmed) return trimmed;
+  return `"${PUBLIC_FROM_NAME}" <${PUBLIC_FROM_EMAIL}>`;
+}
+
 export const DEFAULT_APPROVAL_MESSAGE =
   'Sairam !! Thank you so much for your submission / suggestion — your change should be reflected shortly in the app and website.';
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
@@ -209,7 +220,7 @@ async function deliverEmail(options: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          from: process.env.RESEND_FROM || 'bhaJamISai Moderation <onboarding@resend.dev>',
+          from: resolveOutboundFromHeader(process.env.RESEND_FROM || process.env.EMAIL_FROM),
           to: [options.to],
           ...(options.replyTo ? { reply_to: options.replyTo } : {}),
           subject: options.subject,
@@ -253,9 +264,9 @@ async function deliverEmail(options: {
         },
       });
       await transporter.sendMail({
-        from: `"bhaJamISai Moderation" <${gmailUser}>`,
+        from: resolveOutboundFromHeader(process.env.EMAIL_FROM),
         to: options.to,
-        replyTo: options.replyTo,
+        replyTo: options.replyTo || PUBLIC_FROM_EMAIL,
         subject: options.subject,
         text: options.textBody,
         html: options.htmlBody,
@@ -375,6 +386,7 @@ export async function dispatchContributorFollowupEmail(params: {
     textBody,
     htmlBody,
     correctionId: correction.id,
+    replyTo: PUBLIC_FROM_EMAIL,
   });
 }
 
@@ -425,6 +437,7 @@ export async function dispatchContributorResponseEmail(params: {
     textBody,
     htmlBody,
     correctionId: correction.id,
+    replyTo: PUBLIC_FROM_EMAIL,
   });
 }
 
@@ -473,6 +486,7 @@ export async function dispatchContributorRejectionEmail(params: {
     textBody,
     htmlBody,
     correctionId: correction.id,
+    replyTo: PUBLIC_FROM_EMAIL,
   });
 }
 
@@ -527,6 +541,7 @@ export async function dispatchContributorApprovalEmail(params: {
     textBody,
     htmlBody,
     correctionId: correction.id,
+    replyTo: PUBLIC_FROM_EMAIL,
   });
 }
 
@@ -635,6 +650,6 @@ export async function dispatchCenterSlotCoordinationEmail(params: {
     textBody,
     htmlBody,
     correctionId: `slot_msg_${Date.now()}`,
-    replyTo: params.replyToEmail || undefined,
+    replyTo: params.replyToEmail || PUBLIC_FROM_EMAIL,
   });
 }

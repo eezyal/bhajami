@@ -19,6 +19,7 @@ import { getCurrentFirebaseIdToken } from '@/lib/firebase-client';
 import type { SessionUser } from './AuthDialog';
 
 const ADMIN_EMAIL = process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'pschax@gmail.com';
+const PUBLIC_CONTACT_EMAIL = 'admin@bhajamisai.app';
 
 interface SuggestCorrectionDialogProps {
   open: boolean;
@@ -472,7 +473,7 @@ export function SuggestCorrectionDialog({
 
       setSubmittedInfo({
         id: respondToCorrection.id,
-        to: ADMIN_EMAIL,
+        to: PUBLIC_CONTACT_EMAIL,
         transport: 'moderator_requeued',
         message:
           'Your clarification reply has been attached and returned to the Waiting for Approval queue.',
@@ -610,7 +611,7 @@ export function SuggestCorrectionDialog({
 
       setSubmittedInfo({
         id: json.correction.id,
-        to: json.emailNotification?.to || ADMIN_EMAIL,
+        to: PUBLIC_CONTACT_EMAIL,
         transport: json.emailNotification?.transport || 'local_dev_outbox',
       });
       setSubmitting(false);
@@ -779,7 +780,12 @@ export function SuggestCorrectionDialog({
                 }}
               >
                 <div style={{ fontWeight: 700, marginBottom: '0.25rem' }}>
-                  Rejection Reason ({respondToCorrection.reviewedBy || ADMIN_EMAIL}):
+                  Rejection Reason (
+                  {respondToCorrection.reviewedBy &&
+                  respondToCorrection.reviewedBy.trim().toLowerCase() !== ADMIN_EMAIL.trim().toLowerCase()
+                    ? respondToCorrection.reviewedBy
+                    : PUBLIC_CONTACT_EMAIL}
+                  ):
                 </div>
                 <div style={{ whiteSpace: 'pre-wrap' }}>{respondToCorrection.reviewNote}</div>
               </div>
@@ -795,7 +801,12 @@ export function SuggestCorrectionDialog({
                 }}
               >
                 <div style={{ fontWeight: 700, marginBottom: '0.25rem' }}>
-                  Moderator Note ({respondToCorrection.reviewedBy || ADMIN_EMAIL}):
+                  Moderator Note (
+                  {respondToCorrection.reviewedBy &&
+                  respondToCorrection.reviewedBy.trim().toLowerCase() !== ADMIN_EMAIL.trim().toLowerCase()
+                    ? respondToCorrection.reviewedBy
+                    : PUBLIC_CONTACT_EMAIL}
+                  ):
                 </div>
                 <div style={{ whiteSpace: 'pre-wrap' }}>{respondToCorrection.infoRequestNote}</div>
               </div>

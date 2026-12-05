@@ -31,7 +31,7 @@
       "emailPassword": true,
       "googleSignIn": {
         "oAuthBrandDisplayName": "bhaJamISai",
-        "supportEmail": "pschax@gmail.com",
+        "supportEmail": "admin@bhajamisai.app",
         "authorizedRedirectUris": [
           "https://bhajamisai.app/__/auth/handler",
           "https://saibhajanverse.firebaseapp.com/__/auth/handler",

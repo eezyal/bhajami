@@ -71,8 +71,8 @@ export default function PrivacyPage() {
           <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>4. Data Deletion &amp; Contact</h2>
           <p style={{ margin: 0 }}>
             You can request removal of your synced account data at any time by emailing{' '}
-            <a href="mailto:pschax@gmail.com" style={{ color: 'var(--accent)' }}>
-              pschax@gmail.com
+            <a href="mailto:admin@bhajamisai.app" style={{ color: 'var(--accent)' }}>
+              admin@bhajamisai.app
             </a>
             .
           </p>

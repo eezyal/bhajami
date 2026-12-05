@@ -22,7 +22,11 @@ import {
   inferScriptKind,
   listOutboxEmails,
 } from '../src/lib/catalog-store';
-import { DEFAULT_APPROVAL_MESSAGE } from '../src/lib/email';
+import {
+  DEFAULT_APPROVAL_MESSAGE,
+  PUBLIC_FROM_EMAIL,
+  resolveOutboundFromHeader,
+} from '../src/lib/email';
 import { GET as getBhajansRoute } from '../src/app/api/bhajans/route';
 import { GET as getBhajanByIdRoute } from '../src/app/api/bhajans/[id]/route';
 import { GET as getHealthRoute } from '../src/app/api/health/route';
@@ -760,6 +764,11 @@ describe('Phase 1 public catalog APIs, script inference & reject validation', ()
       assert.equal(approvalEmail.htmlBody.includes(DEFAULT_APPROVAL_MESSAGE), true);
       assert.equal(approvalEmail.textBody.includes('pschax@gmail.com'), false);
       assert.equal(approvalEmail.htmlBody.includes('pschax@gmail.com'), false);
+
+      assert.equal(PUBLIC_FROM_EMAIL, 'admin@bhajamisai.app');
+      const defaultFrom = resolveOutboundFromHeader();
+      assert.equal(defaultFrom.includes('admin@bhajamisai.app'), true);
+      assert.equal(defaultFrom.includes('pschax@gmail.com'), false);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

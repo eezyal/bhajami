@@ -3753,6 +3753,15 @@ export function JamStudioClient({
           />
         )}
 
+        <footer className="app-site-footer" aria-label="Site Footer">
+          <a href="mailto:admin@bhajamisai.app" className="app-site-footer-link">
+            Contact Us
+          </a>
+          <span className="app-site-footer-sep" aria-hidden="true">|</span>
+          <Link href="/privacy" className="app-site-footer-link">
+            Privacy Policy
+          </Link>
+        </footer>
       </main>
 
       <nav className="app-bottom-nav" aria-label="Mobile App Views">
