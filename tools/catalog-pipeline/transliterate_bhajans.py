@@ -33,7 +33,9 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
 DEFAULT_FIRESTORE_PROJECT_ID = "saibhajanverse"
-DEFAULT_MODEL = "gemini-4-hydrogen"
+DEFAULT_MODEL = "gemini-3.8-flash"
+DEFAULT_SERVICE_TIER = "flex"
+DEFAULT_THINKING_LEVEL = "medium"
 PROMPT_SCHEMA_VERSION = "v2"
 DEFAULT_MIN_SIM = 0.80
 DEFAULT_BATCH_SIZE = 20
@@ -454,7 +456,58 @@ def _has_authentic_japanese(bhajan: Mapping[str, Any]) -> bool:
     return False
 
 
-def is_eligible_for_japanese_transliteration(bhajan: Mapping[str, Any]) -> bool:
+def _is_previously_rejected(
+    bhajan: Mapping[str, Any],
+    script_key: str,
+    current_hash: str,
+) -> bool:
+    """Returns True when `translitRejected[script_key].sourceHash` matches `current_hash`."""
+    if not current_hash:
+        return False
+    rejected_map = bhajan.get("translitRejected")
+    if not isinstance(rejected_map, Mapping):
+        return False
+    entry = rejected_map.get(script_key)
+    if not isinstance(entry, Mapping):
+        return False
+    return str(entry.get("sourceHash") or "") == current_hash
+
+
+def mark_transliteration_rejected(
+    doc: Mapping[str, Any],
+    script_key: str,
+    source_hash: str,
+    reason: str,
+    sim: float,
+) -> tuple[dict[str, Any], bool]:
+    """Records a deterministic rejection hash so unchanged un-transliteratable docs aren't re-billed."""
+    if not source_hash:
+        return dict(doc), False
+    updated = dict(doc)
+    raw_rejected = updated.get("translitRejected")
+    next_rejected: dict[str, Any] = dict(raw_rejected) if isinstance(raw_rejected, Mapping) else {}
+    existing = next_rejected.get(script_key)
+    if (
+        isinstance(existing, Mapping)
+        and str(existing.get("sourceHash") or "") == source_hash
+        and str(existing.get("reason") or "") == reason
+    ):
+        return updated, False
+    next_rejected[script_key] = {
+        "sourceHash": source_hash,
+        "reason": reason,
+        "sim": round(float(sim), 3),
+        "at": index_builder.utc_now_iso(),
+    }
+    updated["translitRejected"] = next_rejected
+    return updated, True
+
+
+def is_eligible_for_japanese_transliteration(
+    bhajan: Mapping[str, Any],
+    *,
+    retry_rejected: bool = False,
+) -> bool:
     """Returns True when a vocal Japanese bhajan needs Kanji+Kana transliteration or refresh."""
     track_type = str(bhajan.get("trackType") or "bhajan").strip().lower()
     if track_type != "bhajan":
@@ -464,11 +517,13 @@ def is_eligible_for_japanese_transliteration(bhajan: Mapping[str, Any]) -> bool:
     romaji_lines = extract_primary_japanese_roman_lyrics(bhajan)
     if not romaji_lines:
         return False
+    current_hash = compute_source_lyrics_hash(romaji_lines)
+    if not retry_rejected and _is_previously_rejected(bhajan, "japanese", current_hash):
+        return False
     human_sets, ai_sets = _partition_script_sets(bhajan, contains_japanese_unicode)
     if human_sets:
         return False
     if ai_sets:
-        current_hash = compute_source_lyrics_hash(romaji_lines)
         return not any(str(s.get("sourceHash") or "") == current_hash for s in ai_sets)
     return True
 
@@ -524,6 +579,7 @@ def is_eligible_for_devanagari_transliteration(
     bhajan: Mapping[str, Any],
     *,
     include_untagged: bool = False,
+    retry_rejected: bool = False,
 ) -> bool:
     """Returns True when a vocal bhajan needs Devanagari transliteration or refresh."""
     track_type = str(bhajan.get("trackType") or "bhajan").strip().lower()
@@ -543,11 +599,14 @@ def is_eligible_for_devanagari_transliteration(
     if not is_target_lang:
         return False
 
+    current_hash = compute_source_lyrics_hash(roman_lines)
+    if not retry_rejected and _is_previously_rejected(bhajan, "devanagari", current_hash):
+        return False
+
     human_sets, ai_sets = _partition_script_sets(bhajan, contains_devanagari)
     if human_sets:
         return False
     if ai_sets:
-        current_hash = compute_source_lyrics_hash(roman_lines)
         return not any(str(s.get("sourceHash") or "") == current_hash for s in ai_sets)
     return True
 
@@ -620,10 +679,15 @@ def _normalize_roundtrip_for_verify(text: str) -> str:
     s = str(text or "").lower()
     s = re.sub(r"ng([kg])", r"n\1", s)
     s = re.sub(r"ny([cj])", r"n\1", s)
-    s = re.sub(r"\bsa+i+n\b", "sai", s)
+    s = re.sub(r"jny", "gn", s)
+    s = re.sub(r"gy", "gn", s)
+    s = re.sub(r"\bsa+i+n?\b", "sai", s)
     s = re.sub(r"\bmaan\b", "ma", s)
     s = re.sub(r"\b(me|mai|ha|hai|he)n\b", r"\1", s)
-    s = re.sub(r"r[iu]", "ri", s)
+    s = re.sub(r"ey\b", "e", s)
+    s = re.sub(r"\bomk", "onk", s)
+    s = re.sub(r"sam([rvsh])", r"san\1", s)
+    s = re.sub(r"ru(?=[bcdfghjklmnpqrstvwxyz])", "ri", s)
     s = re.sub(r"\b[ie]+sh", "ish", s)
     s = re.sub(r"\bli[ye]+\b", "liye", s)
     return s
@@ -706,40 +770,121 @@ def verify_japanese_transliteration(
     return True, jp_ratio, "ok"
 
 
+def _resolve_thinking_level(model: str, thinking_level: str | None) -> str | None:
+    """Maps CLI/config thinking level safely to model capabilities (`gemini-4-*` uses min `'low'`)."""
+    val = (thinking_level or "").strip().lower()
+    if not val or val in ("none", "default"):
+        return None
+    if model.strip().lower().startswith("gemini-4-") and val == "minimal":
+        return "low"
+    return val
+
+
+def _record_interaction_usage(
+    usage_stats: dict[str, int] | None,
+    usage_lock: threading.Lock | None,
+    interaction: Any,
+) -> None:
+    if usage_stats is None:
+        return
+    usage = getattr(interaction, "usage", None)
+    inp = int(getattr(usage, "total_input_tokens", 0) or 0)
+    out = int(getattr(usage, "total_output_tokens", 0) or 0)
+    thought = int(getattr(usage, "total_thought_tokens", 0) or 0)
+    total = int(getattr(usage, "total_tokens", 0) or 0)
+    if usage_lock is not None:
+        with usage_lock:
+            usage_stats["calls"] = usage_stats.get("calls", 0) + 1
+            usage_stats["inputTokens"] = usage_stats.get("inputTokens", 0) + inp
+            usage_stats["outputTokens"] = usage_stats.get("outputTokens", 0) + out
+            usage_stats["thoughtTokens"] = usage_stats.get("thoughtTokens", 0) + thought
+            usage_stats["totalTokens"] = usage_stats.get("totalTokens", 0) + total
+    else:
+        usage_stats["calls"] = usage_stats.get("calls", 0) + 1
+        usage_stats["inputTokens"] = usage_stats.get("inputTokens", 0) + inp
+        usage_stats["outputTokens"] = usage_stats.get("outputTokens", 0) + out
+        usage_stats["thoughtTokens"] = usage_stats.get("thoughtTokens", 0) + thought
+        usage_stats["totalTokens"] = usage_stats.get("totalTokens", 0) + total
+
+
+def _create_translit_interaction(
+    prompt: str,
+    *,
+    model: str,
+    service_tier: str | None,
+    thinking_level: str | None,
+    api_key: str,
+    usage_stats: dict[str, int] | None = None,
+    usage_lock: threading.Lock | None = None,
+) -> dict[str, list[str]]:
+    from google import genai  # Lazy import so offline unit tests need zero SDK install
+
+    client = genai.Client(api_key=api_key)
+    request_kwargs: dict[str, Any] = {
+        "model": model,
+        "input": prompt,
+        "store": False,
+    }
+    tier = (service_tier or "").strip().lower()
+    if tier and tier != "standard":
+        request_kwargs["service_tier"] = tier
+    resolved_thinking = _resolve_thinking_level(model, thinking_level)
+    if resolved_thinking:
+        request_kwargs["generation_config"] = {"thinking_level": resolved_thinking}
+
+    interaction = client.interactions.create(**request_kwargs)
+    _record_interaction_usage(usage_stats, usage_lock, interaction)
+    return parse_gemini_transliteration_json(interaction.output_text or "")
+
+
 def call_gemini_transliterate_batch(
     batch_items: Sequence[Mapping[str, Any]],
     *,
     model: str = DEFAULT_MODEL,
+    service_tier: str | None = DEFAULT_SERVICE_TIER,
+    thinking_level: str | None = DEFAULT_THINKING_LEVEL,
     api_key: str | None = None,
+    usage_stats: dict[str, int] | None = None,
+    usage_lock: threading.Lock | None = None,
 ) -> dict[str, list[str]]:
     key = (api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
     if not key:
         raise RuntimeError("GEMINI_API_KEY is required to run Gemini transliteration.")
 
-    from google import genai  # Lazy import so offline unit tests need zero SDK install
-
-    client = genai.Client(api_key=key)
-    prompt = build_transliteration_prompt(batch_items)
-    interaction = client.interactions.create(model=model, input=prompt, store=False)
-    return parse_gemini_transliteration_json(interaction.output_text or "")
+    return _create_translit_interaction(
+        build_transliteration_prompt(batch_items),
+        model=model,
+        service_tier=service_tier,
+        thinking_level=thinking_level,
+        api_key=key,
+        usage_stats=usage_stats,
+        usage_lock=usage_lock,
+    )
 
 
 def call_gemini_japanese_batch(
     batch_items: Sequence[Mapping[str, Any]],
     *,
     model: str = DEFAULT_MODEL,
+    service_tier: str | None = DEFAULT_SERVICE_TIER,
+    thinking_level: str | None = DEFAULT_THINKING_LEVEL,
     api_key: str | None = None,
+    usage_stats: dict[str, int] | None = None,
+    usage_lock: threading.Lock | None = None,
 ) -> dict[str, list[str]]:
     key = (api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
     if not key:
         raise RuntimeError("GEMINI_API_KEY is required to run Gemini Japanese transliteration.")
 
-    from google import genai  # Lazy import so offline unit tests need zero SDK install
-
-    client = genai.Client(api_key=key)
-    prompt = build_japanese_transliteration_prompt(batch_items)
-    interaction = client.interactions.create(model=model, input=prompt, store=False)
-    return parse_gemini_transliteration_json(interaction.output_text or "")
+    return _create_translit_interaction(
+        build_japanese_transliteration_prompt(batch_items),
+        model=model,
+        service_tier=service_tier,
+        thinking_level=thinking_level,
+        api_key=key,
+        usage_stats=usage_stats,
+        usage_lock=usage_lock,
+    )
 
 
 def _upsert_ai_script_set(
@@ -800,6 +945,11 @@ def _upsert_ai_script_set(
         filtered_missing = [f for f in existing_missing if f != "alternateScripts"]
         if filtered_missing != existing_missing:
             updated["missingFields"] = filtered_missing
+            changed = True
+        raw_rejected = updated.get("translitRejected")
+        if isinstance(raw_rejected, Mapping) and script_name in raw_rejected:
+            next_rejected = {k: v for k, v in raw_rejected.items() if k != script_name}
+            updated["translitRejected"] = next_rejected
             changed = True
 
     return updated, changed
@@ -952,7 +1102,15 @@ class QuotaExhaustedError(RuntimeError):
 
 def _is_hard_quota_error(exc: BaseException) -> bool:
     msg = str(exc or "").lower()
-    return "spending cap" in msg or "insufficient_quota" in msg or "exceeded its monthly spending" in msg
+    return (
+        "spending cap" in msg
+        or "insufficient_quota" in msg
+        or "exceeded its monthly spending" in msg
+        or "payment_required" in msg
+        or "prepayment credits" in msg
+        or "credits are depleted" in msg
+        or "error code: 402" in msg
+    )
 
 
 def _call_batch_with_retry(
@@ -997,11 +1155,13 @@ def _publish_patches_firestore(
         if writes >= max_writes:
             break
         ref = db.collection("bhajans").document(bid)
-        patch = {
+        patch: dict[str, Any] = {
             "lyricsSets": updated_doc["lyricsSets"],
             "missingFields": updated_doc.get("missingFields", []),
             "updatedAt": now_iso,
         }
+        if "translitRejected" in updated_doc:
+            patch["translitRejected"] = updated_doc.get("translitRejected", {})
         batch.set(ref, patch, merge=True)
         batch_ops += 1
         writes += 1
@@ -1026,8 +1186,11 @@ def run_transliteration_pipeline(
     workers: int = 1,
     flush_every: int = DEFAULT_FLUSH_EVERY,
     model: str = DEFAULT_MODEL,
+    service_tier: str = DEFAULT_SERVICE_TIER,
+    thinking_level: str = DEFAULT_THINKING_LEVEL,
     min_sim: float = DEFAULT_MIN_SIM,
     include_untagged: bool = False,
+    retry_rejected: bool = False,
     only_normalize_mislabeled: bool = False,
     pinned_ids: Sequence[str] | None = None,
     apply: bool = False,
@@ -1098,14 +1261,21 @@ def run_transliteration_pipeline(
         if not bid:
             continue
         matched_any = False
-        if run_indic and is_eligible_for_devanagari_transliteration(doc, include_untagged=include_untagged):
+        if run_indic and is_eligible_for_devanagari_transliteration(
+            doc,
+            include_untagged=include_untagged,
+            retry_rejected=retry_rejected,
+        ):
             roman_lines = extract_primary_roman_lyrics(doc)
             if roman_lines:
                 _, ai_deva = _partition_script_sets(doc, contains_devanagari)
                 elig_reason = "stale_source_hash" if ai_deva else "missing_script"
                 eligible_indic.append((doc, roman_lines, elig_reason))
                 matched_any = True
-        if run_japanese and is_eligible_for_japanese_transliteration(doc):
+        if run_japanese and is_eligible_for_japanese_transliteration(
+            doc,
+            retry_rejected=retry_rejected,
+        ):
             jp_romaji_lines = extract_primary_japanese_roman_lyrics(doc)
             if jp_romaji_lines:
                 _, ai_jp = _partition_script_sets(doc, contains_japanese_unicode)
@@ -1123,6 +1293,14 @@ def run_transliteration_pipeline(
     target_indic = eligible_indic[:effective_limit] if effective_limit is not None else eligible_indic
     target_jp = eligible_jp[:resolved_jp_limit] if resolved_jp_limit is not None else eligible_jp
     quota_event = threading.Event()
+    usage_lock = threading.Lock()
+    usage_stats: dict[str, int] = {
+        "calls": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "thoughtTokens": 0,
+        "totalTokens": 0,
+    }
 
     def _run_mode_chunks(
         targets: Sequence[tuple[dict[str, Any], list[str], str]],
@@ -1205,6 +1383,15 @@ def run_transliteration_pipeline(
                         }
                     )
                 else:
+                    src_hash = compute_source_lyrics_hash(src_lines)
+                    script_key = "devanagari" if mode_name == "sanskrit_hindi" else "japanese"
+                    base_doc = patches_by_id.get(bid, doc)
+                    rejected_doc, rej_changed = mark_transliteration_rejected(
+                        base_doc, script_key, src_hash, reason, score
+                    )
+                    if rej_changed:
+                        patches_by_id[bid] = rejected_doc
+                        pending_write_queue[bid] = rejected_doc
                     rejected_rows.append(
                         {
                             "id": bid,
@@ -1212,6 +1399,7 @@ def run_transliteration_pipeline(
                             "title": str(doc.get("title") or bid),
                             "reason": reason,
                             "sim": round(score, 3),
+                            "sourceHash": src_hash,
                             "romanLines": src_lines,
                             output_key: out_lines,
                         }
@@ -1235,7 +1423,14 @@ def run_transliteration_pipeline(
 
     if not only_normalize_mislabeled and target_indic:
         call_fn = transliterate_fn or (
-            lambda items: call_gemini_transliterate_batch(items, model=model)
+            lambda items: call_gemini_transliterate_batch(
+                items,
+                model=model,
+                service_tier=service_tier,
+                thinking_level=thinking_level,
+                usage_stats=usage_stats,
+                usage_lock=usage_lock,
+            )
         )
         _run_mode_chunks(
             target_indic,
@@ -1251,7 +1446,14 @@ def run_transliteration_pipeline(
 
     if not only_normalize_mislabeled and target_jp:
         jp_call_fn = japanese_transliterate_fn or (
-            lambda items: call_gemini_japanese_batch(items, model=model)
+            lambda items: call_gemini_japanese_batch(
+                items,
+                model=model,
+                service_tier=service_tier,
+                thinking_level=thinking_level,
+                usage_stats=usage_stats,
+                usage_lock=usage_lock,
+            )
         )
         _run_mode_chunks(
             target_jp,
@@ -1266,17 +1468,21 @@ def run_transliteration_pipeline(
     patches = list(patches_by_id.items())
     if apply and publish_firestore:
         maybe_flush_firestore(force=True)
-        db.collection("syncState").document("transliteration").set(
-            {
-                "source": "transliteration",
-                "lastRunAt": index_builder.utc_now_iso(),
-                "mode": mode,
-                "firestoreWrites": firestore_writes,
-                "verifiedCount": len(preview_rows),
-                "rejectedCount": len(rejected_rows),
-            },
-            merge=True,
-        )
+        if not quota_event.is_set() or firestore_writes > 0:
+            db.collection("syncState").document("transliteration").set(
+                {
+                    "source": "transliteration",
+                    "lastRunAt": index_builder.utc_now_iso(),
+                    "mode": mode,
+                    "model": model,
+                    "serviceTier": service_tier,
+                    "thinkingLevel": _resolve_thinking_level(model, thinking_level),
+                    "firestoreWrites": firestore_writes,
+                    "verifiedCount": len(preview_rows),
+                    "rejectedCount": len(rejected_rows),
+                },
+                merge=True,
+            )
         if firestore_writes > 0 and not skip_index_rebuild:
             index_builder.build_index(
                 source="firestore",
@@ -1287,6 +1493,9 @@ def run_transliteration_pipeline(
     return {
         "totalScanned": len(docs),
         "mode": mode,
+        "model": model,
+        "serviceTier": service_tier,
+        "thinkingLevel": _resolve_thinking_level(model, thinking_level),
         "totalEligible": len(eligible_indic) + len(eligible_jp),
         "totalEligibleIndic": len(eligible_indic),
         "totalEligibleJapanese": len(eligible_jp),
@@ -1299,6 +1508,7 @@ def run_transliteration_pipeline(
         "plannedPatches": len(patches),
         "firestoreWrites": firestore_writes,
         "stoppedByQuota": quota_event.is_set(),
+        "tokenUsage": usage_stats,
         "preview": preview_rows,
         "rejected": rejected_rows,
     }
@@ -1316,9 +1526,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--workers", type=int, default=DEFAULT_WORKERS, help="Concurrent Gemini batch workers")
     parser.add_argument("--flush-every", type=int, default=DEFAULT_FLUSH_EVERY, help="Incremental Firestore flush cadence")
     parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--service-tier", choices=("flex", "standard", "priority"), default=DEFAULT_SERVICE_TIER)
+    parser.add_argument("--thinking-level", choices=("minimal", "low", "medium", "high", "none"), default=DEFAULT_THINKING_LEVEL)
     parser.add_argument("--min-sim", type=float, default=DEFAULT_MIN_SIM)
     parser.add_argument("--include-untagged", action="store_true")
+    parser.add_argument("--retry-rejected", action="store_true")
     parser.add_argument("--only-normalize-mislabeled", action="store_true")
+    parser.add_argument("--fail-on-quota", action="store_true", help="Exit non-zero (code 2) if halted by API quota/billing")
     parser.add_argument("--output-preview", default="")
     parser.add_argument("--max-writes", type=int, default=DEFAULT_MAX_WRITES)
     parser.add_argument("--apply", action="store_true")
@@ -1342,8 +1556,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         workers=max(1, args.workers),
         flush_every=max(1, args.flush_every),
         model=args.model,
+        service_tier=args.service_tier,
+        thinking_level=args.thinking_level,
         min_sim=args.min_sim,
         include_untagged=bool(args.include_untagged),
+        retry_rejected=bool(args.retry_rejected),
         only_normalize_mislabeled=bool(args.only_normalize_mislabeled),
         pinned_ids=pinned_ids,
         apply=apply_flag,
@@ -1359,6 +1576,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     summary = {k: v for k, v in result.items() if k not in ("preview", "rejected")}
     print(json.dumps(summary, ensure_ascii=False, indent=2))
+    if args.fail_on_quota and result.get("stoppedByQuota"):
+        return 2
     return 0
 
 

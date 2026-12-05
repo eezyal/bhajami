@@ -27,6 +27,11 @@ import {
   PUBLIC_FROM_EMAIL,
   resolveOutboundFromHeader,
 } from '../src/lib/email';
+import {
+  computeTranslitSourceHash,
+  maybeAutoTransliterateLyricsSets,
+  verifyDevanagariLines,
+} from '../src/lib/transliterate';
 import { GET as getBhajansRoute } from '../src/app/api/bhajans/route';
 import { GET as getBhajanByIdRoute } from '../src/app/api/bhajans/[id]/route';
 import { GET as getHealthRoute } from '../src/app/api/health/route';
@@ -769,6 +774,102 @@ describe('Phase 1 public catalog APIs, script inference & reject validation', ()
       const defaultFrom = resolveOutboundFromHeader();
       assert.equal(defaultFrom.includes('admin@bhajamisai.app'), true);
       assert.equal(defaultFrom.includes('pschax@gmail.com'), false);
+
+      // 6) Instant Web Admin transliteration helper verifies Devanagari, skips human-curated sets, and handles 402 safely
+      const romanLines = [
+        'Hey Jagatbandho Hey Jagannatha Parthipuri Bhagawan',
+        'Daya Karo Mein Sharan Tumhaari Sathya Sai Bhagawan',
+      ];
+      const goodDeva = [
+        'हे जगत्बन्धो हे जगन्नाथ पार्थिपुरि भगवान्',
+        'दया करो मे शरण तुम्हारी सत्य साइ भगवान्',
+      ];
+      assert.equal(computeTranslitSourceHash(romanLines).length, 12);
+      const swaroopCheck = verifyDevanagariLines(
+        ['Gnana Pradayini Jyothi Swaroopini', 'Omkara Roopini Hey Sai Roopini'],
+        ['ज्ञान प्रदायिनि ज्योति स्वरूपिणि', 'ओंकार रूपिणि हे साइ रूपिणि'],
+      );
+      assert.equal(swaroopCheck.ok, true, swaroopCheck.reason);
+
+      let capturedRequestBody: Record<string, unknown> | null = null;
+      const instantOk = await maybeAutoTransliterateLyricsSets({
+        bhajanId: 'hey-jagatbandho-hey-jagannatha-parthipuri-bhagawan',
+        title: 'Hey Jagatbandho Hey Jagannatha Parthipuri Bhagawan',
+        language: 'Sanskrit / Hindi',
+        lyricsSets: [{ language: 'Sanskrit / Hindi', script: 'roman', lines: romanLines }],
+        apiKey: 'test-gemini-key',
+        fetchImpl: (async (_url, init) => {
+          capturedRequestBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+          return new Response(
+            JSON.stringify({
+              steps: [
+                {
+                  type: 'model_output',
+                  content: [
+                    {
+                      type: 'text',
+                      text: JSON.stringify({
+                        results: [
+                          {
+                            id: 'hey-jagatbandho-hey-jagannatha-parthipuri-bhagawan',
+                            lines: goodDeva,
+                          },
+                        ],
+                      }),
+                    },
+                  ],
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }) as typeof fetch,
+      });
+      assert.equal(instantOk.transliterated, true);
+      assert.equal(instantOk.lyricsSets.length, 2);
+      assert.equal(instantOk.lyricsSets[1].script, 'devanagari');
+      assert.equal(instantOk.lyricsSets[1].source, 'ai_transliterated');
+      assert.equal(instantOk.lyricsSets[1].sourceHash, computeTranslitSourceHash(romanLines));
+      assert.equal(capturedRequestBody?.['model'], 'gemini-3.8-flash');
+      assert.equal(
+        (capturedRequestBody?.['generation_config'] as Record<string, unknown> | undefined)?.[
+          'thinking_level'
+        ],
+        'medium',
+      );
+      assert.equal('response_mime_type' in (capturedRequestBody ?? {}), false);
+
+      // Human Devanagari already present -> skip network call completely
+      const skippedHuman = await maybeAutoTransliterateLyricsSets({
+        bhajanId: 'b-curated',
+        title: 'Curated',
+        language: 'Sanskrit / Hindi',
+        lyricsSets: [
+          { language: 'Sanskrit / Hindi', script: 'roman', lines: romanLines },
+          { language: 'Devanagari', script: 'devanagari', lines: goodDeva, source: 'curated' },
+        ],
+        apiKey: 'test-gemini-key',
+        fetchImpl: (async () => {
+          throw new Error('Should not call API when curated Devanagari exists');
+        }) as typeof fetch,
+      });
+      assert.equal(skippedHuman.transliterated, false);
+      assert.equal(skippedHuman.reason, 'human_devanagari_exists');
+
+      // HTTP 402 billing exhaustion fails gracefully without throwing
+      const fallback402 = await maybeAutoTransliterateLyricsSets({
+        bhajanId: 'b-402',
+        title: 'Quota Fail',
+        language: 'Sanskrit / Hindi',
+        lyricsSets: [{ language: 'Sanskrit / Hindi', script: 'roman', lines: romanLines }],
+        apiKey: 'test-gemini-key',
+        fetchImpl: (async () =>
+          new Response(JSON.stringify({ error: { code: 'payment_required' } }), {
+            status: 402,
+          })) as typeof fetch,
+      });
+      assert.equal(fallback402.transliterated, false);
+      assert.equal(fallback402.lyricsSets.length, 1);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

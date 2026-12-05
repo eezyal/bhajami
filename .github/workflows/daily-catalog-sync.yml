@@ -2,7 +2,8 @@ name: Daily bhaJami Cloud Catalog Sync
 
 on:
   schedule:
-    - cron: '15 6,18 * * *'
+    # Off-peak single daily sweep (07:37 UTC = 12:37 AM MST / 1:37 AM MDT) to avoid :00/:15 GitHub cron spikes and halve Firestore scan reads
+    - cron: '37 7 * * *'
   workflow_dispatch:
     inputs:
       max_songs_per_run:
@@ -85,6 +86,16 @@ on:
         required: false
         default: '200'
         type: string
+      transliterate_model:
+        description: 'Gemini model for script transliteration (default gemini-3.8-flash)'
+        required: false
+        default: 'gemini-3.8-flash'
+        type: string
+      transliterate_bhajan_ids:
+        description: 'Optional comma-separated bhajan IDs to prioritize for transliteration'
+        required: false
+        default: ''
+        type: string
 
 concurrency:
   group: daily-catalog-sync
@@ -152,7 +163,10 @@ jobs:
           RUN_AUTO_RESOLVE_DUPLICATES: ${{ github.event_name == 'schedule' && 'true' || inputs.run_auto_resolve_duplicates }}
           RUN_TRANSLITERATE_BHAJANS: ${{ github.event_name == 'schedule' && 'true' || inputs.run_transliterate_bhajans }}
           TRANSLITERATE_LIMIT: ${{ inputs.transliterate_limit || '200' }}
+          TRANSLITERATE_MODEL: ${{ inputs.transliterate_model || 'gemini-3.8-flash' }}
+          TRANSLITERATE_BHAJAN_IDS: ${{ inputs.transliterate_bhajan_ids || '' }}
         run: |
+          set -o pipefail
           if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
             echo "FIREBASE_SERVICE_ACCOUNT_JSON secret not configured; skipping cloud sync steps."
             exit 0
@@ -342,16 +356,25 @@ jobs:
           fi
 
           if [ "$RUN_TRANSLITERATE_BHAJANS" = "true" ] && [ -n "$GEMINI_API_KEY" ]; then
-            if [ "$SHOULD_RUN_DOWNSTREAM" = "true" ] || [ "$ADMIN_TRANSLIT_DELTA" = "true" ]; then
-              echo "Running Gemini Devanagari & Japanese delta transliteration (limit=${TRANSLITERATE_LIMIT})..."
+            if [ "$SHOULD_RUN_DOWNSTREAM" = "true" ] || [ "$ADMIN_TRANSLIT_DELTA" = "true" ] || [ -n "$TRANSLITERATE_BHAJAN_IDS" ]; then
+              echo "Running Gemini Devanagari & Japanese delta transliteration (model=${TRANSLITERATE_MODEL}, limit=${TRANSLITERATE_LIMIT})..."
               TRANSLIT_OUT="${{ runner.temp }}/translit-summary.json"
-              python3 tools/catalog-pipeline/transliterate_bhajans.py \
-                --source firestore \
-                --mode all \
-                --limit "$TRANSLITERATE_LIMIT" \
-                --apply \
-                --publish-firestore \
-                --skip-index-rebuild | tee "$TRANSLIT_OUT"
+              TRANSLIT_ARGS=(
+                --source firestore
+                --mode all
+                --limit "$TRANSLITERATE_LIMIT"
+                --model "$TRANSLITERATE_MODEL"
+                --service-tier flex
+                --thinking-level medium
+                --fail-on-quota
+                --apply
+                --publish-firestore
+                --skip-index-rebuild
+              )
+              if [ -n "$TRANSLITERATE_BHAJAN_IDS" ]; then
+                TRANSLIT_ARGS+=(--bhajan-ids "$TRANSLITERATE_BHAJAN_IDS")
+              fi
+              python3 tools/catalog-pipeline/transliterate_bhajans.py "${TRANSLIT_ARGS[@]}" | tee "$TRANSLIT_OUT"
               TRANSLIT_WRITES=$(extract_bhajan_writes "$TRANSLIT_OUT")
             else
               echo "Transliteration gate: no crawler or admin lyric deltas detected."

@@ -54,6 +54,7 @@ import {
   dispatchContributorResponseEmail,
 } from './email';
 import { logEvent } from './logger';
+import { maybeAutoTransliterateLyricsSets } from './transliterate';
 
 function resolveDataDir(): string {
   if (process.env.BHAJAMI_DATA_DIR) {
@@ -1732,6 +1733,23 @@ export async function reviewCorrection(params: {
     const revisions = readJsonFile<BhajanRevision[]>(getStorePath('revisions-store.json'), []);
     revisions.unshift(revision);
     writeJsonFile(getStorePath('revisions-store.json'), revisions);
+  }
+
+  if (
+    cloudMode &&
+    process.env.GEMINI_API_KEY &&
+    nextOverride.lyricsSets &&
+    nextOverride.lyricsSets.length > 0
+  ) {
+    const translitRes = await maybeAutoTransliterateLyricsSets({
+      bhajanId: current.bhajanId,
+      title: nextOverride.title || existingBhajan?.title || current.bhajanTitle,
+      language: nextOverride.language || existingBhajan?.language || current.script,
+      lyricsSets: nextOverride.lyricsSets,
+    });
+    if (translitRes.transliterated) {
+      nextOverride.lyricsSets = translitRes.lyricsSets;
+    }
   }
 
   const syncRes = await syncCorrectionDecisionToCloud({

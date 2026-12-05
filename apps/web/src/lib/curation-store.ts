@@ -42,6 +42,7 @@ import {
 } from './firestore-rest';
 import { getBhajanDetail, getMergedCatalog, inferScriptKind } from './catalog-store';
 import { logEvent } from './logger';
+import { maybeAutoTransliterateLyricsSets } from './transliterate';
 
 export type CurationViewKind =
   | 'missing_lyrics'
@@ -1145,6 +1146,32 @@ function preparePublishCuratedData(params: {
   return { ov, fields, revId, revision };
 }
 
+async function applyInstantTranslitToCuratedFields(
+  fields: Record<string, unknown>,
+  existing: Bhajan,
+): Promise<void> {
+  if (
+    !hasCloudConfig() ||
+    !process.env.GEMINI_API_KEY ||
+    !Array.isArray(fields.lyricsSets) ||
+    fields.lyricsSets.length === 0
+  ) {
+    return;
+  }
+  const translitRes = await maybeAutoTransliterateLyricsSets({
+    bhajanId: existing.id,
+    title: String(fields.title || existing.title),
+    language: (fields.language as string | undefined) || existing.language,
+    lyricsSets: fields.lyricsSets as LyricsSet[],
+  });
+  if (translitRes.transliterated) {
+    fields.lyricsSets = translitRes.lyricsSets;
+    if (Array.isArray(fields.missingFields)) {
+      fields.missingFields = fields.missingFields.filter((f) => f !== 'alternateScripts');
+    }
+  }
+}
+
 function mapCloudPairsAndAliasesToLog(params: {
   pairs: DoNotMergePairDoc[];
   aliases: EntityAliasDoc[];
@@ -1880,6 +1907,7 @@ export async function executeCurationAction(
           reviewer,
           now,
         });
+        await applyInstantTranslitToCuratedFields(fields, existing);
 
         const batch = db.batch();
         batch.set(ref, fields, { merge: true });
@@ -2059,6 +2087,7 @@ export async function executeCurationAction(
         reviewer,
         now,
       });
+      await applyInstantTranslitToCuratedFields(fields, existing);
 
       const updateFields = Object.keys(fields).filter((k) => k !== 'createdAt');
       const patchObj: Record<string, unknown> = {};

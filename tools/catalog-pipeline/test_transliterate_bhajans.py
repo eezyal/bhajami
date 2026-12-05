@@ -306,6 +306,17 @@ class TestTransliterateBhajans(unittest.TestCase):
         self.assertTrue(ma_ok, f"Expected माँ to match Ma, got {ma_reason} ({ma_sim})")
         self.assertGreaterEqual(ma_sim, 0.85)
 
+        swaroop_ok, swaroop_sim, swaroop_reason = tb.verify_devanagari_transliteration(
+            ["Gnana Pradayini Jyothi Swaroopini", "Omkara Roopini Hey Sai Roopini"],
+            ["ज्ञान प्रदायिनि ज्योति स्वरूपिणि", "ओंकार रूपिणि हे साइ रूपिणि"],
+            min_sim=0.80,
+        )
+        self.assertTrue(
+            swaroop_ok,
+            f"Expected Swaroopini/Gnana/Omkara/Hey to pass round-trip check, got {swaroop_reason} ({swaroop_sim})",
+        )
+        self.assertGreaterEqual(swaroop_sim, 0.85)
+
         wrong_ok, wrong_sim, _ = tb.verify_devanagari_transliteration(
             roman, ["कमल नयन भगवान", "कृष्ण गोपाल", "जय राम जय", "हरि नाम बोलो"], min_sim=0.80
         )
@@ -420,6 +431,47 @@ class TestTransliterateBhajans(unittest.TestCase):
         self.assertTrue(out["stoppedByQuota"])
         self.assertEqual(out["verifiedCount"], 1)
         self.assertEqual(out["rejectedCount"], 0)
+
+    def test_economic_defaults_402_breaker_and_persistent_rejection_skip(self) -> None:
+        self.assertEqual(tb.DEFAULT_MODEL, "gemini-3.8-flash")
+        self.assertEqual(tb.DEFAULT_SERVICE_TIER, "flex")
+        self.assertEqual(tb.DEFAULT_THINKING_LEVEL, "medium")
+        self.assertEqual(tb._resolve_thinking_level("gemini-3.5-flash-lite", "minimal"), "minimal")
+        self.assertEqual(tb._resolve_thinking_level("gemini-4-hydrogen", "minimal"), "low")
+        self.assertIsNone(tb._resolve_thinking_level("gemini-3.5-flash-lite", "none"))
+
+        payment_err = RuntimeError(
+            "APIStatusError: Error code: 402 - {'error': {'message': 'Your prepayment credits are depleted.', 'code': 'payment_required'}}"
+        )
+        self.assertTrue(tb._is_hard_quota_error(payment_err))
+
+        roman = ["Om Sai Ram Jaya Sai Ram"]
+        doc = {
+            "id": "b-mixed",
+            "title": "B Mixed",
+            "language": "Sanskrit / Hindi",
+            "trackType": "bhajan",
+            "lyricsSets": [{"language": "Sanskrit / Hindi", "script": "roman", "lines": roman}],
+        }
+        src_hash = tb.compute_source_lyrics_hash(roman)
+        rejected_doc, changed = tb.mark_transliteration_rejected(
+            doc, "devanagari", src_hash, "low_devanagari_ratio:0.45", 0.42
+        )
+        self.assertTrue(changed)
+        self.assertFalse(tb.is_eligible_for_devanagari_transliteration(rejected_doc))
+        self.assertTrue(tb.is_eligible_for_devanagari_transliteration(rejected_doc, retry_rejected=True))
+
+        # Editing lyrics produces a new hash and re-enables eligibility
+        edited_doc = dict(rejected_doc)
+        edited_doc["lyricsSets"] = [
+            {"language": "Sanskrit / Hindi", "script": "roman", "lines": ["Om Sai Ram Parthi Maheshwara"]}
+        ]
+        self.assertTrue(tb.is_eligible_for_devanagari_transliteration(edited_doc))
+
+        # Succeeding later clears the persistent rejection entry
+        healed_doc, healed = tb.apply_devanagari_to_bhajan_doc(rejected_doc, ["ओम् साईं राम् जय साईं राम्"])
+        self.assertTrue(healed)
+        self.assertNotIn("devanagari", healed_doc.get("translitRejected", {}))
 
 
 if __name__ == "__main__":
