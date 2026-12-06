@@ -27,9 +27,17 @@ import {
 import { RecordingVersionsModal } from './RecordingVersionsModal';
 import { YouTubeSegmentPlayer, type YouTubeSegmentPlayerHandle } from './YouTubeSegmentPlayer';
 
+export interface StreamPlaybackProgress {
+  currentSec: number;
+  durationSec: number;
+  mediaKind: 'audio' | 'youtube' | 'none';
+  buffering?: boolean;
+}
+
 export interface StreamRadioViewHandle {
   togglePlayPause: () => void;
   toggleMute: () => void;
+  seekTo: (nextSec: number) => void;
 }
 
 type NowPlayingTab = 'lyrics' | 'up_next' | 'same_raga';
@@ -96,6 +104,7 @@ interface StreamRadioViewProps {
   lyricsFontSizeOverride?: number;
   onLyricsFontSizeChange?: (nextSize: number) => void;
   onPlayingStateChange?: (playing: boolean) => void;
+  onPlaybackProgressChange?: (progress: StreamPlaybackProgress) => void;
   onAutoplayBlockedChange?: (blocked: boolean) => void;
   miniDockFlashToken?: number;
   onOpenProjector?: () => void;
@@ -228,6 +237,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
       lyricsFontSizeOverride,
       onLyricsFontSizeChange,
       onPlayingStateChange,
+      onPlaybackProgressChange,
       onAutoplayBlockedChange,
       miniDockFlashToken = 0,
       onOpenProjector,
@@ -241,6 +251,8 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     const audioRef = useRef<HTMLAudioElement>(null);
     const ytRef = useRef<YouTubeSegmentPlayerHandle>(null);
     const miniLyricsScrollRef = useRef<HTMLDivElement>(null);
+    const pendingAudioSeekRef = useRef<number | null>(null);
+    const lastEmittedProgressRef = useRef<string>('');
     const [isPlaying, setIsPlaying] = useState(false);
     const [autoplayBlocked, setAutoplayBlocked] = useState(false);
     const [isDockFlashing, setIsDockFlashing] = useState(false);
@@ -248,9 +260,12 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     const [audioError, setAudioError] = useState<string | null>(null);
     const [isMuted, setIsMuted] = useState(false);
     const [ytPlaying, setYtPlaying] = useState(false);
+    const [ytCurrentSec, setYtCurrentSec] = useState(0);
+    const [ytDurationSec, setYtDurationSec] = useState(0);
     const [showMiniLyrics, setShowMiniLyrics] = useState(true);
     const [ytMiniExpanded, setYtMiniExpanded] = useState(false);
     const [pendingYtPlay, setPendingYtPlay] = useState(false);
+    const [pendingYtSeekSec, setPendingYtSeekSec] = useState<number | null>(null);
     const [nowPlayingTab, setNowPlayingTab] = useState<NowPlayingTab>('lyrics');
     const [miniLyricsSetIdx, setMiniLyricsSetIdx] = useState(0);
     const [internalSelectedRecId, setInternalSelectedRecId] = useState<string | null>(null);
@@ -341,14 +356,73 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
       : activeRec.externalUrl || ''
     : '';
   const isYouTubeOnly = Boolean(activeRec?.youtubeVideoId && !hasAudioOption);
+  const isActiveYouTube = Boolean(!audioUrl && activeRec?.youtubeVideoId && activeRec.embeddable !== false);
   const hasMinimizedYt = Boolean(minimized && !audioUrl && activeRec?.youtubeVideoId);
   const hasExpandedMinimizedYt = Boolean(hasMinimizedYt && ytMiniExpanded);
   const effectivePlaying = isDirectAudio && audioUrl ? isPlaying : ytPlaying;
+  const fallbackAudioDurationSec =
+    typeof activeRec?.durationSec === 'number' && Number.isFinite(activeRec.durationSec) && activeRec.durationSec > 0
+      ? activeRec.durationSec
+      : 0;
+  const effectiveAudioDurationSec = audioDurationSec > 0 ? audioDurationSec : fallbackAudioDurationSec;
+  const fallbackYtDurationSec = useMemo(() => {
+    if (!activeRec?.youtubeVideoId) return 0;
+    const start =
+      typeof activeRec.startSec === 'number' && Number.isFinite(activeRec.startSec) && activeRec.startSec > 0
+        ? activeRec.startSec
+        : 0;
+    if (
+      typeof activeRec.endSec === 'number' &&
+      Number.isFinite(activeRec.endSec) &&
+      activeRec.endSec > start
+    ) {
+      return activeRec.endSec - start;
+    }
+    if (
+      typeof activeRec.durationSec === 'number' &&
+      Number.isFinite(activeRec.durationSec) &&
+      activeRec.durationSec > 0
+    ) {
+      return activeRec.durationSec;
+    }
+    return 0;
+  }, [activeRec?.durationSec, activeRec?.endSec, activeRec?.startSec, activeRec?.youtubeVideoId]);
+  const effectiveYtDurationSec = ytDurationSec > 0 ? ytDurationSec : fallbackYtDurationSec;
   const isLiked = currentEntry ? likedSet.has(currentEntry.id) : false;
 
   useEffect(() => {
     onPlayingStateChange?.(effectivePlaying);
   }, [effectivePlaying, onPlayingStateChange]);
+
+  useEffect(() => {
+    if (!onPlaybackProgressChange) return;
+    const mediaKind: StreamPlaybackProgress['mediaKind'] =
+      isDirectAudio && audioUrl ? 'audio' : isActiveYouTube ? 'youtube' : 'none';
+    const rawCur = mediaKind === 'audio' ? audioCurrentSec : mediaKind === 'youtube' ? ytCurrentSec : 0;
+    const rawDur =
+      mediaKind === 'audio'
+        ? effectiveAudioDurationSec
+        : mediaKind === 'youtube'
+          ? effectiveYtDurationSec
+          : 0;
+    const currentSec = Number.isFinite(rawCur) && rawCur > 0 ? Math.round(rawCur * 2) / 2 : 0;
+    const durationSec = Number.isFinite(rawDur) && rawDur > 0 ? Math.round(rawDur) : 0;
+    const buffering = mediaKind === 'audio' ? audioBuffering : false;
+    const sig = `${mediaKind}|${currentSec}|${durationSec}|${buffering ? 1 : 0}`;
+    if (lastEmittedProgressRef.current === sig) return;
+    lastEmittedProgressRef.current = sig;
+    onPlaybackProgressChange({ currentSec, durationSec, mediaKind, buffering });
+  }, [
+    audioBuffering,
+    audioCurrentSec,
+    audioUrl,
+    effectiveAudioDurationSec,
+    effectiveYtDurationSec,
+    isActiveYouTube,
+    isDirectAudio,
+    onPlaybackProgressChange,
+    ytCurrentSec,
+  ]);
 
   useEffect(() => {
     onAutoplayBlockedChange?.(autoplayBlocked);
@@ -451,6 +525,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
 
   // Coordinate direct <audio> loading, autoplay, React 18 Strict Mode src restoration, and clean teardown
   useEffect(() => {
+    pendingAudioSeekRef.current = null;
     setAudioCurrentSec(0);
     setAudioDurationSec(0);
     setAudioError(null);
@@ -559,20 +634,36 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
   }, [activeRec?.youtubeVideoId, audioUrl, autoPlay, autoplayBlocked, isDirectAudio]);
 
   const handleSeekAudio = useCallback((nextSec: number) => {
+    if (!Number.isFinite(nextSec)) return;
+    const safeSec = Math.max(0, nextSec);
     const el = audioRef.current;
-    setAudioCurrentSec(nextSec);
-    if (el && Number.isFinite(nextSec)) {
+    setAudioCurrentSec(safeSec);
+    if (!el) return;
+    if (el.readyState >= 1) {
+      pendingAudioSeekRef.current = null;
       try {
-        el.currentTime = Math.max(0, nextSec);
+        el.currentTime = safeSec;
       } catch {
-        // Ignore seek errors before metadata loads
+        pendingAudioSeekRef.current = safeSec;
       }
+    } else {
+      pendingAudioSeekRef.current = safeSec;
+    }
+  }, []);
+
+  const handleYtProgressChange = useCallback((currentSec: number, durationSec: number) => {
+    setYtCurrentSec(Number.isFinite(currentSec) && currentSec > 0 ? currentSec : 0);
+    if (Number.isFinite(durationSec) && durationSec > 0) {
+      setYtDurationSec(durationSec);
     }
   }, []);
 
   useEffect(() => {
     setYtPlaying(Boolean(!audioUrl && activeRec?.youtubeVideoId && autoPlay));
-  }, [activeRec?.youtubeVideoId, audioUrl, autoPlay, currentEntry?.id]);
+    setYtCurrentSec(0);
+    setYtDurationSec(fallbackYtDurationSec);
+    setPendingYtSeekSec(null);
+  }, [activeRec?.id, activeRec?.youtubeVideoId, audioUrl, autoPlay, currentEntry?.id, fallbackYtDurationSec]);
 
   const prevMinimizedRef = useRef(minimized);
   const prevYtPlayingRef = useRef(ytPlaying);
@@ -611,6 +702,39 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     }, 60);
     return () => clearTimeout(timer);
   }, [activeRec?.youtubeVideoId, audioUrl, pendingYtPlay, ytMiniExpanded]);
+
+  useEffect(() => {
+    if (pendingYtSeekSec === null || !ytMiniExpanded || !activeRec?.youtubeVideoId || audioUrl) {
+      return;
+    }
+    const targetSec = pendingYtSeekSec;
+    const timer = setTimeout(() => {
+      ytRef.current?.seekTo(targetSec);
+      setPendingYtSeekSec(null);
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [activeRec?.youtubeVideoId, audioUrl, pendingYtSeekSec, ytMiniExpanded]);
+
+  const handleSeekMedia = useCallback(
+    (nextSec: number) => {
+      if (!Number.isFinite(nextSec)) return;
+      const safeSec = Math.max(0, nextSec);
+      if (isDirectAudio && audioUrl) {
+        handleSeekAudio(safeSec);
+        return;
+      }
+      if (activeRec?.youtubeVideoId) {
+        setYtCurrentSec(safeSec);
+        if (minimized && !ytMiniExpanded) {
+          setYtMiniExpanded(true);
+          setPendingYtSeekSec(safeSec);
+        } else {
+          ytRef.current?.seekTo(safeSec);
+        }
+      }
+    },
+    [activeRec?.youtubeVideoId, audioUrl, handleSeekAudio, isDirectAudio, minimized, ytMiniExpanded],
+  );
 
   const handleTogglePlayPause = useCallback(() => {
     setAutoplayBlocked(false);
@@ -663,8 +787,9 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     () => ({
       togglePlayPause: handleTogglePlayPause,
       toggleMute: handleToggleMute,
+      seekTo: handleSeekMedia,
     }),
-    [handleToggleMute, handleTogglePlayPause],
+    [handleSeekMedia, handleToggleMute, handleTogglePlayPause],
   );
 
   // Sync OS lock screen / media keys / AirPods controls via navigator.mediaSession
@@ -718,8 +843,8 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     setHandler('previoustrack', onPrev);
     setHandler('nexttrack', onNext);
     setHandler('seekto', (details) => {
-      if (isDirectAudio && audioUrl && typeof details.seekTime === 'number') {
-        handleSeekAudio(details.seekTime);
+      if (typeof details.seekTime === 'number') {
+        handleSeekMedia(details.seekTime);
       }
     });
 
@@ -749,7 +874,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     currentBhajan?.raga?.name,
     currentEntry,
     effectivePlaying,
-    handleSeekAudio,
+    handleSeekMedia,
     isDirectAudio,
     onNext,
     onPrev,
@@ -1672,6 +1797,18 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                     if (Number.isFinite(dur) && dur > 0) {
                       setAudioDurationSec(dur);
                     }
+                    if (pendingAudioSeekRef.current !== null) {
+                      const targetSec = Math.min(
+                        Math.max(0, pendingAudioSeekRef.current),
+                        Number.isFinite(dur) && dur > 0 ? dur : pendingAudioSeekRef.current,
+                      );
+                      pendingAudioSeekRef.current = null;
+                      try {
+                        e.currentTarget.currentTime = targetSec;
+                      } catch {
+                        // ignore
+                      }
+                    }
                   }}
                   onDurationChange={(e) => {
                     const dur = e.currentTarget.duration;
@@ -1765,10 +1902,12 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                 title={activeRec.label}
                 startSec={activeRec.startSec}
                 endSec={activeRec.endSec}
+                fallbackDurationSec={fallbackYtDurationSec}
                 embeddable={activeRec.embeddable}
                 autoPlay={autoPlay}
                 minimized={minimized}
                 onPlayStateChange={setYtPlaying}
+                onProgressChange={handleYtProgressChange}
                 onEnded={autoPlay ? onNext : undefined}
               />
             ) : minimized ? null : loadingDetail && !currentBhajan ? (

@@ -7,6 +7,7 @@ export interface YouTubeSegmentPlayerHandle {
   play: () => void;
   pause: () => void;
   togglePlay: () => void;
+  seekTo: (relativeSec: number) => void;
 }
 
 export interface YouTubeSegmentPlayerProps {
@@ -14,6 +15,7 @@ export interface YouTubeSegmentPlayerProps {
   title: string;
   startSec?: number;
   endSec?: number;
+  fallbackDurationSec?: number;
   embeddable?: boolean;
   playbackRate?: number;
   autoPlay?: boolean;
@@ -21,6 +23,7 @@ export interface YouTubeSegmentPlayerProps {
   onMediaModeChange?: (next: StreamMediaMode) => void;
   onEnded?: () => void;
   onPlayStateChange?: (playing: boolean) => void;
+  onProgressChange?: (currentSec: number, durationSec: number) => void;
 }
 
 interface YTPlayerInstance {
@@ -28,6 +31,19 @@ interface YTPlayerInstance {
   playVideo?: () => void;
   pauseVideo?: () => void;
   stopVideo?: () => void;
+  seekTo?: (seconds: number, allowSeekAhead?: boolean) => void;
+  loadVideoById?: (
+    arg:
+      | string
+      | { videoId: string; startSeconds?: number; endSeconds?: number },
+  ) => void;
+  cueVideoById?: (
+    arg:
+      | string
+      | { videoId: string; startSeconds?: number; endSeconds?: number },
+  ) => void;
+  getCurrentTime?: () => number;
+  getDuration?: () => number;
   getPlayerState?: () => number;
   setPlaybackRate: (suggestedRate: number) => void;
   getAvailablePlaybackRates: () => number[];
@@ -127,10 +143,40 @@ function formatSecLabel(sec?: number): string {
   return `${mins}:${String(rem).padStart(2, '0')}`;
 }
 
+export function resolveYouTubeSeekTarget(
+  relativeSec: number,
+  options: { startSec?: number; endSec?: number; durationSec?: number },
+): { relativeSec: number; absoluteSec: number; effectiveDurationSec: number } {
+  const baseStart =
+    typeof options.startSec === 'number' && Number.isFinite(options.startSec) && options.startSec > 0
+      ? options.startSec
+      : 0;
+  const segmentSpan =
+    typeof options.endSec === 'number' && Number.isFinite(options.endSec) && options.endSec > baseStart
+      ? options.endSec - baseStart
+      : 0;
+  const effectiveDurationSec =
+    segmentSpan > 0
+      ? segmentSpan
+      : typeof options.durationSec === 'number' && Number.isFinite(options.durationSec) && options.durationSec > 0
+        ? Math.max(0, options.durationSec - baseStart)
+        : 0;
+  const safeRelative = Number.isFinite(relativeSec) ? Math.max(0, relativeSec) : 0;
+  const clampedRelative =
+    effectiveDurationSec > 0 ? Math.min(safeRelative, effectiveDurationSec) : safeRelative;
+  const absoluteSec = Math.max(0, Math.floor(baseStart + clampedRelative));
+  return {
+    relativeSec: clampedRelative,
+    absoluteSec,
+    effectiveDurationSec,
+  };
+}
+
 /**
  * Visible TOS-compliant YouTube IFrame player supporting chapter `startSec`/`endSec`
- * bounds, playback rate snapping, imperative play/pause control, Switch to Audio trigger,
- * and an external fallback link when embedding is disabled.
+ * bounds, playback rate snapping, imperative play/pause/seek control (with background
+ * `start` / `&t=<seconds>` reload fallback), Switch to Audio trigger, and an external
+ * fallback link when embedding is disabled.
  */
 export const YouTubeSegmentPlayer = forwardRef<
   YouTubeSegmentPlayerHandle,
@@ -141,6 +187,7 @@ export const YouTubeSegmentPlayer = forwardRef<
     title,
     startSec,
     endSec,
+    fallbackDurationSec = 0,
     embeddable = true,
     playbackRate = 1.0,
     autoPlay = false,
@@ -148,23 +195,75 @@ export const YouTubeSegmentPlayer = forwardRef<
     onMediaModeChange,
     onEnded,
     onPlayStateChange,
+    onProgressChange,
   },
   ref,
 ) {
   const hostId = useId();
   const hostRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
+  const playerReadyRef = useRef(false);
+  const isPlayingRef = useRef(false);
+  const knownDurationRef = useRef<number>(
+    typeof startSec === 'number' && typeof endSec === 'number' && endSec > startSec
+      ? endSec - startSec
+      : fallbackDurationSec > 0
+        ? fallbackDurationSec
+        : 0,
+  );
+  const seekGraceUntilRef = useRef<number>(0);
   const playbackRateRef = useRef(playbackRate);
   playbackRateRef.current = playbackRate;
   const onEndedRef = useRef(onEnded);
   onEndedRef.current = onEnded;
   const onPlayStateChangeRef = useRef(onPlayStateChange);
   onPlayStateChangeRef.current = onPlayStateChange;
+  const onProgressChangeRef = useRef(onProgressChange);
+  onProgressChangeRef.current = onProgressChange;
   const autoPlayRef = useRef(autoPlay);
   autoPlayRef.current = autoPlay;
 
   const [embedBlocked, setEmbedBlocked] = useState(embeddable === false);
   const [appliedRate, setAppliedRate] = useState(1.0);
+  const [seekReload, setSeekReload] = useState<{
+    startSec: number;
+    autoplay: boolean;
+    token: number;
+  } | null>(null);
+
+  const baseStartSec =
+    typeof startSec === 'number' && Number.isFinite(startSec) && startSec > 0 ? startSec : 0;
+
+  const resolveKnownDuration = () => {
+    const segmentSpan =
+      typeof endSec === 'number' && Number.isFinite(endSec) && endSec > baseStartSec
+        ? endSec - baseStartSec
+        : 0;
+    if (segmentSpan > 0) return segmentSpan;
+    try {
+      const playerDur = playerRef.current?.getDuration?.();
+      if (typeof playerDur === 'number' && Number.isFinite(playerDur) && playerDur > 0) {
+        knownDurationRef.current = Math.max(0, playerDur - baseStartSec);
+        return knownDurationRef.current;
+      }
+    } catch {
+      // ignore
+    }
+    if (knownDurationRef.current > 0) return knownDurationRef.current;
+    return fallbackDurationSec > 0 ? fallbackDurationSec : 0;
+  };
+
+  useEffect(() => {
+    const initialDur =
+      typeof endSec === 'number' && Number.isFinite(endSec) && endSec > baseStartSec
+        ? endSec - baseStartSec
+        : fallbackDurationSec > 0
+          ? fallbackDurationSec
+          : 0;
+    knownDurationRef.current = initialDur;
+    setSeekReload(null);
+    onProgressChangeRef.current?.(0, initialDur);
+  }, [baseStartSec, endSec, fallbackDurationSec, videoId]);
 
   useImperativeHandle(
     ref,
@@ -195,19 +294,69 @@ export const YouTubeSegmentPlayer = forwardRef<
           // ignore
         }
       },
+      seekTo: (targetRelativeSec: number) => {
+        const dur = resolveKnownDuration();
+        const { relativeSec, absoluteSec, effectiveDurationSec } = resolveYouTubeSeekTarget(
+          targetRelativeSec,
+          {
+            startSec: baseStartSec,
+            endSec,
+            durationSec: dur > 0 ? baseStartSec + dur : undefined,
+          },
+        );
+        seekGraceUntilRef.current = Date.now() + 1400;
+        onProgressChangeRef.current?.(relativeSec, effectiveDurationSec);
+
+        const player = playerRef.current;
+        if (player && playerReadyRef.current) {
+          try {
+            const st = player.getPlayerState?.();
+            if ((st === 1 || st === 2 || st === 3) && typeof player.seekTo === 'function') {
+              player.seekTo(absoluteSec, true);
+              return;
+            }
+            const shouldResume = isPlayingRef.current || autoPlayRef.current;
+            const loadArgs = {
+              videoId,
+              startSeconds: absoluteSec,
+              ...(typeof endSec === 'number' && endSec > absoluteSec
+                ? { endSeconds: Math.floor(endSec) }
+                : {}),
+            };
+            if (shouldResume && typeof player.loadVideoById === 'function') {
+              player.loadVideoById(loadArgs);
+              return;
+            }
+            if (!shouldResume && typeof player.cueVideoById === 'function') {
+              player.cueVideoById(loadArgs);
+              return;
+            }
+          } catch {
+            // Fall through to background playerVars.start (&t=<seconds>) iframe reload
+          }
+        }
+
+        // Background iframe reload anchored at `start = absoluteSec` (&t=<seconds> equivalent)
+        setSeekReload({
+          startSec: absoluteSec,
+          autoplay: isPlayingRef.current || autoPlayRef.current,
+          token: Date.now(),
+        });
+      },
     }),
-    [],
+    [baseStartSec, endSec, fallbackDurationSec, videoId],
   );
 
   useEffect(() => {
     setEmbedBlocked(embeddable === false);
   }, [embeddable, videoId]);
 
+  const effectiveStartSec = seekReload ? seekReload.startSec : Math.floor(baseStartSec);
+
   const watchUrl = useMemo(() => {
-    const startParam =
-      typeof startSec === 'number' && startSec > 0 ? `&t=${Math.floor(startSec)}s` : '';
+    const startParam = effectiveStartSec > 0 ? `&t=${effectiveStartSec}s` : '';
     return `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}${startParam}`;
-  }, [videoId, startSec]);
+  }, [videoId, effectiveStartSec]);
 
   useEffect(() => {
     if (embedBlocked || !hostRef.current || !videoId) {
@@ -216,7 +365,54 @@ export const YouTubeSegmentPlayer = forwardRef<
 
     let cancelled = false;
     let playerInstance: YTPlayerInstance | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let readyProbeTimer: ReturnType<typeof setTimeout> | null = null;
+    playerReadyRef.current = false;
     const containerEl = hostRef.current;
+
+    const emitProgressFromPlayer = (target: YTPlayerInstance | null) => {
+      if (cancelled || !target) return;
+      try {
+        const rawDur = target.getDuration?.() ?? 0;
+        const segmentSpan =
+          typeof endSec === 'number' && Number.isFinite(endSec) && endSec > baseStartSec
+            ? endSec - baseStartSec
+            : 0;
+        const resolvedDur =
+          segmentSpan > 0
+            ? segmentSpan
+            : Number.isFinite(rawDur) && rawDur > 0
+              ? Math.max(0, rawDur - baseStartSec)
+              : knownDurationRef.current;
+        if (resolvedDur > 0) {
+          knownDurationRef.current = resolvedDur;
+        }
+        if (Date.now() < seekGraceUntilRef.current) {
+          return;
+        }
+        const rawCur = target.getCurrentTime?.() ?? 0;
+        if (!Number.isFinite(rawCur)) return;
+        const relCur = Math.max(0, rawCur - baseStartSec);
+        const clampedCur = resolvedDur > 0 ? Math.min(relCur, resolvedDur) : relCur;
+        onProgressChangeRef.current?.(clampedCur, resolvedDur);
+      } catch {
+        // ignore transient player read errors
+      }
+    };
+
+    const stopPolling = () => {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    };
+
+    const startPolling = (target: YTPlayerInstance) => {
+      stopPolling();
+      pollTimer = setInterval(() => {
+        emitProgressFromPlayer(target);
+      }, 500);
+    };
 
     void loadYouTubeIframeApi().then((YT) => {
       if (cancelled || !YT?.Player || !containerEl) {
@@ -228,14 +424,16 @@ export const YouTubeSegmentPlayer = forwardRef<
       containerEl.innerHTML = '';
       containerEl.appendChild(mountTarget);
 
+      const shouldAutoPlay = seekReload ? seekReload.autoplay : autoPlayRef.current;
+      const mountStartSec = seekReload ? seekReload.startSec : Math.floor(baseStartSec);
       const playerVars: Record<string, string | number> = {
         rel: 0,
         modestbranding: 1,
         playsinline: 1,
-        autoplay: autoPlayRef.current ? 1 : 0,
+        autoplay: shouldAutoPlay ? 1 : 0,
       };
-      if (typeof startSec === 'number' && startSec > 0) {
-        playerVars.start = Math.floor(startSec);
+      if (mountStartSec > 0) {
+        playerVars.start = mountStartSec;
       }
       if (typeof endSec === 'number' && endSec > 0) {
         playerVars.end = Math.floor(endSec);
@@ -258,27 +456,42 @@ export const YouTubeSegmentPlayer = forwardRef<
               }
               return;
             }
+            playerReadyRef.current = true;
             const rates = ev.target.getAvailablePlaybackRates?.() || DEFAULT_YT_RATES;
             const snapped = snapPlaybackRate(playbackRateRef.current, rates);
             try {
               ev.target.setPlaybackRate(snapped);
-              if (autoPlayRef.current) {
+              if (shouldAutoPlay) {
                 ev.target.playVideo?.();
               }
             } catch {
               // ignore unsupported rate error on live streams
             }
             setAppliedRate(snapped);
+            emitProgressFromPlayer(ev.target);
+            readyProbeTimer = setTimeout(() => {
+              emitProgressFromPlayer(ev.target);
+            }, 900);
           },
           onStateChange: (ev) => {
             if (cancelled) return;
             if (ev.data === 1) {
+              isPlayingRef.current = true;
               onPlayStateChangeRef.current?.(true);
+              emitProgressFromPlayer(ev.target);
+              startPolling(ev.target);
             } else if (ev.data === 2) {
+              isPlayingRef.current = false;
+              stopPolling();
               onPlayStateChangeRef.current?.(false);
+              emitProgressFromPlayer(ev.target);
             } else if (ev.data === 0) {
+              isPlayingRef.current = false;
+              stopPolling();
               onPlayStateChangeRef.current?.(false);
               onEndedRef.current?.();
+            } else if (ev.data === 3 || ev.data === 5) {
+              emitProgressFromPlayer(ev.target);
             }
           },
           onError: (ev) => {
@@ -293,6 +506,13 @@ export const YouTubeSegmentPlayer = forwardRef<
 
     return () => {
       cancelled = true;
+      playerReadyRef.current = false;
+      isPlayingRef.current = false;
+      stopPolling();
+      if (readyProbeTimer) {
+        clearTimeout(readyProbeTimer);
+        readyProbeTimer = null;
+      }
       playerRef.current = null;
       if (playerInstance) {
         try {
@@ -307,7 +527,7 @@ export const YouTubeSegmentPlayer = forwardRef<
         containerEl.innerHTML = '';
       }
     };
-  }, [embedBlocked, endSec, hostId, startSec, videoId]);
+  }, [baseStartSec, embedBlocked, endSec, hostId, seekReload, videoId]);
 
   useEffect(() => {
     const player = playerRef.current;

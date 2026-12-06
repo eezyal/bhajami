@@ -329,4 +329,87 @@ test.describe('Phase 0 P0 Release-Blocking E2E Suite @p0', () => {
     });
     expect(hugeShareRes.status()).toBe(413);
   });
+
+  test('P0-11: Projector displays seek bar beside Play/Pause for both Audio and YouTube video playback', async ({
+    page,
+    e2eEnv: _e2eEnv,
+  }) => {
+    // 1) Direct Audio mode in Projector
+    await page.goto('/?bhajan=sundara-sundara-vinayaka&mode=projector&play=0');
+    await waitForAppReady(page);
+
+    const dialog = page.getByRole('dialog', { name: /Lyrics projection/i });
+    await expect(dialog).toBeVisible();
+    const playBtn = dialog.locator('[data-play-toggle="true"]').first();
+    const seekWrap = dialog.locator('.slideshow-seek-wrap').first();
+    const seekSlider = dialog.getByLabel('Seek playback position').first();
+
+    await expect(playBtn).toBeVisible();
+    await expect(seekWrap).toBeVisible();
+    await expect(seekWrap).toHaveAttribute('data-media-kind', 'audio');
+    await expect(seekSlider).toBeVisible();
+
+    // Seek bar sits immediately beside the Play/Pause button (along rotated axis on forced-landscape mobile)
+    const playBox = await playBtn.boundingBox();
+    const seekBox = await seekWrap.boundingBox();
+    const isForcedLandscape = await dialog.evaluate((el) =>
+      el.classList.contains('slideshow-overlay-forced-landscape'),
+    );
+    expect(playBox).toBeTruthy();
+    expect(seekBox).toBeTruthy();
+    if (isForcedLandscape) {
+      expect(seekBox!.y).toBeGreaterThanOrEqual(playBox!.y + playBox!.height - 4);
+    } else {
+      expect(seekBox!.x).toBeGreaterThanOrEqual(playBox!.x + playBox!.width - 4);
+    }
+
+    // Zero horizontal overflow in Projector with seek bar visible
+    const hasOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2,
+    );
+    expect(hasOverflow).toBe(false);
+
+    // 2) YouTube Video mode in Projector (with chapter segment startSec=15..endSec=255 -> 240s span)
+    await page.route('**/api/bhajans/aao-aao-nandalala*', async (route) => {
+      const response = await route.fetch();
+      const json = (await response.json()) as { bhajan?: Record<string, unknown> };
+      if (json.bhajan) {
+        json.bhajan.recordings = [
+          {
+            id: 'yt_test_projector_seek',
+            label: 'Test YouTube Bhajan Video',
+            collection: 'youtube_community',
+            youtubeVideoId: 'dQw4w9WgXcQ',
+            startSec: 15,
+            endSec: 255,
+            durationSec: 240,
+            embeddable: true,
+          },
+        ];
+      }
+      await route.fulfill({
+        response,
+        contentType: 'application/json',
+        body: JSON.stringify(json),
+      });
+    });
+
+    await page.goto('/?bhajan=aao-aao-nandalala&mode=projector&play=0');
+    await waitForAppReady(page);
+
+    const ytDialog = page.getByRole('dialog', { name: /Lyrics projection/i });
+    await expect(ytDialog).toBeVisible();
+    const ytSeekWrap = ytDialog.locator('.slideshow-seek-wrap').first();
+    const ytSeekSlider = ytDialog.getByLabel('Seek playback position').first();
+
+    await expect(ytSeekWrap).toBeVisible();
+    await expect(ytSeekWrap).toHaveAttribute('data-media-kind', 'youtube');
+    await expect(ytSeekSlider).toBeEnabled();
+    await expect(ytSeekSlider).toHaveAttribute('max', '240');
+
+    // Scrub YouTube seek bar to 60s -> updates value & aria-valuetext ("1:00 of 4:00")
+    await ytSeekSlider.fill('60');
+    await expect(ytSeekSlider).toHaveValue('60');
+    await expect(ytSeekSlider).toHaveAttribute('aria-valuetext', '1:00 of 4:00');
+  });
 });

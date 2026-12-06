@@ -31,6 +31,15 @@ import {
   type UserPitchVoicePreference,
 } from '@bhajami/shared';
 import { RecordingVersionsModal } from './RecordingVersionsModal';
+import type { StreamPlaybackProgress } from './StreamRadioView';
+
+function formatProjectorClockSec(rawSec: number): string {
+  if (!Number.isFinite(rawSec) || rawSec <= 0) return '0:00';
+  const total = Math.floor(rawSec);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
 
 const PROJECTOR_RATIO_STORAGE_KEY = 'bhajami_projector_ratio_v1';
 const PROJECTOR_RATIO_OPTIONS: ReadonlyArray<{ value: ProjectorAspectRatio; label: string }> = [
@@ -52,7 +61,9 @@ interface SlideshowOverlayProps {
   showMeaningDefault?: boolean;
   preferredPitchVoice?: UserPitchVoicePreference;
   isPlaying: boolean;
+  playbackProgress?: StreamPlaybackProgress;
   onTogglePlayPause?: () => void;
+  onSeek?: (nextSec: number) => void;
   onToggleMute?: () => void;
   onPlaySlideEntry?: (entry: BhajanIndexEntry) => void;
   followStream?: boolean;
@@ -85,7 +96,9 @@ export function SlideshowOverlay({
   showMeaningDefault = true,
   preferredPitchVoice = 'both',
   isPlaying,
+  playbackProgress,
   onTogglePlayPause,
+  onSeek,
   onToggleMute,
   onPlaySlideEntry,
   followStream = false,
@@ -123,6 +136,9 @@ export function SlideshowOverlay({
   const [cachedCount, setCachedCount] = useState(0);
   const [viewport, setViewport] = useState({ width: 1280, height: 800 });
   const [aspectRatio, setAspectRatio] = useState<ProjectorAspectRatio>('auto');
+  const [scrubSec, setScrubSec] = useState<number | null>(null);
+  const scrubSecRef = useRef<number | null>(null);
+  const isSeekingPointerRef = useRef(false);
   const effectiveSketchPool = useMemo(() => {
     if (sketchPool && sketchPool.length > 0) return sketchPool;
     return Array.isArray(BUILTIN_DEVOTIONAL_SKETCHES) ? BUILTIN_DEVOTIONAL_SKETCHES : [];
@@ -773,6 +789,12 @@ export function SlideshowOverlay({
     toggleFullscreen,
   ]);
 
+  useEffect(() => {
+    scrubSecRef.current = null;
+    isSeekingPointerRef.current = false;
+    setScrubSec(null);
+  }, [liveBhajanId, open, playbackProgress?.mediaKind]);
+
   if (!open || !slide) return null;
 
   const uniqueCount = followStream
@@ -1008,6 +1030,106 @@ export function SlideshowOverlay({
     </aside>
   ) : null;
 
+  const activeMediaKind = playbackProgress?.mediaKind ?? 'none';
+  const showProjectorSeekBar = Boolean(
+    onSeek &&
+      (activeMediaKind === 'audio' || activeMediaKind === 'youtube') &&
+      (!sessionMode || isLiveStreamSlide),
+  );
+  const seekDurationSec = playbackProgress?.durationSec ?? 0;
+  const seekCurrentSec =
+    scrubSec !== null ? scrubSec : (playbackProgress?.currentSec ?? 0);
+  const clampedSeekSec =
+    seekDurationSec > 0 ? Math.min(Math.max(0, seekCurrentSec), seekDurationSec) : 0;
+
+  const commitSeekValue = (nextSec: number) => {
+    if (!onSeek) return;
+    onSeek(nextSec);
+  };
+
+  const renderProjectorSeekBar = (compact: boolean) => {
+    if (!showProjectorSeekBar) return null;
+    const isYt = activeMediaKind === 'youtube';
+    const disabled = seekDurationSec <= 0;
+    return (
+      <div
+        className={compact ? 'slideshow-seek-wrap slideshow-seek-wrap-compact' : 'slideshow-seek-wrap'}
+        data-media-kind={activeMediaKind}
+      >
+        <span className="slideshow-seek-time">{formatProjectorClockSec(clampedSeekSec)}</span>
+        <input
+          type="range"
+          className="devotional-slider slideshow-seek-slider"
+          min={0}
+          max={seekDurationSec > 0 ? seekDurationSec : 100}
+          step={isYt ? 1 : 0.5}
+          value={clampedSeekSec}
+          disabled={disabled}
+          aria-label="Seek playback position"
+          aria-valuetext={`${formatProjectorClockSec(clampedSeekSec)} of ${formatProjectorClockSec(seekDurationSec)}`}
+          title={
+            isYt
+              ? 'Seek YouTube video (reloads background video at selected timestamp if needed)'
+              : 'Seek audio playback'
+          }
+          style={
+            {
+              '--attr-min': 0,
+              '--attr-max': seekDurationSec > 0 ? seekDurationSec : 100,
+              '--control-value': clampedSeekSec,
+            } as React.CSSProperties
+          }
+          onPointerDown={() => {
+            isSeekingPointerRef.current = true;
+          }}
+          onChange={(e) => {
+            const val = Number(e.currentTarget.value);
+            if (!Number.isFinite(val)) return;
+            scrubSecRef.current = val;
+            setScrubSec(val);
+            if (!isYt || !isSeekingPointerRef.current) {
+              commitSeekValue(val);
+              if (!isSeekingPointerRef.current) {
+                scrubSecRef.current = null;
+                setScrubSec(null);
+              }
+            }
+          }}
+          onPointerUp={() => {
+            if (isSeekingPointerRef.current) {
+              isSeekingPointerRef.current = false;
+              const finalSec = scrubSecRef.current;
+              scrubSecRef.current = null;
+              setScrubSec(null);
+              if (isYt && finalSec !== null) {
+                commitSeekValue(finalSec);
+              }
+            }
+          }}
+          onPointerCancel={() => {
+            isSeekingPointerRef.current = false;
+            scrubSecRef.current = null;
+            setScrubSec(null);
+          }}
+          onBlur={() => {
+            if (isSeekingPointerRef.current) {
+              isSeekingPointerRef.current = false;
+              const finalSec = scrubSecRef.current;
+              scrubSecRef.current = null;
+              setScrubSec(null);
+              if (isYt && finalSec !== null) {
+                commitSeekValue(finalSec);
+              }
+            }
+          }}
+        />
+        <span className="slideshow-seek-time slideshow-seek-duration">
+          {formatProjectorClockSec(seekDurationSec)}
+        </span>
+      </div>
+    );
+  };
+
   const overlayClassName = [
     'slideshow-overlay',
     isCompactMobile ? 'slideshow-overlay-compact-mobile slideshow-overlay-compact-landscape' : '',
@@ -1066,12 +1188,21 @@ export function SlideshowOverlay({
                   data-play-toggle="true"
                   className="btn btn-sm btn-primary"
                   onClick={onTogglePlayPause}
-                  aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
+                  aria-label={
+                    activeMediaKind === 'youtube'
+                      ? isPlaying
+                        ? 'Pause video'
+                        : 'Play video'
+                      : isPlaying
+                        ? 'Pause audio'
+                        : 'Play audio'
+                  }
                 >
                   {isPlaying ? '⏸' : '▶'}
                 </button>
               )
             )}
+            {renderProjectorSeekBar(true)}
             {canStepSlides && (
               <button
                 type="button"
@@ -1542,10 +1673,17 @@ export function SlideshowOverlay({
                   className="btn btn-sm btn-primary"
                   onClick={onTogglePlayPause}
                 >
-                  {isPlaying ? '⏸ Pause Audio' : '▶ Play Audio'}
+                  {activeMediaKind === 'youtube'
+                    ? isPlaying
+                      ? '⏸ Pause Video'
+                      : '▶ Play Video'
+                    : isPlaying
+                      ? '⏸ Pause Audio'
+                      : '▶ Play Audio'}
                 </button>
               )
             )}
+            {renderProjectorSeekBar(false)}
             {canStepSlides && (
               <button
                 type="button"

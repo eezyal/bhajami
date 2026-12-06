@@ -680,7 +680,7 @@ export function SuggestCorrectionDialog({
           ? altScript
           : submitMode === 'new_bhajan'
             ? language.trim() || 'Sanskrit / Hindi'
-            : romanSet?.language || 'Roman';
+            : 'Roman';
       const effectiveReason = useUniversalSairam
         ? reasonOrSource.trim() || 'Suggested via Universal Sairam community change request'
         : reasonOrSource.trim() || 'Submitted via bhaJamISai';

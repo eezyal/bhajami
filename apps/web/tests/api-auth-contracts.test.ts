@@ -6,10 +6,14 @@ import { afterEach, describe, it } from 'node:test';
 import { NextRequest } from 'next/server';
 import { buildStreamQueue, isSafeSketchMaskUrl, type Bhajan, type BhajanIndexEntry } from '@bhajami/shared';
 import {
+  getAdminFirestore,
+  getAdminStorageBucket,
+  hasAdminFirestoreCredentials,
   isAdminIdentity,
   verifyAdminBearerToken,
   verifyUserBearerToken,
 } from '../src/lib/firebase-admin';
+import { resolveYouTubeSeekTarget } from '../src/components/YouTubeSegmentPlayer';
 import { formatFirebaseAuthError } from '../src/lib/firebase-client';
 import {
   ALLOWED_META_KEYS,
@@ -1902,5 +1906,83 @@ describe('Phase 2 CDN caching, Tier-A1/A2 catalog endpoints & bounded IDB cache'
     assert.equal(await getCachedBhajan(evictId), null);
     assert.ok(await getCachedBhajan(keepId), 'Unchanged cached bhajan should survive surgical eviction');
     resetIndexCacheMemoryForTests();
+  });
+
+  it('hard-blocks Firebase Admin Firestore & Storage whenever DISABLE_CLOUD_FIRESTORE_SYNC=1', () => {
+    const prevDisable = process.env.DISABLE_CLOUD_FIRESTORE_SYNC;
+    const prevCreds = process.env.GOOGLE_APPLICATION_CREDENTIALS;
+    const prevSa = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    try {
+      process.env.DISABLE_CLOUD_FIRESTORE_SYNC = '1';
+      process.env.GOOGLE_APPLICATION_CREDENTIALS = '/tmp/fake-sa.json';
+      process.env.FIREBASE_SERVICE_ACCOUNT_JSON = JSON.stringify({
+        project_id: 'saibhajanverse',
+        client_email: 'test@saibhajanverse.iam.gserviceaccount.com',
+        private_key: '-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----\n',
+      });
+      assert.equal(hasAdminFirestoreCredentials(), false);
+      assert.equal(getAdminFirestore(), null);
+      assert.equal(getAdminStorageBucket(), null);
+    } finally {
+      if (prevDisable === undefined) delete process.env.DISABLE_CLOUD_FIRESTORE_SYNC;
+      else process.env.DISABLE_CLOUD_FIRESTORE_SYNC = prevDisable;
+      if (prevCreds === undefined) delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
+      else process.env.GOOGLE_APPLICATION_CREDENTIALS = prevCreds;
+      if (prevSa === undefined) delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+      else process.env.FIREBASE_SERVICE_ACCOUNT_JSON = prevSa;
+    }
+  });
+
+  it('snapshots Roman originalLyrics for Roman lyric_correction even when script label is "Sanskrit / Hindi"', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bhajami-roman-corr-'));
+    try {
+      setLocalTestEnv(tmpDir);
+      const res = await postCorrectionsRoute(
+        new NextRequest('http://localhost:3000/api/corrections', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            bhajanId: 'aao-aao-nandalala',
+            submissionType: 'lyric_correction',
+            script: 'Sanskrit / Hindi',
+            proposedLyrics: [
+              'Aao Aao Nandalala',
+              'Sundara Shyama Gopala [ Aao Aao ... ]',
+              'Tum Hi Ho Bansidhari Shyama',
+            ],
+            reason: 'Roman spelling fix',
+            universalSairam: true,
+          }),
+        }),
+      );
+      assert.equal(res.status, 201);
+      const body = (await res.json()) as {
+        correction: { originalLyrics: string[]; proposedLyrics: string[]; script?: string };
+      };
+      // Must NOT snapshot Devanagari lines when proposedLyrics are Roman!
+      assert.ok(body.correction.originalLyrics.length > 0);
+      assert.doesNotMatch(body.correction.originalLyrics.join('\n'), /[\u0900-\u097F]/);
+      assert.match(body.correction.originalLyrics.join('\n'), /[A-Za-z]/);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('computes clamped YouTube seek targets and absolute &t=<seconds> offsets for full videos and chapter segments', () => {
+    // Full video starting at 0s
+    const full = resolveYouTubeSeekTarget(75.6, { durationSec: 240 });
+    assert.deepEqual(full, { relativeSec: 75.6, absoluteSec: 75, effectiveDurationSec: 240 });
+
+    // Clamps beyond duration
+    const clamped = resolveYouTubeSeekTarget(500, { durationSec: 240 });
+    assert.deepEqual(clamped, { relativeSec: 240, absoluteSec: 240, effectiveDurationSec: 240 });
+
+    // Chapter segment 120s..300s (180s span) -> relative 45s maps to absolute 165s (&t=165s)
+    const seg = resolveYouTubeSeekTarget(45, { startSec: 120, endSec: 300 });
+    assert.deepEqual(seg, { relativeSec: 45, absoluteSec: 165, effectiveDurationSec: 180 });
+
+    // Negative seek clamps to segment startSec
+    const neg = resolveYouTubeSeekTarget(-10, { startSec: 120, endSec: 300 });
+    assert.deepEqual(neg, { relativeSec: 0, absoluteSec: 120, effectiveDurationSec: 180 });
   });
 });

@@ -129,7 +129,11 @@ import {
   type SessionUser,
 } from './AuthDialog';
 import { SuggestCorrectionDialog } from './SuggestCorrectionDialog';
-import { StreamRadioView, type StreamRadioViewHandle } from './StreamRadioView';
+import {
+  StreamRadioView,
+  type StreamPlaybackProgress,
+  type StreamRadioViewHandle,
+} from './StreamRadioView';
 import { SlideshowOverlay } from './SlideshowOverlay';
 import { CentersView } from './CentersView';
 
@@ -363,6 +367,11 @@ export function JamStudioClient({
   const [practicePrefs, setPracticePrefs] = useState<SyncedUserPreferences>({});
   const [streamEffectivePlaying, setStreamEffectivePlaying] = useState(false);
   const [streamAutoplayBlocked, setStreamAutoplayBlocked] = useState(false);
+  const [streamPlaybackProgress, setStreamPlaybackProgress] = useState<StreamPlaybackProgress>({
+    currentSec: 0,
+    durationSec: 0,
+    mediaKind: 'none',
+  });
   const [sketchPool, setSketchPool] = useState<DevotionalSketchAsset[]>(() =>
     Array.isArray(BUILTIN_DEVOTIONAL_SKETCHES) ? [...BUILTIN_DEVOTIONAL_SKETCHES] : [],
   );
@@ -1518,6 +1527,15 @@ export function JamStudioClient({
   tempPlaylistRef.current = tempPlaylist;
   const safeStreamIdxRef = useRef(safeStreamIdx);
   safeStreamIdxRef.current = safeStreamIdx;
+  const streamViewMounted =
+    activeView === 'stream' || (streamSessionActive && Boolean(activeStreamEntry));
+
+  useEffect(() => {
+    if (!streamViewMounted) {
+      setStreamPlaybackProgress({ currentSec: 0, durationSec: 0, mediaKind: 'none' });
+    }
+  }, [streamViewMounted]);
+
   const activeViewRef = useRef(activeView);
   activeViewRef.current = activeView;
   const streamSessionActiveRef = useRef(streamSessionActive);
@@ -3685,6 +3703,7 @@ export function JamStudioClient({
             lyricsFontSizeOverride={practicePrefs.fontSize}
             onLyricsFontSizeChange={(nextSize) => handleUpdatePracticePrefs({ fontSize: nextSize })}
             onPlayingStateChange={setStreamEffectivePlaying}
+            onPlaybackProgressChange={setStreamPlaybackProgress}
             onAutoplayBlockedChange={setStreamAutoplayBlocked}
             miniDockFlashToken={miniDockFlashToken}
             onOpenProjector={openLiveStreamSlideshow}
@@ -4473,6 +4492,7 @@ export function JamStudioClient({
         showMeaningDefault={practicePrefs.showMeaning ?? true}
         preferredPitchVoice={practicePrefs.preferredPitchVoice ?? 'both'}
         isPlaying={streamEffectivePlaying}
+        playbackProgress={streamPlaybackProgress}
         autoplayBlocked={streamAutoplayBlocked}
         onTogglePlayPause={() => {
           if (!streamSessionActiveRef.current) {
@@ -4480,6 +4500,7 @@ export function JamStudioClient({
           }
           streamViewRef.current?.togglePlayPause();
         }}
+        onSeek={(nextSec) => streamViewRef.current?.seekTo(nextSec)}
         onToggleMute={() => streamViewRef.current?.toggleMute()}
         onPlaySlideEntry={(entry) => playEntryInStream(entry, { openPlayer: false })}
         followStream={Boolean(slideshowState?.followStream)}

@@ -34,7 +34,14 @@ let cachedDb: Firestore | null | undefined;
 let hasFirestoreCredentials: boolean | null = null;
 let cachedAuthApp: App | null = null;
 
+function isCloudSyncExplicitlyDisabled(): boolean {
+  return process.env.DISABLE_CLOUD_FIRESTORE_SYNC === '1';
+}
+
 function ensureDefaultAdminApp(): { app: App | null; hasCreds: boolean } {
+  if (isCloudSyncExplicitlyDisabled()) {
+    return { app: null, hasCreds: false };
+  }
   if (hasFirestoreCredentials !== null) {
     const existing = getApps().find((a) => a.name === '[DEFAULT]') ?? null;
     return { app: existing, hasCreds: hasFirestoreCredentials };
@@ -100,14 +107,16 @@ function ensureDefaultAdminApp(): { app: App | null; hasCreds: boolean } {
  * Returns true when server-side Firebase Admin credentials are available for Firestore Admin SDK writes.
  */
 export function hasAdminFirestoreCredentials(): boolean {
+  if (isCloudSyncExplicitlyDisabled()) return false;
   return ensureDefaultAdminApp().hasCreds;
 }
 
 /**
  * Returns a Firestore Admin client for `saibhajanverse` when credentials are available,
- * or null in zero-credential local/REST mode.
+ * or null in zero-credential local/REST mode or when `DISABLE_CLOUD_FIRESTORE_SYNC=1`.
  */
 export function getAdminFirestore(): Firestore | null {
+  if (isCloudSyncExplicitlyDisabled()) return null;
   if (cachedDb !== undefined) return cachedDb;
 
   try {
@@ -134,6 +143,7 @@ export function getAdminFirestore(): Firestore | null {
  * or null in local / zero-credential mode.
  */
 export function getAdminStorageBucket() {
+  if (isCloudSyncExplicitlyDisabled()) return null;
   try {
     const { app, hasCreds } = ensureDefaultAdminApp();
     if (!hasCreds || !app) return null;

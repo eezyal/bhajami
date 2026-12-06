@@ -256,7 +256,13 @@ export async function POST(request: NextRequest) {
       resolvedBhajanId = bhajan.id;
       resolvedTitle = bhajan.title;
       scriptLabel = scriptLabel || bhajan.lyricsSets[0]?.language || 'Roman';
-      const targetKind = mapScriptLabelToKind(scriptLabel) ?? detectActualUnicodeScript(lines);
+      // Always inspect actual Unicode characters in proposed lines BEFORE falling back to label strings
+      // so a Roman `lyric_correction` labeled "Sanskrit / Hindi" never diffs against Devanagari.
+      const detectedFromLines = lines.length > 0 ? detectActualUnicodeScript(lines) : null;
+      const targetKind =
+        submissionType === 'lyric_correction' && (!detectedFromLines || detectedFromLines === 'roman')
+          ? 'roman'
+          : detectedFromLines ?? mapScriptLabelToKind(scriptLabel);
       const matchingSet = findResolvedLyricsSetForScript(bhajan, targetKind ?? scriptLabel);
       if (submissionType === 'alternate_lyrics' || (targetKind && targetKind !== 'roman')) {
         originalLines = matchingSet?.lines ?? [];
