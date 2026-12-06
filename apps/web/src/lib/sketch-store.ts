@@ -12,6 +12,14 @@ import {
 } from '@bhajami/shared';
 import { getAdminStorageBucket } from './firebase-admin';
 import { logEvent } from './logger';
+import {
+  deleteR2Object,
+  getR2Object,
+  getR2PublicUrl,
+  isR2Configured,
+  putR2Json,
+  putR2Object,
+} from './r2-client';
 
 const MAX_PNG_BYTES = 2 * 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -116,8 +124,17 @@ function sanitizeSketchAsset(raw: unknown): DevotionalSketchAsset | null {
   const rev =
     typeof src.rev === 'number' && Number.isInteger(src.rev) && src.rev > 1 ? src.rev : undefined;
   const vSuffix = rev ? `&v=${rev}` : '';
-  const lightUrl = `/api/sketches/asset?id=${encodeURIComponent(id)}&variant=light${vSuffix}`;
-  const darkUrl = `/api/sketches/asset?id=${encodeURIComponent(id)}&variant=dark${vSuffix}`;
+  const r2V = rev ? `?v=${rev}` : '';
+  const r2Light = getR2PublicUrl(`sketches/mask-${id}.png`);
+  const r2Dark = getR2PublicUrl(`sketches/mask-dark-${id}.png`);
+  const lightUrl =
+    r2Light && isSafeSketchMaskUrl(`${r2Light}${r2V}`)
+      ? `${r2Light}${r2V}`
+      : `/api/sketches/asset?id=${encodeURIComponent(id)}&variant=light${vSuffix}`;
+  const darkUrl =
+    r2Dark && isSafeSketchMaskUrl(`${r2Dark}${r2V}`)
+      ? `${r2Dark}${r2V}`
+      : `/api/sketches/asset?id=${encodeURIComponent(id)}&variant=dark${vSuffix}`;
   if (!isSafeSketchMaskUrl(lightUrl) || !isSafeSketchMaskUrl(darkUrl)) return null;
   const deityTags = normalizeSketchDeityTags(src.deityTags);
   return {
@@ -211,12 +228,38 @@ async function writeLocalManifestData(data: ParsedSketchManifest): Promise<void>
   await fsp.writeFile(resolveLocalManifestPath(), `${JSON.stringify(payload, null, 2)}\n`, 'utf-8');
 }
 
+async function publishSketchManifestToR2(data: ParsedSketchManifest): Promise<void> {
+  if (!isR2Configured()) return;
+  try {
+    const payload = buildManifestPayload(data);
+    await putR2Json(
+      CLOUD_MANIFEST_OBJECT,
+      payload,
+      'public, max-age=60, s-maxage=300, stale-while-revalidate=600',
+    );
+  } catch (err) {
+    logEvent('warn', {
+      route: 'sketch-store',
+      errCode: 'r2_sketch_manifest_write_failed',
+      message: err instanceof Error ? err.message : 'Unable to write R2 sketch manifest',
+    });
+  }
+}
+
 async function readCloudManifestWithGeneration(): Promise<{
   data: ParsedSketchManifest;
   generation: number | string;
 }> {
   const bucket = getAdminStorageBucket();
-  if (!bucket) return { data: { items: [], builtinTags: {}, hiddenBuiltinIds: [] }, generation: 0 };
+  if (!bucket) {
+    if (isR2Configured()) {
+      const r2Buf = await getR2Object(CLOUD_MANIFEST_OBJECT).catch(() => null);
+      if (r2Buf) {
+        return { data: parseManifestData(r2Buf.toString('utf-8')), generation: 0 };
+      }
+    }
+    return { data: { items: [], builtinTags: {}, hiddenBuiltinIds: [] }, generation: 0 };
+  }
   try {
     const file = bucket.file(CLOUD_MANIFEST_OBJECT);
     const [exists] = await file.exists();
@@ -258,6 +301,7 @@ async function updateCloudManifestAtomically(
           cacheControl: 'no-store',
         },
       });
+      await publishSketchManifestToR2(next);
       return;
     } catch (err) {
       const code = (err as { code?: number })?.code;
@@ -357,11 +401,19 @@ export async function saveCustomSketch(params: {
     params.label.trim().replace(/\s+/g, ' ').slice(0, 80) || 'Sri Sathya Sai Portrait';
   const id = buildCustomSketchId(cleanLabel);
   const createdAt = new Date().toISOString();
+  const r2Light = getR2PublicUrl(`sketches/mask-${id}.png`);
+  const r2Dark = getR2PublicUrl(`sketches/mask-dark-${id}.png`);
   const sketch: DevotionalSketchAsset = {
     id,
     label: cleanLabel,
-    lightUrl: `/api/sketches/asset?id=${encodeURIComponent(id)}&variant=light`,
-    darkUrl: `/api/sketches/asset?id=${encodeURIComponent(id)}&variant=dark`,
+    lightUrl:
+      r2Light && isSafeSketchMaskUrl(r2Light)
+        ? r2Light
+        : `/api/sketches/asset?id=${encodeURIComponent(id)}&variant=light`,
+    darkUrl:
+      r2Dark && isSafeSketchMaskUrl(r2Dark)
+        ? r2Dark
+        : `/api/sketches/asset?id=${encodeURIComponent(id)}&variant=dark`,
     source: 'custom',
     createdAt,
   };
@@ -369,6 +421,23 @@ export async function saveCustomSketch(params: {
   const lightName = `mask-${id}.png`;
   const darkName = `mask-dark-${id}.png`;
   const bucket = getAdminStorageBucket();
+
+  if (isR2Configured()) {
+    await Promise.all([
+      putR2Object({
+        key: `sketches/${lightName}`,
+        body: params.lightMaskPng,
+        contentType: 'image/png',
+        cacheControl: 'public, max-age=31536000, immutable',
+      }),
+      putR2Object({
+        key: `sketches/${darkName}`,
+        body: params.darkMaskPng,
+        contentType: 'image/png',
+        cacheControl: 'public, max-age=31536000, immutable',
+      }),
+    ]);
+  }
 
   if (bucket) {
     await Promise.all([
@@ -544,6 +613,13 @@ export async function deleteCustomSketch(rawId: string): Promise<{ id: string; t
   const lightName = `mask-${id}.png`;
   const darkName = `mask-dark-${id}.png`;
 
+  if (isR2Configured()) {
+    await Promise.all([
+      deleteR2Object(`sketches/${lightName}`),
+      deleteR2Object(`sketches/${darkName}`),
+    ]);
+  }
+
   if (bucket) {
     await Promise.all([
       bucket.file(`sketches/${lightName}`).delete({ ignoreNotFound: true }),
@@ -598,6 +674,11 @@ export async function readSketchMaskPng(
     } catch {
       // Fall through to Cloud Storage
     }
+  }
+
+  if (isR2Configured()) {
+    const r2Buf = await getR2Object(`sketches/${fileName}`).catch(() => null);
+    if (r2Buf) return r2Buf;
   }
 
   const bucket = getAdminStorageBucket();

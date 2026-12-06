@@ -152,24 +152,16 @@ export function AppFeedbackDialog({
       ref={dialogRef}
       {...({ closedby: 'any' } as Record<string, string>)}
       aria-labelledby={titleId}
-      className="modal-dialog"
-      style={{ maxWidth: '540px', width: 'min(94vw, 540px)' }}
+      className="feedback-dialog"
+      style={{ maxWidth: 'min(540px, 92vw)', width: 'min(540px, 92vw)' }}
     >
-      <div className="modal-panel">
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '0.75rem',
-            marginBottom: '0.75rem',
-          }}
-        >
+      <div className="dialog-inner feedback-dialog-inner">
+        <div className="dialog-header feedback-dialog-header">
           <div>
             <h2 id={titleId} style={{ margin: 0, fontSize: '1.2rem' }}>
               App Feedback &amp; Crash Report
             </h2>
-            <p className="field-hint" style={{ margin: '0.15rem 0 0' }}>
+            <p className="field-hint">
               Sairam! Help us improve bhaJamISai — no personal info is required.
             </p>
           </div>
@@ -184,7 +176,7 @@ export function AppFeedbackDialog({
         </div>
 
         {submittedId ? (
-          <div className="control-box" style={{ display: 'grid', gap: '0.65rem' }}>
+          <div className="control-box feedback-log-box" style={{ display: 'grid', gap: '0.65rem' }}>
             <p style={{ margin: 0, fontWeight: 600 }}>
               Thank you — your feedback has been received!
             </p>
@@ -205,7 +197,7 @@ export function AppFeedbackDialog({
             </div>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} style={{ display: 'grid', gap: '0.75rem' }}>
+          <form onSubmit={handleSubmit} className="feedback-dialog-form">
             <div className="form-field">
               <label htmlFor="app-feedback-category">Topic</label>
               <select
@@ -237,8 +229,8 @@ export function AppFeedbackDialog({
               />
             </div>
 
-            <div className="control-box" style={{ fontSize: '0.84rem', display: 'grid', gap: '0.45rem' }}>
-              <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem', cursor: 'pointer' }}>
+            <div className="control-box feedback-log-box">
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.6rem', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={includeLog}
@@ -284,7 +276,7 @@ export function AppFeedbackDialog({
               </p>
             )}
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
+            <div className="feedback-dialog-actions">
               <button
                 type="button"
                 className="btn"

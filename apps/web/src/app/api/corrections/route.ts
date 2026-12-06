@@ -21,7 +21,7 @@ import {
   recordCorrectionOutboxEmail,
   saveNewCorrection,
 } from '@/lib/catalog-store';
-import { dispatchAdminCorrectionEmail } from '@/lib/email';
+import { ADMIN_EMAIL, dispatchAdminCorrectionEmail, isAdminDigestModeEnabled } from '@/lib/email';
 import { extractBearerToken, verifyUserBearerToken } from '@/lib/firebase-admin';
 import {
   hasCloudConfig,
@@ -339,18 +339,29 @@ export async function POST(request: NextRequest) {
       contributorRepliedAt: null,
     };
 
-    // Persist correction FIRST before best-effort email dispatch so email failures never lose submissions
+    // Persist correction FIRST before best-effort email dispatch so email failures never lose submissions.
+    // In Cloud mode (digest enabled), admin alerts coalesce into the 30-min /api/cron/admin-digest email
+    // to stay strictly within Resend's 100/day free cap during 100k spikes.
     const { firestoreSynced } = await saveNewCorrection(correction, null, idToken);
-    try {
-      const outboxEmail = await dispatchAdminCorrectionEmail(correction);
-      recordCorrectionOutboxEmail(correction, outboxEmail, firestoreSynced);
-    } catch (emailErr) {
-      logEvent('warn', {
-        route: '/api/corrections POST',
-        errCode: 'correction_email_failed',
-        docPath: `lyricCorrections/${correction.id}`,
-        message: emailErr instanceof Error ? emailErr.message : 'Admin email notification failed',
-      });
+    if (isAdminDigestModeEnabled()) {
+      correction.emailNotification = {
+        to: ADMIN_EMAIL,
+        subject: `[bhaJamISai Digest] Queued: ${correction.bhajanTitle}`,
+        transport: 'queued_for_admin_digest',
+        sentAt: new Date().toISOString(),
+      };
+    } else {
+      try {
+        const outboxEmail = await dispatchAdminCorrectionEmail(correction);
+        recordCorrectionOutboxEmail(correction, outboxEmail, firestoreSynced);
+      } catch (emailErr) {
+        logEvent('warn', {
+          route: '/api/corrections POST',
+          errCode: 'correction_email_failed',
+          docPath: `lyricCorrections/${correction.id}`,
+          message: emailErr instanceof Error ? emailErr.message : 'Admin email notification failed',
+        });
+      }
     }
 
     return NextResponse.json(

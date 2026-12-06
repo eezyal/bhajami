@@ -919,6 +919,64 @@ dialog::backdrop {
   font-size: 1.2rem;
 }
 
+.feedback-dialog-inner {
+  max-height: min(88dvh, 760px);
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.feedback-dialog-header {
+  align-items: flex-start;
+}
+
+.feedback-dialog-header .field-hint {
+  margin: 0.25rem 0 0;
+  line-height: 1.45;
+}
+
+.feedback-dialog-form {
+  display: grid;
+  gap: 1rem;
+}
+
+.feedback-dialog-form .form-field {
+  margin-bottom: 0;
+  gap: 0.4rem;
+}
+
+.feedback-dialog-form .textarea-control {
+  line-height: 1.5;
+  padding: 0.7rem 0.85rem;
+}
+
+.feedback-log-box {
+  padding: 0.95rem 1.05rem;
+  font-size: 0.85rem;
+  line-height: 1.48;
+  display: grid;
+  gap: 0.55rem;
+}
+
+.feedback-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.65rem;
+  padding-top: 0.85rem;
+  margin-top: 0.15rem;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 600px) {
+  .feedback-dialog-inner {
+    padding: 1.15rem 1.15rem 1.25rem;
+  }
+
+  .feedback-log-box {
+    padding: 0.85rem 0.9rem;
+  }
+}
+
 /* Forms & Validation After Interaction */
 .form-field {
   display: flex;

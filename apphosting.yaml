@@ -54,6 +54,35 @@ env:
     availability:
       - BUILD
       - RUNTIME
+  - variable: NEXT_PUBLIC_CDN_BASE_URL
+    value: https://cdn.bhajamisai.app
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: R2_ACCOUNT_ID
+    value: 257715afc4b43b11583053a755efa70b
+    availability:
+      - RUNTIME
+  - variable: R2_BUCKET_NAME
+    value: bhajami-cdn
+    availability:
+      - RUNTIME
+  - variable: RESEND_FROM
+    value: '"bhaJamISai Moderation" <admin@bhajamisai.app>'
+    availability:
+      - RUNTIME
+  - variable: R2_ACCESS_KEY_ID
+    secret: R2_ACCESS_KEY_ID
+    availability:
+      - RUNTIME
+  - variable: R2_SECRET_ACCESS_KEY
+    secret: R2_SECRET_ACCESS_KEY
+    availability:
+      - RUNTIME
+  - variable: CRON_SECRET
+    secret: CRON_SECRET
+    availability:
+      - RUNTIME
   - variable: FIREBASE_SERVICE_ACCOUNT_JSON
     secret: FIREBASE_SERVICE_ACCOUNT_JSON
     availability:

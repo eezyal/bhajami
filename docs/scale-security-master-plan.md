@@ -92,7 +92,7 @@
 **Effort:** 2–4 days | **Cost:** `$0` idle (`~$15–20`/100k spike until Phase 3 R2)
 
 1. **Static/ISR App Shell + Built-In App Hosting Cloud CDN**:
-   - [page.tsx](../apps/web/src/app/page.tsx): Remove `force-dynamic` and 3,537-entry SSR JSON; serve `~10 KB` cacheable shell (`revalidate = 3600`), SSR metadata only for `/?bhajan=<slug>`.
+   - [page.tsx](../apps/web/src/app/page.tsx): Remove `force-dynamic` and 3,537-entry SSR JSON; serve `~10 KB` cacheable shell (`revalidate = 300`, 5-min deploy propagation), SSR metadata only for `/?bhajan=<slug>`.
    - Add `GET /api/catalog-meta` (`Cache-Control: public, max-age=30, s-maxage=60, stale-while-revalidate=300`) returning `{ version, totalBhajans, stats, changedBhajanIds, updatedAt }`.
    - Versioned `GET /api/bhajans?v={N}`, `GET /api/bhajans/[id]?v={N}`, `GET /api/sketches?v={N}` → `Cache-Control: public, max-age=31536000, s-maxage=31536000, immutable` when `v` matches live version.
    - [JamStudioClient.tsx](../apps/web/src/components/JamStudioClient.tsx#L410), [L853](../apps/web/src/components/JamStudioClient.tsx#L853), [L874](../apps/web/src/components/JamStudioClient.tsx#L874), [L919](../apps/web/src/components/JamStudioClient.tsx#L919): Drop `{ cache: 'no-store' }` and boot-time Firestore `getDoc('catalogMeta/latest')`.

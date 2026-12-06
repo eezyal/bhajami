@@ -126,7 +126,56 @@ test.describe('Phase 0 P1 Feature & Resilience E2E Suite @p1', () => {
       await page.getByRole('button', { name: 'App Feedback', exact: true }).click();
     }
 
-    await expect(page.getByRole('heading', { name: /App Feedback & Crash Report/i })).toBeVisible();
+    const heading = page.getByRole('heading', { name: /App Feedback & Crash Report/i });
+    await expect(heading).toBeVisible();
+
+    // Verify generous inner padding, viewport margins, and zero horizontal overflow on both Desktop & Mobile
+    const dialog = page.locator('dialog[open]');
+    const inner = dialog.locator('.dialog-inner');
+    await expect(inner).toBeVisible();
+
+    const padding = await inner.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        top: parseFloat(cs.paddingTop),
+        right: parseFloat(cs.paddingRight),
+        bottom: parseFloat(cs.paddingBottom),
+        left: parseFloat(cs.paddingLeft),
+      };
+    });
+    expect(padding.top).toBeGreaterThanOrEqual(16);
+    expect(padding.right).toBeGreaterThanOrEqual(16);
+    expect(padding.bottom).toBeGreaterThanOrEqual(16);
+    expect(padding.left).toBeGreaterThanOrEqual(16);
+
+    const overflowCheck = await dialog.evaluate((el) => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+      viewportWidth: window.innerWidth,
+    }));
+    expect(overflowCheck.scrollWidth).toBeLessThanOrEqual(overflowCheck.clientWidth + 1);
+
+    const dialogBox = await dialog.boundingBox();
+    const titleBox = await heading.boundingBox();
+    const selectBox = await page.locator('#app-feedback-category').boundingBox();
+    const messageBox = await page.locator('#app-feedback-message').boundingBox();
+    const submitBox = await page.getByRole('button', { name: 'Send Feedback', exact: true }).boundingBox();
+    expect(dialogBox).toBeTruthy();
+    expect(titleBox).toBeTruthy();
+    expect(selectBox).toBeTruthy();
+    expect(messageBox).toBeTruthy();
+    expect(submitBox).toBeTruthy();
+
+    expect(dialogBox!.x).toBeGreaterThanOrEqual(8);
+    expect(dialogBox!.x + dialogBox!.width).toBeLessThanOrEqual(overflowCheck.viewportWidth - 8);
+    expect(titleBox!.y - dialogBox!.y).toBeGreaterThanOrEqual(16);
+    expect(dialogBox!.y + dialogBox!.height - (submitBox!.y + submitBox!.height)).toBeGreaterThanOrEqual(16);
+
+    for (const childBox of [titleBox!, selectBox!, messageBox!, submitBox!]) {
+      expect(childBox.x - dialogBox!.x).toBeGreaterThanOrEqual(16);
+      expect(dialogBox!.x + dialogBox!.width - (childBox.x + childBox.width)).toBeGreaterThanOrEqual(16);
+    }
+
     await page.getByText(/Preview attached diagnostic log/i).click();
     const logPreview = await page.locator('dialog[open] pre').textContent();
     expect(logPreview).toContain('"act": "boot"');

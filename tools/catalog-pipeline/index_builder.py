@@ -30,6 +30,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import crawl_sairhythms as crawler  # noqa: E402
 import phonetics  # noqa: E402
+import r2_publisher  # noqa: E402
 import sync_youtube as yt_sync  # noqa: E402
 
 MAX_SHARD_BYTES = 345_000
@@ -582,6 +583,7 @@ def build_index(
     seeds_path: Path = DEFAULT_SEEDS_PATH,
     include_local_archives: bool = False,
     publish_firestore: bool = False,
+    publish_r2: bool = False,
     max_firestore_writes: int = 4000,
     version: int | None = None,
 ) -> dict[str, Any]:
@@ -663,6 +665,19 @@ def build_index(
         meta["version"] = resolved_version
         firestore_writes += 1
 
+    r2_summary: dict[str, Any] | None = None
+    r2_cfg = r2_publisher.load_r2_config_from_env()
+    if (publish_r2 or publish_firestore) and r2_cfg is not None:
+        r2_summary = r2_publisher.publish_catalog_to_r2(
+            config=r2_cfg,
+            version=resolved_version,
+            updated_at=updated_at,
+            entries=entries,
+            bhajans=bhajans,
+            meta=meta,
+            upload_bhajans=True,
+        )
+
     max_shard_seen = max(
         (_serialized_shard_size(s["shardId"], resolved_version, s["entries"]) for s in shards),
         default=0,
@@ -676,6 +691,7 @@ def build_index(
         "localArchivesEnabled": local_enabled,
         "outPath": str(out_path),
         "firestoreWrites": firestore_writes,
+        **({"r2Publish": r2_summary} if r2_summary is not None else {}),
     }
 
 
@@ -687,6 +703,7 @@ def main() -> None:
     parser.add_argument("--seeds", type=Path, default=DEFAULT_SEEDS_PATH, help="Glossary variant seeds JSON")
     parser.add_argument("--include-local-archives", action="store_true", help="Opt-in local MP3 archive matching")
     parser.add_argument("--publish-firestore", action="store_true", help="Publish catalogIndexShards + catalogMeta/latest")
+    parser.add_argument("--publish-r2", action="store_true", help="Publish static catalog & bhajan JSONs to Cloudflare R2")
     parser.add_argument("--max-firestore-writes", type=int, default=4000, help="Hard Firestore write cap")
     parser.add_argument("--version", type=int, default=None, help="Explicit catalog version integer")
     args = parser.parse_args()
@@ -698,6 +715,7 @@ def main() -> None:
         seeds_path=args.seeds,
         include_local_archives=args.include_local_archives,
         publish_firestore=args.publish_firestore,
+        publish_r2=args.publish_r2,
         max_firestore_writes=args.max_firestore_writes,
         version=args.version,
     )

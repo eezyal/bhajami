@@ -27,6 +27,7 @@ import {
   type RagaInfo,
   type RecordingSource,
 } from '@bhajami/shared';
+import { promotePendingAudioOnApproval } from './audio-quarantine';
 import { getAdminFirestore } from './firebase-admin';
 import {
   buildBhajanSearchText,
@@ -61,6 +62,7 @@ import {
   dispatchContributorFollowupEmail,
   dispatchContributorRejectionEmail,
   dispatchContributorResponseEmail,
+  isAdminDigestModeEnabled,
 } from './email';
 import { logEvent } from './logger';
 import { maybeAutoTransliterateLyricsSets } from './transliterate';
@@ -1686,6 +1688,7 @@ export async function reviewCorrection(params: {
   editedMetadata?: ProposedMetadataPatch;
   reviewerEmail?: string;
   idToken?: string | null;
+  scheduleEmail?: (task: () => Promise<void>) => void;
 }): Promise<LyricCorrection | null> {
   const cloudMode = hasCloudConfig();
   let corrections: LyricCorrection[] = [];
@@ -1742,15 +1745,22 @@ export async function reviewCorrection(params: {
       );
     }
 
-    const followupMail = await dispatchContributorFollowupEmail({
-      correction: updated,
-      questionNote: trimmedNote,
-      reviewerEmail: reviewer,
-    });
-    if (!cloudMode) {
-      const outbox = readJsonFile<OutboxEmailRecord[]>(getStorePath('email-outbox.json'), []);
-      outbox.unshift(followupMail);
-      writeJsonFile(getStorePath('email-outbox.json'), outbox);
+    const sendFollowupMail = async () => {
+      const followupMail = await dispatchContributorFollowupEmail({
+        correction: updated,
+        questionNote: trimmedNote,
+        reviewerEmail: reviewer,
+      });
+      if (!cloudMode) {
+        const outbox = readJsonFile<OutboxEmailRecord[]>(getStorePath('email-outbox.json'), []);
+        outbox.unshift(followupMail);
+        writeJsonFile(getStorePath('email-outbox.json'), outbox);
+      }
+    };
+    if (cloudMode && params.scheduleEmail) {
+      params.scheduleEmail(sendFollowupMail);
+    } else {
+      await sendFollowupMail();
     }
 
     return updated;
@@ -1786,15 +1796,22 @@ export async function reviewCorrection(params: {
       updated.submitterEmail &&
       updated.submitterEmail.trim().toLowerCase() !== UNIVERSAL_SAIRAM_EMAIL
     ) {
-      const responseMail = await dispatchContributorResponseEmail({
-        correction: updated,
-        responseNote: trimmedNote,
-        reviewerEmail: reviewer,
-      });
-      if (!cloudMode) {
-        const outbox = readJsonFile<OutboxEmailRecord[]>(getStorePath('email-outbox.json'), []);
-        outbox.unshift(responseMail);
-        writeJsonFile(getStorePath('email-outbox.json'), outbox);
+      const sendResponseMail = async () => {
+        const responseMail = await dispatchContributorResponseEmail({
+          correction: updated,
+          responseNote: trimmedNote,
+          reviewerEmail: reviewer,
+        });
+        if (!cloudMode) {
+          const outbox = readJsonFile<OutboxEmailRecord[]>(getStorePath('email-outbox.json'), []);
+          outbox.unshift(responseMail);
+          writeJsonFile(getStorePath('email-outbox.json'), outbox);
+        }
+      };
+      if (cloudMode && params.scheduleEmail) {
+        params.scheduleEmail(sendResponseMail);
+      } else {
+        await sendResponseMail();
       }
     }
 
@@ -1828,15 +1845,22 @@ export async function reviewCorrection(params: {
       );
     }
 
-    const rejectionMail = await dispatchContributorRejectionEmail({
-      correction: updated,
-      rejectionReason: trimmedNote,
-      reviewerEmail: reviewer,
-    });
-    if (!cloudMode) {
-      const outbox = readJsonFile<OutboxEmailRecord[]>(getStorePath('email-outbox.json'), []);
-      outbox.unshift(rejectionMail);
-      writeJsonFile(getStorePath('email-outbox.json'), outbox);
+    const sendRejectionMail = async () => {
+      const rejectionMail = await dispatchContributorRejectionEmail({
+        correction: updated,
+        rejectionReason: trimmedNote,
+        reviewerEmail: reviewer,
+      });
+      if (!cloudMode) {
+        const outbox = readJsonFile<OutboxEmailRecord[]>(getStorePath('email-outbox.json'), []);
+        outbox.unshift(rejectionMail);
+        writeJsonFile(getStorePath('email-outbox.json'), outbox);
+      }
+    };
+    if (cloudMode && params.scheduleEmail) {
+      params.scheduleEmail(sendRejectionMail);
+    } else {
+      await sendRejectionMail();
     }
 
     return updated;
@@ -1868,13 +1892,27 @@ export async function reviewCorrection(params: {
   const ytId = current.audioSubmission?.url
     ? extractYouTubeVideoIdFromUrl(current.audioSubmission.url)
     : null;
-  const submittedRecording: RecordingSource[] = current.audioSubmission?.url
+  let promotedAudioUrl = current.audioSubmission?.url;
+  if (promotedAudioUrl && !ytId) {
+    const promo = await promotePendingAudioOnApproval({
+      rawUrl: promotedAudioUrl,
+      correctionId: current.id,
+    });
+    promotedAudioUrl = promo.finalUrl;
+    if (updated.audioSubmission) {
+      updated.audioSubmission = {
+        ...updated.audioSubmission,
+        url: promotedAudioUrl,
+      };
+    }
+  }
+  const submittedRecording: RecordingSource[] = promotedAudioUrl
     ? [
         {
           id: `rec_comm_${current.id}`,
           collection: 'community_upload',
-          label: current.audioSubmission.label || `${current.submitterName} Recording`,
-          externalUrl: current.audioSubmission.url,
+          label: current.audioSubmission?.label || `${current.submitterName} Recording`,
+          externalUrl: promotedAudioUrl,
           ...(ytId ? { youtubeVideoId: ytId, embeddable: true } : {}),
         },
       ]
@@ -2073,17 +2111,24 @@ export async function reviewCorrection(params: {
     });
   }
 
-  const approvalMail = await dispatchContributorApprovalEmail({
-    correction: updated,
-    reviewerEmail: reviewer,
-  });
-  if (!cloudMode) {
-    const outbox = readJsonFile<OutboxEmailRecord[]>(getStorePath('email-outbox.json'), []);
-    outbox.unshift({
-      ...approvalMail,
-      id: `mail_${Date.now()}_${randomSuffix(4)}`,
+  const sendApprovalMail = async () => {
+    const approvalMail = await dispatchContributorApprovalEmail({
+      correction: updated,
+      reviewerEmail: reviewer,
     });
-    writeJsonFile(getStorePath('email-outbox.json'), outbox);
+    if (!cloudMode) {
+      const outbox = readJsonFile<OutboxEmailRecord[]>(getStorePath('email-outbox.json'), []);
+      outbox.unshift({
+        ...approvalMail,
+        id: `mail_${Date.now()}_${randomSuffix(4)}`,
+      });
+      writeJsonFile(getStorePath('email-outbox.json'), outbox);
+    }
+  };
+  if (cloudMode && params.scheduleEmail) {
+    params.scheduleEmail(sendApprovalMail);
+  } else {
+    await sendApprovalMail();
   }
 
   return updated;
@@ -2153,11 +2198,13 @@ export async function submitContributorFollowup(params: {
     );
   }
 
-  const adminMail = await dispatchAdminCorrectionEmail(updated);
-  if (!cloudMode) {
-    const outbox = readJsonFile<OutboxEmailRecord[]>(getStorePath('email-outbox.json'), []);
-    outbox.unshift(adminMail);
-    writeJsonFile(getStorePath('email-outbox.json'), outbox);
+  if (!isAdminDigestModeEnabled()) {
+    const adminMail = await dispatchAdminCorrectionEmail(updated);
+    if (!cloudMode) {
+      const outbox = readJsonFile<OutboxEmailRecord[]>(getStorePath('email-outbox.json'), []);
+      outbox.unshift(adminMail);
+      writeJsonFile(getStorePath('email-outbox.json'), outbox);
+    }
   }
 
   return updated;

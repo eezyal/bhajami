@@ -430,28 +430,78 @@ export function SuggestCorrectionDialog({
 
     try {
       const idToken = isAnonymousGuest ? null : await getCurrentFirebaseIdToken();
-      const formData = new FormData();
-      formData.append('file', file);
-      const headers: Record<string, string> = {};
+      const authHeaders: Record<string, string> = {};
       if (idToken) {
-        headers.Authorization = `Bearer ${idToken}`;
+        authHeaders.Authorization = `Bearer ${idToken}`;
       } else {
-        headers['x-bhajami-universal-sairam'] = '1';
-      }
-      const res = await fetch('/api/uploaded-audio', {
-        method: 'POST',
-        headers,
-        body: formData,
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setErrorMsg(json.error || 'Audio upload failed.');
-        setUploadingAudio(false);
-        return;
+        authHeaders['x-bhajami-universal-sairam'] = '1';
       }
 
-      setAudioUrl(json.url);
-      setAudioMimeType(json.mimeType);
+      // Phase 3: Prefer zero-RAM GCS V4 Signed PUT into pending-audio/, falling back to streaming proxy
+      let uploadedUrl: string | null = null;
+      let uploadedMime: string | undefined = file.type || undefined;
+      try {
+        const signRes = await fetch('/api/uploaded-audio/sign', {
+          method: 'POST',
+          headers: { ...authHeaders, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName: file.name,
+            mimeType: file.type,
+            sizeBytes: file.size,
+            turnstileToken,
+          }),
+        });
+        if (signRes.ok) {
+          const signJson = (await signRes.json()) as {
+            mode?: 'signed_put' | 'proxy';
+            uploadUrl?: string;
+            requiredHeaders?: Record<string, string>;
+            previewUrl?: string;
+            mimeType?: string;
+          };
+          if (signJson.mode === 'signed_put' && signJson.uploadUrl && signJson.previewUrl) {
+            const putRes = await fetch(signJson.uploadUrl, {
+              method: 'PUT',
+              headers: signJson.requiredHeaders || { 'Content-Type': file.type || 'audio/mpeg' },
+              body: file,
+            });
+            if (putRes.ok) {
+              uploadedUrl = signJson.previewUrl;
+              uploadedMime = signJson.mimeType || uploadedMime;
+            }
+          }
+        } else if (signRes.status === 413 || signRes.status === 429 || signRes.status === 400) {
+          const signErr = (await signRes.json().catch(() => ({}))) as { error?: string };
+          if (signErr.error) {
+            setErrorMsg(signErr.error);
+            setUploadingAudio(false);
+            return;
+          }
+        }
+      } catch {
+        // Fall through cleanly to streaming /api/uploaded-audio proxy
+      }
+
+      if (!uploadedUrl) {
+        const formData = new FormData();
+        formData.append('file', file);
+        const res = await fetch('/api/uploaded-audio', {
+          method: 'POST',
+          headers: authHeaders,
+          body: formData,
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          setErrorMsg(json.error || 'Audio upload failed.');
+          setUploadingAudio(false);
+          return;
+        }
+        uploadedUrl = json.url;
+        uploadedMime = json.mimeType || uploadedMime;
+      }
+
+      setAudioUrl(uploadedUrl || '');
+      setAudioMimeType(uploadedMime);
       setAudioSourceKind('uploaded_file');
       if (!audioLabel.trim()) {
         setAudioLabel(file.name.replace(/\.[^.]+$/, ''));

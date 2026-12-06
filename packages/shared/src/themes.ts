@@ -808,7 +808,12 @@ export function isValidCustomSketchId(value: unknown): value is string {
 export function isSafeSketchMaskUrl(url: unknown): url is string {
   if (typeof url !== 'string') return false;
   if (!url || /["'()\\\s]/.test(url)) return false;
-  return url.startsWith('/images/sketch/') || url.startsWith('/api/sketches/asset?id=');
+  if (url.startsWith('/images/sketch/') || url.startsWith('/api/sketches/asset?id=')) {
+    return true;
+  }
+  return /^https:\/\/cdn\.bhajamisai\.app\/sketches\/mask(?:-dark)?-[a-z0-9_-]+\.png(?:\?v=\d+)?$/i.test(
+    url,
+  );
 }
 
 /**

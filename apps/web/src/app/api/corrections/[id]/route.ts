@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import type { AudioSubmissionInfo, ProposedMetadataPatch } from '@bhajami/shared';
 import {
   getCorrectionByIdWithCloud,
@@ -207,6 +207,27 @@ export async function PATCH(
             .filter(Boolean)
         : undefined;
 
+    const scheduleEmail = (task: () => Promise<void>) => {
+      const safeTask = async () => {
+        try {
+          await task();
+        } catch (emailErr) {
+          logEvent('warn', {
+            route: '/api/corrections/[id] PATCH after()',
+            errCode: 'after_email_failed',
+            docPath: `lyricCorrections/${id}`,
+            message: emailErr instanceof Error ? emailErr.message : 'Background email failed',
+          });
+        }
+      };
+      try {
+        after(safeTask);
+      } catch {
+        // Outside Next.js request scope (e.g. direct unit tests): run fire-and-forget safely
+        void safeTask();
+      }
+    };
+
     const updated = await reviewCorrection({
       id,
       action: body.action,
@@ -215,6 +236,7 @@ export async function PATCH(
       editedMetadata: body.editedMetadata,
       reviewerEmail,
       idToken,
+      scheduleEmail,
     });
 
     if (!updated) {

@@ -2,12 +2,12 @@ import { hasCloudConfig } from '@/lib/firestore-rest';
 import { JamStudioClient } from '@/components/JamStudioClient';
 
 /**
- * Phase 2 Static / ISR App Shell (~10 KB HTML, 0 SSR catalog JSON bloat).
- * Cached at Firebase App Hosting Cloud CDN for 1 hour so 100k concurrent visitors
- * boot straight from edge cache while catalog metadata & shards hydrate client-side
- * from IndexedDB -> `/api/catalog-meta` -> immutable `/api/bhajans?v={N}`.
+ * Phase 2/3 Static / ISR App Shell (~10 KB HTML, 0 SSR catalog JSON bloat).
+ * Cached at Firebase App Hosting Cloud CDN for 5 minutes (fast UI deploy propagation)
+ * while 100k concurrent visitors boot from edge cache and hydrate catalog metadata
+ * & shards client-side from IndexedDB -> R2 CDN / `/api/catalog-meta`.
  */
-export const revalidate = 3600;
+export const revalidate = 300;
 
 export default function HomePage() {
   const envSeed = Number(process.env.BHAJAMI_E2E_SHUFFLE_SEED);

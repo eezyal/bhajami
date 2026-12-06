@@ -114,6 +114,10 @@ export const anonUploadLimiter = new BoundedRateLimiter({
   maxRequests: 5,
   windowMs: 15 * 60 * 1000,
 });
+export const anonLegacyUploadLimiter = new BoundedRateLimiter({
+  maxRequests: 3,
+  windowMs: 60 * 60 * 1000,
+});
 export const uidUploadLimiter = new BoundedRateLimiter({
   maxRequests: 15,
   windowMs: 15 * 60 * 1000,

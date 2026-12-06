@@ -49,7 +49,18 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  const MAX_SKETCH_FILE_BYTES = 2 * 1024 * 1024;
+  const MAX_SKETCH_REQUEST_BYTES = 5 * 1024 * 1024;
+
   try {
+    const contentLength = Number(request.headers.get('content-length') || '0');
+    if (Number.isFinite(contentLength) && contentLength > MAX_SKETCH_REQUEST_BYTES) {
+      return NextResponse.json(
+        { error: 'Sketch upload payload exceeds the 5 MB total request limit.' },
+        { status: 413 },
+      );
+    }
+
     const formData = await request.formData();
     const rawLabel = formData.get('label');
     const lightFile = formData.get('lightMask');
@@ -59,6 +70,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: 'Both lightMask and darkMask PNG files are required.' },
         { status: 400 },
+      );
+    }
+
+    // Cap file size BEFORE calling arrayBuffer() so oversized uploads never allocate memory
+    if (lightFile.size <= 0 || darkFile.size <= 0) {
+      return NextResponse.json(
+        { error: 'Light and dark sketch mask files cannot be empty.' },
+        { status: 400 },
+      );
+    }
+    if (lightFile.size > MAX_SKETCH_FILE_BYTES || darkFile.size > MAX_SKETCH_FILE_BYTES) {
+      return NextResponse.json(
+        { error: 'Converted masks must be valid PNG files under 2 MB each.' },
+        { status: 413 },
       );
     }
 

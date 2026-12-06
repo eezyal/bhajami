@@ -138,6 +138,23 @@ import { SlideshowOverlay } from './SlideshowOverlay';
 import { CentersView } from './CentersView';
 
 const RECENT_PLAYED_STORAGE_KEY = 'bhajami_recent_played_v1';
+const PUBLIC_CDN_BASE = (process.env.NEXT_PUBLIC_CDN_BASE_URL || '').trim().replace(/\/+$/, '');
+
+async function fetchCdnOrApi(
+  cdnPath: string,
+  apiPath: string,
+  options?: { useCdn?: boolean; signal?: AbortSignal },
+): Promise<Response> {
+  if (options?.useCdn && PUBLIC_CDN_BASE) {
+    try {
+      const cdnRes = await fetch(`${PUBLIC_CDN_BASE}${cdnPath}`, { signal: options.signal });
+      if (cdnRes.ok) return cdnRes;
+    } catch {
+      // Fall through seamlessly to origin /api/* endpoint
+    }
+  }
+  return fetch(apiPath, { signal: options?.signal });
+}
 
 type AppViewMode = 'home' | 'stream' | 'liked' | 'centers';
 
@@ -1021,9 +1038,15 @@ export function JamStudioClient({
     try {
       const ver = catalogVersionRef.current;
       const versionQs = ver > 0 ? `?v=${ver}` : '';
-      const res = await fetch(`/api/bhajans/${encodeURIComponent(id)}${versionQs}`, {
-        signal,
-      });
+      const cdnPath =
+        ver > 0
+          ? `/bhajans/${encodeURIComponent(id)}.v${ver}.json`
+          : `/bhajans/${encodeURIComponent(id)}.json`;
+      const res = await fetchCdnOrApi(
+        cdnPath,
+        `/api/bhajans/${encodeURIComponent(id)}${versionQs}`,
+        { useCdn: cloudMode, signal },
+      );
       if (!res.ok) return null;
       const json = (await res.json()) as { bhajan?: Bhajan };
       if (!json.bhajan) return null;
@@ -1041,11 +1064,14 @@ export function JamStudioClient({
   const refreshCatalog = useCallback(
     async (options?: { targetVersion?: number; changedBhajanIds?: readonly string[] }) => {
       try {
-        const versionQs =
-          options?.targetVersion && options.targetVersion > 0
-            ? `?v=${options.targetVersion}`
-            : '';
-        const res = await fetch(`/api/bhajans${versionQs}`);
+        const ver =
+          options?.targetVersion && options.targetVersion > 0 ? options.targetVersion : 0;
+        const versionQs = ver > 0 ? `?v=${ver}` : '';
+        const res = await fetchCdnOrApi(
+          ver > 0 ? `/catalog/v${ver}/index.json` : '/catalog/index.json',
+          `/api/bhajans${versionQs}`,
+          { useCdn: cloudMode && ver > 0 },
+        );
         if (!res.ok) return;
         const data = (await res.json()) as CatalogIndexPayload & {
           pendingCorrectionsCount?: number;
@@ -1095,7 +1121,11 @@ export function JamStudioClient({
       if (devaFetchInFlightVersionRef.current === targetVer) return;
       devaFetchInFlightVersionRef.current = targetVer;
       try {
-        const res = await fetch(`/api/bhajans/deva?v=${targetVer}`);
+        const res = await fetchCdnOrApi(
+          `/catalog/v${targetVer}/deva.json`,
+          `/api/bhajans/deva?v=${targetVer}`,
+          { useCdn: cloudMode },
+        );
         if (!res.ok) return;
         const pack = (await res.json()) as DevanagariPackPayload;
         if (pack && typeof pack.entries === 'object') {
@@ -1140,7 +1170,9 @@ export function JamStudioClient({
       }
 
       try {
-        const metaRes = await fetch('/api/catalog-meta');
+        const metaRes = await fetchCdnOrApi('/meta.json', '/api/catalog-meta', {
+          useCdn: cloudMode,
+        });
         if (!metaRes.ok || cancelled) {
           if (!cancelled && currentEntriesCount === 0) {
             await refreshCatalog();

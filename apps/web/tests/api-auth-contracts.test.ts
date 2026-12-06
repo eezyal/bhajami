@@ -29,6 +29,9 @@ import {
 import {
   DEFAULT_APPROVAL_MESSAGE,
   PUBLIC_FROM_EMAIL,
+  buildAdminDigestEmail,
+  reserveResendDailySlot,
+  resetResendBudgetForTests,
   resolveOutboundFromHeader,
 } from '../src/lib/email';
 import {
@@ -77,6 +80,14 @@ import {
 } from '../src/app/api/admin/sketches/route';
 import { POST as postSharePlaylistRoute } from '../src/app/api/share/playlists/route';
 import { POST as postCronFlushIndexRoute } from '../src/app/api/cron/flush-index/route';
+import { POST as postCronAdminDigestRoute } from '../src/app/api/cron/admin-digest/route';
+import { POST as postSignedAudioRoute } from '../src/app/api/uploaded-audio/sign/route';
+import {
+  isR2Configured,
+  publishCatalogBundleToR2,
+  signR2Request,
+  type R2Config,
+} from '../src/lib/r2-client';
 import {
   GET as getFeedbackRoute,
   POST as postFeedbackRoute,
@@ -103,6 +114,14 @@ const ENV_KEYS = [
   'LOCAL_UPLOADS_ENABLED',
   'BHAJAMI_DATA_DIR',
   'TURNSTILE_SECRET_KEY',
+  'R2_ACCOUNT_ID',
+  'R2_ACCESS_KEY_ID',
+  'R2_SECRET_ACCESS_KEY',
+  'R2_BUCKET_NAME',
+  'NEXT_PUBLIC_CDN_BASE_URL',
+  'RESEND_API_KEY',
+  'RESEND_FROM',
+  'CRON_SECRET',
   'CRON_SECRET',
   'NEXT_PUBLIC_E2E_LOCAL_AUTH',
 ] as const;
@@ -1984,5 +2003,317 @@ describe('Phase 2 CDN caching, Tier-A1/A2 catalog endpoints & bounded IDB cache'
     // Negative seek clamps to segment startSec
     const neg = resolveYouTubeSeekTarget(-10, { startSec: 120, endSec: 300 });
     assert.deepEqual(neg, { relativeSec: 0, absoluteSec: 120, effectiveDurationSec: 180 });
+  });
+});
+
+describe('Phase 3 Cloudflare R2 CDN, Zero-RAM Audio & Resend Digest', () => {
+  const sampleR2Config: R2Config = {
+    accountId: 'acc123456',
+    accessKeyId: 'AKIA_TEST_KEY',
+    secretAccessKey: 'SECRET_TEST_KEY',
+    bucketName: 'bhajami-cdn',
+    publicBaseUrl: 'https://cdn.bhajamisai.app',
+    endpointHost: 'acc123456.r2.cloudflarestorage.com',
+  };
+
+  it('signs R2 S3 requests with AWS4-HMAC-SHA256 and respects DISABLE_CLOUD_FIRESTORE_SYNC=1', () => {
+    const signed = signR2Request({
+      method: 'PUT',
+      key: 'catalog/v70/index.json',
+      config: sampleR2Config,
+      body: '{"ok":true}',
+      contentType: 'application/json',
+      cacheControl: 'public, max-age=31536000, immutable',
+      now: new Date('2026-12-06T12:00:00Z'),
+    });
+    assert.equal(signed.url, 'https://acc123456.r2.cloudflarestorage.com/bhajami-cdn/catalog/v70/index.json');
+    assert.match(
+      signed.headers.Authorization,
+      /^AWS4-HMAC-SHA256 Credential=AKIA_TEST_KEY\/20261206\/auto\/s3\/aws4_request, SignedHeaders=/,
+    );
+    assert.equal(signed.headers['x-amz-date'], '20261206T120000Z');
+    assert.equal(signed.headers['Cache-Control'], 'public, max-age=31536000, immutable');
+
+    process.env.DISABLE_CLOUD_FIRESTORE_SYNC = '1';
+    process.env.R2_ACCOUNT_ID = sampleR2Config.accountId;
+    process.env.R2_ACCESS_KEY_ID = sampleR2Config.accessKeyId;
+    process.env.R2_SECRET_ACCESS_KEY = sampleR2Config.secretAccessKey;
+    assert.equal(isR2Configured(), false);
+  });
+
+  it('enforces publish-before-manifest order in publishCatalogBundleToR2 and aborts meta.json on failed HEAD', async () => {
+    const calls: Array<{ method: string; path: string; cacheControl: string | null }> = [];
+    const mockFetchOk = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const hdrs = new Headers(init?.headers);
+      calls.push({
+        method: init?.method || 'GET',
+        path: url.pathname,
+        cacheControl: hdrs.get('Cache-Control'),
+      });
+      return new Response(null, { status: 200 });
+    }) as typeof fetch;
+
+    const sampleBhajan: Bhajan = {
+      id: 'aao-aao-nandalala',
+      slug: 'aao-aao-nandalala',
+      title: 'Aao Aao Nandalala',
+      lyricsSets: [{ language: 'Roman', script: 'roman', lines: ['Aao Aao Nandalala'] }],
+      glossary: [],
+      recordings: [],
+      metadataSource: 'sairhythms_verified',
+    };
+    const sampleEntry: BhajanIndexEntry = {
+      id: 'aao-aao-nandalala',
+      slug: 'aao-aao-nandalala',
+      title: 'Aao Aao Nandalala',
+      searchText: 'Aao Aao Nandalala',
+      phoneticTokens: ['aao', 'nandalala'],
+      lyricsMissing: false,
+      matchStatus: 'verified',
+      missingFields: [],
+      recordingCount: 0,
+      hasDirectAudio: false,
+      metadataSource: 'sairhythms_verified',
+    };
+
+    const okRes = await publishCatalogBundleToR2({
+      version: 70,
+      updatedAt: '2026-12-06T12:00:00Z',
+      indexHash: 'abcdef1234567890',
+      stats: {
+        totalBhajans: 1,
+        verifiedSaiRhythmsCount: 1,
+        totalLocalRecordings: 0,
+        bhajanDownloaderCount: 0,
+        raviMp3Count: 0,
+      },
+      entries: [sampleEntry],
+      changedBhajanIds: ['aao-aao-nandalala'],
+      changedBhajans: [sampleBhajan],
+      devaPack: {
+        version: 70,
+        generatedAt: '2026-12-06T12:00:00Z',
+        entries: { 'aao-aao-nandalala': ['आओ आओ नन्दलाला'] },
+      },
+      configOverride: sampleR2Config,
+      fetchImpl: mockFetchOk,
+    });
+
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.uploadedBhajans, 1);
+    const seq = calls.map((c) => `${c.method} ${c.path}`);
+    assert.deepEqual(seq, [
+      'PUT /bhajami-cdn/bhajans/aao-aao-nandalala.v70.json',
+      'PUT /bhajami-cdn/bhajans/aao-aao-nandalala.json',
+      'PUT /bhajami-cdn/catalog/v70/index.json',
+      'PUT /bhajami-cdn/catalog/v70/deva.json',
+      'HEAD /bhajami-cdn/catalog/v70/index.json',
+      'HEAD /bhajami-cdn/catalog/v70/deva.json',
+      'PUT /bhajami-cdn/meta.json',
+    ]);
+    assert.match(calls[2].cacheControl || '', /immutable/);
+    assert.match(calls[6].cacheControl || '', /s-maxage=30/);
+
+    // If HEAD verification fails, meta.json MUST NOT be overwritten
+    const failCalls: string[] = [];
+    const mockFetchHeadFail = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const method = init?.method || 'GET';
+      failCalls.push(`${method} ${url.pathname}`);
+      if (method === 'HEAD') return new Response(null, { status: 404 });
+      return new Response(null, { status: 200 });
+    }) as typeof fetch;
+
+    const failRes = await publishCatalogBundleToR2({
+      version: 71,
+      updatedAt: '2026-12-06T12:30:00Z',
+      indexHash: 'abcdef1234567890',
+      stats: {
+        totalBhajans: 1,
+        verifiedSaiRhythmsCount: 1,
+        totalLocalRecordings: 0,
+        bhajanDownloaderCount: 0,
+        raviMp3Count: 0,
+      },
+      entries: [sampleEntry],
+      configOverride: sampleR2Config,
+      fetchImpl: mockFetchHeadFail,
+    });
+    assert.equal(failRes.ok, false);
+    assert.match(failRes.error || '', /index_verify_failed/);
+    assert.equal(
+      failCalls.some((c) => c.includes('/meta.json')),
+      false,
+      'meta.json must never be written when HEAD verification fails',
+    );
+  });
+
+  it('validates R2 sketch mask URLs and rejects oversized sketch payloads before buffering', async () => {
+    assert.equal(
+      isSafeSketchMaskUrl('https://cdn.bhajamisai.app/sketches/mask-custom-sai-123abc.png'),
+      true,
+    );
+    assert.equal(
+      isSafeSketchMaskUrl('https://cdn.bhajamisai.app/sketches/mask-dark-custom-sai-123abc.png?v=2'),
+      true,
+    );
+    assert.equal(isSafeSketchMaskUrl('https://evil.example/sketches/mask-01.png'), false);
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bhajami-sketch-413-'));
+    try {
+      setLocalTestEnv(tmpDir);
+      const hugeRes = await postAdminSketchRoute(
+        new NextRequest('http://localhost:3000/api/admin/sketches', {
+          method: 'POST',
+          headers: { 'content-length': String(6 * 1024 * 1024) },
+          body: new FormData(),
+        }),
+      );
+      assert.equal(hugeRes.status, 413);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('validates /api/uploaded-audio/sign bounds and streams /api/uploaded-audio via busboy with 10 MB cap', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bhajami-phase3-audio-'));
+    try {
+      setLocalTestEnv(tmpDir);
+
+      // 1) /api/uploaded-audio/sign rejects < 1 KB (400), > 15 MB (413), bad ext (400), and returns proxy mode locally
+      const tooSmall = await postSignedAudioRoute(
+        new NextRequest('http://localhost:3000/api/uploaded-audio/sign', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-bhajami-universal-sairam': '1' },
+          body: JSON.stringify({ fileName: 'clip.mp3', mimeType: 'audio/mpeg', sizeBytes: 120 }),
+        }),
+      );
+      assert.equal(tooSmall.status, 400);
+
+      const tooBig = await postSignedAudioRoute(
+        new NextRequest('http://localhost:3000/api/uploaded-audio/sign', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-bhajami-universal-sairam': '1' },
+          body: JSON.stringify({
+            fileName: 'huge.mp3',
+            mimeType: 'audio/mpeg',
+            sizeBytes: 16 * 1024 * 1024,
+          }),
+        }),
+      );
+      assert.equal(tooBig.status, 413);
+
+      const okSign = await postSignedAudioRoute(
+        new NextRequest('http://localhost:3000/api/uploaded-audio/sign', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-bhajami-universal-sairam': '1' },
+          body: JSON.stringify({ fileName: 'sai-bhajan.mp3', mimeType: 'audio/mpeg', sizeBytes: 4096 }),
+        }),
+      );
+      assert.equal(okSign.status, 200);
+      const signJson = (await okSign.json()) as { mode: string; mimeType: string };
+      assert.equal(signJson.mode, 'proxy');
+      assert.equal(signJson.mimeType, 'audio/mpeg');
+
+      // 2) Legacy proxy POST /api/uploaded-audio rejects > 10 MB Content-Length before streaming
+      const oversizedProxy = await postUploadedAudioRoute(
+        new Request('http://localhost:3000/api/uploaded-audio', {
+          method: 'POST',
+          headers: {
+            'x-bhajami-universal-sairam': '1',
+            'content-type': 'multipart/form-data; boundary=----test',
+            'content-length': String(11 * 1024 * 1024),
+          },
+          body: '------test--',
+        }),
+      );
+      assert.equal(oversizedProxy.status, 413);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('guards Resend daily budget cap and coalesces pending suggestions + feedback in /api/cron/admin-digest', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bhajami-phase3-digest-'));
+    try {
+      setLocalTestEnv(tmpDir);
+      resetResendBudgetForTests();
+
+      // Daily Resend budget guard enforces cap cleanly
+      const day = new Date('2026-12-06T12:00:00Z');
+      assert.equal((await reserveResendDailySlot(day, 2)).allowed, true);
+      assert.equal((await reserveResendDailySlot(day, 2)).allowed, true);
+      assert.equal((await reserveResendDailySlot(day, 2)).allowed, false);
+      // Next UTC day resets budget
+      assert.equal((await reserveResendDailySlot(new Date('2026-12-07T00:01:00Z'), 2)).allowed, true);
+      resetResendBudgetForTests();
+
+      // Seed one feedback item so digest has something to coalesce
+      const fbRes = await postFeedbackRoute(
+        new NextRequest('http://localhost:3000/api/feedback', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            category: 'crash',
+            message: 'Projector crash report for Phase 3 digest test',
+            platform: 'web_mobile',
+            route: '/',
+          }),
+        }),
+      );
+      assert.equal(fbRes.status, 201);
+
+      // Auth check in cloud mode rejects missing CRON_SECRET
+      delete process.env.DISABLE_CLOUD_FIRESTORE_SYNC;
+      process.env.NEXT_PUBLIC_FIREBASE_API_KEY = 'fake-key';
+      process.env.CRON_SECRET = 'super-secret-cron-token';
+      const unauthDigest = await postCronAdminDigestRoute(
+        new NextRequest('http://localhost:3000/api/cron/admin-digest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        }),
+      );
+      assert.equal(unauthDigest.status, 401);
+
+      // Local run sends ONE coalesced digest email covering pending sample + crash feedback
+      setLocalTestEnv(tmpDir);
+      const digestRes = await postCronAdminDigestRoute(
+        new NextRequest('http://localhost:3000/api/cron/admin-digest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        }),
+      );
+      assert.equal(digestRes.status, 200);
+      const digestJson = (await digestRes.json()) as {
+        ok: boolean;
+        sent: boolean;
+        newFeedback: number;
+      };
+      assert.equal(digestJson.ok, true);
+      assert.equal(digestJson.sent, true);
+      assert.ok(digestJson.newFeedback >= 1);
+
+      // Builder formats subject and highlights crash count
+      const built = buildAdminDigestEmail({
+        corrections: [],
+        feedback: [
+          {
+            id: 'fb_1',
+            category: 'crash',
+            message: 'Test crash',
+            platform: 'web_mobile',
+            status: 'new',
+            createdAt: '2026-12-06T12:00:00Z',
+          },
+        ],
+      });
+      assert.match(built.subject, /1 bug\/crash/);
+      assert.match(built.htmlBody, /CRASH/);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

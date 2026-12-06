@@ -22,6 +22,7 @@ import {
   toFirestoreFields,
 } from './firestore-rest';
 import { logEvent } from './logger';
+import { isR2Configured, publishCatalogBundleToR2 } from './r2-client';
 
 export const INDEX_SYNC_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes
 export const MAX_SHARD_BYTES = 345_000;
@@ -486,6 +487,7 @@ async function executeShardFlush(params: {
   }
 
   const upserts = new Map<string, BhajanIndexEntry>();
+  const upsertedDocs: Bhajan[] = [];
   const deletes = new Set<string>();
 
   await Promise.all(
@@ -497,6 +499,7 @@ async function executeShardFlush(params: {
       }
       const doc = await fetchBhajanDocForPatch(token, idToken);
       if (doc) {
+        upsertedDocs.push(doc);
         upserts.set(doc.id, projectBhajanForShard(doc));
       } else {
         deletes.add(token);
@@ -581,6 +584,35 @@ async function executeShardFlush(params: {
   }
 
   invalidateCloudCatalogCaches();
+
+  // Best-effort publish-before-manifest update to Cloudflare R2 (`cdn.bhajamisai.app`)
+  if (isR2Configured()) {
+    const modifiedById = new Map(modifiedShards.map((s) => [s.shardId, s]));
+    const allEntries: BhajanIndexEntry[] = [];
+    for (const sid of nextMeta.shardIds) {
+      const s = modifiedById.get(sid) ?? shards.find((orig) => orig.shardId === sid);
+      if (s?.entries?.length) {
+        allEntries.push(...s.entries);
+      }
+    }
+    const r2Res = await publishCatalogBundleToR2({
+      version: nextMeta.version,
+      updatedAt: nextMeta.updatedAt,
+      indexHash: nextMeta.indexHash,
+      stats: nextMeta.stats,
+      entries: allEntries,
+      changedBhajanIds: nextMeta.changedBhajanIds,
+      changedBhajans: upsertedDocs,
+    });
+    if (!r2Res.ok) {
+      logEvent('warn', {
+        route: 'catalog-index-sync.executeShardFlush',
+        errCode: 'r2_catalog_publish_failed',
+        message: `R2 publish skipped/failed for v${nextMeta.version}: ${r2Res.error || 'unknown'}`,
+      });
+    }
+  }
+
   return {
     mode: 'flushed',
     version: nextMeta.version,
