@@ -37,6 +37,14 @@ export const test = base.extend<E2EProjectOptions & { e2eEnv: GlobalCheckHandles
       ) {
         return;
       }
+      // Playwright injects addInitScript into all child frames; Chromium intentionally blocks it inside `<iframe sandbox="" srcDoc=...>`
+      if (
+        /Blocked script execution in 'about:srcdoc' because the document's frame is sandboxed/i.test(
+          text,
+        )
+      ) {
+        return;
+      }
       consoleErrors.push(text);
     });
 

@@ -373,9 +373,15 @@ def pack_index_shards(
 
 
 def compute_index_hash(entries: list[dict[str, Any]]) -> str:
-    """Return deterministic SHA-256 hex digest of canonical sorted index entries."""
-    encoded = json.dumps(entries, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
+    """Return deterministic 16-char SHA-256 hex digest matching `catalog-index-sync.ts`."""
+    h = hashlib.sha256()
+    for e in sorted(entries, key=lambda item: str(item.get("id") or "")):
+        line = (
+            f"{e.get('id') or ''}|{e.get('title') or ''}|"
+            f"{e.get('ragaName') or ''}|{e.get('tempo') or ''}|{e.get('updatedAt') or ''}\n"
+        )
+        h.update(line.encode("utf-8"))
+    return h.hexdigest()[:16]
 
 
 def build_catalog_meta(
@@ -584,9 +590,24 @@ def build_index(
             if (idx + 1) % 350 == 0:
                 batch.commit()
                 batch = fs_client.batch()
-        batch.set(fs_client.collection("catalogMeta").document("latest"), meta)
-        firestore_writes += 1
         batch.commit()
+
+        # Monotone transactional manifest publish coordinated with Next.js incremental flushes
+        meta_ref = fs_client.collection("catalogMeta").document("latest")
+        from google.cloud import firestore as _gcp_fs  # type: ignore
+
+        @_gcp_fs.transactional
+        def _commit_meta_tx(tx: Any) -> int:
+            snap = meta_ref.get(transaction=tx)
+            live_ver = int((snap.to_dict() or {}).get("version") or 0) if snap.exists else 0
+            final_ver = max(resolved_version, live_ver + 1) if version is None else resolved_version
+            final_meta = dict(meta, version=final_ver, pendingBhajanIds=[])
+            tx.set(meta_ref, final_meta)
+            return final_ver
+
+        resolved_version = _commit_meta_tx(fs_client.transaction())
+        meta["version"] = resolved_version
+        firestore_writes += 1
 
     max_shard_seen = max(
         (_serialized_shard_size(s["shardId"], resolved_version, s["entries"]) for s in shards),

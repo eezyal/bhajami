@@ -104,6 +104,11 @@ import {
   syncLoadUserSetlists,
   syncSaveUserSetlist,
 } from '@/lib/user-setlists';
+import {
+  installGlobalCrashActivityListeners,
+  recordActivityEvent,
+} from '@/lib/activity-logger';
+import { AppFeedbackDialog } from './AppFeedbackDialog';
 import { ThemeToggle } from './ThemeToggle';
 import { MobileBrandMenu } from './MobileBrandMenu';
 import { RadioWaveIcon } from './RadioWaveIcon';
@@ -251,6 +256,7 @@ export function JamStudioClient({
 
   // All-form-factor App-Mode views, Stream Radio & Login-Synced Liked Playlist
   const [activeView, setActiveView] = useState<AppViewMode>('home');
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [likedIds, setLikedIds] = useState<string[]>([]);
   const [likedSyncStatus, setLikedSyncStatus] = useState<'device' | 'syncing' | 'synced'>('device');
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
@@ -481,9 +487,21 @@ export function JamStudioClient({
   }, []);
 
   useEffect(() => {
+    installGlobalCrashActivityListeners();
+    recordActivityEvent('boot', {
+      platform: window.innerWidth < 768 ? 'web_mobile' : 'web_desktop',
+      appVersion: '0.1.0',
+      viewport: `${window.innerWidth}x${window.innerHeight}`,
+      theme: document.documentElement.dataset.theme || 'stillness-minimal',
+      indexVersion: initialIndex.version,
+    });
+  }, [initialIndex.version]);
+
+  useEffect(() => {
     if (activeView === 'stream') {
       setStreamSessionActive(true);
     }
+    recordActivityEvent('nav', { view: activeView });
   }, [activeView]);
 
   const handleStreamMediaModeChange = useCallback((next: StreamMediaMode) => {
@@ -1623,6 +1641,12 @@ export function JamStudioClient({
     userQueue,
   ]);
 
+  useEffect(() => {
+    if ((activeView !== 'stream' && !streamSessionActive) || !activeStreamEntry?.id) return;
+    const entryId = activeStreamEntry.id;
+    recordActivityEvent('bhajan_open', { bhajanId: entryId });
+  }, [activeStreamEntry?.id, activeView, streamSessionActive]);
+
   // Record Recently Played history locally & sync across devices (signed-in accounts only)
   useEffect(() => {
     if (!isSignedInAccount || !user?.uid) return;
@@ -1718,6 +1742,7 @@ export function JamStudioClient({
     (patch: Partial<SyncedUserPreferences>) => {
       if (patch.preferredScript !== undefined) {
         setUrlScriptOverride(null);
+        recordActivityEvent('script', { script: patch.preferredScript });
       }
       setPracticePrefs((prev) => {
         const next = sanitizeSyncedUserPreferences({ ...prev, ...patch });
@@ -2174,7 +2199,7 @@ export function JamStudioClient({
   // Global Spotify/YTM-style keyboard shortcuts (ignored when typing or modals open)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (authOpen || correctionOpen || slideshowState?.open) return;
+      if (authOpen || correctionOpen || feedbackOpen || slideshowState?.open) return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName;
       if (
@@ -2223,6 +2248,7 @@ export function JamStudioClient({
     activeView,
     authOpen,
     correctionOpen,
+    feedbackOpen,
     handleAdvanceStream,
     handleToggleLike,
     streamSessionActive,
@@ -2250,6 +2276,24 @@ export function JamStudioClient({
   }, [catalogIndex.entries, deferredHomeQuery, homeSearchLimit]);
   const homeSearchResults = homeSearch.results;
   const homeSearchTotal = homeSearch.totalMatches;
+  useEffect(() => {
+    if (!deferredHomeQuery.trim()) return;
+    recordActivityEvent('search', {
+      resultCount: homeSearchTotal,
+      hasFacet:
+        homeSelectedDeities.length > 0 ||
+        homeSelectedLanguages.length > 0 ||
+        homeSelectedTempos.length > 0 ||
+        homeSelectedRagas.length > 0,
+    });
+  }, [
+    deferredHomeQuery,
+    homeSearchTotal,
+    homeSelectedDeities.length,
+    homeSelectedLanguages.length,
+    homeSelectedRagas.length,
+    homeSelectedTempos.length,
+  ]);
   const homeRagaResults = homeSearch.ragaProximityResults;
   const homeTotalRagaMatches = homeSearch.totalRagaMatches;
   const homeRagaContext = homeSearch.ragaContextLabel;
@@ -2463,7 +2507,7 @@ export function JamStudioClient({
               <span className="brand-title">bhaJamISai</span>
             </span>
           </Link>
-          <MobileBrandMenu />
+          <MobileBrandMenu onOpenFeedback={() => setFeedbackOpen(true)} />
 
           <nav className="app-nav-desktop" aria-label="Primary App Views">
             <button
@@ -3774,6 +3818,14 @@ export function JamStudioClient({
             Contact Us
           </a>
           <span className="app-site-footer-sep" aria-hidden="true">|</span>
+          <button
+            type="button"
+            className="app-site-footer-link"
+            onClick={() => setFeedbackOpen(true)}
+          >
+            App Feedback
+          </button>
+          <span className="app-site-footer-sep" aria-hidden="true">|</span>
           <Link href="/privacy" className="app-site-footer-link">
             Privacy Policy
           </Link>
@@ -3826,6 +3878,8 @@ export function JamStudioClient({
           {queueToast}
         </div>
       ) : null}
+
+      <AppFeedbackDialog open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
 
       <AuthDialog
         open={authOpen}

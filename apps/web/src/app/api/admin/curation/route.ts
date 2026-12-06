@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { normalizeCanonicalTempo } from '@bhajami/shared';
-import { flushPendingCatalogIndexIfQuiet } from '@/lib/catalog-index-sync';
 import { verifyAdminBearerToken } from '@/lib/firebase-admin';
 import { hasCloudConfig } from '@/lib/firestore-rest';
 import {
@@ -10,6 +9,7 @@ import {
   type CurationActionPayload,
   type CurationViewKind,
 } from '@/lib/curation-store';
+import { flushPendingCatalogIndexIfQuiet } from '@/lib/catalog-index-sync';
 import { ADMIN_EMAIL } from '@/lib/email';
 
 export const runtime = 'nodejs';
@@ -51,7 +51,6 @@ export async function GET(request: NextRequest) {
   const limit = limitParam ? Number(limitParam) : 25;
 
   try {
-    void flushPendingCatalogIndexIfQuiet({ idToken });
     const result = await listCurationView({
       view: rawView,
       cursor,

@@ -13,6 +13,11 @@ import {
 } from '@/lib/firebase-admin';
 import { hasCloudConfig } from '@/lib/firestore-rest';
 import { logEvent } from '@/lib/logger';
+import {
+  extractClientIp,
+  sanitizeAudioSubmission,
+  uidFollowupLimiter,
+} from '@/lib/request-security';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -79,11 +84,13 @@ export async function PATCH(
         );
       }
 
+      let followupRateKey = `ip:${extractClientIp(request)}`;
       if (cloud) {
         const auth = await verifyUserBearerToken(authHeader);
         if (!auth.ok) {
           return NextResponse.json({ error: auth.error, code: auth.code }, { status: auth.status });
         }
+        followupRateKey = `uid:${auth.user.uid}`;
         const existing = await getCorrectionByIdWithCloud(id, auth.token);
         if (!existing) {
           return NextResponse.json({ error: 'Submission not found.' }, { status: 404 });
@@ -95,6 +102,29 @@ export async function PATCH(
           );
         }
         idToken = auth.token;
+      }
+
+      const followupRate = uidFollowupLimiter.checkAndRecord(followupRateKey);
+      if (!followupRate.allowed) {
+        return NextResponse.json(
+          { error: 'Too many follow-up responses sent recently. Please wait a few minutes.' },
+          { status: 429, headers: { 'Retry-After': String(followupRate.retryAfterSec) } },
+        );
+      }
+
+      let cleanAudio: AudioSubmissionInfo | null | undefined = undefined;
+      if (body.audioSubmission !== undefined) {
+        if (body.audioSubmission === null) {
+          cleanAudio = null;
+        } else if (typeof body.audioSubmission.url === 'string' && body.audioSubmission.url.trim()) {
+          cleanAudio = sanitizeAudioSubmission(body.audioSubmission);
+          if (!cleanAudio) {
+            return NextResponse.json(
+              { error: 'Please provide a valid http(s):// audio or YouTube URL.' },
+              { status: 400 },
+            );
+          }
+        }
       }
 
       const nextLyrics = Array.isArray(body.proposedLyrics)
@@ -110,7 +140,7 @@ export async function PATCH(
         id,
         contributorReply: reply,
         proposedLyrics: nextLyrics,
-        audioSubmission: body.audioSubmission,
+        audioSubmission: cleanAudio,
         idToken,
       });
       if (!updated) {

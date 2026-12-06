@@ -4,7 +4,7 @@ import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { getApps } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { FieldValue, type Firestore } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp, type Firestore } from 'firebase-admin/firestore';
 import {
   applyCoordinatorSlotDecision,
   buildCenterDeepLinkUrl,
@@ -3423,6 +3423,8 @@ export async function createSharedPlaylist(
   }
 
   const now = utcNowIso();
+  const expiresMs = Date.now() + 90 * 24 * 60 * 60 * 1000;
+  const expiresAtIso = new Date(expiresMs).toISOString().replace(/\.\d{3}Z$/, 'Z');
   const id = `sh_${generateSetlistId(title)}`.slice(0, 80);
   const playlist: SharedPlaylistDoc = {
     id,
@@ -3436,10 +3438,17 @@ export async function createSharedPlaylist(
   const db = shouldUseFirestore();
   if (!db) {
     await runSerializedLocal((state) => {
-      state.sharedPlaylists[id] = playlist;
+      state.sharedPlaylists[id] = {
+        ...playlist,
+        expiresAt: expiresAtIso,
+      } as SharedPlaylistDoc;
     });
   } else {
-    await db.collection('sharedPlaylists').doc(id).set(playlist);
+    await db.collection('sharedPlaylists').doc(id).set({
+      ...playlist,
+      createdByUid: optionalActor?.uid ?? null,
+      expiresAt: Timestamp.fromMillis(expiresMs),
+    });
   }
   return { playlist };
 }

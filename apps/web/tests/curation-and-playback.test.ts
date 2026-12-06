@@ -218,12 +218,13 @@ describe('Phase 5 curation API, metadata edits, and YouTube TOS playback verific
     }
   });
 
-  it('serves /api/health and all 4 GET /api/admin/curation queues over isolated port 3099', async () => {
+  it('serves zero-I/O /api/health and all 4 GET /api/admin/curation queues over isolated port 3099', async () => {
     const healthRes = await fetch(`${baseUrl}/api/health`);
     assert.equal(healthRes.status, 200);
-    const healthJson = (await healthRes.json()) as { ok: boolean; bhajanCount: number };
+    assert.equal(healthRes.headers.get('cache-control'), 'no-store');
+    const healthJson = (await healthRes.json()) as { ok: boolean; cloudConfigured: boolean };
     assert.equal(healthJson.ok, true);
-    assert.ok(healthJson.bhajanCount >= 2);
+    assert.equal(healthJson.cloudConfigured, false);
 
     const missingRes = await fetch(`${baseUrl}/api/admin/curation?view=missing_lyrics`);
     assert.equal(missingRes.status, 200);

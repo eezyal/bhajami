@@ -1733,15 +1733,18 @@ export function AdminModerationClient({
                       </div>
                       <span className="badge">{mail.transport}</span>
                     </div>
-                    <div
+                    <iframe
+                      title={`Email preview: ${mail.subject}`}
+                      sandbox=""
+                      srcDoc={mail.htmlBody}
                       style={{
+                        width: '100%',
+                        minHeight: '220px',
                         background: '#ffffff',
                         borderRadius: '10px',
-                        padding: '0.75rem',
                         border: '1px solid var(--border)',
-                        overflowX: 'auto',
+                        display: 'block',
                       }}
-                      dangerouslySetInnerHTML={{ __html: mail.htmlBody }}
                     />
                   </article>
                 ))}

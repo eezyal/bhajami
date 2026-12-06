@@ -18,16 +18,23 @@ import {
   listOutboxEmailsWithCloud,
   listRevisions,
   listRevisionsWithCloud,
+  recordCorrectionOutboxEmail,
   saveNewCorrection,
 } from '@/lib/catalog-store';
 import { dispatchAdminCorrectionEmail } from '@/lib/email';
 import { extractBearerToken, verifyUserBearerToken } from '@/lib/firebase-admin';
 import {
   hasCloudConfig,
-  normalizeHttpOrUploadedUrl,
   sanitizeProposedMetadata,
 } from '@/lib/firestore-rest';
 import { logEvent } from '@/lib/logger';
+import {
+  anonCorrectionLimiter,
+  extractClientIp,
+  sanitizeAudioSubmission,
+  uidCorrectionLimiter,
+  verifyTurnstileToken,
+} from '@/lib/request-security';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,40 +46,6 @@ const VALID_SUBMISSION_TYPES = new Set<SubmissionType>([
   'metadata_addition',
 ]);
 
-const UNIVERSAL_SAIRAM_WINDOW_MS = 15 * 60 * 1000;
-const UNIVERSAL_SAIRAM_MAX_PER_WINDOW = 12;
-const universalSairamRateMap = new Map<string, number[]>();
-
-function getClientIpKey(request: NextRequest): string {
-  const fwd = request.headers.get('x-forwarded-for');
-  if (fwd) {
-    const first = fwd.split(',')[0]?.trim();
-    if (first) return first;
-  }
-  const realIp = request.headers.get('x-real-ip')?.trim();
-  return realIp || 'local';
-}
-
-function checkAndRecordUniversalSairamRate(ipKey: string): boolean {
-  const now = Date.now();
-  const cutoff = now - UNIVERSAL_SAIRAM_WINDOW_MS;
-  const recent = (universalSairamRateMap.get(ipKey) ?? []).filter((ts) => ts > cutoff);
-  if (recent.length >= UNIVERSAL_SAIRAM_MAX_PER_WINDOW) {
-    universalSairamRateMap.set(ipKey, recent);
-    return false;
-  }
-  recent.push(now);
-  universalSairamRateMap.set(ipKey, recent);
-  if (universalSairamRateMap.size > 500) {
-    for (const [k, timestamps] of universalSairamRateMap.entries()) {
-      if (timestamps.every((ts) => ts <= cutoff)) {
-        universalSairamRateMap.delete(k);
-      }
-    }
-  }
-  return true;
-}
-
 function slugifyTitle(title: string): string {
   const base = title
     .toLowerCase()
@@ -80,31 +53,6 @@ function slugifyTitle(title: string): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 60);
   return base || 'community-bhajan';
-}
-
-function sanitizeAudioSubmission(
-  raw: AudioSubmissionInfo | null | undefined,
-): AudioSubmissionInfo | null {
-  if (!raw || typeof raw.url !== 'string' || !raw.url.trim()) return null;
-  const normalizedUrl = normalizeHttpOrUploadedUrl(raw.url, true);
-  if (!normalizedUrl) return null;
-  const info: AudioSubmissionInfo = {
-    url: normalizedUrl,
-    label: (raw.label || 'Community Audio Recording').trim().slice(0, 200),
-    sourceKind: raw.sourceKind === 'uploaded_file' ? 'uploaded_file' : 'external_url',
-  };
-  if (typeof raw.mimeType === 'string' && raw.mimeType.trim()) {
-    info.mimeType = raw.mimeType.trim().slice(0, 80);
-  }
-  if (
-    typeof raw.durationSec === 'number' &&
-    Number.isFinite(raw.durationSec) &&
-    raw.durationSec >= 0 &&
-    raw.durationSec <= 7200
-  ) {
-    info.durationSec = raw.durationSec;
-  }
-  return info;
 }
 
 export async function GET(request: NextRequest) {
@@ -144,6 +92,8 @@ export async function POST(request: NextRequest) {
     const authHeader = request.headers.get('authorization');
     let idToken: string | null = extractBearerToken(authHeader);
     let verifiedUid: string | null = null;
+    let verifiedEmail: string | null = null;
+    let verifiedName: string | null = null;
 
     let body: {
       bhajanId?: string;
@@ -159,6 +109,7 @@ export async function POST(request: NextRequest) {
       submitterEmail?: string;
       submitterUid?: string | null;
       universalSairam?: boolean;
+      turnstileToken?: string | null;
     };
     try {
       body = (await request.json()) as typeof body;
@@ -167,6 +118,7 @@ export async function POST(request: NextRequest) {
     }
 
     const isAnonymousUniversal = !idToken && body.universalSairam === true;
+    const clientIp = extractClientIp(request);
 
     if (hasCloudConfig() && !isAnonymousUniversal) {
       const auth = await verifyUserBearerToken(authHeader);
@@ -174,6 +126,8 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: auth.error, code: auth.code }, { status: auth.status });
       }
       verifiedUid = auth.user.uid;
+      verifiedEmail = auth.user.email ? auth.user.email.trim().toLowerCase() : null;
+      verifiedName = auth.user.name ? auth.user.name.trim() : null;
       idToken = auth.token;
     } else if (idToken) {
       const auth = await verifyUserBearerToken(authHeader);
@@ -181,6 +135,8 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: auth.error, code: auth.code }, { status: auth.status });
       }
       verifiedUid = auth.user.uid;
+      verifiedEmail = auth.user.email ? auth.user.email.trim().toLowerCase() : null;
+      verifiedName = auth.user.name ? auth.user.name.trim() : null;
       idToken = auth.token;
     }
 
@@ -198,19 +154,45 @@ export async function POST(request: NextRequest) {
     }
     const sanitizedMetadata = sanitizeProposedMetadata(body.proposedMetadata) ?? undefined;
     if (isAnonymousUniversal) {
-      if (!checkAndRecordUniversalSairamRate(getClientIpKey(request))) {
+      const rate = anonCorrectionLimiter.checkAndRecord(`ip:${clientIp}`);
+      if (!rate.allowed) {
         return NextResponse.json(
           { error: 'Too many anonymous change suggestions from this device. Please try again later or sign in.' },
-          { status: 429 },
+          { status: 429, headers: { 'Retry-After': String(rate.retryAfterSec) } },
+        );
+      }
+      const turnstile = await verifyTurnstileToken({
+        token: body.turnstileToken,
+        remoteIp: clientIp,
+      });
+      if (!turnstile.ok) {
+        return NextResponse.json(
+          { error: turnstile.error || 'Human verification required.', code: 'turnstile_failed' },
+          { status: 403 },
+        );
+      }
+    } else if (verifiedUid) {
+      const rate = uidCorrectionLimiter.checkAndRecord(`uid:${verifiedUid}`);
+      if (!rate.allowed) {
+        return NextResponse.json(
+          { error: 'Too many submissions sent recently. Please wait a few minutes.' },
+          { status: 429, headers: { 'Retry-After': String(rate.retryAfterSec) } },
         );
       }
     }
 
     const submitterName = (
-      isAnonymousUniversal ? UNIVERSAL_SAIRAM_NAME : (body.submitterName || '').trim()
+      isAnonymousUniversal
+        ? UNIVERSAL_SAIRAM_NAME
+        : (body.submitterName || verifiedName || '').trim()
     ).slice(0, 120);
+    // When authenticated via Firebase ID token, bind submitterEmail strictly to verified auth email
     const submitterEmail = (
-      isAnonymousUniversal ? UNIVERSAL_SAIRAM_EMAIL : (body.submitterEmail || '').trim()
+      isAnonymousUniversal
+        ? UNIVERSAL_SAIRAM_EMAIL
+        : verifiedEmail
+          ? verifiedEmail
+          : (body.submitterEmail || '').trim()
     ).slice(0, 254);
     const reasonOrSource = (
       isAnonymousUniversal
@@ -351,8 +333,19 @@ export async function POST(request: NextRequest) {
       contributorRepliedAt: null,
     };
 
-    const outboxEmail = await dispatchAdminCorrectionEmail(correction);
-    await saveNewCorrection(correction, outboxEmail, idToken);
+    // Persist correction FIRST before best-effort email dispatch so email failures never lose submissions
+    const { firestoreSynced } = await saveNewCorrection(correction, null, idToken);
+    try {
+      const outboxEmail = await dispatchAdminCorrectionEmail(correction);
+      recordCorrectionOutboxEmail(correction, outboxEmail, firestoreSynced);
+    } catch (emailErr) {
+      logEvent('warn', {
+        route: '/api/corrections POST',
+        errCode: 'correction_email_failed',
+        docPath: `lyricCorrections/${correction.id}`,
+        message: emailErr instanceof Error ? emailErr.message : 'Admin email notification failed',
+      });
+    }
 
     return NextResponse.json(
       {

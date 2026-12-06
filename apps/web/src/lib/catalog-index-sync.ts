@@ -192,8 +192,8 @@ function shardByteLength(shard: CatalogIndexShardDoc): number {
   return Buffer.byteLength(JSON.stringify(shard), 'utf8');
 }
 
-function computeIndexHashFromEntries(entries: readonly BhajanIndexEntry[]): string {
-  const hash = crypto.createHash('sha1');
+export function computeIndexHashFromEntries(entries: readonly BhajanIndexEntry[]): string {
+  const hash = crypto.createHash('sha256');
   const sorted = [...entries].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   for (const e of sorted) {
     hash.update(`${e.id}|${e.title}|${e.ragaName ?? ''}|${e.tempo ?? ''}|${e.updatedAt ?? ''}\n`);
@@ -369,7 +369,7 @@ function mergePendingTokenList(
     const baseId = clean.startsWith(DELETE_PREFIX) ? clean.slice(DELETE_PREFIX.length) : clean;
     if (baseId) byBhajanId.set(baseId, clean);
   }
-  return Array.from(byBhajanId.values()).slice(-200);
+  return Array.from(byBhajanId.values());
 }
 
 async function writeDocViaRest(
@@ -481,12 +481,55 @@ async function executeShardFlush(params: {
   });
 
   if (db) {
+    const metaRef = db.collection('catalogMeta').doc('latest');
+    const leaseMs = 90_000;
+    const nowMs = Date.now();
+    // Acquire monotone epoch lease inside a Firestore transaction to prevent concurrent flush races
+    const leaseAcquired = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(metaRef);
+      const current = (snap.data() as (CatalogMetaDoc & { flushLockUntil?: number }) | undefined) ?? null;
+      if (!current || Number(current.version || 0) !== Number(meta.version || 0)) {
+        return false;
+      }
+      if (typeof current.flushLockUntil === 'number' && current.flushLockUntil > nowMs) {
+        return false;
+      }
+      tx.set(metaRef, { ...current, flushLockUntil: nowMs + leaseMs }, { merge: true });
+      return true;
+    });
+    if (!leaseAcquired) {
+      return {
+        mode: 'skipped',
+        version: meta.version,
+        pendingCount: pendingTokens.length,
+        reason: 'concurrent_flush_in_progress',
+      };
+    }
+
+    // Write modified shards first, then atomically bump catalogMeta/latest iff version still matches
     const batch = db.batch();
     for (const shard of modifiedShards) {
       batch.set(db.collection('catalogIndexShards').doc(shard.shardId), shard);
     }
-    batch.set(db.collection('catalogMeta').doc('latest'), nextMeta);
     await batch.commit();
+
+    const committed = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(metaRef);
+      const current = (snap.data() as CatalogMetaDoc | undefined) ?? null;
+      if (current && Number(current.version || 0) !== Number(meta.version || 0)) {
+        return false;
+      }
+      tx.set(metaRef, nextMeta);
+      return true;
+    });
+    if (!committed) {
+      return {
+        mode: 'skipped',
+        version: meta.version,
+        pendingCount: pendingTokens.length,
+        reason: 'version_conflict_aborted',
+      };
+    }
   } else if (idToken) {
     for (const shard of modifiedShards) {
       await writeDocViaRest(

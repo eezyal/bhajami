@@ -67,8 +67,23 @@ export default function PrivacyPage() {
           </p>
         </section>
 
+        <section style={{ marginBottom: '20px' }}>
+          <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>
+            4. Optional App Feedback &amp; Local Diagnostic Activity Log
+          </h2>
+          <p style={{ margin: 0 }}>
+            To help diagnose crashes or playback issues, bhaJamISai maintains a tiny (under 16 KB)
+            device-only activity ring buffer in your browser storage that resets automatically at
+            midnight UTC each day. It records only non-personal app actions (such as views opened,
+            script toggles, bhajan IDs, and error codes) and never stores your name, email, account
+            ID, search query text, or invite codes. This diagnostic log never leaves your device
+            unless you explicitly choose to include it when submitting{' '}
+            <strong>App Feedback</strong> or clicking <strong>Report This Crash</strong>.
+          </p>
+        </section>
+
         <section>
-          <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>4. Data Deletion &amp; Contact</h2>
+          <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>5. Data Deletion &amp; Contact</h2>
           <p style={{ margin: 0 }}>
             You can request removal of your synced account data at any time by emailing{' '}
             <a href="mailto:admin@bhajamisai.app" style={{ color: 'var(--accent)' }}>

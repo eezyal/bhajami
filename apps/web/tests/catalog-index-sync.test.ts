@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import { searchBhajanIndexEntries, type Bhajan, type BhajanIndexEntry, type CatalogIndexShardDoc, type CatalogMetaDoc } from '@bhajami/shared';
 import {
   applyIncrementalShardMutations,
+  computeIndexHashFromEntries,
   decideIndexSyncMode,
   INDEX_SYNC_COOLDOWN_MS,
   projectBhajanForShard,
@@ -176,5 +177,24 @@ describe('Admin catalog index 30-minute cooldown & incremental shard patcher', (
     assert.equal(search.totalMatches, 1);
     assert.equal(search.results[0].entry.id, '2gdpPXipgjlDyXE5uq8n');
     assert.equal(search.results[0].matchedField, 'lyrics');
+  });
+
+  it('computes a deterministic 16-char SHA-256 indexHash matching Python index_builder.py', () => {
+    const fixtureEntries: BhajanIndexEntry[] = [
+      {
+        ...sampleEntry('b-two', 'Shiva Shambho', 'Bowli'),
+        tempo: 'Fast',
+        updatedAt: '2026-12-05T12:00:00Z',
+      },
+      {
+        ...sampleEntry('a-one', 'Aao Aao Nandalala', 'Bhimpalasi'),
+        tempo: 'Medium',
+        updatedAt: '2026-12-05T10:00:00Z',
+      },
+    ];
+    const hashForward = computeIndexHashFromEntries(fixtureEntries);
+    const hashReversed = computeIndexHashFromEntries([...fixtureEntries].reverse());
+    assert.match(hashForward, /^[0-9a-f]{16}$/);
+    assert.equal(hashForward, hashReversed);
   });
 });

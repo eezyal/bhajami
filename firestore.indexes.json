@@ -9,6 +9,14 @@
       ]
     },
     {
+      "collectionGroup": "lyricCorrections",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "submitterUid", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "bhajans",
       "queryScope": "COLLECTION",
       "fields": [

@@ -6,6 +6,7 @@ import {
   handleCenterRouteError,
   postSlotMessage,
 } from '@/lib/center-store';
+import { slotEmailPingLimiter } from '@/lib/request-security';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -43,6 +44,15 @@ export async function POST(
       coordinationStatus?: CenterSlotCoordinationStatus;
       sendEmailPing?: boolean;
     };
+    if (body?.sendEmailPing) {
+      const rate = slotEmailPingLimiter.checkAndRecord(`uid:${auth.actor.uid}`);
+      if (!rate.allowed) {
+        return NextResponse.json(
+          { error: 'Too many email notifications sent recently. Please wait a few minutes.' },
+          { status: 429, headers: { 'Retry-After': String(rate.retryAfterSec) } },
+        );
+      }
+    }
     const data = await postSlotMessage(auth.actor, centerId, sessionId, slotId, body ?? {});
     return NextResponse.json(data, { status: 201 });
   } catch (err) {

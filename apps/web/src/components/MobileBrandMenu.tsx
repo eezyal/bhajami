@@ -3,7 +3,11 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
 
-export function MobileBrandMenu() {
+export interface MobileBrandMenuProps {
+  onOpenFeedback?: () => void;
+}
+
+export function MobileBrandMenu({ onOpenFeedback }: MobileBrandMenuProps = {}) {
   const rawId = useId().replace(/:/g, '');
   const popoverId = `brand-menu-${rawId}`;
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -117,7 +121,7 @@ export function MobileBrandMenu() {
         style={anchorStyle}
         aria-expanded={isOpen}
         aria-controls={popoverId}
-        aria-label="bhaJamISai menu — About Us, Contact Us, Privacy Policy"
+        aria-label="bhaJamISai menu — About Us, Contact Us, App Feedback, Privacy Policy"
         onClick={handleToggle}
       >
         <span className="brand-mark" aria-hidden="true" />
@@ -140,6 +144,18 @@ export function MobileBrandMenu() {
         <a href="mailto:admin@bhajamisai.app" className="brand-menu-item" onClick={closeMenu}>
           Contact Us
         </a>
+        {onOpenFeedback && (
+          <button
+            type="button"
+            className="brand-menu-item"
+            onClick={() => {
+              closeMenu();
+              onOpenFeedback();
+            }}
+          >
+            App Feedback
+          </button>
+        )}
         <Link href="/privacy" className="brand-menu-item" onClick={closeMenu}>
           Privacy Policy
         </Link>

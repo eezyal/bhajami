@@ -86,6 +86,7 @@ Key variables in `apps/web/.env.local`:
 - `NEXT_PUBLIC_APP_URL=http://localhost:3000`
 - Optional email delivery: `RESEND_API_KEY` + `RESEND_FROM`, or `GMAIL_USER` (SMTP auth login) + `GMAIL_APP_PASSWORD` with optional `EMAIL_FROM_ADDRESS=admin@bhajamisai.app` (defaults to `admin@bhajamisai.app` via `PUBLIC_FROM_EMAIL` in `apps/web/src/lib/email.ts`; otherwise emails log to `apps/web/data/email-outbox.json` in dev)
 - Optional instant on-approve transliteration: `GEMINI_API_KEY` (provisioned as a `RUNTIME` secret in App Hosting Secret Manager for production; when absent locally, Admin approvals still save cleanly and daily CI transliterates pending scripts)
+- Optional Phase 1 anti-abuse & scheduled flush secrets: `TURNSTILE_SECRET_KEY` + `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (Cloudflare Turnstile widget/verification for anonymous Universal Sairam corrections & `App Feedback`; gracefully skipped in local dev when unset) and `CRON_SECRET` (Bearer auth for scheduled `POST /api/cron/flush-index` index flushes)
 - Optional Admin SDK service account: `GOOGLE_APPLICATION_CREDENTIALS` (not required for local dev — Admin APIs work via Firebase Google Sign-In Bearer ID tokens against Firestore REST)
 - Optional offline-only mode: set `DISABLE_CLOUD_FIRESTORE_SYNC=1` to run purely against `packages/shared/data/catalog.json`
 
@@ -134,7 +135,7 @@ npm run test:themes && npm run test:queue && npm run test:user-prefs && npm run 
 # Sai Centers & Candidate-Pool Sign-Ups (shared engine + API auth/concurrency contracts)
 npm run test:centers && npm run test:phase3
 
-# Missing-field evaluation & API auth contracts
+# Missing-field evaluation, no-PII daily activity ring buffer & API auth / Phase 1 security contracts
 npm run test:phase1
 
 # Curation & moderation API workflows, YouTube TOS CSS/component invariants, Admin UI guards
@@ -149,8 +150,8 @@ npm --prefix apps/mobile run typecheck
 # Python catalog pipeline tests (crawler, YouTube classifier, SSSMC parser, missing-lyrics enricher, transliterator, duplicate resolver)
 python3 -m unittest discover -s tools/catalog-pipeline -p 'test_*.py'   # or .venv/bin/python3
 
-# Playwright Chromium E2E, Desktop/Mobile Light/Dark Visual Golden Baselines & Burst Check (Phase 0 gate)
-npm run test:e2e                # Full P0 + P1 + 28 visual golden baselines across Desktop & Mobile (Light/Dark)
+# Playwright Chromium E2E, Desktop/Mobile Light/Dark Visual Golden Baselines & Burst Check (Phase 0 + Phase 1 gate)
+npm run test:e2e                # Full P0 + P1 (incl. CSP/COOP/HSTS headers, sandboxed outbox & App Feedback) + 28 visual baselines
 npm run test:e2e:p0             # Fast P0 release-blocking subset + visual checks
 npm run test:e2e:update-snapshots  # Refresh tests/e2e/__snapshots__/ after intentional UI changes
 npm run test:e2e:burst          # 500 concurrent reads + 20 concurrent audio uploads burst test (requires running server)

@@ -7,14 +7,16 @@ import { NextResponse } from 'next/server';
 import { getAdminStorageBucket, verifyUserBearerToken } from '@/lib/firebase-admin';
 import { hasCloudConfig } from '@/lib/firestore-rest';
 import { logEvent } from '@/lib/logger';
+import {
+  anonUploadLimiter,
+  extractClientIp,
+  uidUploadLimiter,
+} from '@/lib/request-security';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
-const ANON_UPLOAD_WINDOW_MS = 15 * 60 * 1000;
-const ANON_UPLOAD_MAX_PER_WINDOW = 5;
-const anonUploadRateMap = new Map<string, number[]>();
 
 const ALLOWED_EXTENSIONS = new Set([
   '.mp3',
@@ -51,34 +53,6 @@ const EXT_BY_MIME: Record<string, string> = {
   'audio/opus': '.opus',
   'audio/webm': '.webm',
 };
-
-function getClientIpKey(request: Request): string {
-  const fwd = request.headers.get('x-forwarded-for');
-  if (fwd) {
-    const first = fwd.split(',')[0]?.trim();
-    if (first) return first;
-  }
-  const realIp = request.headers.get('x-real-ip')?.trim();
-  return realIp || 'local';
-}
-
-function checkAnonUploadRate(ipKey: string): boolean {
-  const now = Date.now();
-  const cutoff = now - ANON_UPLOAD_WINDOW_MS;
-  const recent = (anonUploadRateMap.get(ipKey) ?? []).filter((ts) => ts > cutoff);
-  if (recent.length >= ANON_UPLOAD_MAX_PER_WINDOW) {
-    anonUploadRateMap.set(ipKey, recent);
-    return false;
-  }
-  recent.push(now);
-  anonUploadRateMap.set(ipKey, recent);
-  if (anonUploadRateMap.size > 500) {
-    for (const [k, ts] of anonUploadRateMap.entries()) {
-      if (ts.every((v) => v <= cutoff)) anonUploadRateMap.delete(k);
-    }
-  }
-  return true;
-}
 
 /** Validates container/codec magic bytes so non-audio files renamed to .mp3 cannot be uploaded. */
 function hasValidAudioSignature(bytes: Buffer, ext: string): boolean {
@@ -176,11 +150,19 @@ export async function POST(request: Request) {
         if (!auth.ok) {
           return NextResponse.json({ error: auth.error, code: auth.code }, { status: auth.status });
         }
+        const uidRate = uidUploadLimiter.checkAndRecord(`uid:${auth.user.uid}`);
+        if (!uidRate.allowed) {
+          return NextResponse.json(
+            { error: 'Too many audio uploads from your account recently. Please try again shortly.' },
+            { status: 429, headers: { 'Retry-After': String(uidRate.retryAfterSec) } },
+          );
+        }
       } else if (universalHeader) {
-        if (!checkAnonUploadRate(getClientIpKey(request))) {
+        const ipRate = anonUploadLimiter.checkAndRecord(`ip:${extractClientIp(request)}`);
+        if (!ipRate.allowed) {
           return NextResponse.json(
             { error: 'Too many audio uploads from this device. Please sign in or try again later.' },
-            { status: 429 },
+            { status: 429, headers: { 'Retry-After': String(ipRate.retryAfterSec) } },
           );
         }
       } else {
@@ -331,6 +313,7 @@ export async function GET(request: Request) {
           'Accept-Ranges': 'bytes',
           'Access-Control-Allow-Origin': '*',
           'Cache-Control': 'public, max-age=86400',
+          'X-Content-Type-Options': 'nosniff',
         },
       });
     }
@@ -344,6 +327,7 @@ export async function GET(request: Request) {
         'Accept-Ranges': 'bytes',
         'Access-Control-Allow-Origin': '*',
         'Cache-Control': 'public, max-age=86400',
+        'X-Content-Type-Options': 'nosniff',
       },
     });
   }
@@ -380,6 +364,7 @@ export async function GET(request: Request) {
             'Accept-Ranges': 'bytes',
             'Access-Control-Allow-Origin': '*',
             'Cache-Control': 'public, max-age=86400',
+            'X-Content-Type-Options': 'nosniff',
           },
         });
       }
@@ -392,6 +377,7 @@ export async function GET(request: Request) {
           'Accept-Ranges': 'bytes',
           'Access-Control-Allow-Origin': '*',
           'Cache-Control': 'public, max-age=86400',
+          'X-Content-Type-Options': 'nosniff',
         },
       });
     } catch (err) {

@@ -229,7 +229,7 @@ test.describe('Phase 0 P0 Release-Blocking E2E Suite @p0', () => {
     await e2eEnv.setOfflineMode(false);
   });
 
-  test('P0-10: API health, ETag/304, nosniff, and upload rejection contracts', async ({
+  test('P0-10: Zero-I/O API health, security headers, ETag/304, nosniff, and upload rejection contracts', async ({
     request,
     e2eEnv: _e2eEnv,
   }) => {
@@ -237,10 +237,21 @@ test.describe('Phase 0 P0 Release-Blocking E2E Suite @p0', () => {
     const healthRes = await request.get('/api/health');
     const elapsedMs = Date.now() - t0;
     expect(healthRes.status()).toBe(200);
-    expect(elapsedMs).toBeLessThan(2000);
-    const healthJson = (await healthRes.json()) as { ok: boolean; bhajanCount: number };
+    expect(elapsedMs).toBeLessThan(1000);
+    expect(healthRes.headers()['cache-control']).toBe('no-store');
+    const healthJson = (await healthRes.json()) as { ok: boolean; cloudConfigured: boolean };
     expect(healthJson.ok).toBe(true);
-    expect(healthJson.bhajanCount).toBeGreaterThan(600);
+    expect(typeof healthJson.cloudConfigured).toBe('boolean');
+
+    // Phase 1 strict security headers enforced on HTML shell
+    const homeRes = await request.get('/');
+    const headers = homeRes.headers();
+    expect(headers['content-security-policy']).toContain("default-src 'self'");
+    expect(headers['cross-origin-opener-policy']).toBe('same-origin-allow-popups');
+    expect(headers['x-content-type-options']).toBe('nosniff');
+    expect(headers['x-frame-options']).toBe('SAMEORIGIN');
+    expect(headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
+    expect(headers['strict-transport-security']).toContain('max-age=');
 
     // /api/bhajans returns ETag and honors 304 Not Modified
     const idxRes = await request.get('/api/bhajans');
@@ -275,18 +286,13 @@ test.describe('Phase 0 P0 Release-Blocking E2E Suite @p0', () => {
     });
     expect(badUploadRes.status()).toBe(400);
 
-    // Phase 1 strict security header assertions (enabled automatically once Phase 1 sets E2E_ENFORCE_PHASE1=1)
-    if (process.env.E2E_ENFORCE_PHASE1 === '1') {
-      const homeRes = await request.get('/');
-      const headers = homeRes.headers();
-      expect(headers['content-security-policy']).toBeTruthy();
-      expect(headers['cross-origin-opener-policy']).toBe('same-origin-allow-popups');
-      expect(headers['x-content-type-options']).toBe('nosniff');
-
-      const shareRes = await request.post('/api/share/playlists', {
-        data: { title: 'Unauth test', items: [{ bhajanId: 'aao-aao-nandalala' }] },
-      });
-      expect(shareRes.status()).toBe(401);
-    }
+    // Oversized /api/share/playlists body (> 10 KB) rejected with 413
+    const hugeShareRes = await request.post('/api/share/playlists', {
+      data: {
+        title: 'Oversized Share Test',
+        items: [{ bhajanId: 'aao-aao-nandalala', titleFallback: 'X'.repeat(12_000) }],
+      },
+    });
+    expect(hugeShareRes.status()).toBe(413);
   });
 });

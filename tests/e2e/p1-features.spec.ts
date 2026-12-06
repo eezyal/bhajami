@@ -41,6 +41,7 @@ test.describe('Phase 0 P1 Feature & Resilience E2E Suite @p1', () => {
       headers: { Range: 'bytes=0-127' },
     });
     expect(rangeRes.status()).toBe(206);
+    expect(rangeRes.headers()['x-content-type-options']).toBe('nosniff');
     expect(rangeRes.headers()['content-range']).toMatch(/^bytes 0-127\//);
     const body = await rangeRes.body();
     expect(body.byteLength).toBe(128);
@@ -56,6 +57,10 @@ test.describe('Phase 0 P1 Feature & Resilience E2E Suite @p1', () => {
     await expect(page.getByText('Sundara Sundara Vinayaka').first()).toBeVisible();
     await page.getByRole('tab', { name: /Email Outbox/i }).click();
     await expect(page.getByText(/New Telugu fix for Sundara Sundara Vinayaka/i).first()).toBeVisible();
+    // Outbox HTML email preview must be sandboxed inside `<iframe sandbox="">` (XSS lockdown)
+    const sandboxIframe = page.locator('iframe[sandbox=""]').first();
+    await expect(sandboxIframe).toBeVisible();
+    expect(await sandboxIframe.getAttribute('srcdoc')).toContain('Telugu');
 
     await page.getByRole('tab', { name: /Daily Curation/i }).click();
     await expect(page.getByRole('button', { name: /Tempo \/ Cadence/i }).first()).toBeVisible();
@@ -86,12 +91,8 @@ test.describe('Phase 0 P1 Feature & Resilience E2E Suite @p1', () => {
     request,
     e2eEnv: _e2eEnv,
   }) => {
-    // Only test unauthenticated share flow while E2E_ENFORCE_PHASE1 is unset
-    if (process.env.E2E_ENFORCE_PHASE1 === '1') {
-      test.skip();
-      return;
-    }
     const shareRes = await request.post('/api/share/playlists', {
+      headers: { 'x-bhajami-local-uid': 'e2e-playlist-creator' },
       data: {
         title: 'E2E Festival Mix',
         items: [
@@ -107,6 +108,40 @@ test.describe('Phase 0 P1 Feature & Resilience E2E Suite @p1', () => {
     await page.goto(`/?sharedList=${encodeURIComponent(shareJson.playlist.id)}&play=0`);
     await waitForAppReady(page);
     await expect(page.getByText('Sundara Sundara Vinayaka').first()).toBeVisible();
+  });
+
+  test('P1-8: App Feedback dialog & no-PII daily activity ring buffer submission', async ({
+    page,
+    isMobile,
+    e2eEnv: _e2eEnv,
+  }) => {
+    await page.goto('/');
+    await waitForAppReady(page);
+
+    // Open App Feedback from Desktop footer or Mobile brand menu
+    if (isMobile) {
+      await page.getByRole('button', { name: /bhaJamISai menu/i }).click();
+      await page.getByRole('button', { name: 'App Feedback', exact: true }).click();
+    } else {
+      await page.getByRole('button', { name: 'App Feedback', exact: true }).click();
+    }
+
+    await expect(page.getByRole('heading', { name: /App Feedback & Crash Report/i })).toBeVisible();
+    await page.getByText(/Preview attached diagnostic log/i).click();
+    const logPreview = await page.locator('dialog[open] pre').textContent();
+    expect(logPreview).toContain('"act": "boot"');
+    expect(logPreview).not.toContain('@');
+
+    await page.locator('#app-feedback-category').selectOption('suggestion');
+    await page.locator('#app-feedback-message').fill('E2E test: Love the Telugu transliteration switch!');
+
+    const postPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/feedback') && res.request().method() === 'POST',
+    );
+    await page.getByRole('button', { name: 'Send Feedback', exact: true }).click();
+    const postRes = await postPromise;
+    expect(postRes.status()).toBe(201);
+    await expect(page.getByText(/Thank you — your feedback has been received!/i)).toBeVisible();
   });
 
   test('P1-7: Zero horizontal viewport overflow on narrow phones (360x800 & 390x844)', async ({

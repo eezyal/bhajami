@@ -13,3 +13,4 @@ export * from './queue';
 export * from './user-prefs';
 export * from './setlists';
 export * from './centers';
+export * from './activity-log';

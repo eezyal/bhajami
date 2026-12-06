@@ -6,6 +6,7 @@ import {
   listCenterRegistrationRequests,
   submitCenterRegistrationRequest,
 } from '@/lib/center-store';
+import { centerRequestLimiter } from '@/lib/request-security';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,6 +26,13 @@ export async function POST(request: NextRequest) {
   try {
     const auth = await resolveCenterRequestActor(request);
     if (!auth.ok) return auth.response;
+    const rate = centerRequestLimiter.checkAndRecord(`uid:${auth.actor.uid}`);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: 'Too many center registration requests. Please try again later.' },
+        { status: 429, headers: { 'Retry-After': String(rate.retryAfterSec) } },
+      );
+    }
     const body = (await request.json()) as {
       requesterName?: string;
       centerName?: string;

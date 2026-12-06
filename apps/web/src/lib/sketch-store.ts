@@ -33,6 +33,7 @@ interface ParsedSketchManifest {
 }
 
 let cachedList: { key: string; expiresAt: number; items: DevotionalSketchAsset[] } | null = null;
+let inFlightSketchList: { key: string; promise: Promise<DevotionalSketchAsset[]> } | null = null;
 
 function resolveDataDir(): string {
   const override = process.env.BHAJAMI_DATA_DIR?.trim();
@@ -82,6 +83,7 @@ function resolveLocalManifestPath(): string {
 
 export function invalidateSketchStoreCache(): void {
   cachedList = null;
+  inFlightSketchList = null;
 }
 
 export function isValidPngBuffer(buf: Buffer): boolean {
@@ -209,36 +211,62 @@ async function writeLocalManifestData(data: ParsedSketchManifest): Promise<void>
   await fsp.writeFile(resolveLocalManifestPath(), `${JSON.stringify(payload, null, 2)}\n`, 'utf-8');
 }
 
-async function readCloudManifestData(): Promise<ParsedSketchManifest> {
+async function readCloudManifestWithGeneration(): Promise<{
+  data: ParsedSketchManifest;
+  generation: number | string;
+}> {
   const bucket = getAdminStorageBucket();
-  if (!bucket) return { items: [], builtinTags: {}, hiddenBuiltinIds: [] };
+  if (!bucket) return { data: { items: [], builtinTags: {}, hiddenBuiltinIds: [] }, generation: 0 };
   try {
     const file = bucket.file(CLOUD_MANIFEST_OBJECT);
     const [exists] = await file.exists();
-    if (!exists) return { items: [], builtinTags: {}, hiddenBuiltinIds: [] };
-    const [buf] = await file.download();
-    return parseManifestData(buf.toString('utf-8'));
+    if (!exists) return { data: { items: [], builtinTags: {}, hiddenBuiltinIds: [] }, generation: 0 };
+    const [[meta], [buf]] = await Promise.all([file.getMetadata(), file.download()]);
+    const gen = meta?.generation ?? 0;
+    return { data: parseManifestData(buf.toString('utf-8')), generation: gen };
   } catch (err) {
     logEvent('warn', {
       route: 'sketch-store',
       errCode: 'cloud_manifest_read_failed',
       message: err instanceof Error ? err.message : 'Unable to read cloud sketch manifest',
     });
-    return { items: [], builtinTags: {}, hiddenBuiltinIds: [] };
+    return { data: { items: [], builtinTags: {}, hiddenBuiltinIds: [] }, generation: 0 };
   }
 }
 
-async function writeCloudManifestData(data: ParsedSketchManifest): Promise<void> {
+async function readCloudManifestData(): Promise<ParsedSketchManifest> {
+  const { data } = await readCloudManifestWithGeneration();
+  return data;
+}
+
+async function updateCloudManifestAtomically(
+  mutator: (current: ParsedSketchManifest) => ParsedSketchManifest,
+  maxAttempts = 3,
+): Promise<void> {
   const bucket = getAdminStorageBucket();
   if (!bucket) return;
-  const payload = buildManifestPayload(data);
-  await bucket.file(CLOUD_MANIFEST_OBJECT).save(JSON.stringify(payload, null, 2), {
-    resumable: false,
-    contentType: 'application/json',
-    metadata: {
-      cacheControl: 'no-store',
-    },
-  });
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const { data, generation } = await readCloudManifestWithGeneration();
+    const next = mutator(data);
+    const payload = buildManifestPayload(next);
+    try {
+      await bucket.file(CLOUD_MANIFEST_OBJECT).save(JSON.stringify(payload, null, 2), {
+        resumable: false,
+        contentType: 'application/json',
+        preconditionOpts: { ifGenerationMatch: Number(generation) || 0 },
+        metadata: {
+          cacheControl: 'no-store',
+        },
+      });
+      return;
+    } catch (err) {
+      const code = (err as { code?: number })?.code;
+      if (code === 412 && attempt < maxAttempts) {
+        continue;
+      }
+      throw err;
+    }
+  }
 }
 
 function mergeCustomManifests(
@@ -263,38 +291,53 @@ export async function listAllDevotionalSketches(): Promise<DevotionalSketchAsset
     return cachedList.items;
   }
 
-  const hasBucket = Boolean(getAdminStorageBucket());
-  const [cloudData, localData] = await Promise.all([
-    readCloudManifestData(),
-    readLocalManifestData(),
-  ]);
+  if (inFlightSketchList && inFlightSketchList.key === cacheKey) {
+    return inFlightSketchList.promise;
+  }
 
-  const activeBuiltinTags =
-    hasBucket && (Object.keys(cloudData.builtinTags).length > 0 || cloudData.items.length > 0)
-      ? cloudData.builtinTags
-      : { ...localData.builtinTags, ...cloudData.builtinTags };
-  const activeHiddenSet = new Set<string>(
-    hasBucket && (cloudData.hiddenBuiltinIds.length > 0 || cloudData.items.length > 0)
-      ? cloudData.hiddenBuiltinIds
-      : [...localData.hiddenBuiltinIds, ...cloudData.hiddenBuiltinIds],
-  );
+  const loadPromise = (async (): Promise<DevotionalSketchAsset[]> => {
+    const hasBucket = Boolean(getAdminStorageBucket());
+    const [cloudData, localData] = await Promise.all([
+      readCloudManifestData(),
+      readLocalManifestData(),
+    ]);
 
-  const visibleBuiltins: DevotionalSketchAsset[] = BUILTIN_DEVOTIONAL_SKETCHES.filter(
-    (item) => !activeHiddenSet.has(item.id),
-  ).map((item) => {
-    const tags = activeBuiltinTags[item.id];
-    return tags && tags.length > 0 ? { ...item, deityTags: tags } : item;
-  });
+    const activeBuiltinTags =
+      hasBucket && (Object.keys(cloudData.builtinTags).length > 0 || cloudData.items.length > 0)
+        ? cloudData.builtinTags
+        : { ...localData.builtinTags, ...cloudData.builtinTags };
+    const activeHiddenSet = new Set<string>(
+      hasBucket && (cloudData.hiddenBuiltinIds.length > 0 || cloudData.items.length > 0)
+        ? cloudData.hiddenBuiltinIds
+        : [...localData.hiddenBuiltinIds, ...cloudData.hiddenBuiltinIds],
+    );
 
-  const customItems = mergeCustomManifests(cloudData.items, localData.items);
-  const combined = [...visibleBuiltins, ...customItems];
+    const visibleBuiltins: DevotionalSketchAsset[] = BUILTIN_DEVOTIONAL_SKETCHES.filter(
+      (item) => !activeHiddenSet.has(item.id),
+    ).map((item) => {
+      const tags = activeBuiltinTags[item.id];
+      return tags && tags.length > 0 ? { ...item, deityTags: tags } : item;
+    });
 
-  cachedList = {
-    key: cacheKey,
-    expiresAt: Date.now() + SKETCH_CACHE_TTL_MS,
-    items: combined,
-  };
-  return combined;
+    const customItems = mergeCustomManifests(cloudData.items, localData.items);
+    const combined = [...visibleBuiltins, ...customItems];
+
+    cachedList = {
+      key: cacheKey,
+      expiresAt: Date.now() + SKETCH_CACHE_TTL_MS,
+      items: combined,
+    };
+    return combined;
+  })();
+
+  inFlightSketchList = { key: cacheKey, promise: loadPromise };
+  try {
+    return await loadPromise;
+  } finally {
+    if (inFlightSketchList?.promise === loadPromise) {
+      inFlightSketchList = null;
+    }
+  }
 }
 
 /**
@@ -340,11 +383,10 @@ export async function saveCustomSketch(params: {
         metadata: { cacheControl: 'public, max-age=31536000, immutable' },
       }),
     ]);
-    const existingCloud = await readCloudManifestData();
-    await writeCloudManifestData({
+    await updateCloudManifestAtomically((existingCloud) => ({
       ...existingCloud,
       items: [sketch, ...existingCloud.items.filter((item) => item.id !== id)],
-    });
+    }));
   }
 
   // Best-effort local disk mirror (works on local Mac dev & BHAJAMI_DATA_DIR tests; skipped if read-only)
@@ -431,8 +473,7 @@ export async function updateSketchDeityTagsBatch(
 
   const bucket = getAdminStorageBucket();
   if (bucket) {
-    const existingCloud = await readCloudManifestData();
-    await writeCloudManifestData(applyToManifest(existingCloud));
+    await updateCloudManifestAtomically(applyToManifest);
   }
 
   try {
@@ -485,8 +526,7 @@ export async function deleteCustomSketch(rawId: string): Promise<{ id: string; t
     };
 
     if (bucket) {
-      const existingCloud = await readCloudManifestData();
-      await writeCloudManifestData(applyHide(existingCloud));
+      await updateCloudManifestAtomically(applyHide);
     }
 
     try {
@@ -509,11 +549,10 @@ export async function deleteCustomSketch(rawId: string): Promise<{ id: string; t
       bucket.file(`sketches/${lightName}`).delete({ ignoreNotFound: true }),
       bucket.file(`sketches/${darkName}`).delete({ ignoreNotFound: true }),
     ]);
-    const existingCloud = await readCloudManifestData();
-    await writeCloudManifestData({
+    await updateCloudManifestAtomically((existingCloud) => ({
       ...existingCloud,
       items: existingCloud.items.filter((item) => item.id !== id),
-    });
+    }));
   }
 
   try {

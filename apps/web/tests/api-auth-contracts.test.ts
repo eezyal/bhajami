@@ -61,6 +61,19 @@ import {
   PATCH as patchAdminSketchesRoute,
   POST as postAdminSketchRoute,
 } from '../src/app/api/admin/sketches/route';
+import { POST as postSharePlaylistRoute } from '../src/app/api/share/playlists/route';
+import { POST as postCronFlushIndexRoute } from '../src/app/api/cron/flush-index/route';
+import {
+  GET as getFeedbackRoute,
+  POST as postFeedbackRoute,
+} from '../src/app/api/feedback/route';
+import {
+  BoundedRateLimiter,
+  extractClientIp,
+  verifyTurnstileToken,
+} from '../src/lib/request-security';
+import { computeIndexHashFromEntries } from '../src/lib/catalog-index-sync';
+import crypto from 'node:crypto';
 
 const ENV_KEYS = [
   'FIREBASE_SERVICE_ACCOUNT_JSON',
@@ -70,6 +83,8 @@ const ENV_KEYS = [
   'LOCAL_ARCHIVE_ENABLED',
   'LOCAL_UPLOADS_ENABLED',
   'BHAJAMI_DATA_DIR',
+  'TURNSTILE_SECRET_KEY',
+  'CRON_SECRET',
 ] as const;
 
 const savedEnv: Partial<Record<(typeof ENV_KEYS)[number], string | undefined>> = {};
@@ -486,18 +501,17 @@ describe('Phase 1 public catalog APIs, script inference & reject validation', ()
     assert.equal(missRes.status, 404);
   });
 
-  it('returns readiness metadata without secrets from /api/health', async () => {
+  it('returns zero-I/O readiness metadata without secrets from /api/health', async () => {
     setLocalTestEnv();
     const res = await getHealthRoute();
     assert.equal(res.status, 200);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
     const json = (await res.json()) as {
       ok: boolean;
       cloudConfigured: boolean;
-      catalogVersion: number;
-      bhajanCount: number;
     };
     assert.equal(json.ok, true);
-    assert.ok(json.bhajanCount > 0);
+    assert.equal(json.cloudConfigured, false);
   });
 
   it('blocks /api/local-audio unless LOCAL_ARCHIVE_ENABLED=true', async () => {
@@ -1433,5 +1447,285 @@ describe('Phase 1 public catalog APIs, script inference & reject validation', ()
       invalidateSketchStoreCache();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Phase 1 security lockdown, rate limits, Turnstile, feedback & SHA-256 index sync', () => {
+  it('extracts real client IP from GFE X-Forwarded-For without trusting spoofed leftmost headers', () => {
+    const reqGfe = new Request('https://bhajamisai.app/api/feedback', {
+      headers: { 'x-forwarded-for': '1.2.3.4, 203.0.113.55, 34.117.1.10' },
+    });
+    assert.equal(extractClientIp(reqGfe), '203.0.113.55');
+
+    const reqTwoHop = new Request('https://bhajamisai.app/api/feedback', {
+      headers: { 'x-forwarded-for': '198.51.100.7, 34.117.1.10' },
+    });
+    assert.equal(extractClientIp(reqTwoHop), '198.51.100.7');
+
+    const reqSingle = new Request('https://bhajamisai.app/api/feedback', {
+      headers: { 'x-forwarded-for': '192.0.2.88' },
+    });
+    assert.equal(extractClientIp(reqSingle), '192.0.2.88');
+  });
+
+  it('enforces sliding-window rate limits and bounded LRU eviction', () => {
+    const limiter = new BoundedRateLimiter({
+      maxRequests: 2,
+      windowMs: 10_000,
+      maxKeys: 100,
+    });
+    assert.equal(limiter.checkAndRecord('ip-1', 1000).allowed, true);
+    assert.equal(limiter.checkAndRecord('ip-1', 2000).allowed, true);
+    const blocked = limiter.checkAndRecord('ip-1', 3000);
+    assert.equal(blocked.allowed, false);
+    assert.ok(blocked.retryAfterSec >= 1);
+
+    // LRU cap stays <= 100 keys even after 115 distinct keys
+    for (let i = 0; i < 115; i++) {
+      limiter.checkAndRecord(`ip-lru-${i}`, 3100 + i);
+    }
+    assert.equal(limiter.size, 100);
+
+    // After window elapses, requests are allowed again
+    assert.equal(limiter.checkAndRecord('ip-1', 15_000).allowed, true);
+  });
+
+  it('skips Turnstile when unconfigured and verifies tokens when TURNSTILE_SECRET_KEY is set', async () => {
+    delete process.env.TURNSTILE_SECRET_KEY;
+    const skipped = await verifyTurnstileToken({ token: null, remoteIp: '203.0.113.55' });
+    assert.equal(skipped.ok, true);
+    assert.equal(skipped.skipped, true);
+
+    process.env.TURNSTILE_SECRET_KEY = 'secret-test-key';
+    const missing = await verifyTurnstileToken({ token: '', remoteIp: '203.0.113.55' });
+    assert.equal(missing.ok, false);
+
+    const passed = await verifyTurnstileToken({
+      token: 'valid-token',
+      remoteIp: '203.0.113.55',
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ success: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    });
+    assert.equal(passed.ok, true);
+    assert.equal(passed.skipped, undefined);
+
+    const rejected = await verifyTurnstileToken({
+      token: 'bad-token',
+      remoteIp: '203.0.113.55',
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ success: false, 'error-codes': ['invalid-input-response'] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    });
+    assert.equal(rejected.ok, false);
+  });
+
+  it('locks down POST /api/share/playlists (401 unauthenticated in cloud mode, 413 >10 KB)', async () => {
+    setCloudTestEnv();
+    const unauthRes = await postSharePlaylistRoute(
+      new NextRequest('http://localhost:3000/api/share/playlists', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: 'Unauth Share',
+          items: [{ bhajanId: 'aao-aao-nandalala' }],
+        }),
+      }),
+    );
+    assert.equal(unauthRes.status, 401);
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bhajami-share-size-'));
+    try {
+      setLocalTestEnv(tmpDir);
+      const hugePayload = JSON.stringify({
+        title: 'Big Share',
+        items: [{ bhajanId: 'aao-aao-nandalala', titleFallback: 'X'.repeat(12_000) }],
+      });
+      const tooLargeRes = await postSharePlaylistRoute(
+        new NextRequest('http://localhost:3000/api/share/playlists', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-bhajami-local-uid': 'share-size-tester',
+          },
+          body: hugePayload,
+        }),
+      );
+      assert.equal(tooLargeRes.status, 413);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('requires CRON_SECRET or admin token for POST /api/cron/flush-index in cloud mode', async () => {
+    setCloudTestEnv();
+    process.env.CRON_SECRET = 'super-secret-cron-token-123';
+
+    const unauthRes = await postCronFlushIndexRoute(
+      new NextRequest('http://localhost:3000/api/cron/flush-index', { method: 'POST' }),
+    );
+    assert.equal(unauthRes.status, 401);
+
+    const badSecretRes = await postCronFlushIndexRoute(
+      new NextRequest('http://localhost:3000/api/cron/flush-index', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer wrong-secret' },
+      }),
+    );
+    assert.equal(badSecretRes.status, 401);
+
+    setLocalTestEnv();
+    const okRes = await postCronFlushIndexRoute(
+      new NextRequest('http://localhost:3000/api/cron/flush-index', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer super-secret-cron-token-123' },
+      }),
+    );
+    assert.equal(okRes.status, 200);
+    const okJson = (await okRes.json()) as { ok: boolean; outcome: { mode: string } };
+    assert.equal(okJson.ok, true);
+    assert.ok(typeof okJson.outcome.mode === 'string');
+  });
+
+  it('validates, strips PII from, persists, and rate-limits POST /api/feedback (and guards GET /api/feedback)', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bhajami-feedback-test-'));
+    try {
+      setLocalTestEnv(tmpDir);
+      delete process.env.TURNSTILE_SECRET_KEY;
+
+      // Oversized payload (> 24 KB) rejected with 413
+      const bigRes = await postFeedbackRoute(
+        new NextRequest('http://localhost:3000/api/feedback', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-forwarded-for': '203.0.113.90, 34.117.1.1',
+          },
+          body: JSON.stringify({
+            category: 'bug',
+            message: 'A'.repeat(26_000),
+          }),
+        }),
+      );
+      assert.equal(bigRes.status, 413);
+
+      // Valid feedback strips PII keys from activityLog and persists locally
+      const postRes = await postFeedbackRoute(
+        new NextRequest('http://localhost:3000/api/feedback', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-forwarded-for': '203.0.113.91, 34.117.1.1',
+          },
+          body: JSON.stringify({
+            category: 'lyrics_audio',
+            message: 'Audio paused briefly when switching script to Telugu.',
+            platform: 'web_desktop',
+            appVersion: '0.1.0',
+            activityLog: {
+              version: 1,
+              date: '2026-12-06',
+              events: [
+                {
+                  t: '10:00:00',
+                  act: 'script',
+                  d: {
+                    script: 'telugu',
+                    email: 'must-strip@example.com',
+                    searchText: 'private-query',
+                  },
+                },
+              ],
+            },
+          }),
+        }),
+      );
+      assert.equal(postRes.status, 201);
+      const postJson = (await postRes.json()) as {
+        ok: boolean;
+        id: string;
+        category: string;
+        eventCount: number;
+      };
+      assert.equal(postJson.ok, true);
+      assert.match(postJson.id, /^fb_/);
+      assert.equal(postJson.category, 'lyrics_audio');
+      assert.equal(postJson.eventCount, 1);
+
+      // Local GET /api/feedback returns persisted feedback with stripped PII keys
+      const listRes = await getFeedbackRoute(
+        new NextRequest('http://localhost:3000/api/feedback'),
+      );
+      assert.equal(listRes.status, 200);
+      const listJson = (await listRes.json()) as {
+        feedback: Array<{
+          id: string;
+          activityLog: { events: Array<{ act: string; d?: Record<string, unknown> }> } | null;
+        }>;
+      };
+      const savedItem = listJson.feedback.find((item) => item.id === postJson.id);
+      assert.ok(savedItem);
+      assert.equal(savedItem.activityLog?.events.length, 1);
+      assert.deepEqual(savedItem.activityLog?.events[0].d, { script: 'telugu' });
+
+      // Cloud GET /api/feedback requires admin auth
+      setCloudTestEnv();
+      const unauthListRes = await getFeedbackRoute(
+        new NextRequest('http://localhost:3000/api/feedback'),
+      );
+      assert.equal(unauthListRes.status, 401);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('computes unified 16-char SHA-256 indexHash matching Python index_builder.py exactly', () => {
+    const entries: BhajanIndexEntry[] = [
+      {
+        id: 'b-two',
+        slug: 'b-two',
+        title: 'Shiva Shambho',
+        ragaName: 'Bowli',
+        tempo: 'Fast',
+        updatedAt: '2026-12-05T12:00:00Z',
+        searchText: 'Shiva Shambho',
+        phoneticTokens: ['shiva'],
+        lyricsMissing: false,
+        matchStatus: 'verified',
+        missingFields: [],
+        recordingCount: 1,
+        hasDirectAudio: true,
+        metadataSource: 'sairhythms_verified',
+      },
+      {
+        id: 'a-one',
+        slug: 'a-one',
+        title: 'Aao Aao Nandalala',
+        ragaName: 'Bhimpalasi',
+        tempo: 'Medium',
+        updatedAt: '2026-12-05T10:00:00Z',
+        searchText: 'Aao Aao Nandalala',
+        phoneticTokens: ['aao'],
+        lyricsMissing: false,
+        matchStatus: 'verified',
+        missingFields: [],
+        recordingCount: 1,
+        hasDirectAudio: true,
+        metadataSource: 'sairhythms_verified',
+      },
+    ];
+    const expected = crypto
+      .createHash('sha256')
+      .update(
+        'a-one|Aao Aao Nandalala|Bhimpalasi|Medium|2026-12-05T10:00:00Z\n' +
+          'b-two|Shiva Shambho|Bowli|Fast|2026-12-05T12:00:00Z\n',
+      )
+      .digest('hex')
+      .slice(0, 16);
+    assert.equal(computeIndexHashFromEntries(entries), expected);
   });
 });

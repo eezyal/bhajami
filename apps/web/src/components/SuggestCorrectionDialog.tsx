@@ -22,6 +22,7 @@ import {
 } from '@bhajami/shared';
 import { getCurrentFirebaseIdToken } from '@/lib/firebase-client';
 import type { SessionUser } from './AuthDialog';
+import { isTurnstileConfigured, TurnstileWidget } from './TurnstileWidget';
 
 const ADMIN_EMAIL = process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'pschax@gmail.com';
 const PUBLIC_CONTACT_EMAIL = 'admin@bhajamisai.app';
@@ -181,6 +182,7 @@ export function SuggestCorrectionDialog({
     user?.email && user.email !== 'guest@local' ? user.email : '',
   );
   const [submitting, setSubmitting] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submittedInfo, setSubmittedInfo] = useState<{
     id: string;
@@ -196,6 +198,7 @@ export function SuggestCorrectionDialog({
     setErrorMsg(null);
     setSubmittedInfo(null);
     setFollowupReply('');
+    setTurnstileToken(null);
 
     if (respondToCorrection) {
       setMode(respondToCorrection.submissionType || 'lyric_correction');
@@ -652,6 +655,11 @@ export function SuggestCorrectionDialog({
         return;
       }
       const useUniversalSairam = isAnonymousGuest || !idToken;
+      if (useUniversalSairam && isTurnstileConfigured() && !turnstileToken) {
+        setErrorMsg('Please complete the verification check before submitting.');
+        setSubmitting(false);
+        return;
+      }
       const effectiveScript =
         submitMode === 'alternate_lyrics' ||
         (submitMode === 'lyric_correction' && !hasAuthenticLyrics(bhajan, romanSet?.lines))
@@ -686,6 +694,7 @@ export function SuggestCorrectionDialog({
           submitterEmail: useUniversalSairam ? UNIVERSAL_SAIRAM_EMAIL : submitterEmail,
           submitterUid: !useUniversalSairam && idToken ? user?.uid || null : null,
           universalSairam: useUniversalSairam,
+          turnstileToken: useUniversalSairam ? turnstileToken : undefined,
         }),
       });
       const json = await res.json();
@@ -1047,6 +1056,12 @@ export function SuggestCorrectionDialog({
               )}
             </div>
 
+            {isAnonymousGuest && (
+              <div style={{ marginBottom: '0.75rem' }}>
+                <TurnstileWidget onToken={setTurnstileToken} />
+              </div>
+            )}
+
             {errorMsg && (
               <p style={{ color: 'var(--danger)', fontSize: '0.88rem', marginBottom: '0.8rem' }}>
                 {errorMsg}
@@ -1060,6 +1075,7 @@ export function SuggestCorrectionDialog({
                 disabled={submitting}
                 onClick={() => {
                   setErrorMsg(null);
+                  setTurnstileToken(null);
                   setStep('edit');
                 }}
               >
