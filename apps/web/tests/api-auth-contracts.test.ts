@@ -73,6 +73,11 @@ import {
   verifyTurnstileToken,
 } from '../src/lib/request-security';
 import { computeIndexHashFromEntries } from '../src/lib/catalog-index-sync';
+import {
+  E2E_LOCAL_PERSONA_STORAGE_KEY,
+  getE2eLocalAuthHeaders,
+  getE2eLocalSessionUser,
+} from '../src/lib/e2e-local-auth';
 import crypto from 'node:crypto';
 
 const ENV_KEYS = [
@@ -85,6 +90,7 @@ const ENV_KEYS = [
   'BHAJAMI_DATA_DIR',
   'TURNSTILE_SECRET_KEY',
   'CRON_SECRET',
+  'NEXT_PUBLIC_E2E_LOCAL_AUTH',
 ] as const;
 
 const savedEnv: Partial<Record<(typeof ENV_KEYS)[number], string | undefined>> = {};
@@ -1727,5 +1733,28 @@ describe('Phase 1 security lockdown, rate limits, Turnstile, feedback & SHA-256 
       .digest('hex')
       .slice(0, 16);
     assert.equal(computeIndexHashFromEntries(entries), expected);
+  });
+
+  it('keeps e2e-local-auth strictly inert in cloud mode or whenever NEXT_PUBLIC_E2E_LOCAL_AUTH !== 1', () => {
+    const fakeStorage = {
+      getItem: (k: string) => (k === E2E_LOCAL_PERSONA_STORAGE_KEY ? 'admin' : null),
+    };
+
+    // Flag unset -> always null even in local mode
+    delete process.env.NEXT_PUBLIC_E2E_LOCAL_AUTH;
+    assert.equal(getE2eLocalSessionUser(false, fakeStorage), null);
+    assert.equal(getE2eLocalAuthHeaders(false, fakeStorage), null);
+
+    // Flag enabled -> NEVER active when cloudMode === true
+    process.env.NEXT_PUBLIC_E2E_LOCAL_AUTH = '1';
+    assert.equal(getE2eLocalSessionUser(true, fakeStorage), null);
+    assert.equal(getE2eLocalAuthHeaders(true, fakeStorage), null);
+
+    // Flag enabled + cloudMode === false -> resolves test persona cleanly
+    const adminPersona = getE2eLocalSessionUser(false, fakeStorage);
+    assert.equal(adminPersona?.isAdmin, true);
+    assert.equal(adminPersona?.uid, 'e2e-admin-1');
+    const headers = getE2eLocalAuthHeaders(false, fakeStorage);
+    assert.equal(headers?.['x-bhajami-local-admin'], 'true');
   });
 });

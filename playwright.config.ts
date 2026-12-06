@@ -98,6 +98,11 @@ export default defineConfig<E2EProjectOptions>({
           BHAJAMI_DATA_DIR: E2E_DATA_DIR,
           BHAJAMI_E2E_SHUFFLE_SEED: '424242',
           LOCAL_ARCHIVE_ENABLED: 'false',
+          NEXT_PUBLIC_E2E_LOCAL_AUTH: '1',
+          GMAIL_USER: '',
+          GMAIL_APP_PASSWORD: '',
+          RESEND_API_KEY: '',
+          GEMINI_API_KEY: '',
         },
       },
 });

@@ -38,6 +38,7 @@ interface SuggestCorrectionDialogProps {
   focusFields?: MissingFieldKey[];
   respondToCorrection?: LyricCorrection | null;
   user: SessionUser | null;
+  cloudMode?: boolean;
   onSubmitted: () => void;
 }
 
@@ -125,6 +126,7 @@ export function SuggestCorrectionDialog({
   focusFields = [],
   respondToCorrection = null,
   user,
+  cloudMode = true,
   onSubmitted,
 }: SuggestCorrectionDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -646,15 +648,16 @@ export function SuggestCorrectionDialog({
     setErrorMsg(null);
 
     try {
-      const idToken = isAnonymousGuest ? null : await getCurrentFirebaseIdToken(true);
-      if (!isAnonymousGuest && !idToken) {
+      const idToken =
+        isAnonymousGuest || !cloudMode ? null : await getCurrentFirebaseIdToken(true);
+      if (cloudMode && !isAnonymousGuest && !idToken) {
         setErrorMsg(
           'Your sign-in session could not be verified. Please sign in again, or sign out to submit anonymously.',
         );
         setSubmitting(false);
         return;
       }
-      const useUniversalSairam = isAnonymousGuest || !idToken;
+      const useUniversalSairam = isAnonymousGuest || (cloudMode && !idToken);
       if (useUniversalSairam && isTurnstileConfigured() && !turnstileToken) {
         setErrorMsg('Please complete the verification check before submitting.');
         setSubmitting(false);
@@ -692,7 +695,7 @@ export function SuggestCorrectionDialog({
           reasonOrSource: effectiveReason,
           submitterName: useUniversalSairam ? UNIVERSAL_SAIRAM_NAME : submitterName,
           submitterEmail: useUniversalSairam ? UNIVERSAL_SAIRAM_EMAIL : submitterEmail,
-          submitterUid: !useUniversalSairam && idToken ? user?.uid || null : null,
+          submitterUid: !useUniversalSairam && (idToken || !cloudMode) ? user?.uid || null : null,
           universalSairam: useUniversalSairam,
           turnstileToken: useUniversalSairam ? turnstileToken : undefined,
         }),

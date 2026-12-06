@@ -87,6 +87,7 @@ import {
 import {
   buildUserExportJson,
   deleteUserCloudData,
+  loadLocalLikedIds,
   loadLocalPracticePrefs,
   loadLocalRecentlyPlayedIds,
   loadPendingFavoriteOps,
@@ -104,6 +105,10 @@ import {
   syncLoadUserSetlists,
   syncSaveUserSetlist,
 } from '@/lib/user-setlists';
+import {
+  clearE2eLocalPersona,
+  getE2eLocalSessionUser,
+} from '@/lib/e2e-local-auth';
 import {
   installGlobalCrashActivityListeners,
   recordActivityEvent,
@@ -516,6 +521,13 @@ export function JamStudioClient({
 
   // Persist Firebase client authentication across reloads & complete Google redirect sign-in
   useEffect(() => {
+    if (!cloudMode) {
+      const e2eUser = getE2eLocalSessionUser(cloudMode);
+      if (e2eUser) {
+        setUser(e2eUser);
+      }
+      return;
+    }
     const fb = getFirebaseClientAuth();
     if (!fb) return;
     let cancelled = false;
@@ -603,6 +615,11 @@ export function JamStudioClient({
       }
       const activeUser = userRef.current;
       if (!activeUser?.uid || activeUser.provider === 'guest') return;
+      if (!cloudMode) {
+        recentDirtyRef.current = false;
+        setLikedSyncStatus('device');
+        return;
+      }
       setLikedSyncStatus('syncing');
       const result = await syncSaveUserProfile({
         uid: activeUser.uid,
@@ -624,7 +641,7 @@ export function JamStudioClient({
         setLikedSyncStatus('device');
       }
     },
-    [],
+    [cloudMode],
   );
 
   const scheduleCloudSync = useCallback(() => {
@@ -642,6 +659,12 @@ export function JamStudioClient({
   const pullLatestCloudProfile = useCallback(async (force = false) => {
     const activeUser = userRef.current;
     if (!activeUser?.uid || activeUser.provider === 'guest') return;
+    if (!cloudMode) {
+      setLikedIds(loadLocalLikedIds(activeUser.uid));
+      setRecentlyPlayedIds(loadLocalRecentlyPlayedIds(activeUser.uid));
+      setLikedSyncStatus('device');
+      return;
+    }
     if (recentDirtyRef.current || syncDebounceTimerRef.current) {
       await flushCloudSync();
     }
@@ -750,6 +773,20 @@ export function JamStudioClient({
     const signedEmail = user.email;
     const signedName = user.name;
     const signedPhoto = user.photoURL ?? null;
+
+    if (!cloudMode) {
+      const localLiked = loadLocalLikedIds(signedUid);
+      const localRecent = loadLocalRecentlyPlayedIds(signedUid);
+      const localPrefs = readCurrentLocalPreferences();
+      setLikedIds(localLiked);
+      setRecentlyPlayedIds(localRecent);
+      recentlyPlayedIdsRef.current = localRecent;
+      setPracticePrefs(localPrefs);
+      practicePrefsRef.current = localPrefs;
+      setLikedSyncStatus('device');
+      return;
+    }
+
     setLikedSyncStatus('syncing');
 
     void syncLoadUserProfile(signedUid).then(async (profile) => {
@@ -1857,8 +1894,8 @@ export function JamStudioClient({
     const scopeKey = activeUid || 'guest';
     if (loadedSetlistUidRef.current === scopeKey) return;
     loadedSetlistUidRef.current = scopeKey;
-    if (!activeUid) {
-      setSavedSetlists(loadLocalSetlists(null));
+    if (!activeUid || !cloudMode) {
+      setSavedSetlists(loadLocalSetlists(activeUid));
       return;
     }
     setLoadingSetlists(true);
@@ -1868,7 +1905,7 @@ export function JamStudioClient({
     } finally {
       setLoadingSetlists(false);
     }
-  }, []);
+  }, [cloudMode]);
 
   useEffect(() => {
     loadedSetlistUidRef.current = null;
@@ -3904,7 +3941,10 @@ export function JamStudioClient({
           setCorrectionOpen(true);
         }}
         onSignedIn={(signedUser) => setUser(signedUser)}
-        onSignOut={() => setUser(null)}
+        onSignOut={() => {
+          clearE2eLocalPersona();
+          setUser(null);
+        }}
       />
 
       {(activeBhajan || correctionInitialMode === 'new_bhajan') && (
@@ -3927,6 +3967,7 @@ export function JamStudioClient({
           focusFields={[]}
           respondToCorrection={respondToCorrection}
           user={user}
+          cloudMode={cloudMode}
           onSubmitted={refreshCatalog}
         />
       )}

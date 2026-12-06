@@ -26,6 +26,7 @@ import {
   fetchCenterRegistrationRequestsApi,
   reviewCenterRegistrationRequestApi,
 } from '@/lib/centers-client';
+import { getE2eLocalSessionUser } from '@/lib/e2e-local-auth';
 import {
   consumeGoogleRedirectResult,
   formatFirebaseAuthError,
@@ -431,11 +432,11 @@ export function AdminModerationClient({
   }, []);
 
   useEffect(() => {
-    if (cloudMode && !isAuthorizedAdmin) return;
+    if (!isAuthorizedAdmin) return;
     if (activeTab === 'center_requests') {
       void loadCenterRequests();
     }
-  }, [activeTab, cloudMode, isAuthorizedAdmin, loadCenterRequests]);
+  }, [activeTab, isAuthorizedAdmin, loadCenterRequests]);
 
   const getSketchAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
     const token =
@@ -472,7 +473,7 @@ export function AdminModerationClient({
   };
 
   useEffect(() => {
-    if (cloudMode && !isAuthorizedAdmin) return;
+    if (!isAuthorizedAdmin) return;
     if (
       activeTab === 'daily_curation' &&
       curationView !== 'missing_tempo' &&
@@ -482,10 +483,10 @@ export function AdminModerationClient({
     } else if (activeTab === 'pipeline_health') {
       void loadCurationData('runs');
     }
-  }, [activeTab, cloudMode, curationView, isAuthorizedAdmin, loadCurationData]);
+  }, [activeTab, curationView, isAuthorizedAdmin, loadCurationData]);
 
   useEffect(() => {
-    if (cloudMode && !isAuthorizedAdmin) return;
+    if (!isAuthorizedAdmin) return;
     if (activeTab !== 'daily_curation' || curationView !== 'missing_lyrics') return;
     if (!missingLyricsSearch.trim()) {
       void loadCurationData('missing_lyrics');
@@ -495,10 +496,10 @@ export function AdminModerationClient({
       void loadCurationData('missing_lyrics', undefined, { search: missingLyricsSearch });
     }, 250);
     return () => window.clearTimeout(handle);
-  }, [activeTab, cloudMode, curationView, isAuthorizedAdmin, loadCurationData, missingLyricsSearch]);
+  }, [activeTab, curationView, isAuthorizedAdmin, loadCurationData, missingLyricsSearch]);
 
   useEffect(() => {
-    if (cloudMode && !isAuthorizedAdmin) return;
+    if (!isAuthorizedAdmin) return;
     if (activeTab !== 'daily_curation' || curationView !== 'missing_tempo') return;
     if (!tempoSearch.trim()) {
       void loadCurationData('missing_tempo');
@@ -508,7 +509,7 @@ export function AdminModerationClient({
       void loadCurationData('missing_tempo', undefined, { search: tempoSearch });
     }, 250);
     return () => window.clearTimeout(handle);
-  }, [activeTab, cloudMode, curationView, isAuthorizedAdmin, loadCurationData, tempoSearch]);
+  }, [activeTab, curationView, isAuthorizedAdmin, loadCurationData, tempoSearch]);
 
   const selectedCurationItem = useMemo(
     () =>
@@ -632,10 +633,22 @@ export function AdminModerationClient({
   };
 
   useEffect(() => {
+    if (!cloudMode) {
+      const e2eUser = getE2eLocalSessionUser(cloudMode);
+      if (e2eUser && !e2eUser.isAdmin) {
+        setIsAuthorizedAdmin(false);
+        setAdminEmail(e2eUser.email);
+      } else {
+        setIsAuthorizedAdmin(true);
+        if (e2eUser?.email) setAdminEmail(e2eUser.email);
+      }
+      setAuthResolved(true);
+      return;
+    }
     const fb = getFirebaseClientAuth();
     if (!fb) {
       setAuthResolved(true);
-      if (cloudMode) setIsAuthorizedAdmin(false);
+      setIsAuthorizedAdmin(false);
       return;
     }
     void consumeGoogleRedirectResult().then(({ error }) => {
@@ -1260,7 +1273,7 @@ export function AdminModerationClient({
       </header>
 
       <main className="portal-shell">
-        {cloudMode && !isAuthorizedAdmin ? (
+        {!isAuthorizedAdmin ? (
           <section className="card" style={{ maxWidth: '640px', marginInline: 'auto' }}>
             {!authResolved ? (
               <p className="field-hint" style={{ margin: 0 }}>

@@ -23,6 +23,7 @@ import type {
   SetlistItem,
   SharedPlaylistDoc,
 } from '@bhajami/shared';
+import { getE2eLocalAuthHeaders } from './e2e-local-auth';
 import { getCurrentFirebaseIdToken } from './firebase-client';
 
 export interface CenterSummary extends CenterDoc {
@@ -50,6 +51,11 @@ async function centerApiFetch<T>(
   const headers: Record<string, string> = {};
   if (token) {
     headers.Authorization = `Bearer ${token}`;
+  } else {
+    const e2eHeaders = getE2eLocalAuthHeaders(Boolean(options.cloudMode));
+    if (e2eHeaders) {
+      Object.assign(headers, e2eHeaders);
+    }
   }
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
