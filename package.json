@@ -24,12 +24,18 @@
     "test:phonetics": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/phonetics.test.ts && python3 -m unittest discover -s tools/catalog-pipeline -p 'test_phonetics.py'",
     "test:search": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/search.test.ts apps/web/tests/catalog-index-sync.test.ts",
     "test:recommendations": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/recommendations.test.ts",
-    "test:mobile": "tsx --tsconfig apps/web/tsconfig.json --test apps/mobile/tests/mobile-catalog.test.ts"
+    "test:mobile": "tsx --tsconfig apps/web/tsconfig.json --test apps/mobile/tests/mobile-catalog.test.ts",
+    "test:e2e": "playwright test",
+    "test:e2e:p0": "playwright test --grep @p0",
+    "test:e2e:visual": "playwright test tests/e2e/visual-baselines.spec.ts",
+    "test:e2e:update-snapshots": "playwright test tests/e2e/visual-baselines.spec.ts --update-snapshots",
+    "test:e2e:burst": "tsx tests/e2e/burst-load-check.ts"
   },
   "engines": {
     "node": ">=20.0.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "tsx": "^4.23.15"
   }
 }

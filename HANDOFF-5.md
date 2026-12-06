@@ -75,16 +75,17 @@
 ## 3. Immediate Optional Polish & Roadmap for Next Conversation
 
 ### Quick Optional Tweaks
-1. **Run Delta Transliteration for ~95 Tamil / Telugu / Regional Indic Bhajans**: After committing & pushing the expanded [transliterate_bhajans.py](./tools/catalog-pipeline/transliterate_bhajans.py), trigger `gh workflow run daily-catalog-sync.yml ... -f run_transliterate_bhajans=true -f transliterate_limit=200` so existing Tamil (`52`), Telugu (`36`), and other regional Indic bhajans gain Devanagari + all 8 derived scripts (`catalogVersion` bump).
+1. **Run Delta Transliteration for ~95 Tamil / Telugu / Regional Indic Bhajans (Completed in CI Run `#47584660165`, `catalogVersion: 66`)**: Existing Tamil, Telugu, and regional Indic bhajans now include Devanagari + all 8 derived scripts in live Firestore.
 2. **Gmail Sender Avatar for `admin@bhajamisai.app`**: Create a free non-Gmail Google Account at `https://accounts.google.com/signup` choosing *"Use your existing email"* (`admin@bhajamisai.app`), verify via Cloudflare forwarding code, set name to `bhaJamISai Moderation`, and upload [icon-gold.png](./apps/web/public/images/brand/icon-gold.png) as the public Google profile photo.
 3. **Exact-Minute Cloud Sync (optional, \$0)**: Currently off-peak GitHub cron is `37 7 * * *`; if exact timing is ever needed instead of GitHub's best-effort queue, create a free Google Cloud Scheduler job in `saibhajanverse` triggering GitHub `workflow_dispatch`.
 4. **Remaining Wide-Screen Desktop Density (if desired)**: Multi-column Liked + Saved Setlists split, compact `✎` icon on Home `.rec-card`, and 2-column `.centers-pool-grid` remain optional future polish.
 
 ### Next Major Tracks
-1. **Track A — Web Beta QA (`https://bhajamisai.app`)**:
+1. **Track A — 100k-User Scale, Security, Perf, App Feedback & Admin Metrics ([docs/scale-security-master-plan.md](./docs/scale-security-master-plan.md))**:
+   - **Phase 0 (Complete)**: `@playwright/test` Chromium E2E (`P0-1..10`, `P1-1..7`), Desktop/Mobile Light/Dark visual golden baselines (`28` PNGs under `tests/e2e/__snapshots__/`), and `test:e2e:burst` (`500` reads + `20` uploads). Also fixed client `cloudMode` Firestore gating ([JamStudioClient.tsx](./apps/web/src/components/JamStudioClient.tsx#L916)), mobile `.np-projector-desktop` right-edge clipping ([StreamRadioView.tsx](./apps/web/src/components/StreamRadioView.tsx#L2099), [globals.css](./apps/web/src/app/globals.css#L6462)), and `/admin/corrections` `toLocaleString()` hydration mismatch ([AdminModerationClient.tsx](./apps/web/src/components/AdminModerationClient.tsx#L1695)).
+   - **Phases 1–5 (Approved)**: Security lockdown + Web App Feedback ring buffer (Phase 1) → Static App Shell + Tier-A1/A2 Local Catalog + GA4 hooks (Phase 2) → Cloudflare R2 `cdn.bhajamisai.app` + Zero-RAM Audio + Resend 30-min digest (Phase 3) → Mobile `0.2.0` `expo-file-system` + Sai Centers CDN live mode (Phase 4) → GA4 Admin Metrics + Feedback triage tab (Phase 5).
+2. **Track B — Web Beta QA (`https://bhajamisai.app`)**:
    - Test on iOS Safari, Android Chrome, and Desktop: multi-select 4-row Home Radio (`OR` within rows, `AND` across rows), Script switcher on `Hey Jagatbandho` & new approvals (verify instant Web Admin transliteration creates Devanagari + 8 regional scripts immediately), `About Us` page & mobile `bhaJamISai` header menu, Google Sign-In & preference sync, Projector & Sai Centers.
-2. **Track B — Crash, Performance & Security Audit**:
-   - Measure Cloud Run cold-start & SSR latency for `/`, Core Web Vitals (LCP/INP/CLS), React error boundaries (`error.tsx` / `global-error.tsx`), `/api/*` auth/rate-limiter/CSP audit, and `firestore.rules` edge cases.
 3. **Track C — Native Expo iOS & Android App Store Publishing**:
    - Implement native Google Sign-In + **Sign in with Apple** (mandatory iOS App Store requirement) in [mobile-firebase.ts](./apps/mobile/src/lib/mobile-firebase.ts).
    - Verify in-app **Delete Account & Data** + App Store/Play Store compliance links (`/privacy`, `/terms`, `/about`, `admin@bhajamisai.app`).
@@ -110,8 +111,8 @@
 ## 5. Essential Verification & Operations Commands
 
 ```bash
-# Full JS/TS tests + Expo typecheck + Python transliteration tests
-npm run test:phase1 && npm run test:phase5 && npm --prefix apps/mobile run typecheck && .venv/bin/python3 -m unittest discover -s tools/catalog-pipeline -p "test_*.py"
+# Full JS/TS tests + Expo typecheck + Python transliteration tests + Playwright E2E
+npm run test:phase1 && npm run test:phase5 && npm --prefix apps/mobile run typecheck && .venv/bin/python3 -m unittest discover -s tools/catalog-pipeline -p "test_*.py" && npm run test:e2e
 
 # Non-destructive Next.js production build
 NEXT_DIST_DIR=.next-verify npm run build && rm -rf apps/web/.next-verify && git checkout -- apps/web/tsconfig.json apps/web/next-env.d.ts

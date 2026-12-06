@@ -8,7 +8,9 @@ export const dynamic = 'force-dynamic';
 export default async function HomePage() {
   const index = await getCatalogIndex();
   const initialBhajan = index.entries[0] ? await getBhajanDetail(index.entries[0].id) : null;
-  const initialShuffleSeed = createRandomShuffleSeed();
+  const envSeed = Number(process.env.BHAJAMI_E2E_SHUFFLE_SEED);
+  const initialShuffleSeed =
+    Number.isInteger(envSeed) && envSeed > 1 ? envSeed : createRandomShuffleSeed();
 
   return (
     <JamStudioClient

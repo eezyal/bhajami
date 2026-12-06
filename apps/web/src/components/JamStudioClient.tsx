@@ -913,6 +913,7 @@ export function JamStudioClient({
         void setCachedCatalogIndex(initialIndex);
       }
 
+      if (!cloudMode) return;
       const db = getFirebaseClientFirestore();
       if (!db) return;
       try {
@@ -935,7 +936,7 @@ export function JamStudioClient({
     return () => {
       cancelled = true;
     };
-  }, [initialBhajan, initialIndex, refreshCatalog]);
+  }, [cloudMode, initialBhajan, initialIndex, refreshCatalog]);
 
   const likedSet = useMemo(
     () => resolveLikedSet(likedIds, catalogIndex.entries),

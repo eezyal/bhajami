@@ -6459,6 +6459,12 @@ dialog.picture-delete-dialog {
   gap: 0.5rem;
 }
 
+.np-projector-desktop {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
 @media (max-width: 767px), (max-height: 500px) and (orientation: landscape) {
   .stream-desktop-filter-card,
   .np-meta-chips-desktop,

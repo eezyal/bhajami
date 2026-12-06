@@ -2100,7 +2100,6 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                             onClick={onOpenProjector}
                             title="Open full-screen lyrics projector (stays active across Prev/Next and auto-advance)"
                             aria-label="Projector view"
-                            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
                           >
                             <svg
                               width="14"

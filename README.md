@@ -149,6 +149,12 @@ npm --prefix apps/mobile run typecheck
 # Python catalog pipeline tests (crawler, YouTube classifier, SSSMC parser, missing-lyrics enricher, transliterator, duplicate resolver)
 python3 -m unittest discover -s tools/catalog-pipeline -p 'test_*.py'   # or .venv/bin/python3
 
+# Playwright Chromium E2E, Desktop/Mobile Light/Dark Visual Golden Baselines & Burst Check (Phase 0 gate)
+npm run test:e2e                # Full P0 + P1 + 28 visual golden baselines across Desktop & Mobile (Light/Dark)
+npm run test:e2e:p0             # Fast P0 release-blocking subset + visual checks
+npm run test:e2e:update-snapshots  # Refresh tests/e2e/__snapshots__/ after intentional UI changes
+npm run test:e2e:burst          # 500 concurrent reads + 20 concurrent audio uploads burst test (requires running server)
+
 # Read-only dry-run audit of vocal missing-lyrics entries against live catalog shards (zero writes)
 python3 tools/catalog-pipeline/enrich_missing_lyrics.py --source rest --dry-run --format summary
 

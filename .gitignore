@@ -23,3 +23,7 @@ apps/web/public/images/sketch/mask-dark-custom-*.png
 .DS_Store
 **/.DS_Store
 *.tsbuildinfo
+playwright-report/
+test-results/
+.playwright-data/
+apps/web/.next-e2e/

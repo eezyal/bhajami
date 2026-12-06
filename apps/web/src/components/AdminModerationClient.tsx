@@ -1691,7 +1691,7 @@ export function AdminModerationClient({
                                 </div>
                               </td>
                               <td>{item.reasonOrSource}</td>
-                              <td style={{ whiteSpace: 'nowrap', fontSize: '0.8rem' }}>
+                              <td style={{ whiteSpace: 'nowrap', fontSize: '0.8rem' }} suppressHydrationWarning>
                                 {new Date(item.createdAt).toLocaleString()}
                               </td>
                             </tr>
@@ -3488,7 +3488,10 @@ export function AdminModerationClient({
                 {!canModerateSelected && (
                   <p style={{ fontSize: '0.88rem', color: 'var(--muted)' }}>
                     Reviewed by <strong>{selected.reviewedBy}</strong> at{' '}
-                    {selected.reviewedAt ? new Date(selected.reviewedAt).toLocaleString() : ''}.
+                    <span suppressHydrationWarning>
+                      {selected.reviewedAt ? new Date(selected.reviewedAt).toLocaleString() : ''}
+                    </span>
+                    .
                   </p>
                 )}
               </div>
