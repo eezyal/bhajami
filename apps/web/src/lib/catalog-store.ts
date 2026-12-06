@@ -16,7 +16,9 @@ import {
   type CatalogIndexPayload,
   type CatalogIndexShardDoc,
   type CatalogMetaDoc,
+  type CatalogMetaPayload,
   type CatalogPayload,
+  type DevanagariPackPayload,
   type LyricCorrection,
   type LyricsScriptKind,
   type MissingFieldKey,
@@ -26,7 +28,12 @@ import {
   type RecordingSource,
 } from '@bhajami/shared';
 import { getAdminFirestore } from './firebase-admin';
-import { buildBhajanSearchText, recordAdminCatalogMutation } from './catalog-index-sync';
+import {
+  buildBhajanSearchText,
+  computeIndexHashFromEntries,
+  extractAuthenticRomanLines,
+  recordAdminCatalogMutation,
+} from './catalog-index-sync';
 import {
   buildCanonicalBhajanFields,
   buildRuleCompliantCorrectionFields,
@@ -716,6 +723,7 @@ export async function getMergedCatalogWithCloud(): Promise<{
 
 function projectBhajanToIndexEntry(bhajan: Bhajan): BhajanIndexEntry {
   const searchText = buildBhajanSearchText(bhajan);
+  const romanLines = extractAuthenticRomanLines(bhajan);
   const phoneticTokens = Array.from(
     new Set(
       bhajan.title
@@ -738,6 +746,7 @@ function projectBhajanToIndexEntry(bhajan: Bhajan): BhajanIndexEntry {
     ladiesPitchRaw: bhajan.ladiesPitchRaw ?? bhajan.ladiesPitch?.raw ?? undefined,
     searchText,
     phoneticTokens,
+    ...(romanLines && romanLines.length > 0 ? { romanLines } : {}),
     lyricsMissing: bhajan.lyricsMissing === true,
     matchStatus:
       bhajan.matchStatus ??
@@ -752,8 +761,12 @@ function projectBhajanToIndexEntry(bhajan: Bhajan): BhajanIndexEntry {
 }
 
 const CLOUD_INDEX_META_TTL_MS = 60_000;
+const CLOUD_META_SNAPSHOT_TTL_MS = 30_000;
 const CLOUD_DETAIL_TTL_MS = 300_000;
 const CLOUD_DETAIL_CACHE_MAX = 250;
+
+let localCatalogVersion = 1;
+let localChangedBhajanIds: string[] = [];
 
 let cachedCloudIndex: {
   payload: CatalogIndexPayload & { pendingCount: number };
@@ -762,17 +775,221 @@ let cachedCloudIndex: {
 } | null = null;
 let inFlightCloudIndexPromise: Promise<CatalogIndexPayload & { pendingCount: number }> | null = null;
 
+let cachedCloudMeta: {
+  payload: CatalogMetaPayload;
+  devaShardIds: string[];
+  checkedAt: number;
+  epoch: number;
+} | null = null;
+let inFlightCloudMetaPromise: Promise<CatalogMetaPayload> | null = null;
+
+let cachedDevaPack: {
+  payload: DevanagariPackPayload;
+  epoch: number;
+} | null = null;
+let inFlightDevaPackPromise: Promise<DevanagariPackPayload> | null = null;
+
 const cachedCloudDetails = new Map<
   string,
   { bhajan: Bhajan; cachedAt: number; epoch: number }
 >();
 const inFlightBhajanDetails = new Map<string, Promise<Bhajan | null>>();
 
-export function invalidateServerCatalogCaches(): void {
+export function invalidateServerCatalogCaches(changedBhajanIds?: readonly string[]): void {
   cachedCloudIndex = null;
   inFlightCloudIndexPromise = null;
+  cachedCloudMeta = null;
+  inFlightCloudMetaPromise = null;
+  cachedDevaPack = null;
+  inFlightDevaPackPromise = null;
   cachedCloudDetails.clear();
   inFlightBhajanDetails.clear();
+  if (!hasCloudConfig()) {
+    localCatalogVersion += 1;
+    if (changedBhajanIds && changedBhajanIds.length > 0) {
+      localChangedBhajanIds = Array.from(new Set(changedBhajanIds)).slice(0, 100);
+    }
+  }
+}
+
+function extractDevanagariLinesFromBhajan(bhajan: Bhajan): string[] | null {
+  if (bhajan.lyricsMissing === true) return null;
+  for (const rawSet of bhajan.lyricsSets ?? []) {
+    if (!rawSet || !Array.isArray(rawSet.lines) || rawSet.lines.length === 0) continue;
+    const normalized = normalizeLyricsSetScript(rawSet);
+    if (normalized.script === 'devanagari') {
+      const clean = normalized.lines.map((l) => String(l || '').trim()).filter(Boolean).slice(0, 120);
+      if (clean.length > 0) return clean;
+    }
+  }
+  return null;
+}
+
+export async function getCatalogMetaSnapshot(): Promise<CatalogMetaPayload> {
+  if (hasCloudConfig()) {
+    const epoch = getCloudCacheEpoch();
+    const now = Date.now();
+    if (
+      cachedCloudMeta &&
+      cachedCloudMeta.epoch === epoch &&
+      now - cachedCloudMeta.checkedAt < CLOUD_META_SNAPSHOT_TTL_MS
+    ) {
+      return cachedCloudMeta.payload;
+    }
+    if (inFlightCloudMetaPromise) {
+      return inFlightCloudMetaPromise;
+    }
+
+    const loadMeta = (async (): Promise<CatalogMetaPayload> => {
+      let meta: CatalogMetaDoc | null = null;
+      const db = getAdminFirestore();
+      if (db) {
+        try {
+          const snap = await db.collection('catalogMeta').doc('latest').get();
+          if (snap.exists) {
+            meta = snap.data() as CatalogMetaDoc;
+          }
+        } catch (err) {
+          logEvent('warn', {
+            route: 'catalog-store.getCatalogMetaSnapshot',
+            errCode: 'admin_meta_read_failed',
+            docPath: 'catalogMeta/latest',
+            message: err instanceof Error ? err.message : 'Admin meta read failed',
+          });
+        }
+      } else {
+        meta = await fetchCatalogMeta();
+      }
+
+      if (meta && Number(meta.version || 0) > 0) {
+        const devaShardIds = Array.isArray(meta.devaShardIds) ? meta.devaShardIds : [];
+        const payload: CatalogMetaPayload = {
+          version: Number(meta.version),
+          totalBhajans: Number(meta.totalBhajans ?? meta.stats?.totalBhajans ?? 0),
+          indexHash: String(meta.indexHash || ''),
+          stats: meta.stats,
+          changedBhajanIds: Array.isArray(meta.changedBhajanIds)
+            ? meta.changedBhajanIds.slice(0, 200)
+            : [],
+          updatedAt: String(meta.updatedAt || new Date().toISOString()),
+          hasDevaPack: devaShardIds.length > 0,
+        };
+        cachedCloudMeta = { payload, devaShardIds, checkedAt: Date.now(), epoch };
+        return payload;
+      }
+
+      const fallback = await getCatalogIndex();
+      return {
+        version: fallback.version,
+        totalBhajans: fallback.entries.length,
+        indexHash: computeIndexHashFromEntries(fallback.entries),
+        stats: fallback.stats,
+        changedBhajanIds: [],
+        updatedAt: fallback.generatedAt,
+        hasDevaPack: false,
+      };
+    })();
+
+    inFlightCloudMetaPromise = loadMeta;
+    try {
+      return await loadMeta;
+    } finally {
+      if (inFlightCloudMetaPromise === loadMeta) {
+        inFlightCloudMetaPromise = null;
+      }
+    }
+  }
+
+  const index = await getCatalogIndex();
+  return {
+    version: index.version,
+    totalBhajans: index.entries.length,
+    indexHash: computeIndexHashFromEntries(index.entries),
+    stats: index.stats,
+    changedBhajanIds: [...localChangedBhajanIds],
+    updatedAt: index.generatedAt,
+    hasDevaPack: true,
+  };
+}
+
+export async function getDevanagariPack(): Promise<DevanagariPackPayload> {
+  const epoch = getCloudCacheEpoch();
+  const meta = await getCatalogMetaSnapshot();
+
+  if (
+    cachedDevaPack &&
+    cachedDevaPack.epoch === epoch &&
+    cachedDevaPack.payload.version === meta.version
+  ) {
+    return cachedDevaPack.payload;
+  }
+  if (inFlightDevaPackPromise) {
+    return inFlightDevaPackPromise;
+  }
+
+  const loadPack = (async (): Promise<DevanagariPackPayload> => {
+    if (hasCloudConfig()) {
+      const devaShardIds = cachedCloudMeta?.devaShardIds ?? [];
+      const entries: Record<string, string[]> = {};
+      if (devaShardIds.length > 0) {
+        const db = getAdminFirestore();
+        if (db) {
+          try {
+            const docs = await Promise.all(
+              devaShardIds.map((sid) => db.collection('catalogDevaShards').doc(sid).get()),
+            );
+            for (const docSnap of docs) {
+              if (!docSnap.exists) continue;
+              const shardEntries = (docSnap.data()?.entries ?? {}) as Record<string, unknown>;
+              for (const [bid, lines] of Object.entries(shardEntries)) {
+                if (Array.isArray(lines) && lines.length > 0) {
+                  entries[bid] = lines.map((l) => String(l));
+                }
+              }
+            }
+          } catch (err) {
+            logEvent('warn', {
+              route: 'catalog-store.getDevanagariPack',
+              errCode: 'deva_shard_read_failed',
+              message: err instanceof Error ? err.message : 'Devanagari shard read failed',
+            });
+          }
+        }
+      }
+      const payload: DevanagariPackPayload = {
+        version: meta.version,
+        generatedAt: meta.updatedAt,
+        entries,
+      };
+      cachedDevaPack = { payload, epoch };
+      return payload;
+    }
+
+    const { catalog } = await getMergedCatalogWithCloud();
+    const entries: Record<string, string[]> = {};
+    for (const bhajan of catalog.bhajans) {
+      const deva = extractDevanagariLinesFromBhajan(bhajan);
+      if (deva) {
+        entries[bhajan.id] = deva;
+      }
+    }
+    const payload: DevanagariPackPayload = {
+      version: localCatalogVersion,
+      generatedAt: catalog.generatedAt,
+      entries,
+    };
+    cachedDevaPack = { payload, epoch };
+    return payload;
+  })();
+
+  inFlightDevaPackPromise = loadPack;
+  try {
+    return await loadPack;
+  } finally {
+    if (inFlightDevaPackPromise === loadPack) {
+      inFlightDevaPackPromise = null;
+    }
+  }
 }
 
 function getCachedServerBhajan(id: string, epoch: number): Bhajan | null {
@@ -903,11 +1120,11 @@ export async function getCatalogIndex(): Promise<CatalogIndexPayload & { pending
     }
   }
 
-  // Fallback projection from local catalog.json + merged overrides before Phase 3 populates shards
+  // Fallback projection from local catalog.json + merged overrides
   const { catalog, pendingCount } = await getMergedCatalogWithCloud();
   return {
     generatedAt: catalog.generatedAt,
-    version: 0,
+    version: localCatalogVersion,
     stats: catalog.stats,
     entries: catalog.bhajans.map(projectBhajanToIndexEntry),
     pendingCount,

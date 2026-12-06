@@ -483,7 +483,6 @@ export interface PreparedCatalogSearchIndex {
   readonly entryLangSkels: string[][];
   readonly qualityBoost: Float32Array;
   readonly isSpecial: Uint8Array;
-  readonly wordCache: Map<string, string>;
 }
 
 const INDEX_CACHE = new WeakMap<readonly BhajanIndexEntry[], PreparedCatalogSearchIndex>();
@@ -789,8 +788,10 @@ export function createBhajanSearchIndex(
     entryLangSkels,
     qualityBoost,
     isSpecial,
-    wordCache,
   };
+
+  // Release compilation-only wordCache so browser RAM isn't pinned across sessions
+  wordCache.clear();
 
   INDEX_CACHE.set(entries, prepared);
   return prepared;
@@ -2633,7 +2634,6 @@ export function searchBhajanIndexEntries(
         qSkels,
         matchedIndices,
         acc.fuzzyUsed,
-        index.wordCache,
       );
       if (!prox.isPhraseMatch) {
         demotedLyricsDocIdxs.push(docIdx);

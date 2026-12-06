@@ -204,6 +204,8 @@ export interface BhajanIndexEntry {
   /** Up to 800 chars of normalized title + deity + raga + deduplicated lyric lines */
   searchText: string;
   phoneticTokens: string[];
+  /** Tier-A1 universal Roman lyric lines for instant local-first rendering without detail fetch. */
+  romanLines?: string[];
   lyricsMissing: boolean;
   matchStatus: MatchStatus;
   missingFields: MissingFieldKey[];
@@ -227,10 +229,32 @@ export interface CatalogMetaDoc {
   totalBhajans: number;
   indexHash: string;
   shardIds: string[];
+  /** Optional Tier-A2 Devanagari pack shard IDs (id -> devanagari lines). */
+  devaShardIds?: string[];
   stats: CatalogStats;
   updatedAt: string;
   lastAdminChangeAt?: string | null;
   pendingBhajanIds?: string[];
+  /** Recently mutated bhajan IDs for surgical client IndexedDB eviction. */
+  changedBhajanIds?: string[];
+}
+
+export interface CatalogMetaPayload {
+  version: number;
+  totalBhajans: number;
+  indexHash: string;
+  stats: CatalogStats;
+  changedBhajanIds: string[];
+  updatedAt: string;
+  hasDevaPack: boolean;
+  sketchRevision?: string;
+}
+
+export interface DevanagariPackPayload {
+  version: number;
+  generatedAt: string;
+  /** Compact map: bhajanId -> authentic Devanagari lyric lines */
+  entries: Record<string, string[]>;
 }
 
 export interface CatalogIndexShardDoc {

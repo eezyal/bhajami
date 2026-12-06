@@ -20,6 +20,9 @@ const firebaseConfig = {
   storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+  ...(process.env.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID
+    ? { measurementId: process.env.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID }
+    : {}),
 };
 
 export function isFirebaseClientConfigured(): boolean {
@@ -35,6 +38,10 @@ function getClientApp(): FirebaseApp | null {
     cachedApp = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
   }
   return cachedApp;
+}
+
+export function getFirebaseClientApp(): FirebaseApp | null {
+  return getClientApp();
 }
 
 export function getFirebaseClientAuth(): { auth: Auth; googleProvider: GoogleAuthProvider } | null {

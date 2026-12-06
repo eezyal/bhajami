@@ -113,6 +113,7 @@ describe('Admin catalog index 30-minute cooldown & incremental shard patcher', (
     assert.equal(nextMeta.version, 29);
     assert.equal(nextMeta.totalBhajans, 3);
     assert.deepEqual(nextMeta.pendingBhajanIds, []);
+    assert.deepEqual(new Set(nextMeta.changedBhajanIds), new Set(['b2', 'b3', 'b4']));
     assert.equal(modifiedShards.length, 2);
 
     const allIds = modifiedShards.flatMap((s) => s.entries.map((e) => e.id));
@@ -173,6 +174,8 @@ describe('Admin catalog index 30-minute cooldown & incremental shard patcher', (
 
     const entry = projectBhajanForShard(bhajan);
     assert.ok(entry.searchText.includes('Jyothi Prakasha Sathya Saisha'));
+    assert.ok(Array.isArray(entry.romanLines) && entry.romanLines.length === 7);
+    assert.equal(entry.romanLines?.[0], 'Bhavanasha Puttaparthipurisha');
     const search = searchBhajanIndexEntries([entry], 'jyoti prakasa');
     assert.equal(search.totalMatches, 1);
     assert.equal(search.results[0].entry.id, '2gdpPXipgjlDyXE5uq8n');

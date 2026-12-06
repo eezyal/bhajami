@@ -215,11 +215,28 @@ export function SlideshowOverlay({
         .filter((id): id is string => Boolean(id))
         .join('|');
     }
-    return deckItems
-      .map((item) => item.bhajanId)
-      .filter((id) => !id.startsWith('custom:'))
-      .join('|');
-  }, [activeStreamEntry?.id, deckItems, followStream, upcomingStreamEntries]);
+    if (deckItems.length === 0) return '';
+    // Sliding-window hydration (`current - 2 .. current + 6`, prioritized with current first)
+    // so large 200-slide decks never burst-fetch all bhajans simultaneously.
+    const clampedIdx = Math.max(0, Math.min(deckItems.length - 1, slideIndex));
+    const start = Math.max(0, clampedIdx - 2);
+    const end = Math.min(deckItems.length - 1, clampedIdx + 6);
+    const orderedIds: string[] = [];
+    const seen = new Set<string>();
+    const pushIfReal = (id?: string) => {
+      if (!id || id.startsWith('custom:') || seen.has(id)) return;
+      seen.add(id);
+      orderedIds.push(id);
+    };
+    pushIfReal(deckItems[clampedIdx]?.bhajanId);
+    for (let i = clampedIdx + 1; i <= end; i += 1) {
+      pushIfReal(deckItems[i]?.bhajanId);
+    }
+    for (let i = clampedIdx - 1; i >= start; i -= 1) {
+      pushIfReal(deckItems[i]?.bhajanId);
+    }
+    return orderedIds.join('|');
+  }, [activeStreamEntry?.id, deckItems, followStream, slideIndex, upcomingStreamEntries]);
 
   // Pre-flight bounded hydration (concurrency = 4) for 0-read offline playback
   useEffect(() => {

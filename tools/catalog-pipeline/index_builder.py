@@ -159,6 +159,57 @@ def _resolve_track_type(bhajan: Mapping[str, Any], *, title: str, recs: Sequence
     return yt_sync.classify_track_type(title, "", rec_labels)
 
 
+def _extract_authentic_roman_lines(
+    bhajan: Mapping[str, Any],
+    lyrics_sets: list[Mapping[str, Any]],
+) -> list[str]:
+    """Return Tier-A1 authentic Roman lyric lines (capped at 120) for local-first rendering."""
+    if bool(bhajan.get("lyricsMissing")):
+        return []
+    for lset in lyrics_sets:
+        if not isinstance(lset, Mapping):
+            continue
+        lines = [str(line).strip() for line in (lset.get("lines") or []) if str(line).strip()]
+        if not lines:
+            continue
+        joined = "\n".join(lines)
+        if re.search(r"[\u0900-\u0D7F\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF\u0600-\u06FF]", joined):
+            continue
+        if re.search(r"lyrics are being curated|awaiting sai rhythms|placeholder", joined, re.I):
+            continue
+        return lines[:120]
+    return []
+
+
+def build_devanagari_pack(
+    bhajans: Iterable[Mapping[str, Any]],
+    *,
+    version: int,
+    generated_at: str | None = None,
+) -> dict[str, Any]:
+    """Build compact Tier-A2 Devanagari pack (`bhajanId -> lines`) for lazy Indic 9-script rendering."""
+    entries: dict[str, list[str]] = {}
+    for bhajan in bhajans:
+        bid = str(bhajan.get("id") or bhajan.get("slug") or "").strip()
+        if not bid or bool(bhajan.get("lyricsMissing")):
+            continue
+        for lset in (bhajan.get("lyricsSets") or []):
+            if not isinstance(lset, Mapping):
+                continue
+            lines = [str(line).strip() for line in (lset.get("lines") or []) if str(line).strip()]
+            if not lines:
+                continue
+            script = str(lset.get("script") or "").strip().lower()
+            if script == "devanagari" or re.search(r"[\u0900-\u097F]", "\n".join(lines)):
+                entries[bid] = lines[:120]
+                break
+    return {
+        "version": version,
+        "generatedAt": generated_at or utc_now_iso(),
+        "entries": entries,
+    }
+
+
 def project_bhajan_to_index_entry(
     bhajan: Mapping[str, Any],
     *,
@@ -256,6 +307,9 @@ def project_bhajan_to_index_entry(
         entry["gentsPitchRaw"] = gents_raw
     if ladies_raw and not bhajan.get("isEstimated"):
         entry["ladiesPitchRaw"] = ladies_raw
+    roman_lines = _extract_authentic_roman_lines(bhajan, lyrics_sets)
+    if roman_lines:
+        entry["romanLines"] = roman_lines
     if bhajan.get("slugAliases"):
         entry["slugAliases"] = list(bhajan["slugAliases"])
     if bhajan.get("updatedAt"):

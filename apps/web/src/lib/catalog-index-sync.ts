@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
 import {
   getMissingBhajanFields,
+  isPlaceholderLyricsSet,
   isSpecialOrInstrumentalTrack,
   normalizeCanonicalTempo,
+  normalizeLyricsSetScript,
   type Bhajan,
   type BhajanIndexEntry,
   type CatalogIndexShardDoc,
@@ -125,6 +127,29 @@ export function buildBhajanSearchText(bhajan: Bhajan): string {
   return searchRaw.slice(0, SEARCH_TEXT_MAX_CHARS).trim();
 }
 
+const MAX_INDEX_ROMAN_LINES = 120;
+
+/**
+ * Extracts authentic Roman lyric lines for the Tier-A1 universal index so Roman lyrics
+ * render instantaneously from local cache without an extra detail request.
+ */
+export function extractAuthenticRomanLines(bhajan: Bhajan): string[] | undefined {
+  if (bhajan.lyricsMissing === true) return undefined;
+  const sets = bhajan.lyricsSets ?? [];
+  for (const rawSet of sets) {
+    if (!rawSet || !Array.isArray(rawSet.lines) || rawSet.lines.length === 0) continue;
+    if (isPlaceholderLyricsSet(rawSet)) continue;
+    const normalized = normalizeLyricsSetScript(rawSet);
+    if (normalized.script !== 'roman') continue;
+    const cleanLines = normalized.lines
+      .map((l) => String(l || '').trim())
+      .filter(Boolean)
+      .slice(0, MAX_INDEX_ROMAN_LINES);
+    if (cleanLines.length > 0) return cleanLines;
+  }
+  return undefined;
+}
+
 /** Projects a full `Bhajan` record to a compact `BhajanIndexEntry` matching `index_builder.py`. */
 export function projectBhajanForShard(bhajan: Bhajan): BhajanIndexEntry {
   const deityStr = bhajan.deity ?? '';
@@ -182,6 +207,8 @@ export function projectBhajanForShard(bhajan: Bhajan): BhajanIndexEntry {
   if (canonicalTempo) entry.tempo = canonicalTempo;
   if (gentsPitchRaw && !bhajan.isEstimated) entry.gentsPitchRaw = gentsPitchRaw;
   if (ladiesPitchRaw && !bhajan.isEstimated) entry.ladiesPitchRaw = ladiesPitchRaw;
+  const romanLines = extractAuthenticRomanLines(bhajan);
+  if (romanLines && romanLines.length > 0) entry.romanLines = romanLines;
   if (bhajan.slugAliases?.length) entry.slugAliases = [...bhajan.slugAliases];
   if (bhajan.updatedAt) entry.updatedAt = bhajan.updatedAt;
 
@@ -343,15 +370,21 @@ export function applyIncrementalShardMutations(params: {
     missingTempoCount,
   };
 
+  const changedBhajanIds = Array.from(
+    new Set([...upserts.keys(), ...deletes]),
+  ).slice(0, 200);
+
   const nextMeta: CatalogMetaDoc = {
     version: nextVersion,
     totalBhajans: allEntries.length,
     indexHash: computeIndexHashFromEntries(allEntries),
     shardIds,
+    ...(meta.devaShardIds?.length ? { devaShardIds: meta.devaShardIds } : {}),
     stats: nextStats,
     updatedAt: nowIso,
     lastAdminChangeAt: nowIso,
     pendingBhajanIds: [],
+    changedBhajanIds,
   };
 
   const modifiedShards = workingShards.filter((s) => modifiedIds.has(s.shardId));

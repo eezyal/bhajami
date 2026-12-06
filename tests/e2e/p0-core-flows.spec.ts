@@ -243,7 +243,7 @@ test.describe('Phase 0 P0 Release-Blocking E2E Suite @p0', () => {
     expect(healthJson.ok).toBe(true);
     expect(typeof healthJson.cloudConfigured).toBe('boolean');
 
-    // Phase 1 strict security headers enforced on HTML shell
+    // Phase 1 strict security headers & Phase 2 lightweight ISR App Shell (< 120 KB, no catalog JSON dump)
     const homeRes = await request.get('/');
     const headers = homeRes.headers();
     expect(headers['content-security-policy']).toContain("default-src 'self'");
@@ -252,16 +252,50 @@ test.describe('Phase 0 P0 Release-Blocking E2E Suite @p0', () => {
     expect(headers['x-frame-options']).toBe('SAMEORIGIN');
     expect(headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
     expect(headers['strict-transport-security']).toContain('max-age=');
+    const homeHtml = await homeRes.text();
+    expect(Buffer.byteLength(homeHtml, 'utf-8')).toBeLessThan(120_000);
 
-    // /api/bhajans returns ETag and honors 304 Not Modified
-    const idxRes = await request.get('/api/bhajans');
+    // Phase 2 CDN-cacheable /api/catalog-meta + immutable versioned Tier-A1 & Tier-A2 endpoints
+    const metaRes = await request.get('/api/catalog-meta');
+    expect(metaRes.status()).toBe(200);
+    expect(metaRes.headers()['cache-control']).toContain('s-maxage=60');
+    const metaEtag = metaRes.headers()['etag'];
+    expect(metaEtag).toBeTruthy();
+    const metaJson = (await metaRes.json()) as {
+      version: number;
+      totalBhajans: number;
+      sketchRevision: string;
+    };
+    expect(metaJson.version).toBeGreaterThanOrEqual(1);
+    expect(metaJson.totalBhajans).toBeGreaterThan(600);
+    const meta304 = await request.get('/api/catalog-meta', {
+      headers: { 'if-none-match': metaEtag! },
+    });
+    expect(meta304.status()).toBe(304);
+
+    // /api/bhajans?v=<version> returns immutable Cache-Control, ETag, and honors 304 Not Modified
+    const idxRes = await request.get(`/api/bhajans?v=${metaJson.version}`);
     expect(idxRes.status()).toBe(200);
+    expect(idxRes.headers()['cache-control']).toContain('immutable');
     const etag = idxRes.headers()['etag'];
     expect(etag).toBeTruthy();
-    const notModRes = await request.get('/api/bhajans', {
+    const notModRes = await request.get(`/api/bhajans?v=${metaJson.version}`, {
       headers: { 'if-none-match': etag! },
     });
     expect(notModRes.status()).toBe(304);
+
+    // Tier-A2 lazy Devanagari pack & sketches serve immutable CDN headers when versioned
+    const devaRes = await request.get(`/api/bhajans/deva?v=${metaJson.version}`);
+    expect(devaRes.status()).toBe(200);
+    expect(devaRes.headers()['cache-control']).toContain('immutable');
+    const devaJson = (await devaRes.json()) as { entries: Record<string, string[]> };
+    expect(Object.keys(devaJson.entries).length).toBeGreaterThan(0);
+
+    const sketchesRes = await request.get(
+      `/api/sketches?v=${encodeURIComponent(metaJson.sketchRevision)}`,
+    );
+    expect(sketchesRes.status()).toBe(200);
+    expect(sketchesRes.headers()['cache-control']).toContain('immutable');
 
     // /api/local-audio disabled when LOCAL_ARCHIVE_ENABLED=false
     const localAudioRes = await request.get('/api/local-audio?id=test');

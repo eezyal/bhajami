@@ -90,6 +90,7 @@ interface StreamRadioViewProps {
   sameRagaEntries?: BhajanIndexEntry[];
   similarRecs: BhajanRecommendation[];
   preferredScript?: PreferredScriptPreference;
+  onScriptViewed?: (script: LyricsScriptKind) => void;
   showMeaning?: boolean;
   preferredPitchVoice?: UserPitchVoicePreference;
   lyricsFontSizeOverride?: number;
@@ -221,6 +222,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
       sameRagaEntries = [],
       similarRecs,
       preferredScript = 'auto',
+      onScriptViewed,
       showMeaning = true,
       preferredPitchVoice = 'both',
       lyricsFontSizeOverride,
@@ -2006,7 +2008,12 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                               aria-label="Lyrics script (temporary for this bhajan)"
                               title="Switch script for this bhajan (global Account setting stays primary)"
                               value={safeLyricsSetIdx}
-                              onChange={(e) => setMiniLyricsSetIdx(Number(e.currentTarget.value))}
+                              onChange={(e) => {
+                                const nextIdx = Number(e.currentTarget.value);
+                                setMiniLyricsSetIdx(nextIdx);
+                                const nextScript = lyricsSets[nextIdx]?.script;
+                                if (nextScript) onScriptViewed?.(nextScript);
+                              }}
                             >
                               {lyricsSets.map((setItem, idx) => (
                                 <option key={`${setItem.script}-${idx}`} value={idx}>
@@ -2019,11 +2026,15 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                                 type="button"
                                 className="btn btn-sm"
                                 title="Toggle between Roman and Indic script for this bhajan"
-                                onClick={() =>
-                                  setMiniLyricsSetIdx(
-                                    safeLyricsSetIdx === romanLyricsIdx ? preferredNonRomanIdx : romanLyricsIdx,
-                                  )
-                                }
+                                onClick={() => {
+                                  const nextIdx =
+                                    safeLyricsSetIdx === romanLyricsIdx
+                                      ? preferredNonRomanIdx
+                                      : romanLyricsIdx;
+                                  setMiniLyricsSetIdx(nextIdx);
+                                  const nextScript = lyricsSets[nextIdx]?.script;
+                                  if (nextScript) onScriptViewed?.(nextScript);
+                                }}
                               >
                                 {safeLyricsSetIdx === romanLyricsIdx
                                   ? `⇄ ${formatLyricsSetLabel(lyricsSets[preferredNonRomanIdx], 'short')}`
@@ -2039,7 +2050,10 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                                 type="button"
                                 className="segmented-pill-btn"
                                 aria-pressed={idx === safeLyricsSetIdx}
-                                onClick={() => setMiniLyricsSetIdx(idx)}
+                                onClick={() => {
+                                  setMiniLyricsSetIdx(idx);
+                                  if (setItem.script) onScriptViewed?.(setItem.script);
+                                }}
                               >
                                 {formatLyricsSetLabel(setItem, 'short')}
                               </button>

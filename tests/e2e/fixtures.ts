@@ -170,9 +170,17 @@ export { expect };
 
 export async function waitForAppReady(page: Page): Promise<void> {
   await page.waitForLoadState('domcontentloaded');
-  await page.waitForFunction(() => Boolean(document.documentElement.dataset.theme), null, {
-    timeout: 10_000,
-  });
+  await page.waitForFunction(
+    () => {
+      const ds = document.documentElement.dataset;
+      if (!ds.theme) return false;
+      // On the ISR App Shell (`/`), wait until local-first Tier-A1 catalog hydration completes
+      if (ds.catalogReady === 'false') return false;
+      return true;
+    },
+    null,
+    { timeout: 10_000 },
+  );
   await page
     .evaluate(async () => {
       if (document.fonts?.ready) {

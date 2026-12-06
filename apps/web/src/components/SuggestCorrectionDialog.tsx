@@ -130,6 +130,7 @@ export function SuggestCorrectionDialog({
   onSubmitted,
 }: SuggestCorrectionDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const initializedDraftKeyRef = useRef<string | null>(null);
   const resolvedSets = useMemo(() => resolveBhajanLyricsSets(bhajan), [bhajan]);
   const romanSet = useMemo(
     () => findResolvedLyricsSetForScript(bhajan, 'roman') ?? resolvedSets[0],
@@ -193,9 +194,19 @@ export function SuggestCorrectionDialog({
     message?: string;
   } | null>(null);
 
-  // Sync initial fields when opening
+  // Sync initial fields ONCE per `(open, bhajan?.id, initialMode, initialScript, respondToCorrection?.id)`
+  // so background catalog refreshes never erase an in-progress user draft.
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedDraftKeyRef.current = null;
+      return;
+    }
+    const draftKey = `${bhajan?.id ?? 'new'}|${initialMode}|${initialScript ?? ''}|${respondToCorrection?.id ?? ''}`;
+    if (initializedDraftKeyRef.current === draftKey) {
+      return;
+    }
+    initializedDraftKeyRef.current = draftKey;
+
     setStep('edit');
     setErrorMsg(null);
     setSubmittedInfo(null);

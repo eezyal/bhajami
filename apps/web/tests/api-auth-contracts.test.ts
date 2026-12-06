@@ -35,7 +35,17 @@ import {
 } from '../src/lib/transliterate';
 import { GET as getBhajansRoute } from '../src/app/api/bhajans/route';
 import { GET as getBhajanByIdRoute } from '../src/app/api/bhajans/[id]/route';
+import { GET as getDevaPackRoute } from '../src/app/api/bhajans/deva/route';
+import { GET as getCatalogMetaRoute } from '../src/app/api/catalog-meta/route';
 import { GET as getHealthRoute } from '../src/app/api/health/route';
+import {
+  getCachedBhajan,
+  getMemBhajansSize,
+  MAX_MEM_BHAJANS,
+  resetIndexCacheMemoryForTests,
+  setCachedBhajan,
+  setCachedCatalogIndex,
+} from '../src/lib/index-cache';
 import {
   GET as getCorrectionsRoute,
   POST as postCorrectionsRoute,
@@ -1298,7 +1308,7 @@ describe('Phase 1 public catalog APIs, script inference & reject validation', ()
       assert.equal(createJson.sketch.label, 'Darshan Blessing Portrait');
       assert.equal(createJson.total, 15);
 
-      const listRes = await getPublicSketchesRoute();
+      const listRes = await getPublicSketchesRoute(new NextRequest('http://localhost:3000/api/sketches'));
       assert.equal(listRes.status, 200);
       const listJson = (await listRes.json()) as {
         total: number;
@@ -1322,7 +1332,7 @@ describe('Phase 1 public catalog APIs, script inference & reject validation', ()
       fs.writeFileSync(manifestPath, `${JSON.stringify(manifestData, null, 2)}\n`, 'utf-8');
       invalidateSketchStoreCache();
 
-      const revListRes = await getPublicSketchesRoute();
+      const revListRes = await getPublicSketchesRoute(new NextRequest('http://localhost:3000/api/sketches'));
       assert.equal(revListRes.status, 200);
       const revListJson = (await revListRes.json()) as {
         sketches: Array<{ id: string; rev?: number; lightUrl: string; darkUrl: string }>;
@@ -1371,7 +1381,7 @@ describe('Phase 1 public catalog APIs, script inference & reject validation', ()
 
       // Persists across cache clear and GET /api/sketches reload
       invalidateSketchStoreCache();
-      const taggedListRes = await getPublicSketchesRoute();
+      const taggedListRes = await getPublicSketchesRoute(new NextRequest('http://localhost:3000/api/sketches'));
       assert.equal(taggedListRes.status, 200);
       const taggedListJson = (await taggedListRes.json()) as {
         sketches: Array<{ id: string; deityTags?: string[] }>;
@@ -1395,7 +1405,7 @@ describe('Phase 1 public catalog APIs, script inference & reject validation', ()
       );
       assert.equal(clearTagsRes.status, 200);
       invalidateSketchStoreCache();
-      const afterClearRes = await getPublicSketchesRoute();
+      const afterClearRes = await getPublicSketchesRoute(new NextRequest('http://localhost:3000/api/sketches'));
       const afterClearJson = (await afterClearRes.json()) as {
         sketches: Array<{ id: string; deityTags?: string[] }>;
       };
@@ -1423,7 +1433,7 @@ describe('Phase 1 public catalog APIs, script inference & reject validation', ()
       assert.equal(deleteBuiltinJson.total, 14);
 
       invalidateSketchStoreCache();
-      const afterBuiltinDeleteRes = await getPublicSketchesRoute();
+      const afterBuiltinDeleteRes = await getPublicSketchesRoute(new NextRequest('http://localhost:3000/api/sketches'));
       const afterBuiltinDeleteJson = (await afterBuiltinDeleteRes.json()) as {
         builtinCount: number;
         customCount: number;
@@ -1756,5 +1766,141 @@ describe('Phase 1 security lockdown, rate limits, Turnstile, feedback & SHA-256 
     assert.equal(adminPersona?.uid, 'e2e-admin-1');
     const headers = getE2eLocalAuthHeaders(false, fakeStorage);
     assert.equal(headers?.['x-bhajami-local-admin'], 'true');
+  });
+});
+
+describe('Phase 2 CDN caching, Tier-A1/A2 catalog endpoints & bounded IDB cache', () => {
+  it('serves /api/catalog-meta with s-maxage=60 + 304 and immutable headers on versioned bhajans/deva/sketches', async () => {
+    setLocalTestEnv();
+
+    const metaRes = await getCatalogMetaRoute(
+      new NextRequest('http://localhost:3000/api/catalog-meta'),
+    );
+    assert.equal(metaRes.status, 200);
+    assert.match(metaRes.headers.get('cache-control') || '', /s-maxage=60/);
+    const metaEtag = metaRes.headers.get('etag');
+    assert.ok(metaEtag);
+    const metaJson = (await metaRes.json()) as {
+      version: number;
+      totalBhajans: number;
+      indexHash: string;
+      hasDevaPack: boolean;
+      sketchRevision: string;
+    };
+    assert.ok(metaJson.version >= 1);
+    assert.ok(metaJson.totalBhajans > 0);
+    assert.match(metaJson.indexHash, /^[0-9a-f]{16}$/);
+    assert.equal(metaJson.hasDevaPack, true);
+    assert.ok(metaJson.sketchRevision.length >= 8);
+
+    // 304 on matching ETag
+    const meta304 = await getCatalogMetaRoute(
+      new NextRequest('http://localhost:3000/api/catalog-meta', {
+        headers: { 'if-none-match': metaEtag! },
+      }),
+    );
+    assert.equal(meta304.status, 304);
+
+    // Versioned /api/bhajans?v=N returns immutable Cache-Control and Tier-A1 romanLines
+    const idxRes = await getBhajansRoute(
+      new NextRequest(`http://localhost:3000/api/bhajans?v=${metaJson.version}`),
+    );
+    assert.equal(idxRes.status, 200);
+    assert.match(idxRes.headers.get('cache-control') || '', /immutable/);
+    const idxJson = (await idxRes.json()) as {
+      entries: Array<{ id: string; romanLines?: string[] }>;
+    };
+    const withRoman = idxJson.entries.find((e) => Array.isArray(e.romanLines) && e.romanLines.length > 0);
+    assert.ok(withRoman, 'Expected Tier-A1 entries to include authentic romanLines');
+
+    // Versioned /api/bhajans/[id]?v=N returns immutable Cache-Control
+    const detailRes = await getBhajanByIdRoute(
+      new NextRequest(
+        `http://localhost:3000/api/bhajans/${encodeURIComponent(withRoman!.id)}?v=${metaJson.version}`,
+      ),
+      { params: Promise.resolve({ id: withRoman!.id }) },
+    );
+    assert.equal(detailRes.status, 200);
+    assert.match(detailRes.headers.get('cache-control') || '', /immutable/);
+
+    // Versioned Tier-A2 /api/bhajans/deva?v=N returns immutable Cache-Control + 304
+    const devaRes = await getDevaPackRoute(
+      new NextRequest(`http://localhost:3000/api/bhajans/deva?v=${metaJson.version}`),
+    );
+    assert.equal(devaRes.status, 200);
+    assert.match(devaRes.headers.get('cache-control') || '', /immutable/);
+    const devaEtag = devaRes.headers.get('etag');
+    assert.ok(devaEtag);
+    const devaJson = (await devaRes.json()) as {
+      version: number;
+      entries: Record<string, string[]>;
+    };
+    assert.equal(devaJson.version, metaJson.version);
+    assert.equal(typeof devaJson.entries, 'object');
+
+    const deva304 = await getDevaPackRoute(
+      new NextRequest(`http://localhost:3000/api/bhajans/deva?v=${metaJson.version}`, {
+        headers: { 'if-none-match': devaEtag! },
+      }),
+    );
+    assert.equal(deva304.status, 304);
+
+    // Versioned /api/sketches?v=<revision> returns immutable Cache-Control
+    const sketchRes = await getPublicSketchesRoute(
+      new NextRequest(`http://localhost:3000/api/sketches?v=${encodeURIComponent(metaJson.sketchRevision)}`),
+    );
+    assert.equal(sketchRes.status, 200);
+    assert.match(sketchRes.headers.get('cache-control') || '', /immutable/);
+  });
+
+  it('bounds index-cache memBhajans to 80 LRU entries and performs surgical changedBhajanIds eviction', async () => {
+    resetIndexCacheMemoryForTests();
+    const makeDoc = (id: string): Bhajan => ({
+      id,
+      slug: id,
+      title: `Bhajan ${id}`,
+      lyricsSets: [{ language: 'Roman', script: 'roman', lines: ['Om Sai Ram'] }],
+      glossary: [],
+      recordings: [],
+      metadataSource: 'sairhythms_verified',
+    });
+
+    for (let i = 0; i < MAX_MEM_BHAJANS + 25; i++) {
+      await setCachedBhajan(makeDoc(`b-${i}`));
+    }
+    assert.equal(getMemBhajansSize(), MAX_MEM_BHAJANS);
+    // Oldest item evicted, newest retained
+    assert.equal(await getCachedBhajan('b-0'), null);
+    assert.ok(await getCachedBhajan(`b-${MAX_MEM_BHAJANS + 24}`));
+
+    // Seed catalog index v1, then bump to v2 with surgical changedBhajanIds
+    const baseStats = {
+      totalBhajans: 2,
+      verifiedSaiRhythmsCount: 2,
+      totalLocalRecordings: 0,
+      bhajanDownloaderCount: 0,
+      raviMp3Count: 0,
+    };
+    await setCachedCatalogIndex({
+      generatedAt: '2026-12-06T00:00:00Z',
+      version: 1,
+      stats: baseStats,
+      entries: [],
+    });
+    const keepId = `b-${MAX_MEM_BHAJANS + 23}`;
+    const evictId = `b-${MAX_MEM_BHAJANS + 24}`;
+    await setCachedCatalogIndex(
+      {
+        generatedAt: '2026-12-06T01:00:00Z',
+        version: 2,
+        stats: baseStats,
+        entries: [],
+      },
+      [evictId],
+    );
+
+    assert.equal(await getCachedBhajan(evictId), null);
+    assert.ok(await getCachedBhajan(keepId), 'Unchanged cached bhajan should survive surgical eviction');
+    resetIndexCacheMemoryForTests();
   });
 });

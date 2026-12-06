@@ -40,6 +40,61 @@ class TestIndexBuilderHash(unittest.TestCase):
         self.assertEqual(actual, expected_hash)
         self.assertEqual(actual_reversed, expected_hash)
 
+    def test_tier_a1_roman_lines_and_tier_a2_devanagari_pack(self) -> None:
+        bhajans = [
+            {
+                "id": "sundara-vinayaka",
+                "slug": "sundara-vinayaka",
+                "title": "Sundara Sundara Vinayaka",
+                "deity": "Ganesha",
+                "language": "Sanskrit / Hindi",
+                "lyricsSets": [
+                    {
+                        "language": "Roman",
+                        "script": "roman",
+                        "lines": ["Sundara Sundara Vinayaka", "Subha Mangala Dayaka Vinayaka"],
+                    },
+                    {
+                        "language": "Devanagari",
+                        "script": "devanagari",
+                        "lines": ["सुन्दर सुन्दर विनायक", "शुभ मङ्गल दायक विनायक"],
+                    },
+                ],
+                "recordings": [],
+                "metadataSource": "sairhythms_verified",
+            },
+            {
+                "id": "missing-stub",
+                "slug": "missing-stub",
+                "title": "Missing Stub",
+                "lyricsMissing": True,
+                "lyricsSets": [
+                    {
+                        "language": "Roman",
+                        "script": "roman",
+                        "lines": ["Lyrics are being curated..."],
+                    }
+                ],
+                "recordings": [],
+                "metadataSource": "youtube_sss_bhajans",
+            },
+        ]
+
+        entry = index_builder.project_bhajan_to_index_entry(bhajans[0])
+        self.assertEqual(
+            entry.get("romanLines"),
+            ["Sundara Sundara Vinayaka", "Subha Mangala Dayaka Vinayaka"],
+        )
+        missing_entry = index_builder.project_bhajan_to_index_entry(bhajans[1])
+        self.assertNotIn("romanLines", missing_entry)
+
+        deva_pack = index_builder.build_devanagari_pack(bhajans, version=70)
+        self.assertEqual(deva_pack["version"], 70)
+        self.assertEqual(
+            deva_pack["entries"],
+            {"sundara-vinayaka": ["सुन्दर सुन्दर विनायक", "शुभ मङ्गल दायक विनायक"]},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

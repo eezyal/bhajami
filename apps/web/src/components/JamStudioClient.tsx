@@ -3,7 +3,6 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { onAuthStateChanged } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
 import {
   advancePlaybackQueue,
   appendToUserQueue,
@@ -50,7 +49,9 @@ import {
   type Bhajan,
   type BhajanIndexEntry,
   type CatalogIndexPayload,
+  type CatalogMetaPayload,
   type CatalogStats,
+  type DevanagariPackPayload,
   type DevotionalSketchAsset,
   type LyricCorrection,
   type LyricsScriptKind,
@@ -76,14 +77,18 @@ import {
   consumeGoogleRedirectResult,
   getCurrentFirebaseIdToken,
   getFirebaseClientAuth,
-  getFirebaseClientFirestore,
 } from '@/lib/firebase-client';
 import {
+  evictCachedBhajans,
   getCachedBhajan,
   getCachedCatalogIndex,
+  getCachedDevaPack,
+  MAX_MEM_BHAJANS,
   setCachedBhajan,
   setCachedCatalogIndex,
+  setCachedDevaPack,
 } from '@/lib/index-cache';
+import { trackLyricsScriptSelected, trackWebPageView } from '@/lib/analytics';
 import {
   buildUserExportJson,
   deleteUserCloudData,
@@ -133,11 +138,95 @@ const RECENT_PLAYED_STORAGE_KEY = 'bhajami_recent_played_v1';
 type AppViewMode = 'home' | 'stream' | 'liked' | 'centers';
 
 interface JamStudioClientProps {
-  initialIndex: CatalogIndexPayload;
-  initialBhajan: Bhajan | null;
-  initialPendingCount: number;
+  initialIndex?: CatalogIndexPayload | null;
+  initialBhajan?: Bhajan | null;
+  initialPendingCount?: number;
   cloudMode?: boolean;
   initialShuffleSeed?: number;
+}
+
+const EMPTY_CATALOG_STATS: CatalogStats = {
+  totalBhajans: 0,
+  verifiedSaiRhythmsCount: 0,
+  totalLocalRecordings: 0,
+  bhajanDownloaderCount: 0,
+  raviMp3Count: 0,
+};
+
+const EMPTY_CATALOG_INDEX: CatalogIndexPayload = {
+  generatedAt: '',
+  version: 0,
+  stats: EMPTY_CATALOG_STATS,
+  entries: [],
+};
+
+function synthesizeTierA1Bhajan(
+  entry: BhajanIndexEntry,
+  devaPack: DevanagariPackPayload | null,
+): Bhajan {
+  const lyricsSets: Bhajan['lyricsSets'] = [];
+  if (Array.isArray(entry.romanLines) && entry.romanLines.length > 0) {
+    lyricsSets.push({
+      language: 'Roman',
+      script: 'roman',
+      lines: entry.romanLines,
+    });
+  }
+  const devaLines = devaPack?.entries?.[entry.id];
+  if (Array.isArray(devaLines) && devaLines.length > 0) {
+    lyricsSets.push({
+      language: 'Devanagari',
+      script: 'devanagari',
+      lines: devaLines,
+    });
+  }
+  return {
+    id: entry.id,
+    slug: entry.slug,
+    title: entry.title,
+    deity: entry.deity ?? null,
+    language: entry.language ?? null,
+    raga: entry.ragaName ? { name: entry.ragaName } : null,
+    beat: entry.beat ?? null,
+    tempo: entry.tempo ?? null,
+    gentsPitchRaw: entry.gentsPitchRaw ?? null,
+    ladiesPitchRaw: entry.ladiesPitchRaw ?? null,
+    lyricsSets,
+    glossary: [],
+    recordings: [],
+    metadataSource: entry.metadataSource,
+    lyricsMissing: entry.lyricsMissing,
+    matchStatus: entry.matchStatus,
+    missingFields: entry.missingFields,
+    trackType: entry.trackType,
+    slugAliases: entry.slugAliases,
+    updatedAt: entry.updatedAt,
+  };
+}
+
+function putBhajanCacheLru(
+  prev: Record<string, Bhajan>,
+  bhajan: Bhajan,
+  aliasKey: string,
+  protectedIds: ReadonlySet<string>,
+): Record<string, Bhajan> {
+  const next: Record<string, Bhajan> = { ...prev };
+  delete next[aliasKey];
+  delete next[bhajan.id];
+  next[aliasKey] = bhajan;
+  next[bhajan.id] = bhajan;
+
+  const keys = Object.keys(next);
+  if (keys.length > MAX_MEM_BHAJANS) {
+    let overflow = keys.length - MAX_MEM_BHAJANS;
+    for (const k of keys) {
+      if (overflow <= 0) break;
+      if (k === aliasKey || k === bhajan.id || protectedIds.has(k)) continue;
+      delete next[k];
+      overflow -= 1;
+    }
+  }
+  return next;
 }
 
 const DEITY_FILTERS = [
@@ -233,13 +322,19 @@ function bhajanDetailToIndexEntry(doc: Bhajan): BhajanIndexEntry {
 }
 
 export function JamStudioClient({
-  initialIndex,
-  initialBhajan,
-  initialPendingCount,
+  initialIndex = null,
+  initialBhajan = null,
+  initialPendingCount = 0,
   cloudMode = false,
   initialShuffleSeed,
 }: JamStudioClientProps) {
-  const [catalogIndex, setCatalogIndex] = useState<CatalogIndexPayload>(initialIndex);
+  const resolvedInitialIndex = initialIndex ?? EMPTY_CATALOG_INDEX;
+  const [catalogIndex, setCatalogIndex] = useState<CatalogIndexPayload>(resolvedInitialIndex);
+  const [devaPack, setDevaPack] = useState<DevanagariPackPayload | null>(null);
+  const catalogVersionRef = useRef<number>(resolvedInitialIndex.version);
+  catalogVersionRef.current = catalogIndex.version;
+  const catalogHasDevaPackRef = useRef<boolean>(false);
+  const devaFetchInFlightVersionRef = useRef<number | null>(null);
   const [bhajanCache, setBhajanCache] = useState<Record<string, Bhajan>>(() =>
     initialBhajan ? { [initialBhajan.id]: initialBhajan } : {},
   );
@@ -334,7 +429,7 @@ export function JamStudioClient({
   );
   const [streamSeed, setStreamSeed] = useState<number>(() => initialShuffleSeed ?? 1);
   const [streamQueue, setStreamQueue] = useState<BhajanIndexEntry[]>(() =>
-    buildStreamQueue(initialIndex.entries, {
+    buildStreamQueue(resolvedInitialIndex.entries, {
       mode: 'discovery',
       likedIds: [],
       languageFilter: 'sanskrit_hindi',
@@ -416,34 +511,31 @@ export function JamStudioClient({
     };
   }, [initialShuffleSeed]);
 
-  useEffect(() => {
-    let cancelled = false;
-    void fetch('/api/sketches', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { sketches?: DevotionalSketchAsset[] } | null) => {
-        if (cancelled || !data || !Array.isArray(data.sketches)) return;
-        const valid = data.sketches.filter(
-          (item) =>
-            item &&
-            typeof item.id === 'string' &&
-            isSafeSketchMaskUrl(item.lightUrl) &&
-            isSafeSketchMaskUrl(item.darkUrl),
-        );
-        if (valid.length === 0) return;
-        setSketchPool(valid);
-        try {
-          const customOnly = valid.filter((item) => item.source === 'custom');
-          window.localStorage.setItem('bhajami-sketch-pool-v1', JSON.stringify(customOnly));
-        } catch {
-          // ignore localStorage errors
-        }
-      })
-      .catch(() => {
-        // Keep built-in sketches on offline/network errors
-      });
-    return () => {
-      cancelled = true;
-    };
+  const loadSketchPool = useCallback(async (sketchRevision?: string) => {
+    try {
+      const qs = sketchRevision ? `?v=${encodeURIComponent(sketchRevision)}` : '';
+      const res = await fetch(`/api/sketches${qs}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as { sketches?: DevotionalSketchAsset[] } | null;
+      if (!data || !Array.isArray(data.sketches)) return;
+      const valid = data.sketches.filter(
+        (item) =>
+          item &&
+          typeof item.id === 'string' &&
+          isSafeSketchMaskUrl(item.lightUrl) &&
+          isSafeSketchMaskUrl(item.darkUrl),
+      );
+      if (valid.length === 0) return;
+      setSketchPool(valid);
+      try {
+        const customOnly = valid.filter((item) => item.source === 'custom');
+        window.localStorage.setItem('bhajami-sketch-pool-v1', JSON.stringify(customOnly));
+      } catch {
+        // ignore localStorage errors
+      }
+    } catch {
+      // Keep built-in sketches on offline/network errors
+    }
   }, []);
 
   const showQueueToast = useCallback((message: string) => {
@@ -492,22 +584,35 @@ export function JamStudioClient({
   }, []);
 
   useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.catalogReady =
+        catalogIndex.entries.length > 0 ? 'true' : 'false';
+    }
+  }, [catalogIndex.entries.length]);
+
+  useEffect(() => {
     installGlobalCrashActivityListeners();
     recordActivityEvent('boot', {
       platform: window.innerWidth < 768 ? 'web_mobile' : 'web_desktop',
       appVersion: '0.1.0',
       viewport: `${window.innerWidth}x${window.innerHeight}`,
       theme: document.documentElement.dataset.theme || 'stillness-minimal',
-      indexVersion: initialIndex.version,
+      indexVersion: catalogVersionRef.current,
     });
-  }, [initialIndex.version]);
+    void trackLyricsScriptSelected({
+      cloudMode,
+      script: practicePrefsRef.current.preferredScript ?? 'roman',
+      source: 'session_init',
+    });
+  }, [cloudMode]);
 
   useEffect(() => {
     if (activeView === 'stream') {
       setStreamSessionActive(true);
     }
     recordActivityEvent('nav', { view: activeView });
-  }, [activeView]);
+    void trackWebPageView({ cloudMode, view: activeView });
+  }, [activeView, cloudMode]);
 
   const handleStreamMediaModeChange = useCallback((next: StreamMediaMode) => {
     setSelectedStreamRecording(null);
@@ -905,18 +1010,18 @@ export function JamStudioClient({
   const fetchAndCacheBhajanDetail = useCallback(async (id: string, signal?: AbortSignal) => {
     if (!id) return null;
     try {
-      const res = await fetch(`/api/bhajans/${encodeURIComponent(id)}`, {
-        cache: 'no-store',
+      const ver = catalogVersionRef.current;
+      const versionQs = ver > 0 ? `?v=${ver}` : '';
+      const res = await fetch(`/api/bhajans/${encodeURIComponent(id)}${versionQs}`, {
         signal,
       });
       if (!res.ok) return null;
       const json = (await res.json()) as { bhajan?: Bhajan };
       if (!json.bhajan) return null;
-      setBhajanCache((prev) => ({
-        ...prev,
-        [id]: json.bhajan!,
-        [json.bhajan!.id]: json.bhajan!,
-      }));
+      const protectedIds = new Set<string>();
+      if (activeStreamEntryRef.current?.id) protectedIds.add(activeStreamEntryRef.current.id);
+      if (pinnedDeepLinkEntryRef.current?.id) protectedIds.add(pinnedDeepLinkEntryRef.current.id);
+      setBhajanCache((prev) => putBhajanCacheLru(prev, json.bhajan!, id, protectedIds));
       void setCachedBhajan(json.bhajan);
       return json.bhajan;
     } catch {
@@ -924,74 +1029,159 @@ export function JamStudioClient({
     }
   }, []);
 
-  const refreshCatalog = useCallback(async () => {
-    try {
-      const res = await fetch('/api/bhajans', { cache: 'no-store' });
-      if (!res.ok) return;
-      const data = (await res.json()) as CatalogIndexPayload & {
-        pendingCorrectionsCount?: number;
-      };
-      const nextPayload: CatalogIndexPayload = {
-        generatedAt: data.generatedAt,
-        version: data.version,
-        stats: data.stats as CatalogStats,
-        entries: data.entries,
-      };
-      setCatalogIndex(nextPayload);
-      void setCachedCatalogIndex(nextPayload);
-      if (typeof data.pendingCorrectionsCount === 'number') {
-        setPendingCount(data.pendingCorrectionsCount);
+  const refreshCatalog = useCallback(
+    async (options?: { targetVersion?: number; changedBhajanIds?: readonly string[] }) => {
+      try {
+        const versionQs =
+          options?.targetVersion && options.targetVersion > 0
+            ? `?v=${options.targetVersion}`
+            : '';
+        const res = await fetch(`/api/bhajans${versionQs}`);
+        if (!res.ok) return;
+        const data = (await res.json()) as CatalogIndexPayload & {
+          pendingCorrectionsCount?: number;
+        };
+        const nextPayload: CatalogIndexPayload = {
+          generatedAt: data.generatedAt,
+          version: data.version,
+          stats: data.stats as CatalogStats,
+          entries: data.entries,
+        };
+        setCatalogIndex(nextPayload);
+        void setCachedCatalogIndex(nextPayload, options?.changedBhajanIds);
+        if (options?.changedBhajanIds && options.changedBhajanIds.length > 0) {
+          const changedSet = new Set(options.changedBhajanIds);
+          setBhajanCache((prev) => {
+            let dirty = false;
+            const next = { ...prev };
+            for (const cid of changedSet) {
+              if (cid in next) {
+                delete next[cid];
+                dirty = true;
+              }
+            }
+            return dirty ? next : prev;
+          });
+          void evictCachedBhajans(options.changedBhajanIds);
+        }
+        if (typeof data.pendingCorrectionsCount === 'number') {
+          setPendingCount(data.pendingCorrectionsCount);
+        }
+        if (respondToCorrection?.bhajanId) {
+          void fetchAndCacheBhajanDetail(respondToCorrection.bhajanId);
+        }
+      } catch {
+        // Keep current catalog snapshot on offline/network errors
       }
-      if (respondToCorrection?.bhajanId) {
-        void fetchAndCacheBhajanDetail(respondToCorrection.bhajanId);
-      }
-    } catch {
-      // Keep current catalog snapshot on offline/network errors
-    }
-  }, [fetchAndCacheBhajanDetail, respondToCorrection?.bhajanId]);
+    },
+    [fetchAndCacheBhajanDetail, respondToCorrection?.bhajanId],
+  );
 
-  // Boot & check IndexedDB `bhajami_cache_v1` against Firestore `catalogMeta/latest`
+  // Lazy Tier-A2 Devanagari pack loader (fetched ONLY when a non-Roman script is requested)
+  const ensureDevaPackLoaded = useCallback(
+    async (versionHint?: number) => {
+      const targetVer = versionHint ?? catalogVersionRef.current;
+      if (targetVer <= 0 || !catalogHasDevaPackRef.current) return;
+      if (devaPack && devaPack.version === targetVer) return;
+      if (devaFetchInFlightVersionRef.current === targetVer) return;
+      devaFetchInFlightVersionRef.current = targetVer;
+      try {
+        const res = await fetch(`/api/bhajans/deva?v=${targetVer}`);
+        if (!res.ok) return;
+        const pack = (await res.json()) as DevanagariPackPayload;
+        if (pack && typeof pack.entries === 'object') {
+          setDevaPack(pack);
+          void setCachedDevaPack(pack);
+        }
+      } catch {
+        // Offline or network error — individual bhajans still hydrate lazily via /api/bhajans/[id]
+      } finally {
+        if (devaFetchInFlightVersionRef.current === targetVer) {
+          devaFetchInFlightVersionRef.current = null;
+        }
+      }
+    },
+    [devaPack],
+  );
+
+  // Local-first Phase 2 boot: IndexedDB warm hydrate -> CDN `/api/catalog-meta` -> immutable `/api/bhajans?v={N}`
   useEffect(() => {
     let cancelled = false;
     (async () => {
       if (initialBhajan) {
         void setCachedBhajan(initialBhajan);
       }
-      const cached = await getCachedCatalogIndex();
-      let currentVersion = initialIndex.version;
-      let currentEntriesCount = initialIndex.entries.length;
-      if (!cancelled && cached && cached.version > initialIndex.version) {
-        setCatalogIndex(cached);
-        currentVersion = cached.version;
-        currentEntriesCount = cached.entries.length;
-      } else {
-        void setCachedCatalogIndex(initialIndex);
+
+      const [cachedIdx, cachedDeva] = await Promise.all([
+        getCachedCatalogIndex(),
+        getCachedDevaPack(),
+      ]);
+      if (!cancelled && cachedDeva) {
+        setDevaPack(cachedDeva);
       }
 
-      if (!cloudMode) return;
-      const db = getFirebaseClientFirestore();
-      if (!db) return;
+      let currentVersion = resolvedInitialIndex.version;
+      let currentEntriesCount = resolvedInitialIndex.entries.length;
+      if (!cancelled && cachedIdx && cachedIdx.entries.length > 0 && cachedIdx.version >= currentVersion) {
+        setCatalogIndex(cachedIdx);
+        currentVersion = cachedIdx.version;
+        currentEntriesCount = cachedIdx.entries.length;
+      } else if (resolvedInitialIndex.entries.length > 0) {
+        void setCachedCatalogIndex(resolvedInitialIndex);
+      }
+
       try {
-        const snap = await getDoc(doc(db, 'catalogMeta', 'latest'));
-        if (!cancelled && snap.exists()) {
-          const data = snap.data();
-          const remoteVersion = Number(data?.version ?? 0);
-          const remoteTotal = Number(data?.stats?.totalBhajans ?? 0);
-          if (
-            remoteVersion > currentVersion ||
-            (remoteTotal > 0 && remoteTotal !== currentEntriesCount)
-          ) {
+        const metaRes = await fetch('/api/catalog-meta');
+        if (!metaRes.ok || cancelled) {
+          if (!cancelled && currentEntriesCount === 0) {
             await refreshCatalog();
           }
+          void loadSketchPool();
+          return;
         }
+        const meta = (await metaRes.json()) as CatalogMetaPayload;
+        if (cancelled) return;
+        catalogHasDevaPackRef.current = Boolean(meta.hasDevaPack);
+
+        const needsIndexFetch =
+          currentEntriesCount === 0 ||
+          (meta.version > 0 && meta.version !== currentVersion) ||
+          (meta.totalBhajans > 0 && meta.totalBhajans !== currentEntriesCount);
+
+        if (needsIndexFetch) {
+          await refreshCatalog({
+            targetVersion: meta.version,
+            changedBhajanIds: meta.changedBhajanIds,
+          });
+        }
+        void loadSketchPool(meta.sketchRevision);
       } catch {
-        // Offline or catalogMeta not yet seeded
+        if (!cancelled && currentEntriesCount === 0) {
+          await refreshCatalog();
+        }
+        void loadSketchPool();
       }
     })();
+
     return () => {
       cancelled = true;
     };
-  }, [cloudMode, initialBhajan, initialIndex, refreshCatalog]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Automatically load Tier-A2 Devanagari pack when devotee uses any non-Roman Indic script
+  useEffect(() => {
+    const activePref = urlScriptOverride ?? practicePrefs.preferredScript ?? 'roman';
+    if (
+      activePref &&
+      activePref !== 'roman' &&
+      activePref !== 'auto' &&
+      activePref !== 'japanese' &&
+      catalogIndex.version > 0
+    ) {
+      void ensureDevaPackLoaded(catalogIndex.version);
+    }
+  }, [catalogIndex.version, ensureDevaPackLoaded, practicePrefs.preferredScript, urlScriptOverride]);
 
   const likedSet = useMemo(
     () => resolveLikedSet(likedIds, catalogIndex.entries),
@@ -1237,7 +1427,12 @@ export function JamStudioClient({
   const safeStreamIdx =
     activeStreamQueue.length > 0 ? Math.min(streamIdx, activeStreamQueue.length - 1) : 0;
   const activeStreamEntry = activeUserEntry ?? (activeStreamQueue[safeStreamIdx] || null);
-  const activeStreamBhajan = activeStreamEntry ? bhajanCache[activeStreamEntry.id] || null : null;
+  const activeStreamBhajan = useMemo(() => {
+    if (!activeStreamEntry) return null;
+    const cachedFull = bhajanCache[activeStreamEntry.id];
+    if (cachedFull) return cachedFull;
+    return synthesizeTierA1Bhajan(activeStreamEntry, devaPack);
+  }, [activeStreamEntry, bhajanCache, devaPack]);
   const selectedStreamRecordingId =
     selectedStreamRecording && selectedStreamRecording.bhajanId === activeStreamEntry?.id
       ? selectedStreamRecording.recordingId
@@ -1409,7 +1604,6 @@ export function JamStudioClient({
   // Hydrate deep links for shared bhajans, playlists, projector decks, session shares & center team invites
   useEffect(() => {
     if (urlHydratedRef.current) return;
-    urlHydratedRef.current = true;
     const params = new URLSearchParams(window.location.search);
     const modeParam = params.get('mode')?.trim().toLowerCase();
     const isProjectorMode = modeParam === 'projector';
@@ -1434,6 +1628,7 @@ export function JamStudioClient({
     const sessionParam = params.get('session')?.trim();
     const teamInviteParam = params.get('teamInvite')?.trim();
     if (centerParam || teamInviteParam) {
+      urlHydratedRef.current = true;
       setCenterDeepLinkTarget({
         centerId: centerParam || undefined,
         sessionId: sessionParam || undefined,
@@ -1445,6 +1640,7 @@ export function JamStudioClient({
 
     const sessionShareParam = params.get('sessionShare')?.trim();
     if (sessionShareParam) {
+      urlHydratedRef.current = true;
       setSharedSessionView({
         shareToken: sessionShareParam,
         data: null,
@@ -1493,6 +1689,14 @@ export function JamStudioClient({
     }
 
     const sharedListParam = params.get('sharedList')?.trim();
+    const playlistParam = params.get('playlist')?.trim();
+    const bhajanParam = params.get('bhajan')?.trim();
+    if ((sharedListParam || playlistParam || bhajanParam) && catalogIndex.entries.length === 0) {
+      // Wait for local-first Tier-A1 index hydration (~30ms cold, <15ms warm IDB) before resolving catalog deep links
+      return;
+    }
+    urlHydratedRef.current = true;
+
     if (sharedListParam) {
       void fetchSharedPlaylistApi(sharedListParam)
         .then(({ playlist }) => {
@@ -1546,7 +1750,6 @@ export function JamStudioClient({
       return;
     }
 
-    const playlistParam = params.get('playlist')?.trim();
     if (playlistParam) {
       const ids = playlistParam
         .split(',')
@@ -1583,7 +1786,6 @@ export function JamStudioClient({
       return;
     }
 
-    const bhajanParam = params.get('bhajan')?.trim();
     if (bhajanParam) {
       const activateDeepLinkedBhajan = (matched: BhajanIndexEntry) => {
         void prefetchBhajanDetail(matched.id);
@@ -1780,6 +1982,11 @@ export function JamStudioClient({
       if (patch.preferredScript !== undefined) {
         setUrlScriptOverride(null);
         recordActivityEvent('script', { script: patch.preferredScript });
+        void trackLyricsScriptSelected({
+          cloudMode,
+          script: patch.preferredScript,
+          source: 'user_switch',
+        });
       }
       setPracticePrefs((prev) => {
         const next = sanitizeSyncedUserPreferences({ ...prev, ...patch });
@@ -1801,7 +2008,7 @@ export function JamStudioClient({
         scheduleCloudSync();
       }
     },
-    [applySyncedThemeLocally, scheduleCloudSync],
+    [applySyncedThemeLocally, cloudMode, scheduleCloudSync],
   );
 
   const handleExportUserData = useCallback(() => {
@@ -2355,7 +2562,7 @@ export function JamStudioClient({
     respondToCorrection?.bhajanId ||
     correctionTargetId ||
     initialBhajan?.id ||
-    initialIndex.entries[0]?.id ||
+    catalogIndex.entries[0]?.id ||
     '';
   const targetIndexEntry = useMemo(
     () => (targetId ? catalogIndex.entries.find((e) => e.id === targetId) ?? null : null),
@@ -2365,25 +2572,8 @@ export function JamStudioClient({
     if (!targetId) return undefined;
     if (bhajanCache[targetId]) return bhajanCache[targetId];
     if (!targetIndexEntry) return undefined;
-    return {
-      id: targetIndexEntry.id,
-      slug: targetIndexEntry.slug,
-      title: targetIndexEntry.title,
-      deity: targetIndexEntry.deity ?? null,
-      language: targetIndexEntry.language ?? null,
-      raga: targetIndexEntry.ragaName ? { name: targetIndexEntry.ragaName } : null,
-      beat: targetIndexEntry.beat ?? null,
-      tempo: targetIndexEntry.tempo ?? null,
-      lyricsSets: [],
-      glossary: [],
-      recordings: [],
-      lyricsMissing: targetIndexEntry.lyricsMissing,
-      matchStatus: targetIndexEntry.matchStatus,
-      missingFields: targetIndexEntry.missingFields,
-      metadataSource: targetIndexEntry.metadataSource,
-      trackType: targetIndexEntry.trackType,
-    };
-  }, [bhajanCache, targetId, targetIndexEntry]);
+    return synthesizeTierA1Bhajan(targetIndexEntry, devaPack);
+  }, [bhajanCache, devaPack, targetId, targetIndexEntry]);
 
   const handleOpenSuggestLyrics = useCallback(
     (
@@ -3479,6 +3669,17 @@ export function JamStudioClient({
             sameRagaEntries={currentSameRagaEntries}
             similarRecs={similarRecs}
             preferredScript={urlScriptOverride ?? practicePrefs.preferredScript ?? 'auto'}
+            onScriptViewed={(script) => {
+              recordActivityEvent('script', { script });
+              void trackLyricsScriptSelected({
+                cloudMode,
+                script,
+                source: 'user_switch',
+              });
+              if (script !== 'roman' && script !== 'japanese') {
+                void ensureDevaPackLoaded(catalogIndex.version);
+              }
+            }}
             showMeaning={practicePrefs.showMeaning ?? true}
             preferredPitchVoice={practicePrefs.preferredPitchVoice ?? 'both'}
             lyricsFontSizeOverride={practicePrefs.fontSize}

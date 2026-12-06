@@ -23,9 +23,19 @@ export async function GET(request: NextRequest) {
     .slice(0, 12);
   const etag = `W/"v${index.version}-${hash}"`;
 
+  const rawV =
+    request?.nextUrl?.searchParams.get('v') ??
+    (request?.url ? new URL(request.url).searchParams.get('v') : null) ??
+    '';
+  const requestedV = Number(rawV);
+  const isImmutableVersion =
+    Number.isInteger(requestedV) && requestedV > 0 && requestedV === index.version;
+
   const cacheHeaders = {
     ETag: etag,
-    'Cache-Control': 'public, max-age=60, stale-while-revalidate=300',
+    'Cache-Control': isImmutableVersion
+      ? 'public, max-age=31536000, s-maxage=31536000, immutable'
+      : 'public, max-age=60, s-maxage=300, stale-while-revalidate=600',
   };
 
   if (request.headers.get('if-none-match') === etag) {
