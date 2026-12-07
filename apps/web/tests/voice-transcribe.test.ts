@@ -54,16 +54,21 @@ test('transcribeVoiceAudio succeeds on primary model and sends inline base64 aud
   resetVoiceDailyCapForTests();
   let capturedUrl = '';
   let capturedModel = '';
+  let capturedInputType = '';
   let capturedMime = '';
 
   const mockFetch: typeof fetch = async (input, init) => {
     capturedUrl = String(input);
     const body = JSON.parse(String(init?.body ?? '{}')) as {
       model?: string;
-      input?: Array<{ type?: string; mime_type?: string }>;
+      input?: Array<{
+        type?: string;
+        content?: Array<{ type?: string; mime_type?: string }>;
+      }>;
     };
     capturedModel = body.model ?? '';
-    capturedMime = body.input?.[0]?.mime_type ?? '';
+    capturedInputType = body.input?.[0]?.type ?? '';
+    capturedMime = body.input?.[0]?.content?.[0]?.mime_type ?? '';
     return new Response(
       JSON.stringify({
         output_text: '{"transcript":"Play Nataraja","alternates":["Play Nataraja bhajan"]}',
@@ -82,6 +87,7 @@ test('transcribeVoiceAudio succeeds on primary model and sends inline base64 aud
 
   assert.equal(capturedUrl, 'https://generativelanguage.googleapis.com/v1/interactions');
   assert.equal(capturedModel, 'gemini-3.5-flash-lite');
+  assert.equal(capturedInputType, 'user_input');
   assert.equal(capturedMime, 'audio/webm');
   assert.deepEqual(res, {
     ok: true,

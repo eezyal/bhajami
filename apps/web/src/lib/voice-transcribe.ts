@@ -298,6 +298,20 @@ export type VoiceTranscribeResult =
       error: string;
     };
 
+function resolveVoiceGenerationConfig(
+  model: string,
+  includeThinkingLevel: boolean,
+): Record<string, unknown> {
+  const isFlashLite = model.toLowerCase().includes('flash-lite');
+  const config: Record<string, unknown> = {
+    max_output_tokens: isFlashLite ? 200 : 512,
+  };
+  if (includeThinkingLevel) {
+    config.thinking_level = isFlashLite ? 'minimal' : 'low';
+  }
+  return config;
+}
+
 async function callGeminiVoiceInteraction(params: {
   fetchFn: typeof fetch;
   apiKey: string;
@@ -307,16 +321,14 @@ async function callGeminiVoiceInteraction(params: {
   prompt: string;
   includeThinkingLevel: boolean;
   timeoutMs: number;
-}): Promise<{ ok: true; body: unknown } | { ok: false; status: number }> {
+}): Promise<{ ok: true; body: unknown } | { ok: false; status: number; detail?: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), params.timeoutMs);
 
-  const generationConfig: Record<string, unknown> = {
-    max_output_tokens: 140,
-  };
-  if (params.includeThinkingLevel) {
-    generationConfig.thinking_level = 'minimal';
-  }
+  const generationConfig = resolveVoiceGenerationConfig(
+    params.model,
+    params.includeThinkingLevel,
+  );
 
   try {
     const res = await params.fetchFn(GEMINI_INTERACTIONS_URL, {
@@ -331,13 +343,18 @@ async function callGeminiVoiceInteraction(params: {
         store: false,
         input: [
           {
-            type: 'audio',
-            data: params.audioBase64,
-            mime_type: params.mimeType,
-          },
-          {
-            type: 'text',
-            text: params.prompt,
+            type: 'user_input',
+            content: [
+              {
+                type: 'audio',
+                data: params.audioBase64,
+                mime_type: params.mimeType,
+              },
+              {
+                type: 'text',
+                text: params.prompt,
+              },
+            ],
           },
         ],
         generation_config: generationConfig,
@@ -346,12 +363,22 @@ async function callGeminiVoiceInteraction(params: {
     });
 
     if (!res.ok) {
-      return { ok: false, status: res.status };
+      let detail = '';
+      try {
+        detail = (await res.text()).replace(/\s+/g, ' ').trim().slice(0, 240);
+      } catch {
+        detail = '';
+      }
+      return { ok: false, status: res.status, detail };
     }
     const body = (await res.json()) as unknown;
     return { ok: true, body };
-  } catch {
-    return { ok: false, status: 0 };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      detail: err instanceof Error ? err.message.slice(0, 240) : '',
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -457,7 +484,9 @@ export async function transcribeVoiceAudio(params: {
         route: 'voice-transcribe',
         errCode: `gemini_http_${attempt.status}`,
         httpStatus: attempt.status,
-        message: `Voice transcription failed on model=${model} (status=${attempt.status})`,
+        message: `Voice transcription failed on model=${model} (status=${attempt.status})${
+          attempt.detail ? `: ${attempt.detail}` : ''
+        }`,
       });
       continue;
     }
