@@ -24,6 +24,10 @@ export interface YouTubeSegmentPlayerProps {
   onEnded?: () => void;
   onPlayStateChange?: (playing: boolean) => void;
   onProgressChange?: (currentSec: number, durationSec: number) => void;
+  /** Seconds (relative to the segment start) to start the very first load at, e.g. from a share link `t=`. */
+  initialOffsetSec?: number;
+  /** Fired when autoplay was requested but the browser blocked unmuted playback (no user gesture yet). */
+  onAutoplayBlocked?: () => void;
 }
 
 interface YTPlayerInstance {
@@ -196,6 +200,8 @@ export const YouTubeSegmentPlayer = forwardRef<
     onEnded,
     onPlayStateChange,
     onProgressChange,
+    initialOffsetSec = 0,
+    onAutoplayBlocked,
   },
   ref,
 ) {
@@ -222,6 +228,11 @@ export const YouTubeSegmentPlayer = forwardRef<
   onProgressChangeRef.current = onProgressChange;
   const autoPlayRef = useRef(autoPlay);
   autoPlayRef.current = autoPlay;
+  const initialOffsetRef = useRef(initialOffsetSec);
+  initialOffsetRef.current =
+    Number.isFinite(initialOffsetSec) && initialOffsetSec > 0 ? Math.floor(initialOffsetSec) : 0;
+  const onAutoplayBlockedRef = useRef(onAutoplayBlocked);
+  onAutoplayBlockedRef.current = onAutoplayBlocked;
 
   const [embedBlocked, setEmbedBlocked] = useState(embeddable === false);
   const [appliedRate, setAppliedRate] = useState(1.0);
@@ -262,7 +273,9 @@ export const YouTubeSegmentPlayer = forwardRef<
           : 0;
     knownDurationRef.current = initialDur;
     setSeekReload(null);
-    onProgressChangeRef.current?.(0, initialDur);
+    const offset = initialOffsetRef.current;
+    const startRel = offset > 0 ? (initialDur > 0 ? Math.min(offset, initialDur) : offset) : 0;
+    onProgressChangeRef.current?.(startRel, initialDur);
   }, [baseStartSec, endSec, fallbackDurationSec, videoId]);
 
   useImperativeHandle(
@@ -367,8 +380,17 @@ export const YouTubeSegmentPlayer = forwardRef<
     let playerInstance: YTPlayerInstance | null = null;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     let readyProbeTimer: ReturnType<typeof setTimeout> | null = null;
+    let autoplayProbeTimer: ReturnType<typeof setTimeout> | null = null;
+    let mountStartAbs = 0;
     playerReadyRef.current = false;
     const containerEl = hostRef.current;
+
+    const clearAutoplayProbe = () => {
+      if (autoplayProbeTimer) {
+        clearTimeout(autoplayProbeTimer);
+        autoplayProbeTimer = null;
+      }
+    };
 
     const emitProgressFromPlayer = (target: YTPlayerInstance | null) => {
       if (cancelled || !target) return;
@@ -392,7 +414,17 @@ export const YouTubeSegmentPlayer = forwardRef<
         }
         const rawCur = target.getCurrentTime?.() ?? 0;
         if (!Number.isFinite(rawCur)) return;
-        const relCur = Math.max(0, rawCur - baseStartSec);
+        let state: number | undefined;
+        try {
+          state = target.getPlayerState?.();
+        } catch {
+          state = undefined;
+        }
+        // Before playback starts the player may report 0 even though it is cued at `start`;
+        // keep the cued position so a shared `t=` offset stays visible on the seek bar.
+        const notStarted = state === undefined || state === -1 || state === 5;
+        const effectiveCur = notStarted ? Math.max(rawCur, mountStartAbs) : rawCur;
+        const relCur = Math.max(0, effectiveCur - baseStartSec);
         const clampedCur = resolvedDur > 0 ? Math.min(relCur, resolvedDur) : relCur;
         onProgressChangeRef.current?.(clampedCur, resolvedDur);
       } catch {
@@ -425,7 +457,10 @@ export const YouTubeSegmentPlayer = forwardRef<
       containerEl.appendChild(mountTarget);
 
       const shouldAutoPlay = seekReload ? seekReload.autoplay : autoPlayRef.current;
-      const mountStartSec = seekReload ? seekReload.startSec : Math.floor(baseStartSec);
+      const mountStartSec = seekReload
+        ? seekReload.startSec
+        : Math.floor(baseStartSec + initialOffsetRef.current);
+      mountStartAbs = mountStartSec;
       const playerVars: Record<string, string | number> = {
         rel: 0,
         modestbranding: 1,
@@ -461,11 +496,38 @@ export const YouTubeSegmentPlayer = forwardRef<
             const snapped = snapPlaybackRate(playbackRateRef.current, rates);
             try {
               ev.target.setPlaybackRate(snapped);
-              if (shouldAutoPlay) {
-                ev.target.playVideo?.();
-              }
             } catch {
               // ignore unsupported rate error on live streams
+            }
+            if (shouldAutoPlay) {
+              try {
+                ev.target.playVideo?.();
+              } catch {
+                // ignore
+              }
+              // Browsers block unmuted autoplay until the user interacts with the page (e.g. a
+              // freshly opened share link). Detect that so the UI shows Play + a tap-to-start
+              // prompt instead of a misleading Pause button.
+              let bufferingChecks = 0;
+              const probeAutoplay = () => {
+                autoplayProbeTimer = null;
+                if (cancelled || isPlayingRef.current) return;
+                let st: number | undefined;
+                try {
+                  st = ev.target.getPlayerState?.();
+                } catch {
+                  st = undefined;
+                }
+                if (st === 1 || st === 0) return;
+                if (st === 3 && bufferingChecks < 3) {
+                  bufferingChecks += 1;
+                  autoplayProbeTimer = setTimeout(probeAutoplay, 2500);
+                  return;
+                }
+                onAutoplayBlockedRef.current?.();
+              };
+              clearAutoplayProbe();
+              autoplayProbeTimer = setTimeout(probeAutoplay, 3000);
             }
             setAppliedRate(snapped);
             emitProgressFromPlayer(ev.target);
@@ -477,6 +539,7 @@ export const YouTubeSegmentPlayer = forwardRef<
             if (cancelled) return;
             if (ev.data === 1) {
               isPlayingRef.current = true;
+              clearAutoplayProbe();
               onPlayStateChangeRef.current?.(true);
               emitProgressFromPlayer(ev.target);
               startPolling(ev.target);
@@ -509,6 +572,7 @@ export const YouTubeSegmentPlayer = forwardRef<
       playerReadyRef.current = false;
       isPlayingRef.current = false;
       stopPolling();
+      clearAutoplayProbe();
       if (readyProbeTimer) {
         clearTimeout(readyProbeTimer);
         readyProbeTimer = null;

@@ -13,10 +13,12 @@ import {
   generateSetlistId,
   hasDistinctSecondaryScript,
   MAX_SETLIST_ITEMS,
+  parseShareViewParams,
   reorderSetlistItems,
   resolveMobileProjectorViewport,
   resolveProjectorStageDimensions,
   resolveSecondaryScriptIndex,
+  resolveSharePlayFlag,
   resolveSlideshowLayout,
   sanitizeUserSetlist,
 } from '../src/setlists';
@@ -397,4 +399,90 @@ test('resolveProjectorStageDimensions frames 16:9 / 6:4 stages and balances bord
     assert.ok(mobLand.artworkSizePx > 0);
     assert.ok(mobLand.lyricsWidthPx >= 220);
   }
+});
+
+test('share links round-trip projector view state, playback position, version & playlist slide', () => {
+  const bhajanUrl = buildBhajanShareUrl('https://bhajamisai.app/', {
+    bhajanId: 'mata-jagadambe',
+    mode: 'projector',
+    play: resolveSharePlayFlag({ isPlaying: false, startSec: 75.8 }),
+    view: {
+      script: 'telugu',
+      dualScript: true,
+      aspectRatio: '16:9',
+      showMeaning: false,
+      startSec: 75.8,
+      recordingId: 'sair_yt_AUBEIpHMibM',
+      slideIndex: 3,
+    },
+  });
+  const parsedUrl = new URL(bhajanUrl);
+  assert.equal(parsedUrl.searchParams.get('bhajan'), 'mata-jagadambe');
+  assert.equal(parsedUrl.searchParams.get('mode'), 'projector');
+  assert.equal(parsedUrl.searchParams.get('script'), 'telugu');
+  assert.equal(parsedUrl.searchParams.get('play'), '0');
+  assert.equal(parsedUrl.searchParams.get('dual'), '1');
+  assert.equal(parsedUrl.searchParams.get('ratio'), '16x9');
+  assert.equal(parsedUrl.searchParams.get('meaning'), '0');
+  assert.equal(parsedUrl.searchParams.get('t'), '75');
+  assert.equal(parsedUrl.searchParams.get('rec'), 'sair_yt_AUBEIpHMibM');
+  // Single-bhajan links never carry a playlist slide index
+  assert.equal(parsedUrl.searchParams.get('i'), null);
+
+  assert.deepEqual(parseShareViewParams(parsedUrl.searchParams), {
+    dualScript: true,
+    aspectRatio: '16:9',
+    showMeaning: false,
+    startSec: 75,
+    recordingId: 'sair_yt_AUBEIpHMibM',
+  });
+
+  // Playing (or position 0) keeps play=1; paused at a position opens paused at that position
+  assert.equal(resolveSharePlayFlag({ isPlaying: true, startSec: 75 }), true);
+  assert.equal(resolveSharePlayFlag({ isPlaying: false, startSec: 0 }), true);
+  assert.equal(resolveSharePlayFlag({ isPlaying: false, startSec: 12 }), false);
+
+  const playlistUrl = new URL(
+    buildInlinePlaylistShareUrl('https://bhajamisai.app', {
+      title: 'Thursday Bhajans',
+      bhajanIds: ['a', 'b', 'c'],
+      mode: 'projector',
+      view: { script: 'devanagari', aspectRatio: '6:4', slideIndex: 2, startSec: 30 },
+    }),
+  );
+  assert.equal(playlistUrl.searchParams.get('playlist'), 'a,b,c');
+  assert.equal(playlistUrl.searchParams.get('script'), 'devanagari');
+  assert.equal(playlistUrl.searchParams.get('ratio'), '6x4');
+  assert.equal(playlistUrl.searchParams.get('i'), '2');
+  assert.equal(playlistUrl.searchParams.get('t'), '30');
+  assert.equal(playlistUrl.searchParams.get('play'), null);
+  assert.deepEqual(parseShareViewParams(playlistUrl.searchParams), {
+    aspectRatio: '6:4',
+    startSec: 30,
+    slideIndex: 2,
+  });
+
+  const sharedListUrl = new URL(
+    buildSharedPlaylistUrl('https://bhajamisai.app', {
+      shareId: 'sh-9',
+      mode: 'projector',
+      play: false,
+      view: { dualScript: true, slideIndex: 1 },
+    }),
+  );
+  assert.equal(sharedListUrl.searchParams.get('play'), '0');
+  assert.equal(sharedListUrl.searchParams.get('dual'), '1');
+  assert.equal(sharedListUrl.searchParams.get('i'), '1');
+
+  // Hostile / malformed params are ignored
+  assert.deepEqual(
+    parseShareViewParams(
+      new URLSearchParams('t=-5&rec=<script>&i=9999&ratio=4x3&dual=maybe&meaning=nah'),
+    ),
+    {},
+  );
+  assert.deepEqual(parseShareViewParams(new URLSearchParams('t=90s&ratio=16:9')), {
+    startSec: 90,
+    aspectRatio: '16:9',
+  });
 });

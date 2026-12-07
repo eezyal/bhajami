@@ -48,6 +48,14 @@ const PROJECTOR_RATIO_OPTIONS: ReadonlyArray<{ value: ProjectorAspectRatio; labe
   { value: '6:4', label: '6:4' },
 ];
 
+export interface ProjectorShareViewState {
+  script: string | null;
+  dualScript: boolean;
+  aspectRatio: ProjectorAspectRatio;
+  showMeaning: boolean;
+  slideIndex: number;
+}
+
 interface SlideshowOverlayProps {
   open: boolean;
   onClose: () => void;
@@ -70,7 +78,15 @@ interface SlideshowOverlayProps {
   sessionMode?: boolean;
   alternates?: readonly SetlistItem[];
   onActiveSlotChange?: (slotId: string | null) => void;
-  onShareDeck?: (context: { items: readonly SetlistItem[]; activeBhajanId: string | null }) => void;
+  onShareDeck?: (context: {
+    items: readonly SetlistItem[];
+    activeBhajanId: string | null;
+    view: ProjectorShareViewState;
+  }) => void;
+  /** Viewer state restored from a share link (dual script, aspect ratio, meaning toggle). */
+  initialDualScript?: boolean;
+  initialAspectRatio?: ProjectorAspectRatio;
+  initialShowMeaning?: boolean;
   activeStreamEntry?: BhajanIndexEntry | null;
   upcomingStreamEntries?: readonly BhajanIndexEntry[];
   streamPositionLabel?: string | null;
@@ -116,6 +132,9 @@ export function SlideshowOverlay({
   onSelectRecording,
   autoplayBlocked = false,
   sketchPool,
+  initialDualScript,
+  initialAspectRatio,
+  initialShowMeaning,
 }: SlideshowOverlayProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
@@ -196,13 +215,25 @@ export function SlideshowOverlay({
     if (!open) return;
     const bounded = Math.max(0, Math.min(items.length - 1, initialIndex));
     setSlideIndex(bounded);
-    setShowMeaning(showMeaningDefault);
+    setShowMeaning(initialShowMeaning ?? showMeaningDefault);
     setBlackout(false);
     setMobileControlsOpen(false);
     setLineupDrawerOpen(false);
     setQuickInsertQuery('');
     setFontOffset(0);
-  }, [initialIndex, items.length, open, showMeaningDefault]);
+  }, [initialIndex, initialShowMeaning, items.length, open, showMeaningDefault]);
+
+  // Restore shared-link viewer state (dual script + aspect ratio) without overwriting the
+  // recipient's saved aspect-ratio preference in localStorage.
+  useEffect(() => {
+    if (!open) return;
+    if (typeof initialDualScript === 'boolean') {
+      setDualScript(initialDualScript);
+    }
+    if (initialAspectRatio) {
+      setAspectRatio(initialAspectRatio);
+    }
+  }, [initialAspectRatio, initialDualScript, open]);
 
   useEffect(() => {
     if (!open || typeof window === 'undefined') return;
@@ -455,6 +486,23 @@ export function SlideshowOverlay({
   const secondarySet =
     secondaryScriptIdx !== null ? lyricsSets[secondaryScriptIdx] ?? null : null;
   const scriptFallbackNotice = getPreferredScriptFallbackNotice(lyricsSets, activeScriptPrefKey);
+
+  const buildShareView = (): ProjectorShareViewState => {
+    // If the preferred script is unavailable on this slide, keep sharing the preference
+    // (so other slides in a playlist still open in it); otherwise share the visible script.
+    const visibleScript = primarySet?.script ?? null;
+    const script =
+      scriptFallbackNotice && activeScriptPrefKey && activeScriptPrefKey !== 'auto'
+        ? activeScriptPrefKey
+        : visibleScript;
+    return {
+      script,
+      dualScript: Boolean(dualScript && secondarySet),
+      aspectRatio,
+      showMeaning,
+      slideIndex: followStream ? 0 : safeIdx,
+    };
+  };
 
   const { isCompactMobile, isForcedLandscape, effectiveWidth, effectiveHeight } = useMemo(
     () => resolveMobileProjectorViewport(viewport.width, viewport.height),
@@ -1188,15 +1236,7 @@ export function SlideshowOverlay({
                   data-play-toggle="true"
                   className="btn btn-sm btn-primary"
                   onClick={onTogglePlayPause}
-                  aria-label={
-                    activeMediaKind === 'youtube'
-                      ? isPlaying
-                        ? 'Pause video'
-                        : 'Play video'
-                      : isPlaying
-                        ? 'Pause audio'
-                        : 'Play audio'
-                  }
+                  aria-label={isPlaying ? 'Pause' : 'Play'}
                 >
                   {isPlaying ? '⏸' : '▶'}
                 </button>
@@ -1362,7 +1402,7 @@ export function SlideshowOverlay({
                 <button
                   type="button"
                   className="btn btn-sm"
-                  onClick={() => onShareDeck({ items: deckItems, activeBhajanId: liveBhajanId })}
+                  onClick={() => onShareDeck({ items: deckItems, activeBhajanId: liveBhajanId, view: buildShareView() })}
                 >
                   ↗ Share
                 </button>
@@ -1534,7 +1574,7 @@ export function SlideshowOverlay({
             <button
               type="button"
               className="btn btn-sm"
-              onClick={() => onShareDeck({ items: deckItems, activeBhajanId: liveBhajanId })}
+              onClick={() => onShareDeck({ items: deckItems, activeBhajanId: liveBhajanId, view: buildShareView() })}
               title="Share projector link"
             >
               ↗ Share
@@ -1598,7 +1638,7 @@ export function SlideshowOverlay({
                 className="slideshow-autoplay-pill"
                 onClick={onTogglePlayPause}
               >
-                ▶ Tap anywhere or click to start audio
+                ▶ Tap anywhere to play
               </button>
             )}
 
@@ -1673,13 +1713,7 @@ export function SlideshowOverlay({
                   className="btn btn-sm btn-primary"
                   onClick={onTogglePlayPause}
                 >
-                  {activeMediaKind === 'youtube'
-                    ? isPlaying
-                      ? '⏸ Pause Video'
-                      : '▶ Play Video'
-                    : isPlaying
-                      ? '⏸ Pause Audio'
-                      : '▶ Play Audio'}
+                  {isPlaying ? '⏸ Pause' : '▶ Play'}
                 </button>
               )
             )}

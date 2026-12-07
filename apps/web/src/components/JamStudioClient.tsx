@@ -8,6 +8,7 @@ import {
   appendToUserQueue,
   buildBhajanShareUrl,
   buildInlinePlaylistShareUrl,
+  resolveSharePlayFlag,
   buildSessionShareUrl,
   buildSharedPlaylistUrl,
   buildStreamQueue,
@@ -34,6 +35,7 @@ import {
   mergeRecentlyPlayedIds,
   mergeUserPreferencesOnSignIn,
   normalizeRagaKey,
+  parseShareViewParams,
   pickStreamRecording,
   pinEntryAtQueueFront,
   projectAlternateSessionSlotsToSlideshowItems,
@@ -57,6 +59,7 @@ import {
   type LyricsScriptKind,
   type PreferredScriptPreference,
   type SetlistItem,
+  type ShareViewState,
   type StreamLanguageFilter,
   type StreamMediaMode,
   type StreamModeKind,
@@ -411,6 +414,13 @@ export function JamStudioClient({
     centerId?: string;
     sessionId?: string;
     isLiveSession?: boolean;
+    initialDualScript?: boolean;
+    initialAspectRatio?: 'auto' | '16:9' | '6:4';
+    initialShowMeaning?: boolean;
+  } | null>(null);
+  const [shareStartPosition, setShareStartPosition] = useState<{
+    bhajanId: string;
+    sec: number;
   } | null>(null);
   const [centerDeepLinkTarget, setCenterDeepLinkTarget] = useState<{
     centerId?: string;
@@ -1364,6 +1374,15 @@ export function JamStudioClient({
     });
 
     if (isMountSeedRandomization || isCatalogOnlyRefresh) {
+      // A temporary/shared playlist owns `streamIdx`; refreshing the background radio queue must
+      // not jump the devotee back to the first bhajan (e.g. a shared playlist opened at slide `i`).
+      if (tempPlaylistRef.current) {
+        if (isMountSeedRandomization) {
+          mountRandomSeedRef.current = null;
+        }
+        setStreamQueue(nextQueue);
+        return;
+      }
       if (pinnedDeepLinkEntryRef.current) {
         const pinnedTarget = pinnedDeepLinkEntryRef.current;
         const latestPinned =
@@ -1482,6 +1501,8 @@ export function JamStudioClient({
     () => pickStreamRecording(activeStreamBhajan, streamMediaMode, selectedStreamRecordingId),
     [activeStreamBhajan, selectedStreamRecordingId, streamMediaMode],
   );
+  const activeStreamRecPickRef = useRef(activeStreamRecPick);
+  activeStreamRecPickRef.current = activeStreamRecPick;
 
   const currentSameRagaEntries = useMemo(
     () => computeSameRagaEntries(activeStreamEntry, catalogIndex.entries, 12),
@@ -1673,6 +1694,27 @@ export function JamStudioClient({
     } else if (playParam === '1' || playParam === 'true') {
       setStreamAutoPlay(true);
     }
+    const playDisabled = playParam === '0' || playParam === 'false';
+
+    // Viewer state carried by share links (dual script, aspect ratio, meaning, position, version, slide)
+    const shareView = parseShareViewParams(params);
+    const slideshowShareExtras = {
+      ...(typeof shareView.dualScript === 'boolean' ? { initialDualScript: shareView.dualScript } : {}),
+      ...(shareView.aspectRatio ? { initialAspectRatio: shareView.aspectRatio } : {}),
+      ...(typeof shareView.showMeaning === 'boolean'
+        ? { initialShowMeaning: shareView.showMeaning }
+        : {}),
+    };
+    const applySharedPlayback = (bhajanId: string) => {
+      if (shareView.recordingId) {
+        setSelectedStreamRecording({ bhajanId, recordingId: shareView.recordingId });
+      }
+      if (shareView.startSec) {
+        setShareStartPosition({ bhajanId, sec: shareView.startSec });
+      }
+    };
+    // A paused-at-position projector link still needs the stream session so the seek bar + Play resume there
+    const shouldStartProjectorSession = !playDisabled || Boolean(shareView.startSec);
 
     const centerParam = params.get('center')?.trim();
     const sessionParam = params.get('session')?.trim();
@@ -1754,23 +1796,40 @@ export function JamStudioClient({
           const matchedEntries = playlist.items
             .map((item) => findBhajanIndexEntryByParam(catalogIndex.entries, item.bhajanId))
             .filter((e): e is BhajanIndexEntry => Boolean(e));
+          const startSlide = Math.max(
+            0,
+            Math.min(playlist.items.length - 1, shareView.slideIndex ?? 0),
+          );
+          const startItemEntry = findBhajanIndexEntryByParam(
+            catalogIndex.entries,
+            playlist.items[startSlide]?.bhajanId ?? '',
+          );
+          const startStreamIdx = Math.max(
+            0,
+            startItemEntry ? matchedEntries.findIndex((e) => e.id === startItemEntry.id) : 0,
+          );
+          const startEntry = matchedEntries[startStreamIdx];
           if (isProjectorMode) {
-            if (matchedEntries.length > 0 && playParam !== '0' && playParam !== 'false') {
+            if (matchedEntries.length > 0 && shouldStartProjectorSession) {
               setTempPlaylist({
                 label: playlist.title,
                 entries: matchedEntries,
                 shuffleSeed: 0,
               });
-              setStreamIdx(0);
+              setStreamIdx(startStreamIdx);
               setActiveUserEntry(null);
               setStreamSessionActive(true);
-              void prefetchBhajanDetail(matchedEntries[0].id);
+              if (startEntry) {
+                applySharedPlayback(startEntry.id);
+                void prefetchBhajanDetail(startEntry.id);
+              }
             }
             setSlideshowState({
               open: true,
               deckTitle: playlist.title,
               items: playlist.items,
-              initialIndex: 0,
+              initialIndex: startSlide,
+              ...slideshowShareExtras,
             });
             return;
           }
@@ -1780,17 +1839,21 @@ export function JamStudioClient({
               entries: matchedEntries,
               shuffleSeed: 0,
             });
-            setStreamIdx(0);
+            setStreamIdx(startStreamIdx);
             setActiveUserEntry(null);
             setStreamSessionActive(true);
             setActiveView('stream');
-            void prefetchBhajanDetail(matchedEntries[0].id);
+            if (startEntry) {
+              applySharedPlayback(startEntry.id);
+              void prefetchBhajanDetail(startEntry.id);
+            }
           } else {
             setSlideshowState({
               open: true,
               deckTitle: playlist.title,
               items: playlist.items,
-              initialIndex: 0,
+              initialIndex: startSlide,
+              ...slideshowShareExtras,
             });
           }
         })
@@ -1810,27 +1873,32 @@ export function JamStudioClient({
         .filter((e): e is BhajanIndexEntry => Boolean(e));
       if (matched.length > 0) {
         const titleParam = params.get('title')?.trim() || `Shared Playlist (${matched.length})`;
+        const startIdx = Math.max(0, Math.min(matched.length - 1, shareView.slideIndex ?? 0));
+        const startEntry = matched[startIdx];
         if (isProjectorMode) {
-          if (playParam !== '0' && playParam !== 'false') {
+          if (shouldStartProjectorSession) {
             setTempPlaylist({ label: titleParam, entries: matched, shuffleSeed: 0 });
-            setStreamIdx(0);
+            setStreamIdx(startIdx);
             setActiveUserEntry(null);
             setStreamSessionActive(true);
-            void prefetchBhajanDetail(matched[0].id);
+            applySharedPlayback(startEntry.id);
+            void prefetchBhajanDetail(startEntry.id);
           }
           setSlideshowState({
             open: true,
             deckTitle: titleParam,
             items: matched.map((e) => ({ bhajanId: e.id, titleFallback: e.title })),
-            initialIndex: 0,
+            initialIndex: startIdx,
+            ...slideshowShareExtras,
           });
         } else {
           setTempPlaylist({ label: titleParam, entries: matched, shuffleSeed: 0 });
-          setStreamIdx(0);
+          setStreamIdx(startIdx);
           setActiveUserEntry(null);
           setStreamSessionActive(true);
           setActiveView('stream');
-          void prefetchBhajanDetail(matched[0].id);
+          applySharedPlayback(startEntry.id);
+          void prefetchBhajanDetail(startEntry.id);
         }
       }
       return;
@@ -1845,6 +1913,7 @@ export function JamStudioClient({
         setStreamQueue((prev) => pinEntryAtQueueFront(prev, matched));
         setStreamIdx(0);
         setStreamSessionActive(true);
+        applySharedPlayback(matched.id);
         if (isProjectorMode) {
           setSlideshowState({
             open: true,
@@ -1858,6 +1927,7 @@ export function JamStudioClient({
             ],
             initialIndex: 0,
             followStream: true,
+            ...slideshowShareExtras,
           });
         } else {
           setActiveView('stream');
@@ -2264,14 +2334,44 @@ export function JamStudioClient({
     [showQueueToast],
   );
 
+  /**
+   * Captures the live playback state for a bhajan being shared (position, play/pause, chosen
+   * recording version) so the recipient resumes exactly where the sender is.
+   */
+  const getSharePlaybackState = useCallback(
+    (bhajanId: string): { startSec: number | null; isPlaying: boolean; recordingId: string | null; script: string | null } | null => {
+      if (activeStreamEntryRef.current?.id !== bhajanId) return null;
+      const snap = streamViewRef.current?.getShareSnapshot();
+      const pick = activeStreamRecPickRef.current;
+      const recId = pick.recording?.id ?? null;
+      return {
+        startSec: snap && snap.currentSec >= 1 ? Math.floor(snap.currentSec) : null,
+        isPlaying: Boolean(snap?.isPlaying),
+        recordingId: recId && recId !== pick.defaultRecordingId ? recId : null,
+        script: snap?.script ?? null,
+      };
+    },
+    [],
+  );
+
   const shareCurrentBhajan = useCallback(
     async (mode: 'stream' | 'projector' = 'stream') => {
       const active = activeStreamEntryRef.current;
       if (!active || typeof window === 'undefined') return;
+      const playback = getSharePlaybackState(active.id);
       const url = buildBhajanShareUrl(window.location.origin, {
         bhajanId: active.id,
         mode,
         script: practicePrefsRef.current.preferredScript,
+        play: resolveSharePlayFlag({
+          isPlaying: playback?.isPlaying ?? false,
+          startSec: playback?.startSec,
+        }),
+        view: {
+          script: playback?.script ?? practicePrefsRef.current.preferredScript ?? null,
+          startSec: playback?.startSec ?? null,
+          recordingId: playback?.recordingId ?? null,
+        },
       });
       await shareUrlWithSystem(
         url,
@@ -2279,7 +2379,7 @@ export function JamStudioClient({
         `Listen & follow lyrics for "${active.title}" on bhaJamISai`,
       );
     },
-    [shareUrlWithSystem],
+    [getSharePlaybackState, shareUrlWithSystem],
   );
 
   const sharePlaylistItems = useCallback(
@@ -2287,6 +2387,7 @@ export function JamStudioClient({
       title: string,
       items: readonly SetlistItem[],
       mode: 'stream' | 'projector' = 'stream',
+      extras?: { view?: ShareViewState | null; play?: boolean },
     ) => {
       if (items.length === 0 || typeof window === 'undefined') return;
       const cleanTitle = title.trim() || 'Shared Bhajan Playlist';
@@ -2301,6 +2402,8 @@ export function JamStudioClient({
           title: cleanTitle,
           bhajanIds: items.map((i) => i.bhajanId),
           mode,
+          play: extras?.play,
+          view: extras?.view,
         });
         await shareUrlWithSystem(url, cleanTitle, `${cleanTitle} (${items.length} bhajans)`);
         return;
@@ -2313,13 +2416,22 @@ export function JamStudioClient({
         const url = buildSharedPlaylistUrl(window.location.origin, {
           shareId: playlist.id,
           mode,
+          play: extras?.play,
+          view: extras?.view,
         });
         await shareUrlWithSystem(url, cleanTitle, `${cleanTitle} (${items.length} bhajans)`);
       } catch {
+        const realItems = items.filter((i) => !i.bhajanId.startsWith('custom:'));
+        const activeId = items[extras?.view?.slideIndex ?? 0]?.bhajanId;
+        const fallbackIdx = activeId ? realItems.findIndex((i) => i.bhajanId === activeId) : -1;
         const fallbackUrl = buildInlinePlaylistShareUrl(window.location.origin, {
           title: cleanTitle,
-          bhajanIds: items.filter((i) => !i.bhajanId.startsWith('custom:')).map((i) => i.bhajanId),
+          bhajanIds: realItems.map((i) => i.bhajanId),
           mode,
+          play: extras?.play,
+          view: extras?.view
+            ? { ...extras.view, slideIndex: fallbackIdx > 0 ? fallbackIdx : null }
+            : null,
         });
         await shareUrlWithSystem(fallbackUrl, cleanTitle);
       }
@@ -3620,6 +3732,7 @@ export function JamStudioClient({
                 recId ? { bhajanId: activeStreamEntry.id, recordingId: recId } : null,
               );
             }}
+            initialStartPosition={shareStartPosition}
             mode={streamMode}
             onModeChange={(next) => {
               setTempPlaylist(null);
@@ -4548,17 +4661,36 @@ export function JamStudioClient({
             });
           }
         }}
-        onShareDeck={({ items, activeBhajanId }) => {
+        onShareDeck={({ items, activeBhajanId, view }) => {
+          const playback = activeBhajanId ? getSharePlaybackState(activeBhajanId) : null;
+          const shareView: ShareViewState = {
+            script: view.script,
+            dualScript: view.dualScript,
+            aspectRatio: view.aspectRatio,
+            showMeaning: view.showMeaning,
+            slideIndex: view.slideIndex,
+            startSec: playback?.startSec ?? null,
+            recordingId: playback?.recordingId ?? null,
+          };
+          const play = resolveSharePlayFlag({
+            isPlaying: playback?.isPlaying ?? false,
+            startSec: playback?.startSec,
+          });
           if (items.length <= 1 && activeBhajanId && typeof window !== 'undefined') {
             const url = buildBhajanShareUrl(window.location.origin, {
               bhajanId: activeBhajanId,
               mode: 'projector',
               script: practicePrefs.preferredScript,
+              play,
+              view: shareView,
             });
             void shareUrlWithSystem(url, slideshowState?.deckTitle ?? 'Bhajan Projector');
             return;
           }
-          void sharePlaylistItems(slideshowState?.deckTitle ?? 'Slideshow', items, 'projector');
+          void sharePlaylistItems(slideshowState?.deckTitle ?? 'Slideshow', items, 'projector', {
+            view: shareView,
+            play,
+          });
         }}
         activeStreamEntry={activeStreamEntry}
         upcomingStreamEntries={getUpcomingPrefetchEntries({
@@ -4578,6 +4710,9 @@ export function JamStudioClient({
         activeStreamRecordingId={activeStreamRecPick.recording?.id ?? null}
         streamMediaMode={streamMediaMode}
         sketchPool={sketchPool}
+        initialDualScript={slideshowState?.initialDualScript}
+        initialAspectRatio={slideshowState?.initialAspectRatio}
+        initialShowMeaning={slideshowState?.initialShowMeaning}
         onSelectRecording={(bhajanId, recordingId) => {
           setSelectedStreamRecording({ bhajanId, recordingId });
           if (bhajanId !== activeStreamEntry?.id) {

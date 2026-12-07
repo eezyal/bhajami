@@ -34,10 +34,17 @@ export interface StreamPlaybackProgress {
   buffering?: boolean;
 }
 
+export interface StreamShareSnapshot {
+  script: LyricsScriptKind | null;
+  currentSec: number;
+  isPlaying: boolean;
+}
+
 export interface StreamRadioViewHandle {
   togglePlayPause: () => void;
   toggleMute: () => void;
   seekTo: (nextSec: number) => void;
+  getShareSnapshot: () => StreamShareSnapshot;
 }
 
 type NowPlayingTab = 'lyrics' | 'up_next' | 'same_raga';
@@ -116,6 +123,8 @@ interface StreamRadioViewProps {
   ) => void;
   selectedRecordingId?: string | null;
   onSelectRecording?: (recordingId: string | null) => void;
+  /** Start position restored from a share link (`t=`), applied once when that bhajan loads. */
+  initialStartPosition?: { bhajanId: string; sec: number } | null;
 }
 
 const LYRICS_FONT_SIZE_KEY = 'bhajami-lyrics-font-size';
@@ -245,6 +254,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
       onSuggestLyrics,
       selectedRecordingId: controlledRecordingId,
       onSelectRecording,
+      initialStartPosition = null,
     },
     ref,
   ) {
@@ -523,6 +533,41 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     }
   }, [currentEntry?.id, safeLyricsSetIdx]);
 
+  // Shared-link start position (`t=`): applied once to the requested bhajan, then dropped when
+  // the stream moves to another bhajan or the devotee seeks manually.
+  const [startRequest, setStartRequest] = useState<{ bhajanId: string; sec: number } | null>(
+    initialStartPosition ?? null,
+  );
+  const startRequestRef = useRef(startRequest);
+  startRequestRef.current = startRequest;
+  const startRequestSeenRef = useRef(false);
+  useEffect(() => {
+    if (initialStartPosition && initialStartPosition.sec > 0) {
+      setStartRequest({ bhajanId: initialStartPosition.bhajanId, sec: initialStartPosition.sec });
+    }
+  }, [initialStartPosition?.bhajanId, initialStartPosition?.sec]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!startRequest) {
+      startRequestSeenRef.current = false;
+      return;
+    }
+    if (currentEntry?.id === startRequest.bhajanId) {
+      startRequestSeenRef.current = true;
+      return;
+    }
+    if (startRequestSeenRef.current) {
+      startRequestSeenRef.current = false;
+      setStartRequest(null);
+    }
+  }, [currentEntry?.id, startRequest]);
+  const ytInitialOffsetSec =
+    startRequest &&
+    currentEntry?.id === startRequest.bhajanId &&
+    !audioUrl &&
+    activeRec?.youtubeVideoId
+      ? startRequest.sec
+      : 0;
+
   // Coordinate direct <audio> loading, autoplay, React 18 Strict Mode src restoration, and clean teardown
   useEffect(() => {
     pendingAudioSeekRef.current = null;
@@ -535,6 +580,13 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
       setIsPlaying(false);
       setAudioBuffering(false);
       return;
+    }
+
+    const pendingStart = startRequestRef.current;
+    if (pendingStart && currentEntry?.id === pendingStart.bhajanId && pendingStart.sec > 0) {
+      pendingAudioSeekRef.current = pendingStart.sec;
+      setAudioCurrentSec(pendingStart.sec);
+      setStartRequest(null);
     }
 
     let cancelled = false;
@@ -658,12 +710,24 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     }
   }, []);
 
+  const handleYtPlayStateChange = useCallback((playing: boolean) => {
+    setYtPlaying(playing);
+    if (playing) setAutoplayBlocked(false);
+  }, []);
+
+  const handleYtAutoplayBlocked = useCallback(() => {
+    setYtPlaying(false);
+    setAutoplayBlocked(true);
+  }, []);
+
   useEffect(() => {
-    setYtPlaying(Boolean(!audioUrl && activeRec?.youtubeVideoId && autoPlay));
-    setYtCurrentSec(0);
+    // Never assume YouTube is playing just because autoplay was requested: browsers block
+    // unmuted autoplay without a user gesture. Playing state comes only from the player itself.
+    setYtPlaying(false);
+    setYtCurrentSec(ytInitialOffsetSec);
     setYtDurationSec(fallbackYtDurationSec);
     setPendingYtSeekSec(null);
-  }, [activeRec?.id, activeRec?.youtubeVideoId, audioUrl, autoPlay, currentEntry?.id, fallbackYtDurationSec]);
+  }, [activeRec?.id, activeRec?.youtubeVideoId, audioUrl, autoPlay, currentEntry?.id, fallbackYtDurationSec]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const prevMinimizedRef = useRef(minimized);
   const prevYtPlayingRef = useRef(ytPlaying);
@@ -719,6 +783,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     (nextSec: number) => {
       if (!Number.isFinite(nextSec)) return;
       const safeSec = Math.max(0, nextSec);
+      if (startRequestRef.current) setStartRequest(null);
       if (isDirectAudio && audioUrl) {
         handleSeekAudio(safeSec);
         return;
@@ -788,8 +853,23 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
       togglePlayPause: handleTogglePlayPause,
       toggleMute: handleToggleMute,
       seekTo: handleSeekMedia,
+      getShareSnapshot: () => ({
+        script: activeLyricsSet?.script ?? null,
+        currentSec: isDirectAudio && audioUrl ? audioCurrentSec : ytCurrentSec,
+        isPlaying: effectivePlaying,
+      }),
     }),
-    [handleSeekMedia, handleToggleMute, handleTogglePlayPause],
+    [
+      activeLyricsSet?.script,
+      audioCurrentSec,
+      audioUrl,
+      effectivePlaying,
+      handleSeekMedia,
+      handleToggleMute,
+      handleTogglePlayPause,
+      isDirectAudio,
+      ytCurrentSec,
+    ],
   );
 
   // Sync OS lock screen / media keys / AirPods controls via navigator.mediaSession
@@ -1841,7 +1921,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                         data-play-toggle="true"
                         className="btn btn-sm btn-primary mini-icon-btn"
                         onClick={handleTogglePlayPause}
-                        aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
+                        aria-label={isPlaying ? 'Pause' : 'Play'}
                         title={isPlaying ? 'Pause' : 'Play'}
                       >
                         {isPlaying ? '⏸' : '▶'}
@@ -1906,8 +1986,10 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                 embeddable={activeRec.embeddable}
                 autoPlay={autoPlay}
                 minimized={minimized}
-                onPlayStateChange={setYtPlaying}
+                onPlayStateChange={handleYtPlayStateChange}
                 onProgressChange={handleYtProgressChange}
+                onAutoplayBlocked={autoPlay ? handleYtAutoplayBlocked : undefined}
+                initialOffsetSec={ytInitialOffsetSec}
                 onEnded={autoPlay ? onNext : undefined}
               />
             ) : minimized ? null : loadingDetail && !currentBhajan ? (

@@ -726,36 +726,156 @@ function normalizeShareBaseUrl(baseUrl: string): string {
   return (baseUrl || '').trim().replace(/\/+$/, '');
 }
 
+/**
+ * Viewer state carried inside share links so the recipient opens exactly what the sender saw:
+ * lyrics script, dual-script, projector aspect ratio, meaning toggle, playback position,
+ * selected recording version, and (for playlists) the current slide.
+ */
+export interface ShareViewState {
+  script?: string | null;
+  dualScript?: boolean;
+  aspectRatio?: 'auto' | '16:9' | '6:4' | null;
+  showMeaning?: boolean;
+  startSec?: number | null;
+  recordingId?: string | null;
+  slideIndex?: number | null;
+}
+
+export interface ParsedShareViewState {
+  dualScript?: boolean;
+  aspectRatio?: 'auto' | '16:9' | '6:4';
+  showMeaning?: boolean;
+  startSec?: number;
+  recordingId?: string;
+  slideIndex?: number;
+}
+
+const SHARE_MAX_START_SEC = 6 * 60 * 60;
+const SHARE_RECORDING_ID_RE = /^[A-Za-z0-9_.:-]{1,120}$/;
+
+function encodeShareRatio(ratio: ShareViewState['aspectRatio']): string | null {
+  if (ratio === '16:9') return '16x9';
+  if (ratio === '6:4') return '6x4';
+  return null;
+}
+
+function appendShareViewParams(sp: URLSearchParams, view?: ShareViewState | null): void {
+  if (!view) return;
+  if (view.dualScript) sp.set('dual', '1');
+  const ratio = encodeShareRatio(view.aspectRatio);
+  if (ratio) sp.set('ratio', ratio);
+  if (view.showMeaning === false) sp.set('meaning', '0');
+  if (typeof view.slideIndex === 'number' && Number.isInteger(view.slideIndex) && view.slideIndex > 0) {
+    sp.set('i', String(view.slideIndex));
+  }
+  if (view.recordingId && SHARE_RECORDING_ID_RE.test(view.recordingId)) {
+    sp.set('rec', view.recordingId);
+  }
+  if (typeof view.startSec === 'number' && Number.isFinite(view.startSec) && view.startSec >= 1) {
+    sp.set('t', String(Math.min(SHARE_MAX_START_SEC, Math.floor(view.startSec))));
+  }
+}
+
+/**
+ * Resolves the `play` flag for a share link: a link shared while paused at a specific
+ * position (`t > 0`) opens paused at that position; otherwise it opens ready to play.
+ */
+export function resolveSharePlayFlag(params: { isPlaying: boolean; startSec?: number | null }): boolean {
+  const pos = typeof params.startSec === 'number' && Number.isFinite(params.startSec) ? params.startSec : 0;
+  if (!params.isPlaying && pos >= 1) return false;
+  return true;
+}
+
+/** Parses + validates the viewer-state params of a share link (`dual`, `ratio`, `meaning`, `t`, `rec`, `i`). */
+export function parseShareViewParams(
+  searchParams: Pick<URLSearchParams, 'get'>,
+): ParsedShareViewState {
+  const out: ParsedShareViewState = {};
+  const dual = searchParams.get('dual')?.trim().toLowerCase();
+  if (dual === '1' || dual === 'true') out.dualScript = true;
+  else if (dual === '0' || dual === 'false') out.dualScript = false;
+
+  const ratio = searchParams.get('ratio')?.trim().toLowerCase();
+  if (ratio === '16x9' || ratio === '16:9') out.aspectRatio = '16:9';
+  else if (ratio === '6x4' || ratio === '6:4') out.aspectRatio = '6:4';
+  else if (ratio === 'auto') out.aspectRatio = 'auto';
+
+  const meaning = searchParams.get('meaning')?.trim().toLowerCase();
+  if (meaning === '0' || meaning === 'false') out.showMeaning = false;
+  else if (meaning === '1' || meaning === 'true') out.showMeaning = true;
+
+  const rawT = searchParams.get('t')?.trim().toLowerCase().replace(/s$/, '');
+  if (rawT && /^\d{1,6}$/.test(rawT)) {
+    const sec = Number(rawT);
+    if (sec >= 1) out.startSec = Math.min(SHARE_MAX_START_SEC, sec);
+  }
+
+  const rec = searchParams.get('rec')?.trim();
+  if (rec && SHARE_RECORDING_ID_RE.test(rec)) out.recordingId = rec;
+
+  const rawIdx = searchParams.get('i')?.trim();
+  if (rawIdx && /^\d{1,3}$/.test(rawIdx)) {
+    const idx = Number(rawIdx);
+    if (idx > 0 && idx < 200) out.slideIndex = idx;
+  }
+  return out;
+}
+
 export function buildBhajanShareUrl(
   baseUrl: string,
-  params: { bhajanId: string; mode?: 'stream' | 'projector'; script?: string; play?: boolean },
+  params: {
+    bhajanId: string;
+    mode?: 'stream' | 'projector';
+    script?: string;
+    play?: boolean;
+    view?: ShareViewState | null;
+  },
 ): string {
   const sp = new URLSearchParams();
   sp.set('bhajan', params.bhajanId);
   if (params.mode === 'projector') sp.set('mode', 'projector');
-  if (params.script && params.script !== 'auto') sp.set('script', params.script);
-  if (params.play !== false) sp.set('play', '1');
+  const script = params.view?.script || params.script;
+  if (script && script !== 'auto') sp.set('script', script);
+  sp.set('play', params.play === false ? '0' : '1');
+  appendShareViewParams(sp, params.view ? { ...params.view, slideIndex: null } : null);
   return `${normalizeShareBaseUrl(baseUrl)}/?${sp.toString()}`;
 }
 
 export function buildInlinePlaylistShareUrl(
   baseUrl: string,
-  params: { title: string; bhajanIds: readonly string[]; mode?: 'stream' | 'projector' },
+  params: {
+    title: string;
+    bhajanIds: readonly string[];
+    mode?: 'stream' | 'projector';
+    play?: boolean;
+    view?: ShareViewState | null;
+  },
 ): string {
   const sp = new URLSearchParams();
   sp.set('playlist', params.bhajanIds.slice(0, 25).join(','));
   if (params.title.trim()) sp.set('title', params.title.trim().slice(0, 120));
   if (params.mode === 'projector') sp.set('mode', 'projector');
+  if (params.view?.script && params.view.script !== 'auto') sp.set('script', params.view.script);
+  if (params.play === false) sp.set('play', '0');
+  appendShareViewParams(sp, params.view);
   return `${normalizeShareBaseUrl(baseUrl)}/?${sp.toString()}`;
 }
 
 export function buildSharedPlaylistUrl(
   baseUrl: string,
-  params: { shareId: string; mode?: 'stream' | 'projector' },
+  params: {
+    shareId: string;
+    mode?: 'stream' | 'projector';
+    play?: boolean;
+    view?: ShareViewState | null;
+  },
 ): string {
   const sp = new URLSearchParams();
   sp.set('sharedList', params.shareId);
   if (params.mode === 'projector') sp.set('mode', 'projector');
+  if (params.view?.script && params.view.script !== 'auto') sp.set('script', params.view.script);
+  if (params.play === false) sp.set('play', '0');
+  appendShareViewParams(sp, params.view);
   return `${normalizeShareBaseUrl(baseUrl)}/?${sp.toString()}`;
 }
 
