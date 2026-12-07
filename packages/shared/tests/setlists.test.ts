@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  addBhajanToSetlist,
   buildBhajanShareUrl,
   buildCenterDeepLinkUrl,
   buildInlinePlaylistShareUrl,
@@ -9,11 +10,16 @@ import {
   buildSharedPlaylistUrl,
   buildSlideshowSlide,
   computeAutoProjectorFontSize,
+  createPersonalPlaylist,
   formatSlideshowNextCueText,
   generateSetlistId,
+  getPlaylistCoverVisual,
   hasDistinctSecondaryScript,
+  isBhajanInSetlist,
   MAX_SETLIST_ITEMS,
   parseShareViewParams,
+  removeBhajanFromSetlist,
+  renamePersonalPlaylist,
   reorderSetlistItems,
   resolveMobileProjectorViewport,
   resolveProjectorStageDimensions,
@@ -21,6 +27,7 @@ import {
   resolveSharePlayFlag,
   resolveSlideshowLayout,
   sanitizeUserSetlist,
+  toggleBhajanInSetlist,
 } from '../src/setlists';
 
 test('buildRuleCompliantSetlistDoc enforces firestore.rules allowedKeys and <= 200 bounds', () => {
@@ -485,4 +492,68 @@ test('share links round-trip projector view state, playback position, version & 
     startSec: 90,
     aspectRatio: '16:9',
   });
+});
+
+test('personal playlist helpers create, rename, add, remove, toggle, and cap at 200 bhajans', () => {
+  assert.equal(createPersonalPlaylist({ title: '   ' }), null);
+
+  const created = createPersonalPlaylist({
+    title: '  Thursday Satsang  ',
+    occasion: 'Evening Bhajans',
+    ownerUid: 'u-1',
+  });
+  assert.ok(created);
+  assert.equal(created.title, 'Thursday Satsang');
+  assert.equal(created.occasion, 'Evening Bhajans');
+  assert.equal(created.items.length, 0);
+
+  // Rule-compliant doc allows empty playlists (items: [], bhajanIds: [])
+  const ruleDoc = buildRuleCompliantSetlistDoc({ setlist: created, ownerUid: 'u-1' });
+  assert.deepEqual(ruleDoc.items, []);
+  assert.deepEqual(ruleDoc.bhajanIds, []);
+
+  // Rename
+  assert.equal(renamePersonalPlaylist(created, '   '), null);
+  const renamed = renamePersonalPlaylist(created, 'Thursday Mandir Practice', {
+    occasion: 'Weekly Choir',
+  });
+  assert.ok(renamed);
+  assert.equal(renamed.title, 'Thursday Mandir Practice');
+  assert.equal(renamed.occasion, 'Weekly Choir');
+
+  // Add duplicate-safely
+  const a1 = addBhajanToSetlist(renamed, { id: 'b-1', title: 'Sundara Vinayaka' });
+  assert.equal(a1.added, true);
+  assert.equal(isBhajanInSetlist(a1.setlist, 'b-1'), true);
+  const a1Dup = addBhajanToSetlist(a1.setlist, { id: 'b-1', title: 'Sundara Vinayaka' });
+  assert.equal(a1Dup.added, false);
+  assert.equal(a1Dup.setlist.items.length, 1);
+
+  // Toggle adds then removes cleanly while preserving the playlist itself
+  const tAdd = toggleBhajanInSetlist(a1.setlist, { id: 'b-2', title: 'Aao Aao Nandalala' });
+  assert.equal(tAdd.added, true);
+  assert.equal(tAdd.setlist.items.length, 2);
+  const tRem = toggleBhajanInSetlist(tAdd.setlist, { id: 'b-2', title: 'Aao Aao Nandalala' });
+  assert.equal(tRem.added, false);
+  assert.equal(tRem.setlist.items.length, 1);
+
+  const remLast = removeBhajanFromSetlist(tRem.setlist, 'b-1');
+  assert.equal(remLast.removed, true);
+  assert.equal(remLast.setlist.items.length, 0);
+
+  // Deterministic cover visual
+  const coverA = getPlaylistCoverVisual(created.id);
+  const coverB = getPlaylistCoverVisual(created.id);
+  assert.deepEqual(coverA, coverB);
+  assert.ok(coverA.glyph.length > 0);
+
+  // 200-item bound enforcement
+  const fullItems = Array.from({ length: MAX_SETLIST_ITEMS }, (_, i) => ({
+    bhajanId: `b-${i}`,
+    titleFallback: `Bhajan ${i}`,
+  }));
+  const fullPlaylist = { ...created, items: fullItems, bhajanIds: fullItems.map((x) => x.bhajanId) };
+  const overCap = addBhajanToSetlist(fullPlaylist, { id: 'b-overflow', title: 'Overflow' });
+  assert.equal(overCap.added, false);
+  assert.equal(overCap.full, true);
 });

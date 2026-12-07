@@ -301,6 +301,180 @@ export function reorderSetlistItems(
   return copy;
 }
 
+/** Creates a brand-new empty (or pre-populated) personal `UserSetlist` ready for Firestore sync. */
+export function createPersonalPlaylist(params: {
+  title: string;
+  occasion?: string | null;
+  description?: string | null;
+  ownerUid?: string;
+  initialItems?: readonly SetlistItem[];
+  script?: PreferredScriptPreference;
+}): UserSetlist | null {
+  const cleanTitle = params.title.trim().slice(0, 150);
+  if (!cleanTitle) return null;
+  const now = utcNowIso();
+  const cleanItems: SetlistItem[] = [];
+  const seen = new Set<string>();
+  for (const rawItem of params.initialItems ?? []) {
+    const clean = sanitizeSetlistItem(rawItem);
+    if (!clean || seen.has(clean.bhajanId)) continue;
+    seen.add(clean.bhajanId);
+    cleanItems.push(clean);
+    if (cleanItems.length >= MAX_SETLIST_ITEMS) break;
+  }
+  return {
+    id: generateSetlistId(cleanTitle),
+    ...(params.ownerUid?.trim() ? { ownerUid: params.ownerUid.trim() } : {}),
+    title: cleanTitle,
+    description: params.description?.trim() ? params.description.trim().slice(0, 1000) : null,
+    occasion: params.occasion?.trim() ? params.occasion.trim().slice(0, 120) : null,
+    bhajanIds: cleanItems.map((item) => item.bhajanId),
+    items: cleanItems,
+    ...(params.script ? { script: params.script } : {}),
+    isArchived: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/** Immutably renames a personal playlist (and optionally updates its occasion/description). */
+export function renamePersonalPlaylist(
+  setlist: UserSetlist,
+  nextTitle: string,
+  options?: { occasion?: string | null; description?: string | null },
+): UserSetlist | null {
+  const cleanTitle = nextTitle.trim().slice(0, 150);
+  if (!cleanTitle) return null;
+  return {
+    ...setlist,
+    title: cleanTitle,
+    ...(options && 'occasion' in options
+      ? {
+          occasion: options.occasion?.trim()
+            ? options.occasion.trim().slice(0, 120)
+            : null,
+        }
+      : {}),
+    ...(options && 'description' in options
+      ? {
+          description: options.description?.trim()
+            ? options.description.trim().slice(0, 1000)
+            : null,
+        }
+      : {}),
+    updatedAt: utcNowIso(),
+  };
+}
+
+/** Checks whether a bhajan ID already exists in a personal playlist. */
+export function isBhajanInSetlist(
+  setlist: Pick<UserSetlist, 'items' | 'bhajanIds'>,
+  bhajanId: string,
+): boolean {
+  const cleanId = bhajanId.trim();
+  if (!cleanId) return false;
+  return setlist.items.some((item) => item.bhajanId === cleanId);
+}
+
+/** Converts a slim `BhajanIndexEntry` (or minimal bhajan shape) into a `SetlistItem`. */
+export function buildSetlistItemFromEntry(entry: {
+  id: string;
+  title: string;
+}): SetlistItem {
+  return {
+    bhajanId: entry.id.trim().slice(0, 120),
+    titleFallback: entry.title.trim().slice(0, 160),
+  };
+}
+
+/**
+ * Immutably adds a bhajan to a personal playlist (duplicate-safe, enforcing `MAX_SETLIST_ITEMS = 200`).
+ * Returns `{ setlist, added, full }` so callers can display accurate feedback.
+ */
+export function addBhajanToSetlist(
+  setlist: UserSetlist,
+  entry: { id: string; title: string },
+): { setlist: UserSetlist; added: boolean; full: boolean } {
+  const cleanId = entry.id.trim();
+  if (!cleanId) return { setlist, added: false, full: false };
+  if (isBhajanInSetlist(setlist, cleanId)) {
+    return { setlist, added: false, full: false };
+  }
+  if (setlist.items.length >= MAX_SETLIST_ITEMS) {
+    return { setlist, added: false, full: true };
+  }
+  const nextItems = [...setlist.items, buildSetlistItemFromEntry(entry)];
+  return {
+    added: true,
+    full: false,
+    setlist: {
+      ...setlist,
+      items: nextItems,
+      bhajanIds: nextItems.map((i) => i.bhajanId),
+      updatedAt: utcNowIso(),
+    },
+  };
+}
+
+/** Immutably removes a bhajan from a personal playlist (preserving empty playlists!). */
+export function removeBhajanFromSetlist(
+  setlist: UserSetlist,
+  bhajanId: string,
+): { setlist: UserSetlist; removed: boolean } {
+  const cleanId = bhajanId.trim();
+  if (!cleanId || !isBhajanInSetlist(setlist, cleanId)) {
+    return { setlist, removed: false };
+  }
+  const nextItems = setlist.items.filter((i) => i.bhajanId !== cleanId);
+  return {
+    removed: true,
+    setlist: {
+      ...setlist,
+      items: nextItems,
+      bhajanIds: nextItems.map((i) => i.bhajanId),
+      updatedAt: utcNowIso(),
+    },
+  };
+}
+
+/** Toggles membership of a bhajan inside a personal playlist cleanly. */
+export function toggleBhajanInSetlist(
+  setlist: UserSetlist,
+  entry: { id: string; title: string },
+): { setlist: UserSetlist; added: boolean; full: boolean } {
+  if (isBhajanInSetlist(setlist, entry.id)) {
+    const res = removeBhajanFromSetlist(setlist, entry.id);
+    return { setlist: res.setlist, added: false, full: false };
+  }
+  return addBhajanToSetlist(setlist, entry);
+}
+
+export interface PlaylistCoverVisual {
+  index: number;
+  glyph: string;
+  gradientStart: string;
+  gradientEnd: string;
+}
+
+const PLAYLIST_COVER_STYLES: readonly Omit<PlaylistCoverVisual, 'index'>[] = [
+  { glyph: 'ॐ', gradientStart: '#b45309', gradientEnd: '#78350f' },
+  { glyph: '♫', gradientStart: '#9d174d', gradientEnd: '#500724' },
+  { glyph: '✦', gradientStart: '#0f766e', gradientEnd: '#134e4a' },
+  { glyph: '🪷', gradientStart: '#6d28d9', gradientEnd: '#3b0764' },
+  { glyph: '♪', gradientStart: '#1d4ed8', gradientEnd: '#1e3a8a' },
+  { glyph: '☀', gradientStart: '#c2410c', gradientEnd: '#7c2d12' },
+];
+
+/** Deterministic devotional cover art tile visual derived from a playlist ID (0 network requests). */
+export function getPlaylistCoverVisual(setlistId: string): PlaylistCoverVisual {
+  let hash = 0;
+  for (let i = 0; i < setlistId.length; i++) {
+    hash = (hash * 31 + setlistId.charCodeAt(i)) >>> 0;
+  }
+  const idx = hash % PLAYLIST_COVER_STYLES.length;
+  return { index: idx, ...PLAYLIST_COVER_STYLES[idx] };
+}
+
 export type SlideshowLayoutMode = 'portrait_stacked' | 'landscape_split';
 
 export interface SlideshowLayoutSpec {

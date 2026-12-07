@@ -192,4 +192,90 @@ test.describe('Signed-In Regular Devotee & Admin UI P0 Suite @p0', () => {
     await page.getByRole('tab', { name: /Swami Sketches/i }).click();
     await expect(page.getByText(/Swami|Sketch/i).first()).toBeVisible();
   });
+
+  test('P0-AUTH-4: Signed-in devotee creates, renames, adds bhajans to, and plays personal playlists from Home (hidden for guests)', async ({
+    page,
+    e2eEnv: _e2eEnv,
+  }) => {
+    // 1. Signed-out guests do NOT see "My Playlists" on Home
+    await page.goto('/');
+    await waitForAppReady(page);
+    await expect(page.getByRole('region', { name: 'My Playlists' })).toHaveCount(0);
+
+    // 2. Signed-in regular devotee sees "My Playlists" shelf on Home
+    await enableLocalPersona(page, 'regular');
+    await page.goto('/');
+    await waitForAppReady(page);
+
+    const shelf = page.getByRole('region', { name: 'My Playlists' });
+    await expect(shelf).toBeVisible();
+
+    // 3. Create a named playlist right from Home
+    await shelf.getByRole('button', { name: '+ New Playlist', exact: true }).click();
+    await shelf.getByPlaceholder(/Playlist name/i).fill('Thursday Satsang');
+    await shelf.getByPlaceholder(/Occasion or note/i).fill('Evening Choir');
+    await shelf.getByRole('button', { name: 'Create Playlist', exact: true }).click();
+
+    // Detail dialog opens automatically for the new playlist -> add a bhajan via inline Spotify-style search
+    const detailDialog = page.locator('dialog.playlist-detail-dialog[open]');
+    await expect(detailDialog).toBeVisible();
+    await expect(detailDialog.getByRole('heading', { name: 'Thursday Satsang' })).toBeVisible();
+
+    const addSearch = detailDialog.getByPlaceholder(/Search bhajans by title/i);
+    await addSearch.fill('sundara');
+    const sundaraRow = detailDialog
+      .locator('.playlist-add-row')
+      .filter({ hasText: 'Sundara Sundara Vinayaka' })
+      .first();
+    await sundaraRow.getByRole('button', { name: '+ Add', exact: true }).click();
+    await expect(sundaraRow.getByRole('button', { name: '✓ Added', exact: true })).toBeVisible();
+
+    // 4. Rename the playlist inside the detail dialog
+    await detailDialog.getByRole('button', { name: /Rename/i }).click();
+    await detailDialog.getByLabel('Playlist name').fill('Thursday Mandir Practice');
+    await detailDialog.getByRole('button', { name: 'Save Name', exact: true }).click();
+    await expect(detailDialog.getByRole('heading', { name: 'Thursday Mandir Practice' })).toBeVisible();
+    await detailDialog.getByRole('button', { name: 'Close playlist details' }).click();
+    await expect(detailDialog).toHaveCount(0);
+
+    // 5. Add a second bhajan to the existing playlist via search results "+ Playlist" checklist modal
+    const homeSearch = page.getByPlaceholder('Search bhajans, ragas, deities, beats… (/)');
+    await homeSearch.fill('nandalala');
+    const addToPlaylistBtn = page
+      .getByRole('button', { name: /Add Aao Aao Nandalala to playlist/i })
+      .first();
+    await expect(addToPlaylistBtn).toBeVisible();
+    await addToPlaylistBtn.click();
+
+    const addModal = page.locator('dialog.playlist-modal-dialog[open]');
+    await expect(addModal).toBeVisible();
+    const plCheckbox = addModal
+      .getByRole('checkbox')
+      .filter({ hasText: 'Thursday Mandir Practice' })
+      .first();
+    await plCheckbox.click();
+    await expect(plCheckbox).toHaveAttribute('aria-checked', 'true');
+    await expect(plCheckbox).toContainText('2 bhajans');
+    await addModal.getByRole('button', { name: 'Done', exact: true }).click();
+
+    // 6. Reload Home and confirm renamed playlist + 2 bhajans persist cleanly with 0 horizontal overflow
+    await page.goto('/');
+    await waitForAppReady(page);
+    await expect(page.getByRole('region', { name: 'My Playlists' })).toContainText(
+      'Thursday Mandir Practice',
+    );
+    await expect(page.getByRole('region', { name: 'My Playlists' })).toContainText('2 bhajans');
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(1);
+
+    // 7. Clicking ▶ Play on the playlist card launches Stream Radio with that playlist
+    await page
+      .getByRole('region', { name: 'My Playlists' })
+      .getByRole('button', { name: 'Play Thursday Mandir Practice', exact: true })
+      .click();
+    await expect(page.getByText('Sundara Sundara Vinayaka').first()).toBeVisible();
+  });
 });

@@ -47,11 +47,14 @@ import {
   buildInlinePlaylistShareUrl,
   buildSharedPlaylistUrl,
   buildStreamQueue,
+  addBhajanToSetlist,
+  buildSetlistItemFromEntry,
   buildTemporaryPlaylistQueue,
   clampLyricsFontSize,
   computeSameRagaEntries,
   computeSimilarBhajans,
   createBhajanSearchIndex,
+  createPersonalPlaylist,
   createRandomShuffleSeed,
   DEFAULT_GUEST_THEME_ID,
   DEFAULT_MOBILE_LYRICS_FONT_SIZE,
@@ -76,7 +79,9 @@ import {
   pickStreamRecording,
   recordFavoriteDelta,
   recordRecentlyPlayed,
+  removeBhajanFromSetlist,
   removeFromUserQueue,
+  renamePersonalPlaylist,
   reorderSetlistItems,
   resolveBhajanLyricsSets,
   resolveDevotionalTheme,
@@ -87,6 +92,7 @@ import {
   STREAM_BEAT_OPTIONS,
   STREAM_LANGUAGE_OPTIONS,
   STREAM_TEMPO_OPTIONS,
+  toggleBhajanInSetlist,
   withHexAlpha,
   type Bhajan,
   type BhajanIndexEntry,
@@ -107,6 +113,11 @@ import {
 } from './src/components/MobileYouTubePlayer';
 import { AppFeedbackModal } from './src/components/AppFeedbackModal';
 import { MobileErrorBoundary } from './src/components/MobileErrorBoundary';
+import {
+  MobileAddToPlaylistModal,
+  MobileMyPlaylistsShelf,
+  MobilePlaylistDetailModal,
+} from './src/components/MobilePlaylistModals';
 import {
   createSingleActiveAudioController,
   type SingleActiveAudioController,
@@ -292,6 +303,8 @@ function AppShell() {
   const [savedSetlists, setSavedSetlists] = useState<UserSetlist[]>([]);
   const [loadingSetlists, setLoadingSetlists] = useState(false);
   const [editingSetlistId, setEditingSetlistId] = useState<string | null>(null);
+  const [addToPlaylistEntry, setAddToPlaylistEntry] = useState<BhajanIndexEntry | null>(null);
+  const [openPlaylistId, setOpenPlaylistId] = useState<string | null>(null);
   const [saveSetlistDraft, setSaveSetlistDraft] = useState<{
     title: string;
     occasion: string;
@@ -1401,8 +1414,12 @@ function AppShell() {
 
   useEffect(() => {
     loadedSetlistUidRef.current = null;
-    if (activeTab === 'liked') {
+    if (authUser?.uid || activeTab === 'liked') {
       void ensureSetlistsLoaded();
+    } else {
+      setSavedSetlists([]);
+      setOpenPlaylistId(null);
+      setAddToPlaylistEntry(null);
     }
   }, [activeTab, authUser?.uid, ensureSetlistsLoaded]);
 
@@ -2181,24 +2198,95 @@ function AppShell() {
 
   const handleRemoveSetlistItem = useCallback(
     async (setlist: UserSetlist, bhajanId: string) => {
-      const nextItems = setlist.items.filter((i) => i.bhajanId !== bhajanId);
       const activeUid = authUserRef.current?.uid ?? null;
-      if (nextItems.length === 0) {
-        const res = await syncDeleteMobileSetlist(activeUid, setlist.id);
-        setSavedSetlists(res.setlists);
-        setEditingSetlistId(null);
-        return;
-      }
-      const updated: UserSetlist = {
-        ...setlist,
-        items: nextItems,
-        bhajanIds: nextItems.map((i) => i.bhajanId),
-        updatedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
-      };
+      const { setlist: updated, removed } = removeBhajanFromSetlist(setlist, bhajanId);
+      if (!removed) return;
       const res = await syncSaveMobileSetlist(activeUid, updated);
       setSavedSetlists(res.setlists);
+      showQueueNotice(`Removed from "${setlist.title}"`);
     },
-    [],
+    [showQueueNotice],
+  );
+
+  const handleCreatePersonalPlaylist = useCallback(
+    async (
+      title: string,
+      occasion?: string,
+      initialEntries?: readonly BhajanIndexEntry[],
+    ): Promise<UserSetlist | null> => {
+      const activeUid = authUserRef.current?.uid ?? null;
+      const created = createPersonalPlaylist({
+        title,
+        occasion: occasion ?? null,
+        ownerUid: activeUid ?? undefined,
+        initialItems: initialEntries?.map(buildSetlistItemFromEntry),
+      });
+      if (!created) return null;
+      const res = await syncSaveMobileSetlist(activeUid, created);
+      setSavedSetlists(res.setlists);
+      showQueueNotice(`Created playlist "${created.title}"`);
+      return created;
+    },
+    [showQueueNotice],
+  );
+
+  const handleRenamePersonalPlaylist = useCallback(
+    async (setlist: UserSetlist, nextTitle: string, nextOccasion?: string | null) => {
+      const activeUid = authUserRef.current?.uid ?? null;
+      const renamed = renamePersonalPlaylist(setlist, nextTitle, {
+        ...(nextOccasion !== undefined ? { occasion: nextOccasion } : {}),
+      });
+      if (!renamed) return;
+      const res = await syncSaveMobileSetlist(activeUid, renamed);
+      setSavedSetlists(res.setlists);
+      showQueueNotice(`Renamed to "${renamed.title}"`);
+    },
+    [showQueueNotice],
+  );
+
+  const handleAddEntryToPlaylist = useCallback(
+    async (setlist: UserSetlist, entry: BhajanIndexEntry) => {
+      const activeUid = authUserRef.current?.uid ?? null;
+      const { setlist: updated, added, full } = addBhajanToSetlist(setlist, entry);
+      if (full) {
+        showQueueNotice(`"${setlist.title}" is full (max 200 bhajans).`);
+        return;
+      }
+      if (!added) return;
+      const res = await syncSaveMobileSetlist(activeUid, updated);
+      setSavedSetlists(res.setlists);
+      showQueueNotice(`Added to "${setlist.title}"`);
+    },
+    [showQueueNotice],
+  );
+
+  const handleToggleEntryInPlaylist = useCallback(
+    async (setlist: UserSetlist, entry: BhajanIndexEntry) => {
+      const activeUid = authUserRef.current?.uid ?? null;
+      const { setlist: updated, added, full } = toggleBhajanInSetlist(setlist, entry);
+      if (full) {
+        showQueueNotice(`"${setlist.title}" is full (max 200 bhajans).`);
+        return;
+      }
+      const res = await syncSaveMobileSetlist(activeUid, updated);
+      setSavedSetlists(res.setlists);
+      showQueueNotice(
+        added ? `Added to "${setlist.title}"` : `Removed from "${setlist.title}"`,
+      );
+    },
+    [showQueueNotice],
+  );
+
+  const handleCreatePlaylistAndAdd = useCallback(
+    async (title: string, entry: BhajanIndexEntry) => {
+      await handleCreatePersonalPlaylist(title, undefined, [entry]);
+    },
+    [handleCreatePersonalPlaylist],
+  );
+
+  const openPlaylist = useMemo(
+    () => (openPlaylistId ? savedSetlists.find((s) => s.id === openPlaylistId) ?? null : null),
+    [openPlaylistId, savedSetlists],
   );
 
   const handleDeleteSetlist = useCallback(
@@ -2206,9 +2294,10 @@ function AppShell() {
       const res = await syncDeleteMobileSetlist(authUserRef.current?.uid ?? null, setlistId);
       setSavedSetlists(res.setlists);
       if (editingSetlistId === setlistId) setEditingSetlistId(null);
-      showQueueNotice('Deleted setlist');
+      if (openPlaylistId === setlistId) setOpenPlaylistId(null);
+      showQueueNotice('Deleted playlist');
     },
-    [editingSetlistId, showQueueNotice],
+    [editingSetlistId, openPlaylistId, showQueueNotice],
   );
 
   const handlePlaySetlist = useCallback(
@@ -2269,6 +2358,22 @@ function AppShell() {
         >
           <Text style={[styles.smallBtnText, { color: theme.text }]}>+ Queue</Text>
         </Pressable>
+        {isSignedInAccount ? (
+          <Pressable
+            onPress={() => setAddToPlaylistEntry(entry)}
+            style={[
+              styles.smallBtn,
+              {
+                borderWidth: 1,
+                borderColor: theme.border,
+                backgroundColor: theme.surfaceRaised,
+              },
+            ]}
+            accessibilityLabel={`Add ${entry.title} to playlist`}
+          >
+            <Text style={[styles.smallBtnText, { color: theme.text }]}>+ Playlist</Text>
+          </Pressable>
+        ) : null}
         <Pressable
           onPress={() => openSuggestChangeForEntry(entry)}
           style={[
@@ -3483,6 +3588,19 @@ function AppShell() {
                   </View>
                 )}
               </View>
+
+              {isSignedInAccount && !deferredHomeQuery.trim() && (
+                <MobileMyPlaylistsShelf
+                  playlists={savedSetlists}
+                  loading={loadingSetlists}
+                  theme={theme}
+                  onCreatePlaylist={(title, occasion) =>
+                    handleCreatePersonalPlaylist(title, occasion)
+                  }
+                  onOpenPlaylist={(pl) => setOpenPlaylistId(pl.id)}
+                  onPlayPlaylist={(pl) => handlePlaySetlist(pl)}
+                />
+              )}
 
               {isSignedInAccount && !deferredHomeQuery.trim() && recentlyPlayedEntries.length > 0 && (
                 <View style={styles.sectionStack}>
@@ -6303,6 +6421,32 @@ function AppShell() {
         initialNewTitle={suggestModalPrefillTitle}
         user={authUser}
         apiBaseUrl={apiBaseUrl}
+      />
+
+      <MobileAddToPlaylistModal
+        visible={Boolean(addToPlaylistEntry)}
+        entry={addToPlaylistEntry}
+        playlists={savedSetlists}
+        theme={theme}
+        onClose={() => setAddToPlaylistEntry(null)}
+        onToggleInPlaylist={handleToggleEntryInPlaylist}
+        onCreateAndAdd={handleCreatePlaylistAndAdd}
+      />
+
+      <MobilePlaylistDetailModal
+        visible={Boolean(openPlaylist)}
+        playlist={openPlaylist}
+        catalogEntries={catalogIndex.entries}
+        theme={theme}
+        onClose={() => setOpenPlaylistId(null)}
+        onRename={handleRenamePersonalPlaylist}
+        onPlay={(pl) => handlePlaySetlist(pl)}
+        onProject={(pl) => openSlideshowForSetlist(pl, 0)}
+        onShare={(pl) => void shareMobilePlaylistItems(pl.title, pl.items)}
+        onDelete={handleDeleteSetlist}
+        onMoveItem={handleMoveSetlistItem}
+        onRemoveItem={handleRemoveSetlistItem}
+        onAddEntry={handleAddEntryToPlaylist}
       />
 
       <AppFeedbackModal

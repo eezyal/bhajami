@@ -4,10 +4,12 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import Link from 'next/link';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
+  addBhajanToSetlist,
   advancePlaybackQueue,
   appendToUserQueue,
   buildBhajanShareUrl,
   buildInlinePlaylistShareUrl,
+  buildSetlistItemFromEntry,
   resolveSharePlayFlag,
   buildSessionShareUrl,
   buildSharedPlaylistUrl,
@@ -18,6 +20,7 @@ import {
   computeSameRagaEntries,
   computeSimilarBhajans,
   createBhajanSearchIndex,
+  createPersonalPlaylist,
   createRandomShuffleSeed,
   DEFAULT_GUEST_THEME_ID,
   DEFAULT_WEB_LYRICS_FONT_SIZE,
@@ -41,12 +44,15 @@ import {
   projectAlternateSessionSlotsToSlideshowItems,
   projectSelectedSessionSlotsToSlideshowItems,
   recordRecentlyPlayed,
+  removeBhajanFromSetlist,
   removeFromUserQueue,
+  renamePersonalPlaylist,
   reorderSetlistItems,
   resolveLikedSet,
   resolveRecentlyPlayedEntries,
   sanitizeSyncedUserPreferences,
   searchBhajanIndexEntries,
+  toggleBhajanInSetlist,
   VALID_LYRICS_SCRIPT_KINDS,
   type Bhajan,
   type BhajanIndexEntry,
@@ -124,6 +130,9 @@ import {
   recordActivityEvent,
 } from '@/lib/activity-logger';
 import { AppFeedbackDialog } from './AppFeedbackDialog';
+import { AddToPlaylistDialog } from './AddToPlaylistDialog';
+import { MyPlaylistsShelf } from './MyPlaylistsShelf';
+import { PlaylistDetailDialog } from './PlaylistDetailDialog';
 import { ThemeToggle } from './ThemeToggle';
 import { MobileBrandMenu } from './MobileBrandMenu';
 import { RadioWaveIcon } from './RadioWaveIcon';
@@ -400,6 +409,8 @@ export function JamStudioClient({
   const [savedSetlists, setSavedSetlists] = useState<UserSetlist[]>([]);
   const [loadingSetlists, setLoadingSetlists] = useState(false);
   const [editingSetlistId, setEditingSetlistId] = useState<string | null>(null);
+  const [addToPlaylistEntry, setAddToPlaylistEntry] = useState<BhajanIndexEntry | null>(null);
+  const [openPlaylistId, setOpenPlaylistId] = useState<string | null>(null);
   const [saveSetlistDraft, setSaveSetlistDraft] = useState<{
     title: string;
     occasion: string;
@@ -2273,15 +2284,16 @@ export function JamStudioClient({
     [bhajanCache, fetchAndCacheBhajanDetail],
   );
 
-  // Lazy-load user's saved setlists ONLY when entering Liked/Setlists view (0 startup reads)
+  // Hydrate personal playlists lazily: instant local cache + 1 Firestore read for signed-in users (0 startup reads for guests)
   const ensureSetlistsLoaded = useCallback(async () => {
     const activeUid =
       userRef.current?.uid && userRef.current.provider !== 'guest' ? userRef.current.uid : null;
     const scopeKey = activeUid || 'guest';
     if (loadedSetlistUidRef.current === scopeKey) return;
     loadedSetlistUidRef.current = scopeKey;
+    const cached = loadLocalSetlists(activeUid);
+    setSavedSetlists(cached);
     if (!activeUid || !cloudMode) {
-      setSavedSetlists(loadLocalSetlists(activeUid));
       return;
     }
     setLoadingSetlists(true);
@@ -2295,10 +2307,15 @@ export function JamStudioClient({
 
   useEffect(() => {
     loadedSetlistUidRef.current = null;
-    if (activeView === 'liked') {
+    const signedIn = Boolean(user?.uid && user.provider !== 'guest');
+    if (signedIn || activeView === 'liked') {
       void ensureSetlistsLoaded();
+    } else {
+      setSavedSetlists([]);
+      setOpenPlaylistId(null);
+      setAddToPlaylistEntry(null);
     }
-  }, [activeView, ensureSetlistsLoaded, user?.uid]);
+  }, [activeView, ensureSetlistsLoaded, user?.provider, user?.uid]);
 
   const openSlideshowForEntries = useCallback(
     (deckTitle: string, entries: readonly BhajanIndexEntry[], initialIdx = 0) => {
@@ -2581,25 +2598,100 @@ export function JamStudioClient({
 
   const handleRemoveSetlistItem = useCallback(
     async (setlist: UserSetlist, bhajanId: string) => {
-      const nextItems = setlist.items.filter((i) => i.bhajanId !== bhajanId);
       const activeUid =
         userRef.current?.uid && userRef.current.provider !== 'guest' ? userRef.current.uid : null;
-      if (nextItems.length === 0) {
-        const res = await syncDeleteUserSetlist(activeUid, setlist.id);
-        setSavedSetlists(res.setlists);
-        setEditingSetlistId(null);
-        return;
-      }
-      const updated: UserSetlist = {
-        ...setlist,
-        items: nextItems,
-        bhajanIds: nextItems.map((i) => i.bhajanId),
-        updatedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
-      };
+      const { setlist: updated, removed } = removeBhajanFromSetlist(setlist, bhajanId);
+      if (!removed) return;
       const res = await syncSaveUserSetlist(activeUid, updated);
       setSavedSetlists(res.setlists);
+      showQueueToast(`Removed from "${setlist.title}"`);
     },
-    [],
+    [showQueueToast],
+  );
+
+  const handleCreatePersonalPlaylist = useCallback(
+    async (
+      title: string,
+      occasion?: string,
+      initialEntries?: readonly BhajanIndexEntry[],
+    ): Promise<UserSetlist | null> => {
+      const activeUid =
+        userRef.current?.uid && userRef.current.provider !== 'guest' ? userRef.current.uid : null;
+      const created = createPersonalPlaylist({
+        title,
+        occasion: occasion ?? null,
+        ownerUid: activeUid ?? undefined,
+        initialItems: initialEntries?.map(buildSetlistItemFromEntry),
+      });
+      if (!created) return null;
+      const res = await syncSaveUserSetlist(activeUid, created);
+      setSavedSetlists(res.setlists);
+      showQueueToast(`Created playlist "${created.title}"`);
+      return created;
+    },
+    [showQueueToast],
+  );
+
+  const handleRenamePersonalPlaylist = useCallback(
+    async (setlist: UserSetlist, nextTitle: string, nextOccasion?: string | null) => {
+      const activeUid =
+        userRef.current?.uid && userRef.current.provider !== 'guest' ? userRef.current.uid : null;
+      const renamed = renamePersonalPlaylist(setlist, nextTitle, {
+        ...(nextOccasion !== undefined ? { occasion: nextOccasion } : {}),
+      });
+      if (!renamed) return;
+      const res = await syncSaveUserSetlist(activeUid, renamed);
+      setSavedSetlists(res.setlists);
+      showQueueToast(`Renamed playlist to "${renamed.title}"`);
+    },
+    [showQueueToast],
+  );
+
+  const handleAddEntryToPlaylist = useCallback(
+    async (setlist: UserSetlist, entry: BhajanIndexEntry) => {
+      const activeUid =
+        userRef.current?.uid && userRef.current.provider !== 'guest' ? userRef.current.uid : null;
+      const { setlist: updated, added, full } = addBhajanToSetlist(setlist, entry);
+      if (full) {
+        showQueueToast(`"${setlist.title}" is full (max 200 bhajans).`);
+        return;
+      }
+      if (!added) {
+        showQueueToast(`"${entry.title}" is already in "${setlist.title}"`);
+        return;
+      }
+      const res = await syncSaveUserSetlist(activeUid, updated);
+      setSavedSetlists(res.setlists);
+      showQueueToast(`Added "${entry.title}" to "${setlist.title}"`);
+    },
+    [showQueueToast],
+  );
+
+  const handleToggleEntryInPlaylist = useCallback(
+    async (setlist: UserSetlist, entry: BhajanIndexEntry) => {
+      const activeUid =
+        userRef.current?.uid && userRef.current.provider !== 'guest' ? userRef.current.uid : null;
+      const { setlist: updated, added, full } = toggleBhajanInSetlist(setlist, entry);
+      if (full) {
+        showQueueToast(`"${setlist.title}" is full (max 200 bhajans).`);
+        return;
+      }
+      const res = await syncSaveUserSetlist(activeUid, updated);
+      setSavedSetlists(res.setlists);
+      showQueueToast(
+        added
+          ? `Added "${entry.title}" to "${setlist.title}"`
+          : `Removed "${entry.title}" from "${setlist.title}"`,
+      );
+    },
+    [showQueueToast],
+  );
+
+  const handleCreatePlaylistAndAdd = useCallback(
+    async (title: string, entry: BhajanIndexEntry) => {
+      await handleCreatePersonalPlaylist(title, undefined, [entry]);
+    },
+    [handleCreatePersonalPlaylist],
   );
 
   const handleDeleteSetlist = useCallback(
@@ -2609,39 +2701,50 @@ export function JamStudioClient({
       const res = await syncDeleteUserSetlist(activeUid, setlistId);
       setSavedSetlists(res.setlists);
       if (editingSetlistId === setlistId) setEditingSetlistId(null);
-      showQueueToast('Deleted setlist');
+      if (openPlaylistId === setlistId) setOpenPlaylistId(null);
+      showQueueToast('Deleted playlist');
     },
-    [editingSetlistId, showQueueToast],
+    [editingSetlistId, openPlaylistId, showQueueToast],
   );
 
   const startTemporaryPlaylist = useCallback(
-    (label: string, entries: readonly BhajanIndexEntry[]) => {
+    (label: string, entries: readonly BhajanIndexEntry[], options?: { startIndex?: number; shuffle?: boolean }) => {
       const playlistQueue = buildTemporaryPlaylistQueue(entries);
       if (playlistQueue.length === 0) return;
+      const safeStart = Math.max(0, Math.min(playlistQueue.length - 1, options?.startIndex ?? 0));
       setActiveUserEntry(null);
       setTempPlaylist({
         label,
         entries: playlistQueue,
-        shuffleSeed: 0,
+        shuffleSeed: options?.shuffle ? createRandomShuffleSeed() : 0,
       });
-      setStreamIdx(0);
+      setStreamIdx(options?.shuffle ? 0 : safeStart);
       setStreamSessionActive(true);
       setActiveView('stream');
     },
     [],
   );
 
+  const catalogEntryById = useMemo(
+    () => new Map(catalogIndex.entries.map((e) => [e.id, e])),
+    [catalogIndex.entries],
+  );
+
+  const openPlaylist = useMemo(
+    () => (openPlaylistId ? savedSetlists.find((s) => s.id === openPlaylistId) ?? null : null),
+    [openPlaylistId, savedSetlists],
+  );
+
   const handlePlaySetlist = useCallback(
-    (setlist: UserSetlist) => {
-      const entriesById = new Map(catalogIndex.entries.map((e) => [e.id, e]));
+    (setlist: UserSetlist, startIndex = 0, shuffle = false) => {
       const resolvedEntries = setlist.items
-        .map((item) => entriesById.get(item.bhajanId))
+        .map((item) => catalogEntryById.get(item.bhajanId))
         .filter((e): e is BhajanIndexEntry => Boolean(e));
       if (resolvedEntries.length > 0) {
-        startTemporaryPlaylist(setlist.title, resolvedEntries);
+        startTemporaryPlaylist(setlist.title, resolvedEntries, { startIndex, shuffle });
       }
     },
-    [catalogIndex.entries, startTemporaryPlaylist],
+    [catalogEntryById, startTemporaryPlaylist],
   );
 
   const openBhajanById = useCallback(
@@ -2876,6 +2979,17 @@ export function JamStudioClient({
       >
         + Queue
       </button>
+      {isSignedInAccount && (
+        <button
+          type="button"
+          className="btn btn-sm"
+          title={`Add ${entry.title} to a playlist`}
+          aria-label={`Add ${entry.title} to playlist`}
+          onClick={() => setAddToPlaylistEntry(entry)}
+        >
+          + Playlist
+        </button>
+      )}
       <button
         type="button"
         className="btn btn-sm"
@@ -3582,6 +3696,22 @@ export function JamStudioClient({
               </section>
             )}
 
+            {isSignedInAccount && !deferredHomeQuery.trim() && (
+              <MyPlaylistsShelf
+                playlists={savedSetlists}
+                loading={loadingSetlists}
+                onCreatePlaylist={(title, occasion) =>
+                  handleCreatePersonalPlaylist(title, occasion)
+                }
+                onOpenPlaylist={(pl) => setOpenPlaylistId(pl.id)}
+                onPlayPlaylist={(pl) => handlePlaySetlist(pl, 0, false)}
+                onProjectPlaylist={(pl) => openSlideshowForSetlist(pl, 0)}
+                onSharePlaylist={(pl) => void sharePlaylistItems(pl.title, pl.items)}
+                onRenamePlaylist={handleRenamePersonalPlaylist}
+                onDeletePlaylist={handleDeleteSetlist}
+              />
+            )}
+
             {isSignedInAccount && !deferredHomeQuery.trim() && recentlyPlayedEntries.length > 0 && (
               <section className="rec-shelf-section" aria-label="Jump Back In">
                 <div className="rec-shelf-header">
@@ -3912,6 +4042,9 @@ export function JamStudioClient({
             miniDockFlashToken={miniDockFlashToken}
             onOpenProjector={openLiveStreamSlideshow}
             onShareCurrent={() => void shareCurrentBhajan('stream')}
+            onAddToPlaylist={
+              isSignedInAccount ? (entry) => setAddToPlaylistEntry(entry) : undefined
+            }
             onSuggestLyrics={handleOpenSuggestLyrics}
           />
         )}
@@ -4121,6 +4254,13 @@ export function JamStudioClient({
                               onClick={() => void sharePlaylistItems(setlist.title, setlist.items)}
                             >
                               ↗ Share
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => setOpenPlaylistId(setlist.id)}
+                            >
+                              Open / Rename
                             </button>
                             <button
                               type="button"
@@ -4682,6 +4822,31 @@ export function JamStudioClient({
           </div>
         </div>
       )}
+
+      <AddToPlaylistDialog
+        open={Boolean(addToPlaylistEntry)}
+        entry={addToPlaylistEntry}
+        playlists={savedSetlists}
+        onClose={() => setAddToPlaylistEntry(null)}
+        onToggleInPlaylist={handleToggleEntryInPlaylist}
+        onCreateAndAdd={handleCreatePlaylistAndAdd}
+      />
+
+      <PlaylistDetailDialog
+        open={Boolean(openPlaylist)}
+        playlist={openPlaylist}
+        catalogEntries={catalogIndex.entries}
+        entryById={catalogEntryById}
+        onClose={() => setOpenPlaylistId(null)}
+        onRename={handleRenamePersonalPlaylist}
+        onPlay={handlePlaySetlist}
+        onProject={openSlideshowForSetlist}
+        onShare={(pl) => void sharePlaylistItems(pl.title, pl.items)}
+        onDelete={handleDeleteSetlist}
+        onMoveItem={handleMoveSetlistItem}
+        onRemoveItem={handleRemoveSetlistItem}
+        onAddEntry={handleAddEntryToPlaylist}
+      />
 
       <SlideshowOverlay
         open={Boolean(slideshowState?.open)}

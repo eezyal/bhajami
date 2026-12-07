@@ -116,6 +116,7 @@ interface StreamRadioViewProps {
   miniDockFlashToken?: number;
   onOpenProjector?: () => void;
   onShareCurrent?: () => void;
+  onAddToPlaylist?: (entry: BhajanIndexEntry) => void;
   onSuggestLyrics?: (
     bhajanId: string,
     preferredMode?: 'lyric_correction' | 'alternate_lyrics',
@@ -251,6 +252,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
       miniDockFlashToken = 0,
       onOpenProjector,
       onShareCurrent,
+      onAddToPlaylist,
       onSuggestLyrics,
       selectedRecordingId: controlledRecordingId,
       onSelectRecording,
@@ -1624,7 +1626,19 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                           </button>
                         )}
                       </div>
-                      <div style={{ display: 'inline-flex', gap: '0.35rem' }}>
+                      <div style={{ display: 'inline-flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                        {onAddToPlaylist && currentEntry && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => {
+                              setPracticeMoreOpen(false);
+                              onAddToPlaylist(currentEntry);
+                            }}
+                          >
+                            + Playlist
+                          </button>
+                        )}
                         {onShareCurrent && (
                           <button type="button" className="btn btn-sm" onClick={onShareCurrent}>
                             ↗ Share
@@ -1783,6 +1797,17 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                     title={`Switch version (currently playing ${activeRec?.label || 'Version'})`}
                   >
                     ♫ Versions ({activeRecIdx + 1}/{availableRecordings.length})
+                  </button>
+                )}
+
+                {onAddToPlaylist && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => onAddToPlaylist(currentEntry)}
+                    title={`Add ${currentEntry.title} to a playlist`}
+                  >
+                    + Playlist
                   </button>
                 )}
 
