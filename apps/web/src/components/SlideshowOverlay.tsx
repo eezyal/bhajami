@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildSlideshowSlide,
   BUILTIN_DEVOTIONAL_SKETCHES,
-  computeAutoProjectorFontSize,
   formatDualPitchLabel,
   formatLyricsSetLabel,
   formatSlideshowNextCueText,
@@ -14,10 +13,12 @@ import {
   pickRandomSketchAsset,
   pickStreamRecording,
   resolveMobileProjectorViewport,
+  resolveProjectorLyricsPlan,
   resolveProjectorStageDimensions,
   resolveSecondaryScriptIndex,
   searchBhajanIndexEntries,
   SLIDESHOW_BROADCAST_CHANNEL,
+  truncateProjectorMeaning,
   type Bhajan,
   type BhajanIndexEntry,
   type DevotionalSketchAsset,
@@ -142,9 +143,11 @@ export function SlideshowOverlay({
 
   const [deckItems, setDeckItems] = useState<SetlistItem[]>(() => [...items]);
   const [slideIndex, setSlideIndex] = useState(0);
+  const [slidePartIdx, setSlidePartIdx] = useState(0);
   const [scriptIdx, setScriptIdx] = useState(0);
   const [dualScript, setDualScript] = useState(false);
   const [showMeaning, setShowMeaning] = useState(showMeaningDefault);
+  const [meaningModalOpen, setMeaningModalOpen] = useState(false);
   const [fontOffset, setFontOffset] = useState(0);
   const [blackout, setBlackout] = useState(false);
   const [mobileControlsOpen, setMobileControlsOpen] = useState(false);
@@ -215,7 +218,9 @@ export function SlideshowOverlay({
     if (!open) return;
     const bounded = Math.max(0, Math.min(items.length - 1, initialIndex));
     setSlideIndex(bounded);
+    setSlidePartIdx(0);
     setShowMeaning(initialShowMeaning ?? showMeaningDefault);
+    setMeaningModalOpen(false);
     setBlackout(false);
     setMobileControlsOpen(false);
     setLineupDrawerOpen(false);
@@ -554,28 +559,46 @@ export function SlideshowOverlay({
     ],
   );
 
-  const autoFontSize = useMemo(
+  const lyricsPlan = useMemo(
     () =>
-      computeAutoProjectorFontSize(primarySet?.lines ?? [], {
+      resolveProjectorLyricsPlan({
+        primaryLines: primarySet?.lines ?? [],
+        secondaryLines: dualScript && secondarySet ? secondarySet.lines : null,
+        dualScript: Boolean(dualScript && secondarySet),
+        stageWidthPx: stageDims.lyricsWidthPx,
+        stageHeightPx: stageDims.lyricsHeightPx,
         viewportWidth: effectiveWidth,
         viewportHeight: effectiveHeight,
-        stageWidth: stageDims.lyricsWidthPx,
-        stageHeight: stageDims.lyricsHeightPx,
-        ...(isCompactMobile ? { landscapeSplit: true } : {}),
-        dualScript: Boolean(dualScript && secondarySet),
       }),
     [
       dualScript,
       effectiveHeight,
       effectiveWidth,
-      isCompactMobile,
       primarySet?.lines,
       secondarySet,
       stageDims.lyricsHeightPx,
       stageDims.lyricsWidthPx,
     ],
   );
-  const fontSizePx = Math.max(16, Math.min(64, autoFontSize + fontOffset));
+  const totalParts = Math.max(1, lyricsPlan.pages.length);
+  const safePartIdx = Math.max(0, Math.min(totalParts - 1, slidePartIdx));
+  const activePage = lyricsPlan.pages[safePartIdx] ?? lyricsPlan.pages[0] ?? null;
+  const fontSizePx = Math.max(16, Math.min(64, lyricsPlan.fontSizePx + fontOffset));
+
+  useEffect(() => {
+    setSlidePartIdx(0);
+  }, [aspectRatio, dualScript, liveBhajanId, open, safeScriptIdx]);
+
+  useEffect(() => {
+    if (!open || !showMeaning) {
+      setMeaningModalOpen(false);
+    }
+  }, [liveBhajanId, open, showMeaning]);
+
+  const meaningBlurb = useMemo(
+    () => truncateProjectorMeaning(slide?.meaning, isCompactMobile ? 95 : 150),
+    [isCompactMobile, slide?.meaning],
+  );
 
   const resolvedDeckTitle = streamPositionLabel || deckTitle;
 
@@ -648,6 +671,8 @@ export function SlideshowOverlay({
       sketchLightUrl: projectorSketch.lightUrl,
       sketchDarkUrl: projectorSketch.darkUrl,
       aspectRatio,
+      slidePartIndex: safePartIdx,
+      meaningExpanded: meaningModalOpen,
     } satisfies SlideshowBroadcastPayload;
     lastBroadcastPayloadRef.current = payload;
     try {
@@ -663,6 +688,7 @@ export function SlideshowOverlay({
     followStream,
     fontSizePx,
     isPlaying,
+    meaningModalOpen,
     nextCue,
     nextTitle,
     open,
@@ -670,6 +696,7 @@ export function SlideshowOverlay({
     projectorSketch,
     resolvedDeckTitle,
     safeIdx,
+    safePartIdx,
     safeScriptIdx,
     secondaryScriptIdx,
     showMeaning,
@@ -745,18 +772,39 @@ export function SlideshowOverlay({
     );
   }, []);
 
-  const canStepSlides = followStream ? Boolean(onPrevTrack && onNextTrack) : deckItems.length > 1;
+  const canStepDeck = followStream ? Boolean(onPrevTrack && onNextTrack) : deckItems.length > 1;
+  const canStepSlides = canStepDeck || totalParts > 1;
 
   const handleStep = useCallback(
     (direction: -1 | 1) => {
+      setMeaningModalOpen(false);
+      if (direction > 0 && safePartIdx < totalParts - 1) {
+        setSlidePartIdx(safePartIdx + 1);
+        return;
+      }
+      if (direction < 0 && safePartIdx > 0) {
+        setSlidePartIdx(safePartIdx - 1);
+        return;
+      }
       if (followStream) {
         if (direction < 0) onPrevTrack?.();
         else onNextTrack?.();
         return;
       }
-      goToSlide(safeIdx + direction);
+      if (deckItems.length > 1) {
+        goToSlide(safeIdx + direction);
+      }
     },
-    [followStream, goToSlide, onNextTrack, onPrevTrack, safeIdx],
+    [
+      deckItems.length,
+      followStream,
+      goToSlide,
+      onNextTrack,
+      onPrevTrack,
+      safeIdx,
+      safePartIdx,
+      totalParts,
+    ],
   );
 
   const renderCloseHandler = useCallback(() => {
@@ -774,6 +822,10 @@ export function SlideshowOverlay({
 
       if (event.key === 'Escape') {
         event.preventDefault();
+        if (meaningModalOpen) {
+          setMeaningModalOpen(false);
+          return;
+        }
         if (document.fullscreenElement) {
           void document.exitFullscreen().catch(() => {});
         } else {
@@ -830,6 +882,7 @@ export function SlideshowOverlay({
     canDualScript,
     handleStep,
     lyricsSets.length,
+    meaningModalOpen,
     onToggleMute,
     onTogglePlayPause,
     open,
@@ -912,46 +965,91 @@ export function SlideshowOverlay({
     </div>
   );
 
-  const renderLyricsBody = () =>
-    primarySet && primarySet.lines.length > 0 ? (
-      <div
-        className={`slideshow-lyrics-grid${dualScript && secondarySet ? ' slideshow-lyrics-dual' : ''}`}
-      >
-        <div className="slideshow-lyrics-col" style={{ fontSize: `${fontSizePx}px` }}>
-          {dualScript && secondarySet && (
-            <div className="slideshow-col-label">{formatLyricsSetLabel(primarySet, 'full')}</div>
-          )}
-          {primarySet.lines.map((line, i) =>
-            line.trim().length === 0 ? (
-              <div key={`p-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
-            ) : (
-              <div key={`p-${i}-${line}`} className="slideshow-lyric-line">
-                {line}
+  const renderLyricLines = (lines: readonly string[], keyPrefix: string) =>
+    lines.map((line, i) =>
+      line.trim().length === 0 ? (
+        <div key={`${keyPrefix}-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
+      ) : (
+        <div key={`${keyPrefix}-${i}-${line}`} className="slideshow-lyric-line">
+          {line}
+        </div>
+      ),
+    );
+
+  const renderLyricsBody = () => {
+    if (!primarySet || primarySet.lines.length === 0 || !activePage) {
+      return (
+        <div className="slideshow-empty">
+          {slide.loaded ? 'Lyrics are not available for this bhajan yet.' : 'Loading bhajan lyrics…'}
+        </div>
+      );
+    }
+
+    const isDualLang = Boolean(dualScript && secondarySet && activePage.secondaryLines);
+    const isAutoDualCol = !isDualLang && lyricsPlan.isAutoDualColumn && activePage.primaryColumns.length > 1;
+    const gridClassName = [
+      'slideshow-lyrics-grid',
+      isDualLang ? 'slideshow-lyrics-dual' : '',
+      isAutoDualCol ? 'slideshow-lyrics-auto-columns' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    return (
+      <div className="slideshow-lyrics-inner">
+        <div className={gridClassName} data-projector-layout={lyricsPlan.mode}>
+          {isDualLang ? (
+            <>
+              <div className="slideshow-lyrics-col" style={{ fontSize: `${fontSizePx}px` }}>
+                <div className="slideshow-col-label">{formatLyricsSetLabel(primarySet, 'full')}</div>
+                {renderLyricLines(activePage.primaryColumns[0] ?? [], `p-${safePartIdx}`)}
               </div>
-            ),
+              <div className="slideshow-lyrics-col" style={{ fontSize: `${fontSizePx}px` }}>
+                <div className="slideshow-col-label">
+                  {secondarySet ? formatLyricsSetLabel(secondarySet, 'full') : ''}
+                </div>
+                {renderLyricLines(activePage.secondaryLines ?? [], `s-${safePartIdx}`)}
+              </div>
+            </>
+          ) : (
+            activePage.primaryColumns.map((colLines, colIdx) => (
+              <div
+                key={`col-${safePartIdx}-${colIdx}`}
+                className={`slideshow-lyrics-col${colIdx > 0 ? ' slideshow-lyrics-col-continued' : ''}`}
+                style={{ fontSize: `${fontSizePx}px` }}
+              >
+                {renderLyricLines(colLines, `c${colIdx}-${safePartIdx}`)}
+              </div>
+            ))
           )}
         </div>
 
-        {dualScript && secondarySet && (
-          <div className="slideshow-lyrics-col" style={{ fontSize: `${fontSizePx}px` }}>
-            <div className="slideshow-col-label">{formatLyricsSetLabel(secondarySet, 'full')}</div>
-            {secondarySet.lines.map((line, i) =>
-              line.trim().length === 0 ? (
-                <div key={`s-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
-              ) : (
-                <div key={`s-${i}-${line}`} className="slideshow-lyric-line">
-                  {line}
-                </div>
-              ),
-            )}
+        {totalParts > 1 && (
+          <div className="slideshow-part-bar" role="group" aria-label="Lyric slide parts">
+            <button
+              type="button"
+              className="btn btn-sm slideshow-part-btn"
+              disabled={safePartIdx === 0}
+              onClick={() => setSlidePartIdx((p) => Math.max(0, p - 1))}
+            >
+              ◀ Part {Math.max(1, safePartIdx)}
+            </button>
+            <span className="slideshow-part-indicator">
+              Part {safePartIdx + 1} of {totalParts}
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary slideshow-part-btn"
+              disabled={safePartIdx >= totalParts - 1}
+              onClick={() => setSlidePartIdx((p) => Math.min(totalParts - 1, p + 1))}
+            >
+              Part {Math.min(totalParts, safePartIdx + 2)} ▶
+            </button>
           </div>
         )}
       </div>
-    ) : (
-      <div className="slideshow-empty">
-        {slide.loaded ? 'Lyrics are not available for this bhajan yet.' : 'Loading bhajan lyrics…'}
-      </div>
     );
+  };
 
   const versionsModalEl =
     liveBhajanId && !liveBhajanId.startsWith('custom:') && onSelectRecording ? (
@@ -1673,10 +1771,55 @@ export function SlideshowOverlay({
               </div>
             </div>
 
-            {showMeaning && slide.meaning && (
-              <p className="slideshow-meaning">
-                <strong>Meaning:</strong> {slide.meaning}
-              </p>
+            {showMeaning && slide.meaning && meaningBlurb.text && (
+              <div className="slideshow-meaning">
+                <span>
+                  <strong>Meaning:</strong> {meaningBlurb.text}
+                </span>
+                {meaningBlurb.isTruncated && (
+                  <button
+                    type="button"
+                    className="slideshow-meaning-more-btn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMeaningModalOpen(true);
+                    }}
+                  >
+                    Read more
+                  </button>
+                )}
+              </div>
+            )}
+
+            {meaningModalOpen && slide.meaning && (
+              <div
+                className="slideshow-meaning-callout-backdrop"
+                role="dialog"
+                aria-modal="true"
+                aria-label={`Full meaning: ${slide.title}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (e.target === e.currentTarget) setMeaningModalOpen(false);
+                }}
+              >
+                <div className="slideshow-meaning-callout-card">
+                  <div className="slideshow-meaning-callout-eyebrow">
+                    Meaning · {slide.title}
+                  </div>
+                  <div className="slideshow-meaning-callout-body">
+                    <p>{slide.meaning}</p>
+                  </div>
+                  <div className="slideshow-meaning-callout-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary slideshow-meaning-back-btn"
+                      onClick={() => setMeaningModalOpen(false)}
+                    >
+                      ← Go back to Slide
+                    </button>
+                  </div>
+                </div>
+              </div>
             )}
           </div>
         )}
@@ -1689,9 +1832,10 @@ export function SlideshowOverlay({
               <button
                 type="button"
                 className="btn btn-sm"
+                disabled={!canStepDeck && safePartIdx === 0}
                 onClick={() => handleStep(-1)}
               >
-                ◀ Prev Bhajan
+                {safePartIdx > 0 ? `◀ Part ${safePartIdx}` : '◀ Prev Bhajan'}
               </button>
             )}
             {sessionMode && liveEntry && onPlaySlideEntry ? (
@@ -1722,9 +1866,12 @@ export function SlideshowOverlay({
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
+                disabled={!canStepDeck && safePartIdx >= totalParts - 1}
                 onClick={() => handleStep(1)}
               >
-                Next Bhajan ▶
+                {safePartIdx < totalParts - 1
+                  ? `Next Part (${safePartIdx + 2}/${totalParts}) ▶`
+                  : 'Next Bhajan ▶'}
               </button>
             )}
           </div>

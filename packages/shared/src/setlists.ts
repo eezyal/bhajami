@@ -101,6 +101,8 @@ export interface SlideshowBroadcastPayload {
   sketchLightUrl?: string;
   sketchDarkUrl?: string;
   aspectRatio?: ProjectorAspectRatio;
+  slidePartIndex?: number;
+  meaningExpanded?: boolean;
 }
 
 export type SlideshowBroadcastMessage =
@@ -831,6 +833,457 @@ export function computeAutoProjectorFontSize(
   }
 
   return Math.round(Math.min(52, Math.max(22, computed)));
+}
+
+export interface TruncatedProjectorMeaning {
+  text: string;
+  isTruncated: boolean;
+}
+
+/**
+ * Truncates long bhajan meanings cleanly at a word boundary for Projector view so the
+ * meaning blurb never crushes lyrics; callers show a "Read more" trigger when `isTruncated`.
+ */
+export function truncateProjectorMeaning(
+  meaning: string | null | undefined,
+  maxChars = 150,
+): TruncatedProjectorMeaning {
+  const clean = (meaning || '').replace(/\s+/g, ' ').trim();
+  if (!clean) {
+    return { text: '', isTruncated: false };
+  }
+  const safeMax = Math.max(40, Math.round(maxChars));
+  if (clean.length <= safeMax) {
+    return { text: clean, isTruncated: false };
+  }
+  const slice = clean.slice(0, safeMax);
+  const lastSpace = slice.lastIndexOf(' ');
+  const cut = lastSpace >= Math.floor(safeMax * 0.55) ? slice.slice(0, lastSpace) : slice;
+  const trimmed = cut.replace(/[,;:\-–—\s]+$/g, '').trimEnd();
+  return {
+    text: `${trimmed || slice.trimEnd()}…`,
+    isTruncated: true,
+  };
+}
+
+export type ProjectorLyricsLayoutMode =
+  | 'single_column'
+  | 'single_script_dual_column'
+  | 'dual_script_single_page'
+  | 'dual_script_paginated';
+
+export interface ProjectorLyricsPage {
+  primaryColumns: readonly (readonly string[])[];
+  secondaryLines: readonly string[] | null;
+}
+
+export interface ProjectorLyricsPlan {
+  mode: ProjectorLyricsLayoutMode;
+  pages: readonly ProjectorLyricsPage[];
+  fontSizePx: number;
+  isAutoDualColumn: boolean;
+  isPaginated: boolean;
+}
+
+function trimEdgeBlankLines(lines: readonly string[]): string[] {
+  let start = 0;
+  let end = lines.length - 1;
+  while (start <= end && lines[start].trim().length === 0) start += 1;
+  while (end >= start && lines[end].trim().length === 0) end -= 1;
+  return start <= end ? lines.slice(start, end + 1) : [];
+}
+
+function extractStanzas(lines: readonly string[]): string[][] {
+  const cleaned = trimEdgeBlankLines(lines);
+  const stanzas: string[][] = [];
+  let current: string[] = [];
+  for (const line of cleaned) {
+    if (line.trim().length === 0) {
+      if (current.length > 0) {
+        stanzas.push(current);
+        current = [];
+      }
+    } else {
+      current.push(line);
+    }
+  }
+  if (current.length > 0) stanzas.push(current);
+  return stanzas;
+}
+
+function joinStanzas(stanzas: readonly (readonly string[])[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < stanzas.length; i += 1) {
+    if (i > 0) out.push('');
+    out.push(...stanzas[i]);
+  }
+  return out;
+}
+
+function lineVisualWeight(line: string): number {
+  const trimmed = line.trim();
+  if (!trimmed) return 0.55;
+  return 1 + Math.floor(trimmed.length / 42) * 0.45;
+}
+
+function partitionStanzaIndices(stanzas: readonly (readonly string[])[], numParts: number): number[] {
+  // Returns split end indices (length === numParts), e.g., [2, 4] for 4 stanzas into 2 parts.
+  const weights = stanzas.map((stanza) =>
+    stanza.reduce((acc, line) => acc + lineVisualWeight(line), 0) + 0.55,
+  );
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
+  const splits: number[] = [];
+  let cursor = 0;
+  let consumedWeight = 0;
+
+  for (let p = 0; p < numParts - 1; p += 1) {
+    const remainingParts = numParts - p;
+    const remainingWeight = totalWeight - consumedWeight;
+    const targetWeight = remainingWeight / remainingParts;
+    const maxEnd = stanzas.length - (remainingParts - 1);
+
+    let bestEnd = cursor + 1;
+    let bestDiff = Number.POSITIVE_INFINITY;
+    let running = 0;
+    for (let end = cursor + 1; end <= maxEnd; end += 1) {
+      running += weights[end - 1];
+      const diff = Math.abs(running - targetWeight);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestEnd = end;
+      }
+    }
+    for (let i = cursor; i < bestEnd; i += 1) {
+      consumedWeight += weights[i];
+    }
+    splits.push(bestEnd);
+    cursor = bestEnd;
+  }
+  splits.push(stanzas.length);
+  return splits;
+}
+
+/** Splits lines cleanly into `numParts` balanced chunks, preferring stanza boundaries. */
+export function splitLinesBalanced(lines: readonly string[], numParts: number): string[][] {
+  const cleaned = trimEdgeBlankLines(lines);
+  if (numParts <= 1 || cleaned.length === 0) {
+    return cleaned.length > 0 ? [cleaned] : [[]];
+  }
+  const stanzas = extractStanzas(cleaned);
+  if (stanzas.length >= numParts) {
+    const ends = partitionStanzaIndices(stanzas, numParts);
+    const result: string[][] = [];
+    let prev = 0;
+    for (const end of ends) {
+      result.push(joinStanzas(stanzas.slice(prev, end)));
+      prev = end;
+    }
+    return result;
+  }
+
+  // Fallback: split by non-empty line weights while keeping every line whole.
+  const nonEmptyIndices: number[] = [];
+  const weights: number[] = [];
+  cleaned.forEach((line, idx) => {
+    if (line.trim().length > 0) {
+      nonEmptyIndices.push(idx);
+      weights.push(lineVisualWeight(line));
+    }
+  });
+  if (nonEmptyIndices.length < numParts) {
+    return [cleaned];
+  }
+
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
+  const chunks: string[][] = [];
+  let cursor = 0;
+  let consumedWeight = 0;
+
+  for (let p = 0; p < numParts; p += 1) {
+    if (p === numParts - 1) {
+      const startIdx = nonEmptyIndices[cursor];
+      chunks.push(trimEdgeBlankLines(cleaned.slice(startIdx)));
+      break;
+    }
+    const remainingParts = numParts - p;
+    const remainingWeight = totalWeight - consumedWeight;
+    const targetWeight = remainingWeight / remainingParts;
+    const maxEnd = nonEmptyIndices.length - (remainingParts - 1);
+
+    let bestEnd = cursor + 1;
+    let bestDiff = Number.POSITIVE_INFINITY;
+    let running = 0;
+    for (let end = cursor + 1; end <= maxEnd; end += 1) {
+      running += weights[end - 1];
+      const diff = Math.abs(running - targetWeight);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestEnd = end;
+      }
+    }
+    for (let i = cursor; i < bestEnd; i += 1) {
+      consumedWeight += weights[i];
+    }
+    const startLineIdx = nonEmptyIndices[cursor];
+    const endLineIdx = nonEmptyIndices[bestEnd - 1];
+    chunks.push(trimEdgeBlankLines(cleaned.slice(startLineIdx, endLineIdx + 1)));
+    cursor = bestEnd;
+  }
+
+  return chunks;
+}
+
+function paginateDualLanguageLines(
+  primaryLines: readonly string[],
+  secondaryLines: readonly string[],
+  numParts: number,
+): Array<{ primary: string[]; secondary: string[] }> {
+  const pStanzas = extractStanzas(primaryLines);
+  const sStanzas = extractStanzas(secondaryLines);
+  if (pStanzas.length >= numParts && pStanzas.length === sStanzas.length) {
+    const ends = partitionStanzaIndices(
+      pStanzas.length >= sStanzas.length ? pStanzas : sStanzas,
+      numParts,
+    );
+    const out: Array<{ primary: string[]; secondary: string[] }> = [];
+    let prev = 0;
+    for (const end of ends) {
+      out.push({
+        primary: joinStanzas(pStanzas.slice(prev, end)),
+        secondary: joinStanzas(sStanzas.slice(prev, end)),
+      });
+      prev = end;
+    }
+    return out;
+  }
+
+  const pParts = splitLinesBalanced(primaryLines, numParts);
+  const sParts = splitLinesBalanced(secondaryLines, numParts);
+  const count = Math.max(pParts.length, sParts.length);
+  const out: Array<{ primary: string[]; secondary: string[] }> = [];
+  for (let i = 0; i < count; i += 1) {
+    out.push({
+      primary: pParts[i] ?? [],
+      secondary: sParts[i] ?? [],
+    });
+  }
+  return out;
+}
+
+function estimateColumnsFit(
+  columns: readonly (readonly string[])[],
+  colWidthPx: number,
+  stageHeightPx: number,
+  options: { hasColLabel?: boolean; minFs?: number; maxFs?: number } = {},
+): { fs: number; fits: boolean } {
+  const minFs = options.minFs ?? 16;
+  const maxFs = options.maxFs ?? 52;
+  const usableHeight = Math.max(110, stageHeightPx * 0.9);
+  const labelReserve = options.hasColLabel ? 26 : 0;
+  const safeColW = Math.max(140, colWidthPx);
+
+  for (let fs = maxFs; fs >= minFs; fs -= 1) {
+    const charsPerLine = Math.max(10, Math.floor(safeColW / (fs * 0.58)));
+    let maxColHeight = 0;
+    for (const col of columns) {
+      const nonEmpty = col.map((l) => l.trim()).filter(Boolean);
+      const gapLines = Math.max(0, col.length - nonEmpty.length);
+      let wrappedLines = 0;
+      for (const line of nonEmpty) {
+        wrappedLines += Math.max(1, Math.ceil(line.length / charsPerLine));
+      }
+      if (nonEmpty.length === 0) wrappedLines = 1;
+      const colHeight = labelReserve + wrappedLines * fs * 1.48 + gapLines * fs * 0.62;
+      if (colHeight > maxColHeight) maxColHeight = colHeight;
+    }
+    if (maxColHeight <= usableHeight && fs * 0.58 * 10 <= safeColW) {
+      return { fs, fits: true };
+    }
+  }
+  return { fs: minFs, fits: false };
+}
+
+/**
+ * Solves Projector lyrics presentation so huge bhajans never need a buggy vertical scrollbar:
+ * - Regular (single-script) mode: stays single-column for normal bhajans, and automatically
+ *   switches to balanced 2-column layout (or multi-page 2-column for extreme lengths) when huge.
+ * - Dual-language mode: stays single-page when both scripts fit comfortably, and automatically
+ *   paginates synchronized Part 1 / Part 2 (...) slides when lyrics are huge.
+ */
+export function resolveProjectorLyricsPlan(params: {
+  primaryLines: readonly string[];
+  secondaryLines?: readonly string[] | null;
+  dualScript: boolean;
+  stageWidthPx: number;
+  stageHeightPx: number;
+  viewportWidth?: number;
+  viewportHeight?: number;
+}): ProjectorLyricsPlan {
+  const cleanPrimary = trimEdgeBlankLines(params.primaryLines);
+  const cleanSecondary =
+    params.dualScript && params.secondaryLines
+      ? trimEdgeBlankLines(params.secondaryLines)
+      : null;
+  const hasSecondary = Boolean(cleanSecondary && cleanSecondary.length > 0);
+  const stageW = Math.max(240, Math.round(params.stageWidthPx || 640));
+  const stageH = Math.max(130, Math.round(params.stageHeightPx || 420));
+  const primaryNonEmpty = cleanPrimary.filter((l) => l.trim().length > 0).length;
+
+  if (cleanPrimary.length === 0) {
+    return {
+      mode: hasSecondary ? 'dual_script_single_page' : 'single_column',
+      pages: [{ primaryColumns: [[]], secondaryLines: cleanSecondary }],
+      fontSizePx: 28,
+      isAutoDualColumn: false,
+      isPaginated: false,
+    };
+  }
+
+  // Case 1: Dual-Language Mode -> auto-paginate synchronized parts when huge
+  if (hasSecondary && cleanSecondary) {
+    const secondaryNonEmpty = cleanSecondary.filter((l) => l.trim().length > 0).length;
+    const maxNonEmpty = Math.max(primaryNonEmpty, secondaryNonEmpty);
+    const comfortableMinFs = stageH < 360 ? 17 : 21;
+    const sideBySide = stageW >= 460;
+    const colW = sideBySide ? Math.max(160, (stageW - 24) * 0.48) : stageW * 0.94;
+    const colH = sideBySide ? stageH : Math.max(110, stageH * 0.48);
+
+    const singlePageFit = estimateColumnsFit([cleanPrimary, cleanSecondary], colW, colH, {
+      hasColLabel: true,
+    });
+    if (singlePageFit.fits && (singlePageFit.fs >= comfortableMinFs || maxNonEmpty < 8)) {
+      return {
+        mode: 'dual_script_single_page',
+        pages: [{ primaryColumns: [cleanPrimary], secondaryLines: cleanSecondary }],
+        fontSizePx: singlePageFit.fs,
+        isAutoDualColumn: false,
+        isPaginated: false,
+      };
+    }
+
+    // Try splitting into 2..6 synchronized parts until every part fits comfortably
+    let bestPlan: ProjectorLyricsPlan | null = null;
+    for (let numParts = 2; numParts <= 6; numParts += 1) {
+      if (maxNonEmpty < numParts * 2) break;
+      const parts = paginateDualLanguageLines(cleanPrimary, cleanSecondary, numParts);
+      const fitsPerPage = parts.map((part) =>
+        estimateColumnsFit([part.primary, part.secondary], colW, colH, { hasColLabel: true }),
+      );
+      const allFit = fitsPerPage.every((f) => f.fits);
+      const unifiedFs = Math.min(...fitsPerPage.map((f) => f.fs));
+      const candidate: ProjectorLyricsPlan = {
+        mode: 'dual_script_paginated',
+        pages: parts.map((part) => ({
+          primaryColumns: [part.primary],
+          secondaryLines: part.secondary,
+        })),
+        fontSizePx: unifiedFs,
+        isAutoDualColumn: false,
+        isPaginated: parts.length > 1,
+      };
+      bestPlan = candidate;
+      if (allFit && unifiedFs >= comfortableMinFs) {
+        return candidate;
+      }
+      if (allFit && numParts >= 3) {
+        return candidate;
+      }
+    }
+
+    return (
+      bestPlan ?? {
+        mode: 'dual_script_single_page',
+        pages: [{ primaryColumns: [cleanPrimary], secondaryLines: cleanSecondary }],
+        fontSizePx: singlePageFit.fs,
+        isAutoDualColumn: false,
+        isPaginated: false,
+      }
+    );
+  }
+
+  // Case 2: Regular (Single-Script) Mode -> auto dual-column (and multi-page if extreme) when huge
+  const comfortableMinFs = stageH < 360 ? 18 : 23;
+  const singleColFit = estimateColumnsFit([cleanPrimary], stageW * 0.94, stageH);
+
+  if (singleColFit.fits && (singleColFit.fs >= comfortableMinFs || primaryNonEmpty < 8)) {
+    return {
+      mode: 'single_column',
+      pages: [{ primaryColumns: [cleanPrimary], secondaryLines: null }],
+      fontSizePx: singleColFit.fs,
+      isAutoDualColumn: false,
+      isPaginated: false,
+    };
+  }
+
+  const canUseDualColumn = stageW >= 440 && primaryNonEmpty >= 8;
+  if (canUseDualColumn) {
+    const dualColW = Math.max(160, (stageW - 28) * 0.48);
+    const twoCols = splitLinesBalanced(cleanPrimary, 2);
+    if (twoCols.length === 2) {
+      const dualColFit = estimateColumnsFit(twoCols, dualColW, stageH);
+      if (dualColFit.fits && (!singleColFit.fits || dualColFit.fs >= singleColFit.fs)) {
+        return {
+          mode: 'single_script_dual_column',
+          pages: [{ primaryColumns: [twoCols[0], twoCols[1]], secondaryLines: null }],
+          fontSizePx: dualColFit.fs,
+          isAutoDualColumn: true,
+          isPaginated: false,
+        };
+      }
+
+      // Extreme-length bhajan: paginate into 2-column pages so it never overflows vertically
+      if (!dualColFit.fits) {
+        for (let numPages = 2; numPages <= 4; numPages += 1) {
+          const allCols = splitLinesBalanced(cleanPrimary, numPages * 2);
+          const pages: ProjectorLyricsPage[] = [];
+          const pageFits: Array<{ fs: number; fits: boolean }> = [];
+          for (let p = 0; p < allCols.length; p += 2) {
+            const left = allCols[p] ?? [];
+            const right = allCols[p + 1] ?? [];
+            const cols = right.length > 0 ? [left, right] : [left];
+            pages.push({ primaryColumns: cols, secondaryLines: null });
+            pageFits.push(estimateColumnsFit(cols, dualColW, stageH));
+          }
+          const allFit = pageFits.every((f) => f.fits);
+          const unifiedFs = Math.min(...pageFits.map((f) => f.fs));
+          if (allFit || numPages === 4) {
+            return {
+              mode: 'single_script_dual_column',
+              pages,
+              fontSizePx: unifiedFs,
+              isAutoDualColumn: true,
+              isPaginated: pages.length > 1,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  // Narrow stage fallback when huge single-column still overflows: paginate cleanly
+  if (!singleColFit.fits && primaryNonEmpty >= 10) {
+    for (let numPages = 2; numPages <= 5; numPages += 1) {
+      const parts = splitLinesBalanced(cleanPrimary, numPages);
+      const fitsPerPage = parts.map((p) => estimateColumnsFit([p], stageW * 0.94, stageH));
+      if (fitsPerPage.every((f) => f.fits) || numPages === 5) {
+        return {
+          mode: 'single_column',
+          pages: parts.map((p) => ({ primaryColumns: [p], secondaryLines: null })),
+          fontSizePx: Math.min(...fitsPerPage.map((f) => f.fs)),
+          isAutoDualColumn: false,
+          isPaginated: parts.length > 1,
+        };
+      }
+    }
+  }
+
+  return {
+    mode: 'single_column',
+    pages: [{ primaryColumns: [cleanPrimary], secondaryLines: null }],
+    fontSizePx: singleColFit.fs,
+    isAutoDualColumn: false,
+    isPaginated: false,
+  };
 }
 
 /**

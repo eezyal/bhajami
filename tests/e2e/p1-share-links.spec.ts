@@ -330,4 +330,135 @@ test.describe('P1 Share-link fidelity & honest autoplay @p1', () => {
       dialog.getByRole('group', { name: 'Projector aspect ratio' }).getByRole('button', { name: '6:4' }),
     ).toHaveAttribute('aria-pressed', 'true');
   });
+
+  test('P1-14: Social media OpenGraph card & WhatsApp crawler share preview (site, bhajan & projector)', async ({
+    request,
+    isMobile,
+    e2eEnv: _e2eEnv,
+  }) => {
+    test.skip(isMobile, 'HTTP metadata contract is viewport-independent');
+
+    // 1. Site root includes OpenGraph & Twitter card image tags + valid <300KB PNG asset
+    const homeRes = await request.get('/');
+    expect(homeRes.status()).toBe(200);
+    const homeHtml = await homeRes.text();
+    expect(homeHtml).toContain('property="og:image"');
+    expect(homeHtml).toContain('og-share.png');
+    expect(homeHtml).toContain('name="twitter:card" content="summary_large_image"');
+
+    const staticOgRes = await request.get('/images/brand/og-share.png');
+    expect(staticOgRes.status()).toBe(200);
+    expect(staticOgRes.headers()['content-type']).toContain('image/png');
+    const staticOgBytes = await staticOgRes.body();
+    expect(staticOgBytes.byteLength).toBeGreaterThan(10_000);
+    expect(staticOgBytes.byteLength).toBeLessThan(300_000);
+
+    // 2. Dynamic /api/og renders crisp <300KB PNG for projector shares
+    const dynOgRes = await request.get('/api/og?mode=projector&title=Aao+Aao+Nandalala');
+    expect(dynOgRes.status()).toBe(200);
+    expect(dynOgRes.headers()['content-type']).toContain('image/png');
+    const dynOgBytes = await dynOgRes.body();
+    expect(dynOgBytes.byteLength).toBeGreaterThan(10_000);
+    expect(dynOgBytes.byteLength).toBeLessThan(300_000);
+
+    // 3. WhatsApp crawler requesting a shared bhajan projector link receives dynamic OG metadata
+    const waRes = await request.get('/?bhajan=aao-aao-nandalala&mode=projector', {
+      headers: { 'user-agent': 'WhatsApp/2.23.20.0' },
+    });
+    expect(waRes.status()).toBe(200);
+    const waHtml = await waRes.text();
+    expect(waHtml).toContain('Aao Aao Nandalala (Projector)');
+    expect(waHtml).toContain('/api/og?');
+    expect(waHtml).toContain('mode=projector');
+  });
+
+  test('P1-15: Projector auto dual-column, dual-language pagination, and meaning Read more callout', async ({
+    page,
+    isMobile,
+    e2eEnv: _e2eEnv,
+  }) => {
+    test.skip(isMobile, 'Desktop projector layout geometry and dual-language pagination');
+
+    const longMeaning =
+      'O Lord Sai Nandalala, embodiment of eternal divine love and bliss, come dance gracefully in the sanctuary of our hearts, filling every corner of our lives with peace, devotion, righteousness, and unwavering surrender at Your lotus feet always and forevermore.';
+    const hugeRomanLines = [
+      'Aao Aao Nandalala Part One Line 1',
+      'Radha Madhava Gopala Line 2',
+      'Brindavana Sanchara Line 3',
+      'Murali Manohara Line 4',
+      '',
+      'Devaki Nandana Gopala Line 5',
+      'Yashoda Bala Krishna Line 6',
+      'Shyama Sundara Mohana Line 7',
+      'Sai Gopala Parthi Natha Line 8',
+      '',
+      'Panduranga Vitthala Line 9',
+      'Pandhari Natha Vitthala Line 10',
+      'Bhakta Vatsala Dayala Line 11',
+      'Karuna Sagara Sai Line 12',
+      '',
+      'Jaya Jaya Gopala Part Two Final Line 13',
+      'Jaya Jaya Nandalala Final Line 14',
+      'Jaya Jaya Sai Rama Final Line 15',
+      'Om Sai Ram Final Line 16',
+    ];
+    const hugeDevaLines = hugeRomanLines.map((line, i) =>
+      line === '' ? '' : `आओ आओ नन्दलाल पंक्ति ${i + 1} साई गोपाल`,
+    );
+
+    await page.route('**/api/bhajans/aao-aao-nandalala*', async (route) => {
+      const response = await route.fetch();
+      const json = (await response.json()) as {
+        bhajan: { meaning?: string; lyricsSets?: Array<{ language: string; script: string; lines: string[] }> };
+      };
+      json.bhajan.meaning = longMeaning;
+      json.bhajan.lyricsSets = [
+        { language: 'Hindi / Sanskrit', script: 'roman', lines: hugeRomanLines },
+        { language: 'Devanagari', script: 'devanagari', lines: hugeDevaLines },
+      ];
+      await route.fulfill({ response, json });
+    });
+
+    await page.goto('/?bhajan=aao-aao-nandalala&mode=projector&play=0');
+    await waitForAppReady(page);
+    const dialog = projectorDialog(page);
+    await expect(dialog).toBeVisible();
+
+    // 1. Regular mode with huge lyrics automatically switches to balanced 2-column layout
+    const lyricsGrid = dialog.locator('.slideshow-lyrics-grid');
+    await expect(lyricsGrid).toHaveAttribute('data-projector-layout', 'single_script_dual_column');
+    await expect(dialog.locator('.slideshow-lyrics-col')).toHaveCount(2);
+
+    // 2. First line is visible and NEVER clipped behind the title/metadata header
+    const headBox = await dialog.locator('.slideshow-head').boundingBox();
+    const firstLine = dialog.locator('.slideshow-lyric-line').first();
+    await expect(firstLine).toContainText('Aao Aao Nandalala Part One Line 1');
+    const firstLineBox = await firstLine.boundingBox();
+    expect(headBox).not.toBeNull();
+    expect(firstLineBox).not.toBeNull();
+    expect(firstLineBox!.y).toBeGreaterThanOrEqual(headBox!.y + headBox!.height - 2);
+
+    // 3. Wordy meaning is truncated with "Read more" -> opens callout -> "Go back to Slide" escapes back
+    const readMoreBtn = dialog.getByRole('button', { name: 'Read more' });
+    await expect(readMoreBtn).toBeVisible();
+    await readMoreBtn.click();
+    const meaningCallout = dialog.locator('.slideshow-meaning-callout-backdrop');
+    await expect(meaningCallout).toBeVisible();
+    await expect(meaningCallout).toContainText('unwavering surrender at Your lotus feet always and forevermore.');
+    await meaningCallout.getByRole('button', { name: /Go back to Slide/i }).click();
+    await expect(meaningCallout).toBeHidden();
+
+    // 4. Dual Script mode on huge lyrics paginates into Part 1 -> Part 2 across both languages
+    await dialog.getByRole('button', { name: 'Dual Script' }).click();
+    await expect(lyricsGrid).toHaveAttribute('data-projector-layout', 'dual_script_paginated');
+    await expect(dialog.locator('.slideshow-part-indicator')).toContainText('Part 1 of');
+    await expect(dialog.locator('.slideshow-lyrics-col').first()).toContainText('Part One Line 1');
+    await expect(dialog.locator('.slideshow-lyrics-col').nth(1)).toContainText('पंक्ति 1');
+
+    // Advance to Part 2 and verify final verse appears cleanly
+    await dialog.locator('.slideshow-part-bar').getByRole('button', { name: /Part 2/i }).click();
+    await expect(dialog.locator('.slideshow-part-indicator')).toContainText('Part 2 of');
+    await expect(dialog.locator('.slideshow-lyrics-col').first()).toContainText('Part Two Final Line 13');
+    await expect(dialog.locator('.slideshow-lyrics-col').nth(1)).toContainText('पंक्ति 19');
+  });
 });

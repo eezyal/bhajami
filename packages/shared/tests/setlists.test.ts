@@ -22,6 +22,7 @@ import {
   renamePersonalPlaylist,
   reorderSetlistItems,
   resolveMobileProjectorViewport,
+  resolveProjectorLyricsPlan,
   resolveProjectorStageDimensions,
   resolveSecondaryScriptIndex,
   resolveSharePlayFlag,
@@ -29,6 +30,7 @@ import {
   resolveThemedPlaylistCoverColors,
   sanitizeUserSetlist,
   toggleBhajanInSetlist,
+  truncateProjectorMeaning,
 } from '../src/setlists';
 import { DEVOTIONAL_THEMES } from '../src/themes';
 
@@ -576,4 +578,89 @@ test('personal playlist helpers create, rename, add, remove, toggle, and cap at 
   const overCap = addBhajanToSetlist(fullPlaylist, { id: 'b-overflow', title: 'Overflow' });
   assert.equal(overCap.added, false);
   assert.equal(overCap.full, true);
+});
+
+test('projector layout solver handles long meanings, auto dual-column, and dual-language pagination', () => {
+  const shortMeaning = truncateProjectorMeaning('Salutations to Lord Ganesha, remover of obstacles.', 150);
+  assert.equal(shortMeaning.isTruncated, false);
+  assert.equal(shortMeaning.text, 'Salutations to Lord Ganesha, remover of obstacles.');
+
+  const longMeaningText =
+    'O Lord Sai Rama, embodiment of eternal bliss, compassion, and supreme truth, You are the indweller of every heart and the guiding light across the ocean of worldly existence, showering grace upon all devotees who sing Your sacred name with pure devotion and surrender.';
+  const longMeaning = truncateProjectorMeaning(longMeaningText, 120);
+  assert.equal(longMeaning.isTruncated, true);
+  assert.ok(longMeaning.text.endsWith('…'));
+  assert.ok(longMeaning.text.length <= 122);
+
+  // Short bhajan remains standard single column
+  const shortLines = [
+    'Ganesha Sharanam Parama Pavanam',
+    'Satya Sai Nam Gajananam',
+    'Nityam Smarami Satya Sai Nam',
+    'Nityam Namami Gajananam',
+  ];
+  const shortPlan = resolveProjectorLyricsPlan({
+    primaryLines: shortLines,
+    dualScript: false,
+    stageWidthPx: 760,
+    stageHeightPx: 460,
+  });
+  assert.equal(shortPlan.mode, 'single_column');
+  assert.equal(shortPlan.isAutoDualColumn, false);
+  assert.equal(shortPlan.isPaginated, false);
+  assert.equal(shortPlan.pages.length, 1);
+
+  // Huge 18-line multi-stanza bhajan switches automatically to 2 balanced columns in regular mode
+  const hugeRoman = [
+    'Verse 1 Line 1 — Govinda Gopala Hey Nandalala',
+    'Verse 1 Line 2 — Radhe Gopala Gopi Gopala',
+    'Verse 1 Line 3 — Meera Ke Prabhu Giridhara Nagara',
+    'Verse 1 Line 4 — Brindavana Sanchara Muralidhara',
+    '',
+    'Verse 2 Line 1 — Devaki Nandana Vasudeva Nandana',
+    'Verse 2 Line 2 — Yashoda Bala Gopala Krishna',
+    'Verse 2 Line 3 — Shyama Sundara Madana Mohana',
+    'Verse 2 Line 4 — Sai Gopala Parthi Gopala',
+    '',
+    'Verse 3 Line 1 — Panduranga Vitthala Pandhari Natha',
+    'Verse 3 Line 2 — Rakhumai Vitthala Gopala Vitthala',
+    'Verse 3 Line 3 — Bhakta Vatsala Deena Dayala',
+    'Verse 3 Line 4 — Karuna Sagara Sai Gopala',
+    '',
+    'Verse 4 Line 1 — Jaya Jaya Gopala Jaya Nandalala',
+    'Verse 4 Line 2 — Jaya Jaya Vitthala Sai Gopala',
+  ];
+  const hugeDeva = hugeRoman.map((line, i) =>
+    line === '' ? '' : `देवनागरी पंक्ति ${i + 1} — गोविन्द गोपाल हे नन्दलाल साई राम`,
+  );
+
+  const regularHugePlan = resolveProjectorLyricsPlan({
+    primaryLines: hugeRoman,
+    dualScript: false,
+    stageWidthPx: 780,
+    stageHeightPx: 420,
+  });
+  assert.equal(regularHugePlan.mode, 'single_script_dual_column');
+  assert.equal(regularHugePlan.isAutoDualColumn, true);
+  assert.equal(regularHugePlan.pages[0].primaryColumns.length, 2);
+  assert.ok(regularHugePlan.pages[0].primaryColumns[0].length > 0);
+  assert.ok(regularHugePlan.pages[0].primaryColumns[1].length > 0);
+
+  // Same huge bhajan in Dual-Language mode paginates cleanly into synchronized Part 1 / Part 2 slides
+  const dualHugePlan = resolveProjectorLyricsPlan({
+    primaryLines: hugeRoman,
+    secondaryLines: hugeDeva,
+    dualScript: true,
+    stageWidthPx: 820,
+    stageHeightPx: 420,
+  });
+  assert.equal(dualHugePlan.mode, 'dual_script_paginated');
+  assert.equal(dualHugePlan.isPaginated, true);
+  assert.ok(dualHugePlan.pages.length >= 2);
+  assert.ok(dualHugePlan.pages[0].primaryColumns[0].join('\n').includes('Verse 1'));
+  assert.ok(
+    dualHugePlan.pages[dualHugePlan.pages.length - 1].primaryColumns[0].join('\n').includes('Verse 4'),
+  );
+  assert.ok((dualHugePlan.pages[0].secondaryLines ?? []).length > 0);
+  assert.ok((dualHugePlan.pages[dualHugePlan.pages.length - 1].secondaryLines ?? []).length > 0);
 });

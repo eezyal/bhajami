@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import {
-  computeAutoProjectorFontSize,
   DEFAULT_SKETCH_ID,
   formatDualPitchLabel,
   formatLyricsSetLabel,
@@ -10,8 +9,10 @@ import {
   isSafeSketchMaskUrl,
   isValidCustomSketchId,
   isValidDevotionalSketchId,
+  resolveProjectorLyricsPlan,
   resolveProjectorStageDimensions,
   SLIDESHOW_BROADCAST_CHANNEL,
+  truncateProjectorMeaning,
   type ProjectorAspectRatio,
   type SlideshowBroadcastMessage,
   type SlideshowBroadcastPayload,
@@ -131,28 +132,43 @@ export default function ProjectorPage() {
     ],
   );
 
+  const lyricsPlan = useMemo(
+    () =>
+      resolveProjectorLyricsPlan({
+        primaryLines: primary?.lines ?? [],
+        secondaryLines: secondary ? secondary.lines : null,
+        dualScript: Boolean(secondary),
+        stageWidthPx: stageDims.lyricsWidthPx,
+        stageHeightPx: stageDims.lyricsHeightPx,
+        viewportWidth: viewport.width,
+        viewportHeight: viewport.height,
+      }),
+    [
+      primary?.lines,
+      secondary,
+      stageDims.lyricsHeightPx,
+      stageDims.lyricsWidthPx,
+      viewport.height,
+      viewport.width,
+    ],
+  );
+
+  const totalParts = Math.max(1, lyricsPlan.pages.length);
+  const safePartIdx = Math.max(0, Math.min(totalParts - 1, state?.slidePartIndex ?? 0));
+  const activePage = lyricsPlan.pages[safePartIdx] ?? lyricsPlan.pages[0] ?? null;
+
   const effectiveFontSizePx = useMemo(() => {
     if (!state) return 32;
-    if (aspectRatio === 'auto') {
+    if (aspectRatio === 'auto' && !lyricsPlan.isAutoDualColumn && !lyricsPlan.isPaginated) {
       return state.fontSizePx;
     }
-    return computeAutoProjectorFontSize(primary?.lines ?? [], {
-      viewportWidth: viewport.width,
-      viewportHeight: viewport.height,
-      stageWidth: stageDims.lyricsWidthPx,
-      stageHeight: stageDims.lyricsHeightPx,
-      dualScript: Boolean(secondary),
-    });
-  }, [
-    aspectRatio,
-    primary?.lines,
-    secondary,
-    stageDims.lyricsHeightPx,
-    stageDims.lyricsWidthPx,
-    state,
-    viewport.height,
-    viewport.width,
-  ]);
+    return lyricsPlan.fontSizePx;
+  }, [aspectRatio, lyricsPlan.fontSizePx, lyricsPlan.isAutoDualColumn, lyricsPlan.isPaginated, state]);
+
+  const meaningBlurb = useMemo(
+    () => truncateProjectorMeaning(activeSlide?.meaning, 160),
+    [activeSlide?.meaning],
+  );
 
   if (!state || !activeSlide) {
     return (
@@ -264,36 +280,72 @@ export default function ProjectorPage() {
           </div>
 
           <div className="slideshow-content-pane">
-            {primary && primary.lines.length > 0 ? (
-              <div
-                className={`slideshow-lyrics-grid${secondary ? ' slideshow-lyrics-dual' : ''}`}
-              >
-                <div className="slideshow-lyrics-col" style={{ fontSize: `${effectiveFontSizePx}px` }}>
-                  {secondary && (
-                    <div className="slideshow-col-label">{formatLyricsSetLabel(primary, 'full')}</div>
-                  )}
-                  {primary.lines.map((line, i) =>
-                    line.trim().length === 0 ? (
-                      <div key={`p-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
-                    ) : (
-                      <div key={`p-${i}-${line}`} className="slideshow-lyric-line">
-                        {line}
+            {primary && primary.lines.length > 0 && activePage ? (
+              <div className="slideshow-lyrics-inner">
+                <div
+                  className={[
+                    'slideshow-lyrics-grid',
+                    secondary && activePage.secondaryLines ? 'slideshow-lyrics-dual' : '',
+                    !secondary && lyricsPlan.isAutoDualColumn && activePage.primaryColumns.length > 1
+                      ? 'slideshow-lyrics-auto-columns'
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  data-projector-layout={lyricsPlan.mode}
+                >
+                  {secondary && activePage.secondaryLines ? (
+                    <>
+                      <div className="slideshow-lyrics-col" style={{ fontSize: `${effectiveFontSizePx}px` }}>
+                        <div className="slideshow-col-label">{formatLyricsSetLabel(primary, 'full')}</div>
+                        {(activePage.primaryColumns[0] ?? []).map((line, i) =>
+                          line.trim().length === 0 ? (
+                            <div key={`p-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
+                          ) : (
+                            <div key={`p-${i}-${line}`} className="slideshow-lyric-line">
+                              {line}
+                            </div>
+                          ),
+                        )}
                       </div>
-                    ),
+                      <div className="slideshow-lyrics-col" style={{ fontSize: `${effectiveFontSizePx}px` }}>
+                        <div className="slideshow-col-label">{formatLyricsSetLabel(secondary, 'full')}</div>
+                        {activePage.secondaryLines.map((line, i) =>
+                          line.trim().length === 0 ? (
+                            <div key={`s-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
+                          ) : (
+                            <div key={`s-${i}-${line}`} className="slideshow-lyric-line">
+                              {line}
+                            </div>
+                          ),
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    activePage.primaryColumns.map((colLines, colIdx) => (
+                      <div
+                        key={`pcol-${safePartIdx}-${colIdx}`}
+                        className={`slideshow-lyrics-col${colIdx > 0 ? ' slideshow-lyrics-col-continued' : ''}`}
+                        style={{ fontSize: `${effectiveFontSizePx}px` }}
+                      >
+                        {colLines.map((line, i) =>
+                          line.trim().length === 0 ? (
+                            <div key={`p-gap-${colIdx}-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
+                          ) : (
+                            <div key={`p-${colIdx}-${i}-${line}`} className="slideshow-lyric-line">
+                              {line}
+                            </div>
+                          ),
+                        )}
+                      </div>
+                    ))
                   )}
                 </div>
-                {secondary && (
-                  <div className="slideshow-lyrics-col" style={{ fontSize: `${effectiveFontSizePx}px` }}>
-                    <div className="slideshow-col-label">{formatLyricsSetLabel(secondary, 'full')}</div>
-                    {secondary.lines.map((line, i) =>
-                      line.trim().length === 0 ? (
-                        <div key={`s-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
-                      ) : (
-                        <div key={`s-${i}-${line}`} className="slideshow-lyric-line">
-                          {line}
-                        </div>
-                      ),
-                    )}
+                {totalParts > 1 && (
+                  <div className="slideshow-part-bar">
+                    <span className="slideshow-part-indicator">
+                      Part {safePartIdx + 1} of {totalParts}
+                    </span>
                   </div>
                 )}
               </div>
@@ -303,10 +355,23 @@ export default function ProjectorPage() {
           </div>
         </div>
 
-        {state.showMeaning && slide.meaning && (
-          <p className="slideshow-meaning">
-            <strong>Meaning:</strong> {slide.meaning}
-          </p>
+        {state.showMeaning && slide.meaning && meaningBlurb.text && (
+          <div className="slideshow-meaning">
+            <span>
+              <strong>Meaning:</strong> {meaningBlurb.text}
+            </span>
+          </div>
+        )}
+
+        {state.meaningExpanded && slide.meaning && (
+          <div className="slideshow-meaning-callout-backdrop" role="dialog" aria-label={`Full meaning: ${slide.title}`}>
+            <div className="slideshow-meaning-callout-card">
+              <div className="slideshow-meaning-callout-eyebrow">Meaning · {slide.title}</div>
+              <div className="slideshow-meaning-callout-body">
+                <p>{slide.meaning}</p>
+              </div>
+            </div>
+          </div>
         )}
       </div>
 
