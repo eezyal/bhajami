@@ -1,3 +1,4 @@
+import { containsIndicScript, transliterateIndicScriptToRoman } from './indic-translit';
 import type { PreferredScriptPreference } from './user-prefs';
 
 export type VoicePlaybackCommand = 'pause' | 'resume' | 'next' | 'previous' | 'shuffle';
@@ -62,7 +63,7 @@ const SCRIPT_SPOKEN_ALIASES: Record<string, PreferredScriptPreference> = {
 };
 
 const PLAY_ALL_INDICATOR_RE =
-  /\b(?:all|every|songs|bhajans|tracks|raga|ragam|raaga|deity|fast|slow|medium)\b/i;
+  /\b(?:all|every|songs|bhajans|bhajana|bhajanam|gaane|gana|paatalu|paatu|tracks|raga|ragam|raaga|deity|fast|slow|medium)\b/i;
 
 function normalizeSpokenInput(raw: string): string {
   return String(raw || '')
@@ -96,12 +97,44 @@ function stripWakeAndPolitePrefix(text: string): string {
   return out;
 }
 
+function normalizeIndicCommandPrefixes(text: string): string {
+  let out = text.trim();
+  const lower = out.toLowerCase();
+
+  // Single-word Indic transport commands
+  if (/^(?:roko|ruk|ruko|pauz|pauj|thambao)$/.test(lower)) {
+    return 'pause';
+  }
+  if (/^(?:agla|agala|nekst|aage)$/.test(lower)) {
+    return 'next';
+  }
+  if (/^(?:pichla|pichhla|peechhe|piche)$/.test(lower)) {
+    return 'previous';
+  }
+
+  // Leading transliterated "play" / "bajao" / "chalao" / "sunao"
+  out = out.replace(/^(?:ple|plai|plea|bajao|bajaao|chalao|chalaao|sunao|sunaao)\s+/i, 'play ');
+
+  // Trailing Indic playback verb ("<query> bajao" / "<query> play karo" / "<query> ple cheyi")
+  const trailingPlay = out.match(
+    /^(.+?)\s+(?:ple\s+karo|play\s+karo|ple\s+cheyi|play\s+cheyi|bajao|bajaao|chalao|chalaao|sunao|sunaao)$/i,
+  );
+  if (trailingPlay?.[1]) {
+    out = `play ${trailingPlay[1].trim()}`;
+  }
+
+  return out;
+}
+
 function cleanQueryFillers(raw: string): string {
   return raw
     .replace(/\b(?:please|right\s+now|for\s+me)\b/gi, ' ')
     .replace(/^(?:all|some|any|the)\s+/i, '')
     .replace(/\s+(?:all|the)\s+/gi, ' ')
-    .replace(/\b(?:songs|song|bhajans|bhajan|tracks|track|music|lyrics)\b/gi, ' ')
+    .replace(
+      /\b(?:songs|song|bhajans|bhajana|bhajanam|bhajan|gaane|gana|paatalu|paatu|tracks|track|music|lyrics)\b/gi,
+      ' ',
+    )
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -128,7 +161,14 @@ export function parseVoiceCommand(transcript: string): VoiceCommandAction | null
   const normalized = normalizeSpokenInput(transcript);
   if (!normalized) return null;
 
-  const cleaned = stripWakeAndPolitePrefix(normalized).replace(/\s+please$/i, '').trim();
+  const romanized = containsIndicScript(normalized)
+    ? normalizeSpokenInput(transliterateIndicScriptToRoman(normalized))
+    : normalized;
+  if (!romanized) return null;
+
+  const cleaned = normalizeIndicCommandPrefixes(
+    stripWakeAndPolitePrefix(romanized).replace(/\s+please$/i, '').trim(),
+  );
   if (!cleaned) return null;
   const lower = cleaned.toLowerCase();
 

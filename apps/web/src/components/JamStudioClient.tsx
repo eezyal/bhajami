@@ -40,9 +40,9 @@ import {
   mergeUserPreferencesOnSignIn,
   normalizeRagaKey,
   parseShareViewParams,
-  parseVoiceCommand,
   pickStreamRecording,
   pinEntryAtQueueFront,
+  resolveBestVoiceTranscript,
   projectAlternateSessionSlotsToSlideshowItems,
   projectSelectedSessionSlotsToSlideshowItems,
   recordRecentlyPlayed,
@@ -104,9 +104,11 @@ import {
 } from '@/lib/index-cache';
 import { trackLyricsScriptSelected, trackWebPageView } from '@/lib/analytics';
 import {
+  isIndicAiVoiceSupported,
   isWebSpeechSupported,
+  startAiVoiceRecording,
   startWebSpeechRecognition,
-  type WebSpeechSession,
+  type VoiceCaptureSession,
 } from '@/lib/web-voice';
 import {
   buildUserExportJson,
@@ -513,10 +515,14 @@ export function JamStudioClient({
   const deferredHomeQuery = useDeferredValue(homeQuery);
   const [homeSearchLimit, setHomeSearchLimit] = useState(9);
   const [voiceSupported, setVoiceSupported] = useState(false);
+  const [aiVoiceSupported, setAiVoiceSupported] = useState(false);
+  const [browserVoiceSupported, setBrowserVoiceSupported] = useState(false);
+  const [voiceEngine, setVoiceEngine] = useState<'ai' | 'browser'>('ai');
   const [voiceListening, setVoiceListening] = useState(false);
+  const [voicePhase, setVoicePhase] = useState<'idle' | 'listening' | 'transcribing'>('idle');
   const [voiceInterim, setVoiceInterim] = useState('');
   const [voiceLang, setVoiceLang] = useState(DEFAULT_VOICE_RECOGNITION_LANG);
-  const voiceSessionRef = useRef<WebSpeechSession | null>(null);
+  const voiceSessionRef = useRef<VoiceCaptureSession | null>(null);
   const [userQueue, setUserQueue] = useState<BhajanIndexEntry[]>([]);
   const [activeUserEntry, setActiveUserEntry] = useState<BhajanIndexEntry | null>(null);
   const [recentlyPlayedIds, setRecentlyPlayedIds] = useState<string[]>([]);
@@ -2761,14 +2767,28 @@ export function JamStudioClient({
   );
 
   useEffect(() => {
-    setVoiceSupported(isWebSpeechSupported());
+    const aiOk = isIndicAiVoiceSupported();
+    const browserOk = isWebSpeechSupported();
+    setAiVoiceSupported(aiOk);
+    setBrowserVoiceSupported(browserOk);
+    setVoiceSupported(aiOk || browserOk);
     try {
+      const savedEngine = window.localStorage.getItem('bhajami_voice_engine_v1');
+      if (savedEngine === 'browser' && browserOk) {
+        setVoiceEngine('browser');
+      } else if (aiOk) {
+        setVoiceEngine('ai');
+      } else if (browserOk) {
+        setVoiceEngine('browser');
+      }
       const savedLang = window.localStorage.getItem('bhajami_voice_lang_v1');
       if (savedLang && VOICE_RECOGNITION_LANG_OPTIONS.some((opt) => opt.code === savedLang)) {
         setVoiceLang(savedLang);
       }
     } catch {
-      // Ignore storage access errors
+      if (!aiOk && browserOk) {
+        setVoiceEngine('browser');
+      }
     }
     return () => {
       voiceSessionRef.current?.abort();
@@ -2780,13 +2800,18 @@ export function JamStudioClient({
     voiceSessionRef.current?.abort();
     voiceSessionRef.current = null;
     setVoiceListening(false);
+    setVoicePhase('idle');
     setVoiceInterim('');
   }, []);
 
   const executeVoiceCommand = useCallback(
-    (transcript: string) => {
-      const action = parseVoiceCommand(transcript);
-      if (!action) return;
+    (transcript: string, alternatives: readonly string[] = []) => {
+      const resolved = resolveBestVoiceTranscript(
+        [transcript, ...alternatives],
+        catalogIndex.entries,
+      );
+      if (!resolved) return;
+      const { action } = resolved;
 
       if (action.kind === 'playback') {
         if (action.command === 'pause') {
@@ -2883,9 +2908,13 @@ export function JamStudioClient({
 
       if (action.kind === 'project_search') {
         const searchRes = searchBhajanIndexEntries(catalogIndex.entries, action.query, { limit: 30 });
-        if (searchRes.allMatchedEntries.length > 0) {
-          openSlideshowForEntries(`Voice: ${action.query}`, searchRes.allMatchedEntries, 0);
-          showQueueToast(`🎤 Projecting "${searchRes.allMatchedEntries[0].title}"`);
+        const matched =
+          searchRes.allMatchedEntries.length > 0
+            ? searchRes.allMatchedEntries
+            : searchRes.closeEnoughResults.map((r) => r.entry);
+        if (matched.length > 0) {
+          openSlideshowForEntries(`Voice: ${action.query}`, matched, 0);
+          showQueueToast(`🎤 Projecting "${matched[0].title}"`);
         } else {
           setHomeQuery(action.query);
           setActiveView('home');
@@ -2914,6 +2943,16 @@ export function JamStudioClient({
               `🎤 Playing ${searchRes.allMatchedEntries.length} bhajans for "${action.query}"`,
             );
           }
+        } else if (searchRes.closeEnoughResults.length > 0) {
+          const closeEntries = searchRes.closeEnoughResults.map((r) => r.entry);
+          if (closeEntries.length === 1) {
+            playEntryInStream(closeEntries[0], { openPlayer: true });
+          } else {
+            startTemporaryPlaylist(`Voice: ${action.query}`, closeEntries, {
+              shuffle: false,
+            });
+          }
+          showQueueToast(`🎤 Closest match: "${closeEntries[0].title}"`);
         } else {
           setHomeQuery(action.query);
           setActiveView('home');
@@ -2946,12 +2985,120 @@ export function JamStudioClient({
     ],
   );
 
+  const launchBrowserVoiceSession = useCallback(
+    (langOverride?: string): boolean => {
+      if (!isWebSpeechSupported()) return false;
+      setVoiceInterim('');
+      setVoiceListening(true);
+      setVoicePhase('listening');
+      const session = startWebSpeechRecognition({
+        lang: langOverride ?? voiceLang,
+        onInterim: (text) => {
+          setVoiceInterim(text);
+        },
+        onFinal: (text, alternatives) => {
+          voiceSessionRef.current = null;
+          setVoiceListening(false);
+          setVoicePhase('idle');
+          setVoiceInterim('');
+          executeVoiceCommand(text, alternatives);
+        },
+        onError: (friendlyMessage) => {
+          voiceSessionRef.current = null;
+          setVoiceListening(false);
+          setVoicePhase('idle');
+          setVoiceInterim('');
+          showQueueToast(friendlyMessage);
+        },
+        onEnd: () => {
+          voiceSessionRef.current = null;
+          setVoiceListening(false);
+          setVoicePhase('idle');
+        },
+      });
+      if (!session) {
+        setVoiceListening(false);
+        setVoicePhase('idle');
+        return false;
+      }
+      voiceSessionRef.current = session;
+      return true;
+    },
+    [executeVoiceCommand, showQueueToast, voiceLang],
+  );
+
+  const launchAiVoiceSession = useCallback((): boolean => {
+    if (!isIndicAiVoiceSupported()) return false;
+    let handedOffToBrowser = false;
+    setVoiceInterim('');
+    setVoiceListening(true);
+    setVoicePhase('listening');
+    const session = startAiVoiceRecording({
+      langHint: voiceLang,
+      onListening: () => {
+        setVoicePhase('listening');
+      },
+      onTranscribing: () => {
+        setVoicePhase('transcribing');
+      },
+      onFinal: (text, alternatives) => {
+        voiceSessionRef.current = null;
+        setVoiceListening(false);
+        setVoicePhase('idle');
+        setVoiceInterim('');
+        executeVoiceCommand(text, alternatives);
+      },
+      onFallbackToBrowser: (reason) => {
+        if (isWebSpeechSupported()) {
+          handedOffToBrowser = true;
+          voiceSessionRef.current = null;
+          showQueueToast(`Using Browser Voice (${reason})`);
+          if (!launchBrowserVoiceSession()) {
+            handedOffToBrowser = false;
+            setVoiceListening(false);
+            setVoicePhase('idle');
+          }
+          return;
+        }
+        voiceSessionRef.current = null;
+        setVoiceListening(false);
+        setVoicePhase('idle');
+        setVoiceInterim('');
+        showQueueToast(reason);
+      },
+      onError: (friendlyMessage) => {
+        voiceSessionRef.current = null;
+        setVoiceListening(false);
+        setVoicePhase('idle');
+        setVoiceInterim('');
+        showQueueToast(friendlyMessage);
+      },
+      onEnd: () => {
+        if (handedOffToBrowser) return;
+        voiceSessionRef.current = null;
+        setVoiceListening(false);
+        setVoicePhase('idle');
+      },
+    });
+    if (!session) {
+      setVoiceListening(false);
+      setVoicePhase('idle');
+      return false;
+    }
+    voiceSessionRef.current = session;
+    return true;
+  }, [executeVoiceCommand, launchBrowserVoiceSession, showQueueToast, voiceLang]);
+
   const handleToggleVoiceInput = useCallback(() => {
     if (voiceListening) {
+      if (voiceEngine === 'ai' && voicePhase === 'listening' && voiceSessionRef.current) {
+        voiceSessionRef.current.finishEarly();
+        return;
+      }
       stopVoiceListening();
       return;
     }
-    if (!isWebSpeechSupported()) {
+    if (!isIndicAiVoiceSupported() && !isWebSpeechSupported()) {
       showQueueToast('Voice input is not supported in this browser.');
       return;
     }
@@ -2959,36 +3106,51 @@ export function JamStudioClient({
     if (streamEffectivePlayingRef.current) {
       streamViewRef.current?.togglePlayPause();
     }
-    setVoiceInterim('');
-    setVoiceListening(true);
-    const session = startWebSpeechRecognition({
-      lang: voiceLang,
-      onInterim: (text) => {
-        setVoiceInterim(text);
-      },
-      onFinal: (text) => {
-        voiceSessionRef.current = null;
-        setVoiceListening(false);
-        setVoiceInterim('');
-        executeVoiceCommand(text);
-      },
-      onError: (friendlyMessage) => {
-        voiceSessionRef.current = null;
-        setVoiceListening(false);
-        setVoiceInterim('');
-        showQueueToast(friendlyMessage);
-      },
-      onEnd: () => {
-        voiceSessionRef.current = null;
-        setVoiceListening(false);
-      },
-    });
-    if (!session) {
-      setVoiceListening(false);
-      return;
+    if (voiceEngine === 'ai' && isIndicAiVoiceSupported()) {
+      launchAiVoiceSession();
+    } else {
+      launchBrowserVoiceSession();
     }
-    voiceSessionRef.current = session;
-  }, [executeVoiceCommand, showQueueToast, stopVoiceListening, voiceLang, voiceListening]);
+  }, [
+    launchAiVoiceSession,
+    launchBrowserVoiceSession,
+    showQueueToast,
+    stopVoiceListening,
+    voiceEngine,
+    voiceListening,
+    voicePhase,
+  ]);
+
+  const handleSwitchVoiceEngine = useCallback(
+    (nextEngine: 'ai' | 'browser') => {
+      if (nextEngine === voiceEngine) return;
+      if (nextEngine === 'ai' && !aiVoiceSupported) return;
+      if (nextEngine === 'browser' && !browserVoiceSupported) return;
+      setVoiceEngine(nextEngine);
+      try {
+        window.localStorage.setItem('bhajami_voice_engine_v1', nextEngine);
+      } catch {
+        // ignore
+      }
+      if (voiceListening) {
+        voiceSessionRef.current?.abort();
+        voiceSessionRef.current = null;
+        if (nextEngine === 'ai') {
+          launchAiVoiceSession();
+        } else {
+          launchBrowserVoiceSession();
+        }
+      }
+    },
+    [
+      aiVoiceSupported,
+      browserVoiceSupported,
+      launchAiVoiceSession,
+      launchBrowserVoiceSession,
+      voiceEngine,
+      voiceListening,
+    ],
+  );
 
   const openBhajanById = useCallback(
     async (bhajanId: string, _fallbackTitle?: string) => {
@@ -3437,28 +3599,69 @@ export function JamStudioClient({
             {voiceListening && (
               <div className="header-voice-popover" role="status" aria-live="polite">
                 <div className="header-voice-popover-head">
-                  <span className="header-voice-dot" aria-hidden="true" />
-                  <span className="header-voice-status">Listening…</span>
-                  <select
-                    aria-label="Voice recognition language"
-                    className="header-voice-lang-select"
-                    value={voiceLang}
-                    onChange={(e) => {
-                      const nextLang = e.currentTarget.value;
-                      setVoiceLang(nextLang);
-                      try {
-                        window.localStorage.setItem('bhajami_voice_lang_v1', nextLang);
-                      } catch {
-                        // ignore
-                      }
-                    }}
-                  >
-                    {VOICE_RECOGNITION_LANG_OPTIONS.map((opt) => (
-                      <option key={opt.code} value={opt.code}>
-                        {opt.shortLabel}
-                      </option>
-                    ))}
-                  </select>
+                  <span
+                    className={`header-voice-dot${
+                      voicePhase === 'transcribing' ? ' is-transcribing' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="header-voice-status">
+                    {voicePhase === 'transcribing' ? 'Recognizing Indic…' : 'Listening…'}
+                  </span>
+                  {aiVoiceSupported && browserVoiceSupported && (
+                    <div className="header-voice-mode-toggle" role="group" aria-label="Voice engine">
+                      <button
+                        type="button"
+                        className={`header-voice-mode-pill${voiceEngine === 'ai' ? ' is-active' : ''}`}
+                        aria-pressed={voiceEngine === 'ai'}
+                        onClick={() => handleSwitchVoiceEngine('ai')}
+                      >
+                        Indic AI
+                      </button>
+                      <button
+                        type="button"
+                        className={`header-voice-mode-pill${
+                          voiceEngine === 'browser' ? ' is-active' : ''
+                        }`}
+                        aria-pressed={voiceEngine === 'browser'}
+                        onClick={() => handleSwitchVoiceEngine('browser')}
+                      >
+                        Browser
+                      </button>
+                    </div>
+                  )}
+                  {voiceEngine === 'browser' ? (
+                    <select
+                      aria-label="Voice recognition language"
+                      className="header-voice-lang-select"
+                      value={voiceLang}
+                      onChange={(e) => {
+                        const nextLang = e.currentTarget.value;
+                        setVoiceLang(nextLang);
+                        try {
+                          window.localStorage.setItem('bhajami_voice_lang_v1', nextLang);
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                    >
+                      {VOICE_RECOGNITION_LANG_OPTIONS.map((opt) => (
+                        <option key={opt.code} value={opt.code}>
+                          {opt.shortLabel}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    voicePhase === 'listening' && (
+                      <button
+                        type="button"
+                        className="header-voice-done"
+                        onClick={() => voiceSessionRef.current?.finishEarly()}
+                      >
+                        Done
+                      </button>
+                    )
+                  )}
                   <button
                     type="button"
                     className="header-voice-cancel"
@@ -3468,9 +3671,13 @@ export function JamStudioClient({
                   </button>
                 </div>
                 <div className="header-voice-transcript">
-                  {voiceInterim
-                    ? `“${voiceInterim}”`
-                    : 'Try: “Play all Charukesi songs” · “Fast Ganesha bhajans” · “Switch to Telugu”'}
+                  {voicePhase === 'transcribing'
+                    ? 'Understanding Sanskrit, Hindi & regional bhajan words…'
+                    : voiceInterim
+                      ? `“${voiceInterim}”`
+                      : voiceEngine === 'ai'
+                        ? 'Auto Indic + English · Speak clearly: “Play all Charukesi songs” · “Manasa Bhajare”'
+                        : 'Try: “Play all Charukesi songs” · “Fast Ganesha bhajans” · “Switch to Telugu”'}
                 </div>
               </div>
             )}

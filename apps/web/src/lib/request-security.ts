@@ -142,6 +142,14 @@ export const sharePlaylistLimiter = new BoundedRateLimiter({
   maxRequests: 15,
   windowMs: 15 * 60 * 1000,
 });
+export const voiceTranscribeMinuteLimiter = new BoundedRateLimiter({
+  maxRequests: 15,
+  windowMs: 60 * 1000,
+});
+export const voiceTranscribeHourlyLimiter = new BoundedRateLimiter({
+  maxRequests: 100,
+  windowMs: 60 * 60 * 1000,
+});
 
 export interface TurnstileVerifyResult {
   ok: boolean;

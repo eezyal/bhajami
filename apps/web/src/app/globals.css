@@ -4227,6 +4227,11 @@ input[type="range"].devotional-slider::-moz-range-thumb {
   animation: voice-pulse 1.1s ease-in-out infinite;
 }
 
+.header-voice-dot.is-transcribing {
+  background: var(--ink);
+  animation: voice-pulse 0.65s ease-in-out infinite;
+}
+
 @keyframes voice-pulse {
   0%,
   100% {
@@ -4246,6 +4251,33 @@ input[type="range"].devotional-slider::-moz-range-thumb {
   margin-inline-end: auto;
 }
 
+.header-voice-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px;
+  background: var(--bg);
+  gap: 2px;
+}
+
+.header-voice-mode-pill {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.14rem 0.45rem;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.header-voice-mode-pill.is-active {
+  background: var(--accent);
+  color: #fff;
+}
+
 .header-voice-lang-select {
   font-size: 0.74rem;
   font-weight: 600;
@@ -4254,6 +4286,22 @@ input[type="range"].devotional-slider::-moz-range-thumb {
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--ink);
+}
+
+.header-voice-done {
+  border: 1px solid var(--accent);
+  background: color-mix(in oklab, var(--accent) 14%, transparent);
+  color: var(--accent);
+  border-radius: 999px;
+  padding: 0.16rem 0.55rem;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.header-voice-done:hover {
+  background: var(--accent);
+  color: #fff;
 }
 
 .header-voice-cancel {

@@ -15,3 +15,4 @@ export * from './setlists';
 export * from './centers';
 export * from './activity-log';
 export * from './voice-commands';
+export * from './voice-lexicon';

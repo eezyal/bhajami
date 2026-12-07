@@ -1,10 +1,70 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { BhajanIndexEntry } from '../src/types';
 import {
   DEFAULT_VOICE_RECOGNITION_LANG,
   parseVoiceCommand,
   VOICE_RECOGNITION_LANG_OPTIONS,
 } from '../src/voice-commands';
+import { resolveBestVoiceTranscript, snapVoiceQueryToCatalog } from '../src/voice-lexicon';
+
+function makeIndexEntry(partial: {
+  id: string;
+  title: string;
+  deity?: string;
+  ragaName?: string;
+  tempo?: string;
+  searchText?: string;
+  romanLines?: string[];
+}): BhajanIndexEntry {
+  return {
+    id: partial.id,
+    slug: partial.id,
+    title: partial.title,
+    deity: partial.deity,
+    ragaName: partial.ragaName,
+    tempo: partial.tempo ?? 'Medium',
+    searchText:
+      partial.searchText ??
+      `${partial.title} ${partial.deity ?? ''} ${partial.ragaName ?? ''}`.toLowerCase(),
+    phoneticTokens: [],
+    romanLines: partial.romanLines,
+    lyricsMissing: false,
+    matchStatus: 'matched',
+    missingFields: [],
+    recordingCount: 1,
+    hasDirectAudio: true,
+    metadataSource: 'seed',
+  };
+}
+
+const SAMPLE_CATALOG: BhajanIndexEntry[] = [
+  makeIndexEntry({
+    id: 'shiva-shambho-hara',
+    title: 'Shiva Shambho Hara Hara Shambho',
+    deity: 'Shiva',
+    ragaName: 'Charukesi',
+    tempo: 'Fast',
+  }),
+  makeIndexEntry({
+    id: 'nataraja-nataraja',
+    title: 'Nataraja Nataraja Nartana Sundara Nataraja',
+    deity: 'Shiva',
+    ragaName: 'Revati',
+  }),
+  makeIndexEntry({
+    id: 'manasa-bhajare-guru',
+    title: 'Manasa Bhajare Guru Charanam',
+    deity: 'Guru',
+    ragaName: 'Kalyani',
+  }),
+  makeIndexEntry({
+    id: 'sundara-vinayaka',
+    title: 'Sundara Sundara Vinayaka',
+    deity: 'Ganesha',
+    ragaName: 'Hamsadhwani',
+  }),
+];
 
 test('parseVoiceCommand parses playback transport and projector controls', () => {
   assert.deepEqual(parseVoiceCommand('pause'), { kind: 'playback', command: 'pause' });
@@ -103,4 +163,65 @@ test('VOICE_RECOGNITION_LANG_OPTIONS defaults to en-IN and includes Indian & Jap
   assert.ok(VOICE_RECOGNITION_LANG_OPTIONS.some((l) => l.code === 'te-IN'));
   assert.ok(VOICE_RECOGNITION_LANG_OPTIONS.some((l) => l.code === 'hi-IN'));
   assert.ok(VOICE_RECOGNITION_LANG_OPTIONS.some((l) => l.code === 'ja-JP'));
+});
+
+test('parseVoiceCommand handles Indic-script commands and transliteration', () => {
+  const hindiCmd = parseVoiceCommand('प्ले चारुकेशी भजन');
+  assert.equal(hindiCmd?.kind, 'play_search');
+  if (hindiCmd?.kind === 'play_search') {
+    assert.equal(hindiCmd.playAll, true);
+    assert.match(hindiCmd.query.toLowerCase(), /charukesh|chaarukesh/);
+  }
+
+  const teluguQuery = parseVoiceCommand('శివ శంభో');
+  assert.deepEqual(teluguQuery, {
+    kind: 'search',
+    query: 'shiva shambho',
+  });
+
+  assert.deepEqual(parseVoiceCommand('चारुकेशी बजाओ'), {
+    kind: 'play_search',
+    query: 'chaarukeshii',
+    playAll: false,
+  });
+});
+
+test('snapVoiceQueryToCatalog fixes misheard Indic splits and phonetic variants without touching protected words', () => {
+  const ragaSplit = snapVoiceQueryToCatalog('charu casey', SAMPLE_CATALOG);
+  assert.equal(ragaSplit.snappedQuery, 'charukesi');
+  assert.equal(ragaSplit.changed, true);
+
+  const natarajaSplit = snapVoiceQueryToCatalog('not a raja', SAMPLE_CATALOG);
+  assert.equal(natarajaSplit.snappedQuery, 'nataraja');
+
+  const shamboo = snapVoiceQueryToCatalog('shiva shamboo', SAMPLE_CATALOG);
+  assert.equal(shamboo.snappedQuery, 'shiva shambho');
+
+  const charukeshi = snapVoiceQueryToCatalog('charukeshi', SAMPLE_CATALOG);
+  assert.equal(charukeshi.snappedQuery, 'charukesi');
+
+  const protectedCombo = snapVoiceQueryToCatalog('fast shiva', SAMPLE_CATALOG);
+  assert.equal(protectedCombo.snappedQuery, 'fast shiva');
+  assert.equal(protectedCombo.changed, false);
+});
+
+test('resolveBestVoiceTranscript picks a catalog-matching alternative over a garbled primary hypothesis', () => {
+  const resolved = resolveBestVoiceTranscript(
+    ['play cherry kathy', 'play all charukesi songs'],
+    SAMPLE_CATALOG,
+  );
+  assert.ok(resolved);
+  assert.equal(resolved.action.kind, 'play_search');
+  if (resolved.action.kind === 'play_search') {
+    assert.equal(resolved.action.query, 'charukesi');
+    assert.equal(resolved.action.playAll, true);
+  }
+  assert.ok(resolved.matchCount >= 1);
+
+  const hindiSnap = resolveBestVoiceTranscript(['प्ले चारुकेशी भजन'], SAMPLE_CATALOG);
+  assert.ok(hindiSnap);
+  assert.equal(hindiSnap.action.kind, 'play_search');
+  if (hindiSnap.action.kind === 'play_search') {
+    assert.equal(hindiSnap.action.query, 'charukesi');
+  }
 });
