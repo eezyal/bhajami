@@ -24,6 +24,7 @@
     "test:phonetics": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/phonetics.test.ts && python3 -m unittest discover -s tools/catalog-pipeline -p 'test_phonetics.py'",
     "test:search": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/search.test.ts apps/web/tests/catalog-index-sync.test.ts",
     "test:recommendations": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/recommendations.test.ts",
+    "test:voice": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/voice-commands.test.ts",
     "test:mobile": "tsx --tsconfig apps/web/tsconfig.json --test apps/mobile/tests/mobile-catalog.test.ts",
     "test:e2e": "playwright test",
     "test:e2e:p0": "playwright test --grep @p0",

@@ -71,7 +71,7 @@ const SECURITY_HEADERS = [
   { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
   // MUST remain same-origin-allow-popups so Google signInWithPopup & /slideshow/projector work
   { key: 'Cross-Origin-Opener-Policy', value: 'same-origin-allow-popups' },
-  { key: 'Permissions-Policy', value: 'camera=(), geolocation=(), microphone=()' },
+  { key: 'Permissions-Policy', value: 'camera=(), geolocation=(), microphone=(self)' },
   { key: 'Content-Security-Policy', value: buildContentSecurityPolicy() },
 ];
 

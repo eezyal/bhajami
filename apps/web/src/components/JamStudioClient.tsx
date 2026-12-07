@@ -23,6 +23,7 @@ import {
   createPersonalPlaylist,
   createRandomShuffleSeed,
   DEFAULT_GUEST_THEME_ID,
+  DEFAULT_VOICE_RECOGNITION_LANG,
   DEFAULT_WEB_LYRICS_FONT_SIZE,
   extractFirstName,
   findBhajanIndexEntryByParam,
@@ -39,6 +40,7 @@ import {
   mergeUserPreferencesOnSignIn,
   normalizeRagaKey,
   parseShareViewParams,
+  parseVoiceCommand,
   pickStreamRecording,
   pinEntryAtQueueFront,
   projectAlternateSessionSlotsToSlideshowItems,
@@ -54,6 +56,7 @@ import {
   searchBhajanIndexEntries,
   toggleBhajanInSetlist,
   VALID_LYRICS_SCRIPT_KINDS,
+  VOICE_RECOGNITION_LANG_OPTIONS,
   type Bhajan,
   type BhajanIndexEntry,
   type CatalogIndexPayload,
@@ -100,6 +103,11 @@ import {
   setCachedDevaPack,
 } from '@/lib/index-cache';
 import { trackLyricsScriptSelected, trackWebPageView } from '@/lib/analytics';
+import {
+  isWebSpeechSupported,
+  startWebSpeechRecognition,
+  type WebSpeechSession,
+} from '@/lib/web-voice';
 import {
   buildUserExportJson,
   deleteUserCloudData,
@@ -504,6 +512,11 @@ export function JamStudioClient({
   const [homeQuery, setHomeQuery] = useState('');
   const deferredHomeQuery = useDeferredValue(homeQuery);
   const [homeSearchLimit, setHomeSearchLimit] = useState(9);
+  const [voiceSupported, setVoiceSupported] = useState(false);
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [voiceInterim, setVoiceInterim] = useState('');
+  const [voiceLang, setVoiceLang] = useState(DEFAULT_VOICE_RECOGNITION_LANG);
+  const voiceSessionRef = useRef<WebSpeechSession | null>(null);
   const [userQueue, setUserQueue] = useState<BhajanIndexEntry[]>([]);
   const [activeUserEntry, setActiveUserEntry] = useState<BhajanIndexEntry | null>(null);
   const [recentlyPlayedIds, setRecentlyPlayedIds] = useState<string[]>([]);
@@ -2747,6 +2760,236 @@ export function JamStudioClient({
     [catalogEntryById, startTemporaryPlaylist],
   );
 
+  useEffect(() => {
+    setVoiceSupported(isWebSpeechSupported());
+    try {
+      const savedLang = window.localStorage.getItem('bhajami_voice_lang_v1');
+      if (savedLang && VOICE_RECOGNITION_LANG_OPTIONS.some((opt) => opt.code === savedLang)) {
+        setVoiceLang(savedLang);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return () => {
+      voiceSessionRef.current?.abort();
+      voiceSessionRef.current = null;
+    };
+  }, []);
+
+  const stopVoiceListening = useCallback(() => {
+    voiceSessionRef.current?.abort();
+    voiceSessionRef.current = null;
+    setVoiceListening(false);
+    setVoiceInterim('');
+  }, []);
+
+  const executeVoiceCommand = useCallback(
+    (transcript: string) => {
+      const action = parseVoiceCommand(transcript);
+      if (!action) return;
+
+      if (action.kind === 'playback') {
+        if (action.command === 'pause') {
+          if (streamEffectivePlayingRef.current) {
+            streamViewRef.current?.togglePlayPause();
+          }
+          showQueueToast('🎤 Paused');
+          return;
+        }
+        if (action.command === 'resume') {
+          if (!streamSessionActive) {
+            setStreamSessionActive(true);
+            setActiveView('stream');
+          } else if (!streamEffectivePlayingRef.current) {
+            streamViewRef.current?.togglePlayPause();
+          }
+          showQueueToast('🎤 Playing');
+          return;
+        }
+        if (action.command === 'next') {
+          handleAdvanceStream(1);
+          showQueueToast('🎤 Next bhajan');
+          return;
+        }
+        if (action.command === 'previous') {
+          handleAdvanceStream(-1);
+          showQueueToast('🎤 Previous bhajan');
+          return;
+        }
+        if (action.command === 'shuffle') {
+          if (tempPlaylist) {
+            setTempPlaylist((prev) =>
+              prev ? { ...prev, shuffleSeed: createRandomShuffleSeed(prev.shuffleSeed) } : null,
+            );
+          } else {
+            setStreamSeed((s) => createRandomShuffleSeed(s));
+          }
+          showQueueToast('🎤 Shuffled queue');
+          return;
+        }
+        return;
+      }
+
+      if (action.kind === 'projector_control') {
+        if (action.command === 'open') {
+          if (activeStreamEntryRef.current) {
+            openLiveStreamSlideshow();
+            showQueueToast('🎤 Opened Projector');
+          } else {
+            showQueueToast('🎤 Pick a bhajan first to open Projector');
+          }
+        } else {
+          setSlideshowState(null);
+          showQueueToast('🎤 Closed Projector');
+        }
+        return;
+      }
+
+      if (action.kind === 'preference') {
+        const patch: Partial<SyncedUserPreferences> = {};
+        if (action.preferredScript) patch.preferredScript = action.preferredScript;
+        if (typeof action.showMeaning === 'boolean') patch.showMeaning = action.showMeaning;
+        handleUpdatePracticePrefs(patch);
+        if (action.preferredScript) {
+          showQueueToast(`🎤 Switched script to ${action.preferredScript}`);
+        } else if (typeof action.showMeaning === 'boolean') {
+          showQueueToast(action.showMeaning ? '🎤 Showing meaning' : '🎤 Meaning hidden');
+        }
+        return;
+      }
+
+      if (action.kind === 'play_liked') {
+        if (!isSignedInAccount || likedEntries.length === 0) {
+          showQueueToast('🎤 Sign in and like bhajans to play your Liked list');
+          return;
+        }
+        startTemporaryPlaylist('Liked Bhajans', likedEntries, { shuffle: true });
+        showQueueToast(`🎤 Playing ${likedEntries.length} Liked bhajans`);
+        return;
+      }
+
+      if (action.kind === 'play_playlist') {
+        const qLower = action.query.toLowerCase();
+        const matchedPlaylist = savedSetlists.find((pl) => {
+          const tLower = pl.title.toLowerCase();
+          return tLower === qLower || tLower.includes(qLower) || qLower.includes(tLower);
+        });
+        if (matchedPlaylist) {
+          handlePlaySetlist(matchedPlaylist, 0, false);
+          showQueueToast(`🎤 Playing playlist "${matchedPlaylist.title}"`);
+          return;
+        }
+      }
+
+      if (action.kind === 'project_search') {
+        const searchRes = searchBhajanIndexEntries(catalogIndex.entries, action.query, { limit: 30 });
+        if (searchRes.allMatchedEntries.length > 0) {
+          openSlideshowForEntries(`Voice: ${action.query}`, searchRes.allMatchedEntries, 0);
+          showQueueToast(`🎤 Projecting "${searchRes.allMatchedEntries[0].title}"`);
+        } else {
+          setHomeQuery(action.query);
+          setActiveView('home');
+          showQueueToast(`🎤 No matches for "${action.query}" — showing search`);
+        }
+        return;
+      }
+
+      if (action.kind === 'play_search' || action.kind === 'play_playlist') {
+        const searchRes = searchBhajanIndexEntries(catalogIndex.entries, action.query, { limit: 40 });
+        if (searchRes.allMatchedEntries.length > 0) {
+          const top = searchRes.results[0];
+          const isSingleTitleHit =
+            action.kind === 'play_search' &&
+            !action.playAll &&
+            top &&
+            (top.matchedField === 'title' || top.matchedField === 'alias');
+          if (isSingleTitleHit || searchRes.allMatchedEntries.length === 1) {
+            playEntryInStream(searchRes.allMatchedEntries[0], { openPlayer: true });
+            showQueueToast(`🎤 Playing "${searchRes.allMatchedEntries[0].title}"`);
+          } else {
+            startTemporaryPlaylist(`Voice: ${action.query}`, searchRes.allMatchedEntries, {
+              shuffle: false,
+            });
+            showQueueToast(
+              `🎤 Playing ${searchRes.allMatchedEntries.length} bhajans for "${action.query}"`,
+            );
+          }
+        } else {
+          setHomeQuery(action.query);
+          setActiveView('home');
+          showQueueToast(`🎤 No exact match for "${action.query}" — showing search`);
+        }
+        return;
+      }
+
+      if (action.kind === 'search') {
+        setHomeQuery(action.query);
+        setActiveView('home');
+        showQueueToast(`🎤 Searching "${action.query}"`);
+      }
+    },
+    [
+      catalogIndex.entries,
+      handleAdvanceStream,
+      handlePlaySetlist,
+      handleUpdatePracticePrefs,
+      isSignedInAccount,
+      likedEntries,
+      openLiveStreamSlideshow,
+      openSlideshowForEntries,
+      playEntryInStream,
+      savedSetlists,
+      showQueueToast,
+      startTemporaryPlaylist,
+      streamSessionActive,
+      tempPlaylist,
+    ],
+  );
+
+  const handleToggleVoiceInput = useCallback(() => {
+    if (voiceListening) {
+      stopVoiceListening();
+      return;
+    }
+    if (!isWebSpeechSupported()) {
+      showQueueToast('Voice input is not supported in this browser.');
+      return;
+    }
+    // Pause active playback so the microphone listens cleanly
+    if (streamEffectivePlayingRef.current) {
+      streamViewRef.current?.togglePlayPause();
+    }
+    setVoiceInterim('');
+    setVoiceListening(true);
+    const session = startWebSpeechRecognition({
+      lang: voiceLang,
+      onInterim: (text) => {
+        setVoiceInterim(text);
+      },
+      onFinal: (text) => {
+        voiceSessionRef.current = null;
+        setVoiceListening(false);
+        setVoiceInterim('');
+        executeVoiceCommand(text);
+      },
+      onError: (friendlyMessage) => {
+        voiceSessionRef.current = null;
+        setVoiceListening(false);
+        setVoiceInterim('');
+        showQueueToast(friendlyMessage);
+      },
+      onEnd: () => {
+        voiceSessionRef.current = null;
+        setVoiceListening(false);
+      },
+    });
+    if (!session) {
+      setVoiceListening(false);
+      return;
+    }
+    voiceSessionRef.current = session;
+  }, [executeVoiceCommand, showQueueToast, stopVoiceListening, voiceLang, voiceListening]);
+
   const openBhajanById = useCallback(
     async (bhajanId: string, _fallbackTitle?: string) => {
       const targetId = bhajanId.trim();
@@ -3120,7 +3363,9 @@ export function JamStudioClient({
               ref={homeSearchInputRef}
               id="global-bhajan-search"
               type="search"
-              className="header-search-input"
+              className={`header-search-input${voiceSupported ? ' has-voice' : ''}${
+                homeQuery.length > 0 ? ' has-clear' : ''
+              }`}
               placeholder="Search bhajans, ragas, deities, beats… (/)"
               value={homeQuery}
               onChange={(e) => {
@@ -3132,6 +3377,7 @@ export function JamStudioClient({
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
+                  if (voiceListening) stopVoiceListening();
                   setHomeQuery('');
                   e.currentTarget.blur();
                   return;
@@ -3145,18 +3391,88 @@ export function JamStudioClient({
                 }
               }}
             />
-            {homeQuery.length > 0 && (
-              <button
-                type="button"
-                className="header-search-clear"
-                aria-label="Clear search"
-                onClick={() => {
-                  setHomeQuery('');
-                  homeSearchInputRef.current?.focus();
-                }}
-              >
-                ✕
-              </button>
+            {(homeQuery.length > 0 || voiceSupported) && (
+              <div className="header-search-controls">
+                {homeQuery.length > 0 && (
+                  <button
+                    type="button"
+                    className="header-search-clear"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      setHomeQuery('');
+                      homeSearchInputRef.current?.focus();
+                    }}
+                  >
+                    ✕
+                  </button>
+                )}
+                {voiceSupported && (
+                  <button
+                    type="button"
+                    className={`header-search-voice-btn${voiceListening ? ' is-listening' : ''}`}
+                    aria-label={voiceListening ? 'Stop voice listening' : 'Voice search and commands'}
+                    aria-pressed={voiceListening}
+                    title="Voice search & commands (e.g. Play all Charukesi songs)"
+                    onClick={handleToggleVoiceInput}
+                  >
+                    <svg
+                      width="15"
+                      height="15"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <rect x="9" y="2" width="6" height="12" rx="3" />
+                      <path d="M5 10v2a7 7 0 0 0 14 0v-2" />
+                      <line x1="12" y1="19" x2="12" y2="22" />
+                    </svg>
+                  </button>
+                )}
+              </div>
+            )}
+            {voiceListening && (
+              <div className="header-voice-popover" role="status" aria-live="polite">
+                <div className="header-voice-popover-head">
+                  <span className="header-voice-dot" aria-hidden="true" />
+                  <span className="header-voice-status">Listening…</span>
+                  <select
+                    aria-label="Voice recognition language"
+                    className="header-voice-lang-select"
+                    value={voiceLang}
+                    onChange={(e) => {
+                      const nextLang = e.currentTarget.value;
+                      setVoiceLang(nextLang);
+                      try {
+                        window.localStorage.setItem('bhajami_voice_lang_v1', nextLang);
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                  >
+                    {VOICE_RECOGNITION_LANG_OPTIONS.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.shortLabel}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="header-voice-cancel"
+                    onClick={stopVoiceListening}
+                  >
+                    Cancel
+                  </button>
+                </div>
+                <div className="header-voice-transcript">
+                  {voiceInterim
+                    ? `“${voiceInterim}”`
+                    : 'Try: “Play all Charukesi songs” · “Fast Ganesha bhajans” · “Switch to Telugu”'}
+                </div>
+              </div>
             )}
           </form>
 
