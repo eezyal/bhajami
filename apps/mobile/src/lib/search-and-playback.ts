@@ -176,9 +176,12 @@ export function formatMetadataSourceBadge(source?: BhajanMetadataSource | string
   }
 }
 
+export const PRODUCTION_API_BASE_URL = 'https://bhajamisai.app';
+
 /**
  * Resolves the default backend API base URL so Expo Web and native Expo Go clients running over
- * Wi-Fi automatically target the Mac's LAN IP (`:3000`) instead of looping back to `localhost`.
+ * Wi-Fi automatically target the Mac's LAN IP (`:3000`) in dev, while standalone release builds
+ * (`isDev === false`) target `https://bhajamisai.app`.
  */
 export function resolveDefaultApiBase(params: {
   envBaseUrl?: string;
@@ -186,6 +189,7 @@ export function resolveDefaultApiBase(params: {
   bundleScriptUrl?: string;
   platformOs: string;
   port?: number;
+  isDev?: boolean;
 }): string {
   const port = params.port ?? 3000;
   const cleanEnv = params.envBaseUrl?.trim().replace(/\/+$/, '');
@@ -194,12 +198,20 @@ export function resolveDefaultApiBase(params: {
   }
 
   if (params.platformOs === 'web' && params.webHostname?.trim()) {
-    return `http://${params.webHostname.trim()}:${port}`;
+    const host = params.webHostname.trim();
+    if (params.isDev === false && host !== 'localhost' && host !== '127.0.0.1') {
+      return `https://${host}`;
+    }
+    return `http://${host}:${port}`;
   }
 
   const bundleHostMatch = params.bundleScriptUrl?.match(/^https?:\/\/([^:/?#]+)/i);
   if (bundleHostMatch?.[1]) {
     return `http://${bundleHostMatch[1]}:${port}`;
+  }
+
+  if (params.isDev === false) {
+    return PRODUCTION_API_BASE_URL;
   }
 
   return params.platformOs === 'android'

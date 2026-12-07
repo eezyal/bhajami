@@ -10,6 +10,13 @@
     },
     "preview": {
       "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_API_BASE_URL": "https://bhajamisai.app",
+        "EXPO_PUBLIC_PUBLIC_WEB_URL": "https://bhajamisai.app",
+        "EXPO_PUBLIC_CDN_BASE_URL": "https://cdn.bhajamisai.app",
+        "EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN": "bhajamisai.app",
+        "EXPO_PUBLIC_FIREBASE_PROJECT_ID": "saibhajanverse"
+      },
       "android": {
         "buildType": "apk"
       },
@@ -17,8 +24,28 @@
         "simulator": false
       }
     },
+    "preview-simulator": {
+      "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_API_BASE_URL": "https://bhajamisai.app",
+        "EXPO_PUBLIC_PUBLIC_WEB_URL": "https://bhajamisai.app",
+        "EXPO_PUBLIC_CDN_BASE_URL": "https://cdn.bhajamisai.app",
+        "EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN": "bhajamisai.app",
+        "EXPO_PUBLIC_FIREBASE_PROJECT_ID": "saibhajanverse"
+      },
+      "ios": {
+        "simulator": true
+      }
+    },
     "production": {
       "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_API_BASE_URL": "https://bhajamisai.app",
+        "EXPO_PUBLIC_PUBLIC_WEB_URL": "https://bhajamisai.app",
+        "EXPO_PUBLIC_CDN_BASE_URL": "https://cdn.bhajamisai.app",
+        "EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN": "bhajamisai.app",
+        "EXPO_PUBLIC_FIREBASE_PROJECT_ID": "saibhajanverse"
+      },
       "android": {
         "buildType": "app-bundle"
       },

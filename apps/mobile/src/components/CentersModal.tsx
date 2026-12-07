@@ -5,7 +5,6 @@ import {
   Modal,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   Share,
   StyleSheet,
@@ -13,6 +12,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   analyzeSessionFlow,
   buildCenterDeepLinkUrl,
@@ -65,6 +65,7 @@ import {
   fetchMobileCenterSessions,
   fetchMobileCenterTeamInvites,
   fetchMobileLiveSessionPoll,
+  fetchMobileSharedSession,
   fetchMobileSlotThread,
   joinOrLeaveMobileCenter,
   mutateMobileCenterMember,
@@ -75,6 +76,7 @@ import {
   submitMobileCenterRegistrationRequest,
   submitMobileSlotToCatalog,
   type MobileCenterSummary,
+  type MobileSharedSessionView,
 } from '../lib/mobile-centers';
 import type { MobileSessionUser } from '../lib/mobile-firebase';
 import { DevotionalButton } from './DevotionalButton';
@@ -87,6 +89,14 @@ export interface MobileCentersSlideshowOptions {
   isLiveSession?: boolean;
 }
 
+export interface MobileCentersDeepLink {
+  centerId?: string;
+  sessionId?: string;
+  teamInviteCode?: string;
+  sessionShareToken?: string;
+  autoProject?: boolean;
+}
+
 interface CentersModalProps {
   visible: boolean;
   onClose: () => void;
@@ -96,6 +106,8 @@ interface CentersModalProps {
   publicShareBaseUrl?: string;
   catalogEntries: readonly BhajanIndexEntry[];
   preferredVoice?: UserPitchVoicePreference;
+  initialDeepLink?: MobileCentersDeepLink | null;
+  onConsumeDeepLink?: () => void;
   onOpenAuth: () => void;
   onOpenSlideshow: (
     deckTitle: string,
@@ -120,6 +132,8 @@ export function CentersModal({
   publicShareBaseUrl,
   catalogEntries,
   preferredVoice = 'both',
+  initialDeepLink = null,
+  onConsumeDeepLink,
   onOpenAuth,
   onOpenSlideshow,
 }: CentersModalProps) {
@@ -211,6 +225,12 @@ export function CentersModal({
   const [threadSendEmail, setThreadSendEmail] = useState(false);
 
   const [handoverUid, setHandoverUid] = useState<string | null>(null);
+  const [sharedSessionView, setSharedSessionView] = useState<{
+    shareToken: string;
+    data: MobileSharedSessionView | null;
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
 
   useEffect(() => {
     if (preferredVoice === 'gents' || preferredVoice === 'ladies') {
@@ -257,6 +277,55 @@ export function CentersModal({
       void loadInbox();
     }
   }, [loadCenters, loadInbox, user, visible]);
+
+  useEffect(() => {
+    if (!visible || !initialDeepLink) return;
+    if (initialDeepLink.centerId) {
+      setSelectedCenterId(initialDeepLink.centerId);
+      setSubTab('sessions');
+    }
+    if (initialDeepLink.sessionId) {
+      setSelectedSessionId(initialDeepLink.sessionId);
+    }
+    if (initialDeepLink.teamInviteCode) {
+      setTeamInviteCode(initialDeepLink.teamInviteCode);
+    }
+    if (initialDeepLink.sessionShareToken) {
+      const token = initialDeepLink.sessionShareToken;
+      setSharedSessionView({ shareToken: token, data: null, loading: true, error: null });
+      void fetchMobileSharedSession(apiBaseUrl, token)
+        .then((payload) => {
+          setSharedSessionView({ shareToken: token, data: payload, loading: false, error: null });
+          if (initialDeepLink.autoProject) {
+            const slides = projectSelectedSessionSlotsToSlideshowItems(payload.session);
+            if (slides.length > 0) {
+              onClose();
+              onOpenSlideshow(
+                `${payload.center.name} · ${payload.session.title}`,
+                slides,
+                0,
+                {
+                  sessionMode: true,
+                  alternates: projectAlternateSessionSlotsToSlideshowItems(payload.session),
+                  centerId: payload.center.id,
+                  sessionId: payload.session.id,
+                  isLiveSession: payload.session.status === 'in_progress',
+                },
+              );
+            }
+          }
+        })
+        .catch((err) => {
+          setSharedSessionView({
+            shareToken: token,
+            data: null,
+            loading: false,
+            error: err instanceof Error ? err.message : 'Unable to open shared session.',
+          });
+        });
+    }
+    onConsumeDeepLink?.();
+  }, [apiBaseUrl, initialDeepLink, onClose, onConsumeDeepLink, onOpenSlideshow, visible]);
 
   const selectedCenter = useMemo(
     () => centers.find((c) => c.id === selectedCenterId) ?? null,
@@ -873,6 +942,85 @@ export function CentersModal({
         </View>
 
         <ScrollView contentContainerStyle={styles.scrollBody}>
+          {sharedSessionView ? (
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: theme.surface, borderColor: theme.accent },
+              ]}
+            >
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <Text style={[styles.cardTitle, { color: theme.text, flex: 1 }]}>
+                  {sharedSessionView.data
+                    ? `${sharedSessionView.data.center.name} · ${sharedSessionView.data.session.title}`
+                    : 'Shared Center Session'}
+                </Text>
+                <Pressable
+                  onPress={() => setSharedSessionView(null)}
+                  style={[styles.chipBtn, { borderColor: theme.border }]}
+                >
+                  <Text style={{ color: theme.textMuted, fontSize: 12 }}>Dismiss</Text>
+                </Pressable>
+              </View>
+              {sharedSessionView.loading ? (
+                <Text style={[styles.bodyCopy, { color: theme.textMuted }]}>Loading shared session…</Text>
+              ) : sharedSessionView.error ? (
+                <Text style={{ color: theme.danger, fontSize: 13 }}>{sharedSessionView.error}</Text>
+              ) : sharedSessionView.data ? (
+                <>
+                  <Text style={[styles.bodyCopy, { color: theme.textMuted }]}>
+                    {sharedSessionView.data.session.sessionDate} · {sharedSessionView.data.session.status.replace(/_/g, ' ')}
+                  </Text>
+                  {(() => {
+                    const slides = projectSelectedSessionSlotsToSlideshowItems(sharedSessionView.data.session);
+                    if (slides.length === 0) {
+                      return (
+                        <Text style={[styles.bodyCopy, { color: theme.textMuted }]}>
+                          No finalized bhajans in this shared lineup yet.
+                        </Text>
+                      );
+                    }
+                    return (
+                      <View style={{ gap: 6 }}>
+                        {slides.slice(0, 12).map((item, idx) => (
+                          <Text key={`${item.slotId || item.bhajanId}-${idx}`} style={{ color: theme.text, fontSize: 13 }}>
+                            {idx + 1}. {item.titleFallback || item.bhajanId}
+                            {item.singerLabel ? ` · ${item.singerLabel}` : ''}
+                          </Text>
+                        ))}
+                        <DevotionalButton
+                          theme={theme}
+                          variant="primary"
+                          size="sm"
+                          onPress={() => {
+                            const payload = sharedSessionView.data!;
+                            onClose();
+                            onOpenSlideshow(
+                              `${payload.center.name} · ${payload.session.title}`,
+                              slides,
+                              0,
+                              {
+                                sessionMode: true,
+                                alternates: projectAlternateSessionSlotsToSlideshowItems(payload.session),
+                                centerId: payload.center.id,
+                                sessionId: payload.session.id,
+                                isLiveSession: payload.session.status === 'in_progress',
+                              },
+                            );
+                          }}
+                        >
+                          <Text style={{ color: theme.accentText, fontWeight: '700', fontSize: 13 }}>
+                            Open in Projector
+                          </Text>
+                        </DevotionalButton>
+                      </View>
+                    );
+                  })()}
+                </>
+              ) : null}
+            </View>
+          ) : null}
+
           {!user ? (
             <View
               style={[

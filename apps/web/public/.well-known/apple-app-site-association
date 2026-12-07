@@ -1,0 +1,29 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appIDs": [
+          "REPLACE_WITH_APPLE_TEAM_ID.com.saibhajanverse.bhajami"
+        ],
+        "components": [
+          { "/": "/__/auth/*", "exclude": true },
+          { "/": "/__/firebase/*", "exclude": true },
+          { "/": "/api/*", "exclude": true },
+          { "/": "/admin/*", "exclude": true },
+          { "/": "/privacy", "exclude": true },
+          { "/": "/terms", "exclude": true },
+          { "/": "/about", "exclude": true },
+          { "/": "/slideshow/projector*", "exclude": true },
+          { "/": "/bhajan/*" },
+          { "/": "/" }
+        ]
+      }
+    ]
+  },
+  "webcredentials": {
+    "apps": [
+      "REPLACE_WITH_APPLE_TEAM_ID.com.saibhajanverse.bhajami"
+    ]
+  }
+}

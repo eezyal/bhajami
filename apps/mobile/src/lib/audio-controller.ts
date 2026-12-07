@@ -14,9 +14,16 @@ export interface ManagedAudioSound {
   unloadAsync: () => Promise<unknown>;
 }
 
+export interface AudioTrackMetadata {
+  title?: string;
+  artist?: string;
+  albumTitle?: string;
+}
+
 export type CreateManagedAudioSound = (
   uri: string,
   onStatus: (status: ManagedAudioPlaybackStatus) => void,
+  metadata?: AudioTrackMetadata,
 ) => Promise<ManagedAudioSound>;
 
 export interface AudioControllerCallbacks {
@@ -116,7 +123,7 @@ export class SingleActiveAudioController {
 
   async loadAndPlay(
     uri: string,
-    options: { onFinish?: () => void } = {},
+    options: { onFinish?: () => void; metadata?: AudioTrackMetadata } = {},
   ): Promise<void> {
     if (this.disposed) return;
 
@@ -134,26 +141,30 @@ export class SingleActiveAudioController {
       if (myToken !== this.opToken || this.disposed) return;
 
       let finishedFired = false;
-      const sound = await this.createSound(uri, (status) => {
-        if (myToken !== this.opToken || this.disposed || !status.isLoaded) {
-          return;
-        }
-        if (
-          typeof status.positionMillis === 'number' ||
-          typeof status.durationMillis === 'number'
-        ) {
-          this.callbacks.onProgressChange?.(
-            Math.max(0, status.positionMillis ?? 0),
-            Math.max(0, status.durationMillis ?? 0),
-          );
-        }
-        if (status.didJustFinish && !finishedFired) {
-          finishedFired = true;
-          this.isPlaying = false;
-          this.callbacks.onPlayingChange?.(false);
-          options.onFinish?.();
-        }
-      });
+      const sound = await this.createSound(
+        uri,
+        (status) => {
+          if (myToken !== this.opToken || this.disposed || !status.isLoaded) {
+            return;
+          }
+          if (
+            typeof status.positionMillis === 'number' ||
+            typeof status.durationMillis === 'number'
+          ) {
+            this.callbacks.onProgressChange?.(
+              Math.max(0, status.positionMillis ?? 0),
+              Math.max(0, status.durationMillis ?? 0),
+            );
+          }
+          if (status.didJustFinish && !finishedFired) {
+            finishedFired = true;
+            this.isPlaying = false;
+            this.callbacks.onPlayingChange?.(false);
+            options.onFinish?.();
+          }
+        },
+        options.metadata,
+      );
       createdSound = sound;
 
       if (myToken !== this.opToken || this.disposed) {
@@ -208,7 +219,7 @@ export class SingleActiveAudioController {
 
   async togglePlayPause(
     uri: string,
-    options: { onFinish?: () => void } = {},
+    options: { onFinish?: () => void; metadata?: AudioTrackMetadata } = {},
   ): Promise<void> {
     if (this.disposed) return;
 

@@ -418,6 +418,16 @@ export function fetchMobileSharedSession(
   );
 }
 
+export function fetchMobileSharedPlaylist(
+  apiBaseUrl: string,
+  shareId: string,
+): Promise<{ playlist: SharedPlaylistDoc }> {
+  return mobileCenterFetch(
+    apiBaseUrl,
+    `/api/share/playlists/${encodeURIComponent(shareId)}`,
+  );
+}
+
 export function postMobileSharedSessionComment(
   apiBaseUrl: string,
   shareToken: string,

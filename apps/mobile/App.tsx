@@ -11,7 +11,6 @@ import {
   PanResponder,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   Share,
   StyleSheet,
@@ -22,14 +21,15 @@ import {
   View,
   type ViewStyle,
 } from 'react-native';
-import { Audio, InterruptionModeAndroid, InterruptionModeIOS } from 'expo-av';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { onAuthStateChanged } from 'firebase/auth';
 import { AccountModal } from './src/components/AccountModal';
 import { BhajamiSplashOverlay } from './src/components/BhajamiSplashOverlay';
-import { CentersModal } from './src/components/CentersModal';
+import { CentersModal, type MobileCentersDeepLink } from './src/components/CentersModal';
 import { DevotionalButton } from './src/components/DevotionalButton';
 import { DevotionalSlider } from './src/components/DevotionalSlider';
 import { GlassSurface } from './src/components/GlassSurface';
@@ -99,6 +99,8 @@ import {
   type BhajanRecommendation,
   type CatalogIndexPayload,
   type LyricsScriptKind,
+  type PreferredScriptPreference,
+  type ProjectorAspectRatio,
   type SetlistItem,
   type StreamLanguageFilter,
   type StreamMediaMode,
@@ -120,8 +122,11 @@ import {
 } from './src/components/MobilePlaylistModals';
 import {
   createSingleActiveAudioController,
+  type AudioTrackMetadata,
   type SingleActiveAudioController,
 } from './src/lib/audio-controller';
+import { parseMobileDeepLink, type MobileDeepLinkTarget } from './src/lib/deep-links';
+import { getMobileAppVersion } from './src/lib/mobile-integrity';
 import {
   DEFAULT_CDN_BASE_URL,
   DEFAULT_FIREBASE_PROJECT_ID,
@@ -176,6 +181,7 @@ import {
 } from './src/lib/mobile-setlists';
 import {
   createMobileSharedPlaylist,
+  fetchMobileSharedPlaylist,
   patchMobileCenterSession,
 } from './src/lib/mobile-centers';
 import {
@@ -257,6 +263,7 @@ const DEFAULT_API_BASE = resolveDefaultApiBase({
       ? NativeModules.SourceCode.scriptURL
       : undefined,
   platformOs: Platform.OS,
+  isDev: typeof __DEV__ !== 'undefined' ? __DEV__ : false,
 });
 const MIN_LIKES_FOR_YOU = 3;
 
@@ -274,6 +281,7 @@ const ABOUT_US_TEXT =
   "Sairam dear fellow traveller !! By Swami's pure grace, a few devotees drew inspiration from many bhajan sources and come up with a simpler way to search, listen to and present bhajans for individual learning and a group setting. There is no association with any specific Sai organization at home or overseas - as we want all devotees to get a wonderful experience with bhajans. This is by Sai devotees for all Sai devotees as an offering to our dear Swami. Please use Contact Us to give any suggestions or feedback !  Sairam !!";
 const PUBLIC_CONTACT_MAILTO = 'mailto:admin@bhajamisai.app';
 const PRIVACY_POLICY_URL = 'https://bhajamisai.app/privacy';
+const TERMS_OF_SERVICE_URL = 'https://bhajamisai.app/terms';
 
 function AppShell() {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -287,6 +295,15 @@ function AppShell() {
   const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [centersModalOpen, setCentersModalOpen] = useState(false);
+  const [centersDeepLink, setCentersDeepLink] = useState<MobileCentersDeepLink | null>(null);
+  const [pendingDeepLink, setPendingDeepLink] = useState<MobileDeepLinkTarget | null>(null);
+  const [offlineNotice, setOfflineNotice] = useState<string | null>(null);
+  const [shareStartPosition, setShareStartPosition] = useState<{
+    bhajanId: string;
+    sec: number;
+  } | null>(null);
+  const shareStartPositionRef = useRef(shareStartPosition);
+  shareStartPositionRef.current = shareStartPosition;
   const [suggestLyricsBhajan, setSuggestLyricsBhajan] = useState<Bhajan | null>(null);
   const [suggestModalOpen, setSuggestModalOpen] = useState(false);
   const [suggestModalInitialMode, setSuggestModalInitialMode] =
@@ -321,6 +338,9 @@ function AppShell() {
     centerId?: string;
     sessionId?: string;
     isLiveSession?: boolean;
+    initialDualScript?: boolean;
+    initialAspectRatio?: ProjectorAspectRatio;
+    initialShowMeaning?: boolean;
   } | null>(null);
   const loadedSetlistUidRef = useRef<string | null>(null);
   const firebaseConfigured = isMobileFirebaseConfigured();
@@ -541,22 +561,71 @@ function AppShell() {
   const audioControllerRef = useRef<SingleActiveAudioController | null>(null);
   if (!audioControllerRef.current) {
     audioControllerRef.current = createSingleActiveAudioController(
-      async (uri, onStatus) => {
-        await Audio.setAudioModeAsync({
-          allowsRecordingIOS: false,
-          playsInSilentModeIOS: true,
-          staysActiveInBackground: true,
-          interruptionModeIOS: InterruptionModeIOS.DoNotMix,
-          interruptionModeAndroid: InterruptionModeAndroid.DoNotMix,
-          shouldDuckAndroid: true,
-          playThroughEarpieceAndroid: false,
+      async (uri, onStatus, metadata) => {
+        await setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+          shouldPlayInBackground: true,
+          interruptionMode: 'doNotMix',
+          interruptionModeAndroid: 'doNotMix',
+          shouldRouteThroughEarpiece: false,
         }).catch(() => {});
-        const { sound } = await Audio.Sound.createAsync(
-          { uri },
-          { shouldPlay: false },
-          onStatus,
-        );
-        return sound;
+
+        const player = createAudioPlayer({ uri }, { updateInterval: 500 });
+        const sub = player.addListener('playbackStatusUpdate', (status) => {
+          onStatus({
+            isLoaded: Boolean(status.isLoaded),
+            isPlaying: Boolean(status.playing),
+            didJustFinish: Boolean(status.didJustFinish),
+            positionMillis: Math.max(0, Math.round((status.currentTime || 0) * 1000)),
+            durationMillis: Math.max(0, Math.round((status.duration || 0) * 1000)),
+          });
+        });
+
+        return {
+          playAsync: async () => {
+            player.play();
+            if (metadata?.title && typeof player.setActiveForLockScreen === 'function') {
+              try {
+                player.setActiveForLockScreen(true, {
+                  title: metadata.title,
+                  artist: metadata.artist || 'bhaJamISai',
+                  ...(metadata.albumTitle ? { albumTitle: metadata.albumTitle } : {}),
+                });
+              } catch {
+                // Non-fatal lock-screen metadata failure
+              }
+            }
+          },
+          pauseAsync: async () => {
+            player.pause();
+          },
+          stopAsync: async () => {
+            player.pause();
+            await player.seekTo(0).catch(() => {});
+          },
+          setPositionAsync: async (millis: number) => {
+            await player.seekTo(Math.max(0, millis) / 1000);
+          },
+          unloadAsync: async () => {
+            sub.remove();
+            try {
+              player.clearLockScreenControls?.();
+            } catch {
+              // ignore
+            }
+            try {
+              player.pause();
+            } catch {
+              // ignore
+            }
+            try {
+              player.remove();
+            } catch {
+              // ignore
+            }
+          },
+        };
       },
       {
         onPlayingChange: setIsAudioPlaying,
@@ -716,6 +785,7 @@ function AppShell() {
         cachedIndex: cachedCandidate && cachedCandidate.entries.length > 0 ? cachedCandidate : null,
       });
       if ((result.source === 'cdn' || result.source === 'cloud') && result.payload.entries.length > 0) {
+        setOfflineNotice(null);
         setCatalogIndex(result.payload);
         catalogIndexRef.current = result.payload;
         const changedIds = result.changedBhajanIds ?? [];
@@ -736,11 +806,16 @@ function AppShell() {
       ) {
         setCatalogIndex(result.payload);
         catalogIndexRef.current = result.payload;
+        setOfflineNotice('Offline mode — showing bundled bhajan lyrics.');
+      } else if (result.source === 'bundled') {
+        setOfflineNotice('Offline mode — showing cached bhajans.');
+      } else {
+        setOfflineNotice(null);
       }
       void recordMobileActivityEvent('boot', {
         indexVersion: result.payload.version,
         indexSource: result.source,
-        appVersion: '0.2.0',
+        appVersion: getMobileAppVersion(),
       });
     } finally {
       setSyncingIndex(false);
@@ -991,10 +1066,11 @@ function AppShell() {
     };
   }, [authUser?.email, authUser?.name, authUser?.photoURL, authUser?.uid]);
 
-  // Flush pending debounced sync when app backgrounds; refresh when returning to foreground/focus
+  // Flush pending debounced sync & pause YouTube WebView when app backgrounds; refresh when returning to foreground/focus
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState !== 'active') {
+        ytStreamRef.current?.pause();
         if (syncDebounceTimerRef.current || recentDirtyRef.current) {
           void flushCloudSync();
         }
@@ -1709,14 +1785,29 @@ function AppShell() {
   const playAudioUri = useCallback(
     async (
       uri: string,
-      options: { forceNew?: boolean; onFinish?: () => void } = {},
+      options: { forceNew?: boolean; onFinish?: () => void; metadata?: AudioTrackMetadata } = {},
     ) => {
       const controller = audioControllerRef.current;
       if (!controller) return;
+      const active = activeStreamEntryRef.current;
+      const metadata: AudioTrackMetadata | undefined =
+        options.metadata ??
+        (active
+          ? {
+              title: active.title,
+              artist: 'bhaJamISai',
+              albumTitle: [active.deity, active.ragaName].filter(Boolean).join(' · ') || undefined,
+            }
+          : undefined);
       if (options.forceNew) {
-        await controller.loadAndPlay(uri, { onFinish: options.onFinish });
+        await controller.loadAndPlay(uri, { onFinish: options.onFinish, metadata });
+        const pendingSeek = shareStartPositionRef.current;
+        if (pendingSeek && active && pendingSeek.bhajanId === active.id && pendingSeek.sec > 0) {
+          setShareStartPosition(null);
+          await controller.seekTo(pendingSeek.sec * 1000);
+        }
       } else {
-        await controller.togglePlayPause(uri, { onFinish: options.onFinish });
+        await controller.togglePlayPause(uri, { onFinish: options.onFinish, metadata });
       }
     },
     [],
@@ -1764,7 +1855,7 @@ function AppShell() {
     [],
   );
 
-  // Auto-play direct audio streams (`expo-av`) via SingleActiveAudioController
+  // Auto-play direct audio streams (`expo-audio`) via SingleActiveAudioController
   const advanceRef = useRef(advanceStream);
   advanceRef.current = advanceStream;
   useEffect(() => {
@@ -1778,12 +1869,20 @@ function AppShell() {
     const handleTrackFinish = () => {
       if (streamAutoPlayRef.current) advanceRef.current(1);
     };
+    const trackMeta: AudioTrackMetadata = {
+      title: activeStreamEntry.title,
+      artist: 'bhaJamISai',
+      albumTitle:
+        [activeStreamEntry.deity, activeStreamEntry.ragaName].filter(Boolean).join(' · ') ||
+        undefined,
+    };
     if (streamPlayback.kind === 'audio') {
       if (controller?.getCurrentUri() !== streamPlayback.uri) {
         if (streamAutoPlay) {
           void playAudioUri(streamPlayback.uri, {
             forceNew: true,
             onFinish: handleTrackFinish,
+            metadata: trackMeta,
           });
         } else if (controller?.hasActiveOrPending()) {
           // Switching tracks while Auto is off stops any previous or in-flight audio
@@ -1801,6 +1900,238 @@ function AppShell() {
     streamPlayback,
     streamSessionActive,
     unloadAudio,
+  ]);
+
+  // Capture cold-start and warm-start Universal Links / App Links / `bhajami://` deep links
+  useEffect(() => {
+    let active = true;
+    const enqueueUrl = (rawUrl: string | null | undefined) => {
+      const parsed = parseMobileDeepLink(rawUrl);
+      if (parsed && active) {
+        setPendingDeepLink(parsed);
+      }
+    };
+    void Linking.getInitialURL()
+      .then((initialUrl) => enqueueUrl(initialUrl))
+      .catch(() => {});
+    const sub = Linking.addEventListener('url', (event) => {
+      enqueueUrl(event.url);
+    });
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, []);
+
+  // Hydrate queued deep link once catalog index is ready (center/session links hydrate immediately)
+  useEffect(() => {
+    if (!pendingDeepLink) return;
+    const link = pendingDeepLink;
+
+    if (link.kind === 'center') {
+      setPendingDeepLink(null);
+      setCentersDeepLink({
+        centerId: link.centerId,
+        sessionId: link.sessionId,
+        teamInviteCode: link.teamInviteCode,
+      });
+      setCentersModalOpen(true);
+      return;
+    }
+
+    if (link.kind === 'session_share') {
+      setPendingDeepLink(null);
+      setCentersDeepLink({
+        sessionShareToken: link.shareToken,
+        autoProject: link.mode === 'projector',
+      });
+      setCentersModalOpen(true);
+      return;
+    }
+
+    if (catalogIndex.entries.length === 0) return;
+    setPendingDeepLink(null);
+
+    const findEntryByParam = (rawParam: string): BhajanIndexEntry | null => {
+      const clean = rawParam.trim();
+      if (!clean) return null;
+      const lower = clean.toLowerCase();
+      return (
+        catalogIndex.entries.find(
+          (e) =>
+            e.id === clean ||
+            e.slug === clean ||
+            e.slugAliases?.includes(clean) ||
+            e.id.toLowerCase() === lower ||
+            e.slug.toLowerCase() === lower ||
+            e.slugAliases?.some((a) => a.toLowerCase() === lower),
+        ) ?? null
+      );
+    };
+
+    const applyLinkPrefs = (scriptOverride?: PreferredScriptPreference, playFlag?: boolean) => {
+      if (scriptOverride) {
+        handleUpdatePracticePrefs({ preferredScript: scriptOverride });
+      }
+      if (playFlag === false) {
+        setStreamAutoPlay(false);
+      } else if (playFlag === true) {
+        setStreamAutoPlay(true);
+      }
+    };
+
+    const slideshowExtras = {
+      ...(typeof link.view.dualScript === 'boolean'
+        ? { initialDualScript: link.view.dualScript }
+        : {}),
+      ...(link.view.aspectRatio ? { initialAspectRatio: link.view.aspectRatio } : {}),
+      ...(typeof link.view.showMeaning === 'boolean'
+        ? { initialShowMeaning: link.view.showMeaning }
+        : {}),
+    };
+
+    const applySharedPlayback = (bhajanId: string) => {
+      if (link.view.recordingId) {
+        setSelectedStreamRecording({ bhajanId, recordingId: link.view.recordingId });
+      }
+      if (link.view.startSec) {
+        setShareStartPosition({ bhajanId, sec: link.view.startSec });
+      }
+    };
+
+    const shouldStartProjectorSession = link.play !== false || Boolean(link.view.startSec);
+
+    if (link.kind === 'bhajan') {
+      applyLinkPrefs(link.script, link.play);
+      const entry = findEntryByParam(link.bhajanParam);
+      if (!entry) {
+        void openBhajanById(link.bhajanParam);
+        return;
+      }
+      if (link.mode === 'projector') {
+        if (shouldStartProjectorSession) {
+          applySharedPlayback(entry.id);
+          playEntryInStream(entry, { openPlayer: false });
+        }
+        void ensureDetailForSlideshow(entry.id);
+        setSlideshowState({
+          open: true,
+          deckTitle: entry.title,
+          items: [{ bhajanId: entry.id, titleFallback: entry.title }],
+          initialIndex: 0,
+          ...slideshowExtras,
+        });
+      } else {
+        applySharedPlayback(entry.id);
+        playEntryInStream(entry, { openPlayer: true });
+      }
+      return;
+    }
+
+    if (link.kind === 'inline_playlist') {
+      applyLinkPrefs(link.script, link.play);
+      const matched = link.bhajanIds
+        .map((id) => findEntryByParam(id))
+        .filter((e): e is BhajanIndexEntry => Boolean(e));
+      if (matched.length === 0) {
+        showQueueNotice('No matching bhajans found in shared playlist link.');
+        return;
+      }
+      const deckTitle = link.title || `Shared Playlist (${matched.length})`;
+      const startIdx = Math.max(0, Math.min(matched.length - 1, link.view.slideIndex ?? 0));
+      const startEntry = matched[startIdx];
+      if (link.mode === 'projector') {
+        if (shouldStartProjectorSession) {
+          setTempPlaylist({ label: deckTitle, entries: matched, shuffleSeed: 0 });
+          setStreamIdx(startIdx);
+          setActiveUserEntry(null);
+          setStreamSessionActive(true);
+          if (startEntry) applySharedPlayback(startEntry.id);
+        }
+        setSlideshowState({
+          open: true,
+          deckTitle,
+          items: matched.map((e) => ({ bhajanId: e.id, titleFallback: e.title })),
+          initialIndex: startIdx,
+          ...slideshowExtras,
+        });
+      } else {
+        setTempPlaylist({ label: deckTitle, entries: matched, shuffleSeed: 0 });
+        setStreamIdx(startIdx);
+        setActiveUserEntry(null);
+        setStreamSessionActive(true);
+        setActiveTab('stream');
+        if (startEntry) applySharedPlayback(startEntry.id);
+      }
+      return;
+    }
+
+    if (link.kind === 'shared_list') {
+      applyLinkPrefs(link.script, link.play);
+      void fetchMobileSharedPlaylist(apiBaseUrl, link.shareId)
+        .then(({ playlist }) => {
+          if (!playlist.items || playlist.items.length === 0) {
+            showQueueNotice('Shared playlist is empty.');
+            return;
+          }
+          const matched = playlist.items
+            .map((item) => findEntryByParam(item.bhajanId))
+            .filter((e): e is BhajanIndexEntry => Boolean(e));
+          const startSlide = Math.max(
+            0,
+            Math.min(playlist.items.length - 1, link.view.slideIndex ?? 0),
+          );
+          const startItemEntry = findEntryByParam(playlist.items[startSlide]?.bhajanId ?? '');
+          const startStreamIdx = Math.max(
+            0,
+            startItemEntry ? matched.findIndex((e) => e.id === startItemEntry.id) : 0,
+          );
+          const startEntry = matched[startStreamIdx];
+          if (link.mode === 'projector') {
+            if (matched.length > 0 && shouldStartProjectorSession) {
+              setTempPlaylist({ label: playlist.title, entries: matched, shuffleSeed: 0 });
+              setStreamIdx(startStreamIdx);
+              setActiveUserEntry(null);
+              setStreamSessionActive(true);
+              if (startEntry) applySharedPlayback(startEntry.id);
+            }
+            setSlideshowState({
+              open: true,
+              deckTitle: playlist.title,
+              items: playlist.items,
+              initialIndex: startSlide,
+              ...slideshowExtras,
+            });
+          } else if (matched.length > 0) {
+            setTempPlaylist({ label: playlist.title, entries: matched, shuffleSeed: 0 });
+            setStreamIdx(startStreamIdx);
+            setActiveUserEntry(null);
+            setStreamSessionActive(true);
+            setActiveTab('stream');
+            if (startEntry) applySharedPlayback(startEntry.id);
+          } else {
+            setSlideshowState({
+              open: true,
+              deckTitle: playlist.title,
+              items: playlist.items,
+              initialIndex: startSlide,
+              ...slideshowExtras,
+            });
+          }
+        })
+        .catch(() => {
+          showQueueNotice('Unable to load shared playlist link.');
+        });
+    }
+  }, [
+    apiBaseUrl,
+    catalogIndex.entries,
+    ensureDetailForSlideshow,
+    handleUpdatePracticePrefs,
+    openBhajanById,
+    pendingDeepLink,
+    playEntryInStream,
+    showQueueNotice,
   ]);
 
   const streamIsMinimized = activeTab !== 'stream';
@@ -2834,6 +3165,28 @@ function AppShell() {
           </Pressable>
         </View>
       </View>
+
+      {offlineNotice ? (
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            paddingHorizontal: 14,
+            paddingVertical: 6,
+            borderBottomWidth: 1,
+            borderBottomColor: theme.border,
+            backgroundColor: theme.surfaceRaised,
+          }}
+        >
+          <Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: 12, flex: 1 }}>
+            {offlineNotice}
+          </Text>
+          <Pressable onPress={() => setOfflineNotice(null)} hitSlop={8}>
+            <Text style={{ color: theme.accent, fontSize: 12, fontWeight: '700' }}>Dismiss</Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       {/* Main Content + Single Persistent Stream Player Slot (reordered visually on Stream tab without unmounting!) */}
       <View
@@ -6113,6 +6466,8 @@ function AppShell() {
         publicShareBaseUrl={publicShareBaseUrl}
         catalogEntries={catalogIndex.entries}
         preferredVoice={practicePrefs.preferredPitchVoice ?? 'both'}
+        initialDeepLink={centersDeepLink}
+        onConsumeDeepLink={() => setCentersDeepLink(null)}
         onOpenAuth={() => setAccountModalOpen(true)}
         onOpenSlideshow={(deckTitle, items, initialIndex = 0, options) =>
           setSlideshowState({
@@ -6253,6 +6608,16 @@ function AppShell() {
               <Pressable
                 onPress={() => {
                   setBrandMenuOpen(false);
+                  void Linking.openURL(TERMS_OF_SERVICE_URL).catch(() => {});
+                }}
+                style={[styles.brandMenuRow, { borderTopWidth: 1, borderTopColor: theme.border }]}
+                accessibilityRole="menuitem"
+              >
+                <Text style={[styles.brandMenuRowText, { color: theme.text }]}>Terms of Service</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setBrandMenuOpen(false);
                   setFeedbackModalOpen(true);
                 }}
                 style={[styles.brandMenuRow, { borderTopWidth: 1, borderTopColor: theme.border }]}
@@ -6382,6 +6747,9 @@ function AppShell() {
         onNextTrack={() => advanceStream(1)}
         activeStreamRecordingId={streamPreferredRec?.id ?? null}
         streamMediaMode={streamMediaMode}
+        initialDualScript={slideshowState?.initialDualScript}
+        initialAspectRatio={slideshowState?.initialAspectRatio}
+        initialShowMeaning={slideshowState?.initialShowMeaning}
         onSelectRecording={(bhajanId, recordingId) => {
           setSelectedStreamRecording({ bhajanId, recordingId });
           if (bhajanId !== activeStreamEntry?.id) {
@@ -6470,9 +6838,11 @@ function AppShell() {
 
 export default function App() {
   return (
-    <MobileErrorBoundary apiBaseUrl={DEFAULT_API_BASE}>
-      <AppShell />
-    </MobileErrorBoundary>
+    <SafeAreaProvider>
+      <MobileErrorBoundary apiBaseUrl={DEFAULT_API_BASE}>
+        <AppShell />
+      </MobileErrorBoundary>
+    </SafeAreaProvider>
   );
 }
 

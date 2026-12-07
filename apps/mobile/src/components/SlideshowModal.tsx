@@ -4,7 +4,6 @@ import {
   Modal,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -14,9 +13,10 @@ import {
   type ImageSourcePropType,
   type ViewStyle,
 } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import {
   buildSlideshowSlide,
-  computeAutoProjectorFontSize,
   DEFAULT_SKETCH_ID,
   formatDualPitchLabel,
   formatLyricsSetLabel,
@@ -27,9 +27,11 @@ import {
   pickRandomSketchId,
   pickStreamRecording,
   resolveMobileProjectorViewport,
+  resolveProjectorLyricsPlan,
   resolveProjectorStageDimensions,
   resolveSecondaryScriptIndex,
   searchBhajanIndexEntries,
+  truncateProjectorMeaning,
   withHexAlpha,
   type Bhajan,
   type BhajanIndexEntry,
@@ -101,6 +103,9 @@ interface SlideshowModalProps {
   activeStreamRecordingId?: string | null;
   streamMediaMode?: StreamMediaMode;
   onSelectRecording?: (bhajanId: string, recordingId: string) => void;
+  initialDualScript?: boolean;
+  initialAspectRatio?: ProjectorAspectRatio;
+  initialShowMeaning?: boolean;
 }
 
 export function SlideshowModal({
@@ -133,15 +138,21 @@ export function SlideshowModal({
   activeStreamRecordingId = null,
   streamMediaMode = 'audio',
   onSelectRecording,
+  initialDualScript = false,
+  initialAspectRatio = 'auto',
+  initialShowMeaning,
 }: SlideshowModalProps) {
   const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
+  const safeInsets = useSafeAreaInsets();
   const [deckItems, setDeckItems] = useState<SetlistItem[]>(() => [...items]);
   const [slideIndex, setSlideIndex] = useState(0);
   const [scriptIdx, setScriptIdx] = useState(0);
-  const [dualScript, setDualScript] = useState(false);
-  const [showMeaning, setShowMeaning] = useState(showMeaningDefault);
+  const [dualScript, setDualScript] = useState(initialDualScript);
+  const [showMeaning, setShowMeaning] = useState(initialShowMeaning ?? showMeaningDefault);
   const [fontOffset, setFontOffset] = useState(0);
-  const [aspectRatio, setAspectRatio] = useState<ProjectorAspectRatio>('auto');
+  const [aspectRatio, setAspectRatio] = useState<ProjectorAspectRatio>(initialAspectRatio);
+  const [slidePartIdx, setSlidePartIdx] = useState(0);
+  const [meaningModalOpen, setMeaningModalOpen] = useState(false);
   const [blackout, setBlackout] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
   const [versionsModalOpen, setVersionsModalOpen] = useState(false);
@@ -166,18 +177,23 @@ export function SlideshowModal({
   useEffect(() => {
     if (!visible) return;
     setSlideIndex(Math.max(0, Math.min(items.length - 1, initialIndex)));
-    setShowMeaning(showMeaningDefault);
+    setDualScript(Boolean(initialDualScript));
+    setAspectRatio(initialAspectRatio ?? 'auto');
+    setShowMeaning(initialShowMeaning ?? showMeaningDefault);
+    setSlidePartIdx(0);
+    setMeaningModalOpen(false);
     setBlackout(false);
     setControlsOpen(false);
     setLineupDrawerOpen(false);
     setQuickInsertQuery('');
     setFontOffset(0);
-  }, [initialIndex, items.length, showMeaningDefault, visible]);
+  }, [initialAspectRatio, initialDualScript, initialIndex, initialShowMeaning, items.length, showMeaningDefault, visible]);
 
   const handleClose = useCallback(() => {
     setControlsOpen(false);
     setLineupDrawerOpen(false);
     setVersionsModalOpen(false);
+    setMeaningModalOpen(false);
     onClose();
   }, [onClose]);
 
@@ -240,6 +256,15 @@ export function SlideshowModal({
       cancelled = true;
     };
   }, [bhajanCache, ensureDetail, visible, watchedIdsKey]);
+
+  // Native screen keep-awake + Expo Web WakeLock
+  useEffect(() => {
+    if (!visible || Platform.OS === 'web') return;
+    void activateKeepAwakeAsync('bhajami-projector').catch(() => {});
+    return () => {
+      void deactivateKeepAwake('bhajami-projector').catch(() => {});
+    };
+  }, [visible]);
 
   // Screen wake lock & orientation unlock cleanup on Expo Web
   useEffect(() => {
@@ -388,15 +413,16 @@ export function SlideshowModal({
     ],
   );
 
-  const autoFontSize = useMemo(
+  const lyricsPlan = useMemo(
     () =>
-      computeAutoProjectorFontSize(primarySet?.lines ?? [], {
+      resolveProjectorLyricsPlan({
+        primaryLines: primarySet?.lines ?? [],
+        secondaryLines: dualScript && secondarySet ? secondarySet.lines : null,
+        dualScript: Boolean(dualScript && secondarySet),
+        stageWidthPx: stageDims.lyricsWidthPx,
+        stageHeightPx: stageDims.lyricsHeightPx,
         viewportWidth: effectiveWidth,
         viewportHeight: effectiveHeight,
-        stageWidth: stageDims.lyricsWidthPx,
-        stageHeight: stageDims.lyricsHeightPx,
-        landscapeSplit: true,
-        dualScript: Boolean(dualScript && secondarySet),
       }),
     [
       dualScript,
@@ -408,7 +434,29 @@ export function SlideshowModal({
       stageDims.lyricsWidthPx,
     ],
   );
-  const fontSizePx = Math.max(14, Math.min(58, autoFontSize + fontOffset));
+  const totalParts = Math.max(1, lyricsPlan.pages.length);
+  const safePartIdx = Math.max(0, Math.min(totalParts - 1, slidePartIdx));
+  const activePage = lyricsPlan.pages[safePartIdx] ?? lyricsPlan.pages[0] ?? null;
+  const fontSizePx = Math.max(14, Math.min(58, lyricsPlan.fontSizePx + fontOffset));
+
+  useEffect(() => {
+    setSlidePartIdx(0);
+  }, [aspectRatio, dualScript, liveBhajanId, safeScriptIdx, visible]);
+
+  useEffect(() => {
+    if (!visible || !showMeaning) {
+      setMeaningModalOpen(false);
+    }
+  }, [liveBhajanId, showMeaning, visible]);
+
+  useEffect(() => {
+    setMeaningModalOpen(false);
+  }, [liveBhajanId]);
+
+  const meaningBlurb = useMemo(
+    () => truncateProjectorMeaning(slide?.meaning, isCompactMobile ? 95 : 150),
+    [isCompactMobile, slide?.meaning],
+  );
 
   const nextCue: SlideshowNextCue | null = useMemo(() => {
     if (followStream) {
@@ -478,18 +526,29 @@ export function SlideshowModal({
     return searchBhajanIndexEntries(catalogEntries, q, { limit: 6 }).results.map((r) => r.entry);
   }, [catalogEntries, quickInsertQuery]);
 
-  const canStepSlides = followStream ? Boolean(onPrevTrack && onNextTrack) : deckItems.length > 1;
+  const canStepDeck = followStream ? Boolean(onPrevTrack && onNextTrack) : deckItems.length > 1;
+  const canStepSlides = canStepDeck || totalParts > 1;
 
   const handleStep = useCallback(
     (direction: -1 | 1) => {
+      if (direction > 0 && safePartIdx + 1 < totalParts) {
+        setSlidePartIdx(safePartIdx + 1);
+        return;
+      }
+      if (direction < 0 && safePartIdx > 0) {
+        setSlidePartIdx(safePartIdx - 1);
+        return;
+      }
       if (followStream) {
         if (direction < 0) onPrevTrack?.();
         else onNextTrack?.();
         return;
       }
-      goToSlide(safeIdx + direction);
+      if (deckItems.length > 1) {
+        goToSlide(safeIdx + direction);
+      }
     },
-    [followStream, goToSlide, onNextTrack, onPrevTrack, safeIdx],
+    [deckItems.length, followStream, goToSlide, onNextTrack, onPrevTrack, safeIdx, safePartIdx, totalParts],
   );
 
   const artworkSource =
@@ -859,45 +918,29 @@ export function SlideshowModal({
     </View>
   );
 
-  const renderLyricsColumns = () =>
-    primarySet && primarySet.lines.length > 0 ? (
-      <View style={[styles.lyricsGrid, sideBySideDual ? styles.lyricsGridDual : undefined]}>
-        <View style={sideBySideDual ? styles.lyricsColDual : undefined}>
-          {dualScript && secondarySet ? (
+  const renderLyricsColumns = () => {
+    const primaryCols = activePage?.primaryColumns ?? (primarySet ? [primarySet.lines] : []);
+    const pageSecondaryLines = activePage?.secondaryLines ?? (dualScript && secondarySet ? secondarySet.lines : null);
+    const hasPrimaryLines = primaryCols.some((col) => col.some((l) => l.trim().length > 0));
+    if (!primarySet || !hasPrimaryLines) {
+      return (
+        <Text style={[styles.emptyHint, { color: theme.textMuted }]}>
+          {slide.loaded ? 'Lyrics are not yet added for this bhajan.' : 'Loading bhajan lyrics…'}
+        </Text>
+      );
+    }
+
+    if (dualScript && secondarySet && pageSecondaryLines) {
+      return (
+        <View style={[styles.lyricsGrid, sideBySideDual ? styles.lyricsGridDual : undefined]}>
+          <View style={sideBySideDual ? styles.lyricsColDual : undefined}>
             <Text style={[styles.colHeader, { color: theme.textMuted }]}>
               {formatLyricsSetLabel(primarySet, 'full')}
+              {totalParts > 1 ? ` · Part ${safePartIdx + 1}/${totalParts}` : ''}
             </Text>
-          ) : null}
-          {primarySet.lines.map((line, i) => (
-            <Text
-              key={`p-${i}-${line}`}
-              style={[
-                styles.lyricLine,
-                {
-                  color: theme.text,
-                  fontSize: fontSizePx,
-                  lineHeight: Math.round(fontSizePx * 1.42),
-                },
-              ]}
-            >
-              {line}
-            </Text>
-          ))}
-        </View>
-
-        {dualScript && secondarySet ? (
-          <View
-            style={[
-              sideBySideDual ? styles.lyricsColDual : styles.secondaryStackedCol,
-              !sideBySideDual ? { borderTopColor: theme.border } : undefined,
-            ]}
-          >
-            <Text style={[styles.colHeader, { color: theme.textMuted }]}>
-              {formatLyricsSetLabel(secondarySet, 'full')}
-            </Text>
-            {secondarySet.lines.map((line, i) => (
+            {(primaryCols[0] ?? []).map((line, i) => (
               <Text
-                key={`s-${i}-${line}`}
+                key={`p-${safePartIdx}-${i}-${line}`}
                 style={[
                   styles.lyricLine,
                   {
@@ -907,17 +950,93 @@ export function SlideshowModal({
                   },
                 ]}
               >
-                {line}
+                {line.trim() ? line : ' '}
               </Text>
             ))}
           </View>
-        ) : null}
+
+          <View
+            style={[
+              sideBySideDual ? styles.lyricsColDual : styles.secondaryStackedCol,
+              !sideBySideDual ? { borderTopColor: theme.border } : undefined,
+            ]}
+          >
+            <Text style={[styles.colHeader, { color: theme.textMuted }]}>
+              {formatLyricsSetLabel(secondarySet, 'full')}
+              {totalParts > 1 ? ` · Part ${safePartIdx + 1}/${totalParts}` : ''}
+            </Text>
+            {pageSecondaryLines.map((line, i) => (
+              <Text
+                key={`s-${safePartIdx}-${i}-${line}`}
+                style={[
+                  styles.lyricLine,
+                  {
+                    color: theme.text,
+                    fontSize: fontSizePx,
+                    lineHeight: Math.round(fontSizePx * 1.42),
+                  },
+                ]}
+              >
+                {line.trim() ? line : ' '}
+              </Text>
+            ))}
+          </View>
+        </View>
+      );
+    }
+
+    if (primaryCols.length === 2) {
+      return (
+        <View style={[styles.lyricsGrid, styles.lyricsGridDual]}>
+          {primaryCols.map((col, colIdx) => (
+            <View
+              key={`auto-col-${safePartIdx}-${colIdx}`}
+              style={[
+                styles.lyricsColDual,
+                colIdx === 0 ? { borderRightWidth: 1, borderRightColor: withHexAlpha(theme.border, 0.7), paddingRight: 10 } : undefined,
+              ]}
+            >
+              {col.map((line, i) => (
+                <Text
+                  key={`ac-${safePartIdx}-${colIdx}-${i}-${line}`}
+                  style={[
+                    styles.lyricLine,
+                    {
+                      color: theme.text,
+                      fontSize: fontSizePx,
+                      lineHeight: Math.round(fontSizePx * 1.42),
+                    },
+                  ]}
+                >
+                  {line.trim() ? line : ' '}
+                </Text>
+              ))}
+            </View>
+          ))}
+        </View>
+      );
+    }
+
+    return (
+      <View style={styles.lyricsGrid}>
+        {(primaryCols[0] ?? []).map((line, i) => (
+          <Text
+            key={`p-${safePartIdx}-${i}-${line}`}
+            style={[
+              styles.lyricLine,
+              {
+                color: theme.text,
+                fontSize: fontSizePx,
+                lineHeight: Math.round(fontSizePx * 1.42),
+              },
+            ]}
+          >
+            {line.trim() ? line : ' '}
+          </Text>
+        ))}
       </View>
-    ) : (
-      <Text style={[styles.emptyHint, { color: theme.textMuted }]}>
-        {slide.loaded ? 'Lyrics are not yet added for this bhajan.' : 'Loading bhajan lyrics…'}
-      </Text>
     );
+  };
 
   const landscapeStageContent = (
     <View
@@ -929,6 +1048,10 @@ export function SlideshowModal({
               width: effectiveWidth,
               height: effectiveHeight,
               transform: [{ rotate: '90deg' }],
+              paddingTop: safeInsets.left,
+              paddingBottom: safeInsets.right,
+              paddingRight: safeInsets.top,
+              paddingLeft: safeInsets.bottom,
             }
           : styles.innerFullSize,
       ]}
@@ -997,6 +1120,14 @@ export function SlideshowModal({
                 {primarySet ? formatLyricsSetLabel(primarySet, 'short') : 'Script'}
               </Text>
             </Pressable>
+          ) : null}
+
+          {totalParts > 1 ? (
+            <View style={[styles.statusBadge, { backgroundColor: withHexAlpha(theme.accent, 0.16) }]}>
+              <Text style={[styles.statusBadgeText, { color: theme.accent }]}>
+                Part {safePartIdx + 1}/{totalParts}
+              </Text>
+            </View>
           ) : null}
         </View>
 
@@ -1143,17 +1274,66 @@ export function SlideshowModal({
               </ScrollView>
             </View>
 
-            {showMeaning && slide.meaning ? (
-              <Text
-                numberOfLines={isCompactMobile ? 2 : 4}
+            {showMeaning && slide.meaning && meaningBlurb.text ? (
+              <View style={[styles.meaningWrap, { borderTopColor: theme.border }]}>
+                <Text
+                  style={[
+                    styles.meaningText,
+                    isCompactMobile ? styles.meaningTextCompact : undefined,
+                    { color: theme.textMuted },
+                  ]}
+                >
+                  Meaning: {meaningBlurb.text}
+                </Text>
+                {meaningBlurb.isTruncated ? (
+                  <Pressable
+                    onPress={() => setMeaningModalOpen(true)}
+                    style={[
+                      styles.meaningMoreBtn,
+                      { borderColor: theme.accent, backgroundColor: withHexAlpha(theme.accent, 0.12) },
+                    ]}
+                  >
+                    <Text style={[styles.meaningMoreText, { color: theme.accent }]}>Read more</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+
+            {meaningModalOpen && slide.meaning ? (
+              <View
                 style={[
-                  styles.meaningText,
-                  isCompactMobile ? styles.meaningTextCompact : undefined,
-                  { color: theme.textMuted, borderTopColor: theme.border },
+                  styles.meaningCalloutBackdrop,
+                  { backgroundColor: withHexAlpha(theme.bg, 0.88) },
                 ]}
               >
-                Meaning: {slide.meaning}
-              </Text>
+                <View
+                  style={[
+                    styles.meaningCalloutCard,
+                    { backgroundColor: theme.surface, borderColor: theme.borderStrong },
+                  ]}
+                >
+                  <Text style={[styles.meaningCalloutTitle, { color: theme.accent }]}>
+                    Meaning · {slide.title}
+                  </Text>
+                  <ScrollView style={{ maxHeight: Math.max(120, effectiveHeight * 0.48) }}>
+                    <Text style={[styles.meaningCalloutBody, { color: theme.text }]}>
+                      {slide.meaning}
+                    </Text>
+                  </ScrollView>
+                  <View style={styles.meaningCalloutActions}>
+                    <DevotionalButton
+                      theme={theme}
+                      variant="primary"
+                      size="sm"
+                      onPress={() => setMeaningModalOpen(false)}
+                    >
+                      <Text style={{ color: theme.accentText, fontWeight: '700', fontSize: 13 }}>
+                        ← Go back to Slide
+                      </Text>
+                    </DevotionalButton>
+                  </View>
+                </View>
+              </View>
             ) : null}
           </View>
         )}
@@ -1172,9 +1352,12 @@ export function SlideshowModal({
                 theme={theme}
                 variant="secondary"
                 size="sm"
+                disabled={!canStepDeck && safePartIdx === 0}
                 onPress={() => handleStep(-1)}
               >
-                <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>◀ Prev</Text>
+                <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>
+                  {safePartIdx > 0 ? `◀ Part ${safePartIdx}` : '◀ Prev'}
+                </Text>
               </DevotionalButton>
             ) : null}
             {sessionMode && liveEntry && onPlaySlideEntry ? (
@@ -1208,9 +1391,12 @@ export function SlideshowModal({
                 theme={theme}
                 variant="secondary"
                 size="sm"
+                disabled={!canStepDeck && safePartIdx + 1 >= totalParts}
                 onPress={() => handleStep(1)}
               >
-                <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>Next ▶</Text>
+                <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>
+                  {safePartIdx + 1 < totalParts ? `Part ${safePartIdx + 2} ▶` : 'Next ▶'}
+                </Text>
               </DevotionalButton>
             ) : null}
           </View>
@@ -1542,16 +1728,60 @@ const styles = StyleSheet.create({
   },
   lyricLine: { textAlign: 'center', fontWeight: '600', marginBottom: 3 },
   emptyHint: { fontSize: 14, textAlign: 'center', paddingVertical: 16 },
+  meaningWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingTop: 6,
+    borderTopWidth: 1,
+  },
   meaningText: {
     fontSize: 12.5,
     lineHeight: 17,
     textAlign: 'center',
-    paddingTop: 6,
-    borderTopWidth: 1,
+    flexShrink: 1,
   },
   meaningTextCompact: {
     fontSize: 11,
     lineHeight: 15,
+  },
+  meaningMoreBtn: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 2,
+  },
+  meaningMoreText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  meaningCalloutBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 55,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 18,
+  },
+  meaningCalloutCard: {
+    width: '100%',
+    maxWidth: 560,
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 16,
+    gap: 10,
+  },
+  meaningCalloutTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  meaningCalloutBody: {
+    fontSize: 15,
+    lineHeight: 22,
+  },
+  meaningCalloutActions: {
+    alignItems: 'flex-end',
     paddingTop: 4,
   },
   landscapeBlackoutStage: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20 },

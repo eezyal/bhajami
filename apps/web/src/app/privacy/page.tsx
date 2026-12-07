@@ -27,9 +27,13 @@ export default function PrivacyPage() {
           lineHeight: 1.65,
         }}
       >
-        <p style={{ margin: '0 0 12px', fontSize: '0.9rem' }}>
+        <p style={{ margin: '0 0 12px', fontSize: '0.9rem', display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center' }}>
           <Link href="/" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>
             &larr; Back to bhaJamISai
+          </Link>
+          <span aria-hidden="true" style={{ color: 'var(--muted)' }}>&middot;</span>
+          <Link href="/bhajans" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>
+            Browse Bhajans Directory
           </Link>
         </p>
 

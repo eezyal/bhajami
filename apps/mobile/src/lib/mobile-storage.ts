@@ -116,8 +116,18 @@ function getMobileFileSystem(): MobileFileSystemAdapter | null {
   }
   try {
     // Lazy require avoids crashing RN Web / Node tests / legacy 0.1.0 OTA binaries without native module.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const mod = require('expo-file-system') as Partial<MobileFileSystemAdapter>;
+    // Expo SDK 54 moved documentDirectory/readAsStringAsync/etc. into `expo-file-system/legacy`.
+    let mod: Partial<MobileFileSystemAdapter> | null = null;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      mod = require('expo-file-system/legacy') as Partial<MobileFileSystemAdapter>;
+    } catch {
+      // Fall back to top-level expo-file-system for SDK 52 / custom mocks
+    }
+    if (!mod || typeof mod.readAsStringAsync !== 'function') {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      mod = require('expo-file-system') as Partial<MobileFileSystemAdapter>;
+    }
     if (
       mod &&
       typeof mod.documentDirectory === 'string' &&

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -762,6 +763,15 @@ export function AccountModal({
                 )}
               </>
             )}
+            <View style={styles.legalFooterRow}>
+              <Pressable onPress={() => void Linking.openURL('https://bhajamisai.app/privacy').catch(() => {})}>
+                <Text style={[styles.legalFooterLink, { color: theme.textMuted }]}>Privacy Policy</Text>
+              </Pressable>
+              <Text style={[styles.legalFooterDot, { color: theme.textMuted }]}>·</Text>
+              <Pressable onPress={() => void Linking.openURL('https://bhajamisai.app/terms').catch(() => {})}>
+                <Text style={[styles.legalFooterLink, { color: theme.textMuted }]}>Terms of Service</Text>
+              </Pressable>
+            </View>
           </ScrollView>
         </View>
       </View>
@@ -903,5 +913,21 @@ const styles = StyleSheet.create({
   },
   passwordInput: {
     flex: 1,
+  },
+  legalFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingTop: 8,
+    paddingBottom: 4,
+  },
+  legalFooterLink: {
+    fontSize: 12,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
+  },
+  legalFooterDot: {
+    fontSize: 12,
   },
 });

@@ -37,6 +37,23 @@ async function resolveAppCheckToken(action?: string): Promise<string | null> {
   return null;
 }
 
+export function getMobileAppVersion(): string {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('expo-constants') as {
+      default?: { expoConfig?: { version?: string } };
+      expoConfig?: { version?: string };
+    };
+    const version = (mod.default ?? mod)?.expoConfig?.version;
+    if (typeof version === 'string' && version.trim()) {
+      return version.trim();
+    }
+  } catch {
+    // Safe fallback in Node unit tests
+  }
+  return '0.2.0';
+}
+
 export function getMobilePlatformName(): 'ios' | 'android' | 'web_mobile' {
   if (Platform.OS === 'ios') return 'ios';
   if (Platform.OS === 'android') return 'android';
@@ -48,13 +65,13 @@ export function getMobilePlatformName(): 'ios' | 'android' | 'web_mobile' {
  * `/api/centers/*`, `/api/uploaded-audio`):
  * - `Authorization: Bearer <idToken>` when signed in
  * - `X-Firebase-AppCheck: <playIntegrityOrAppAttestToken>` when available
- * - `X-Bhajami-Client: mobile-0.2.0`
+ * - `X-Bhajami-Client: mobile-<version>`
  */
 export async function buildMobileWriteSecurityHeaders(
   action?: string,
 ): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
-    'X-Bhajami-Client': 'mobile-0.2.0',
+    'X-Bhajami-Client': `mobile-${getMobileAppVersion()}`,
     'X-Bhajami-Platform': getMobilePlatformName(),
   };
 

@@ -28,10 +28,12 @@ import {
   buildYouTubeWatchUrl,
   cleanYouTubeDisplayTitle,
   filterBhajanIndexEntries,
+  PRODUCTION_API_BASE_URL,
   resolveDefaultApiBase,
   resolveMiniDockLayout,
   resolvePlaybackAction,
 } from '../src/lib/search-and-playback';
+import { parseMobileDeepLink } from '../src/lib/deep-links';
 import { SPLASH_STATUS_STEPS, SPLASH_WORDMARK_SEQUENCE } from '../src/lib/splash-sequence';
 import {
   createSingleActiveAudioController,
@@ -1077,4 +1079,151 @@ test('Phase 4 Mobile 0.2.0: Live center session CDN polling respects ETag/304 an
   });
   assert.equal(seenIfNoneMatch, 'W/"v5"');
   assert.equal(second.notModified, true);
+});
+
+test('parseMobileDeepLink parses Universal Links, App Links, and bhajami:// schemes while excluding web-only routes', () => {
+  const bhajanProj = parseMobileDeepLink(
+    'https://bhajamisai.app/?bhajan=om-namah-shivaya&mode=projector&script=devanagari&dual=1&ratio=16x9&meaning=0&t=42&rec=yt_abc&play=0',
+  );
+  assert.deepEqual(bhajanProj, {
+    kind: 'bhajan',
+    bhajanParam: 'om-namah-shivaya',
+    mode: 'projector',
+    script: 'devanagari',
+    play: false,
+    view: {
+      dualScript: true,
+      aspectRatio: '16:9',
+      showMeaning: false,
+      startSec: 42,
+      recordingId: 'yt_abc',
+    },
+  });
+
+  const inlineList = parseMobileDeepLink(
+    'https://www.bhajamisai.app/?playlist=b1,b2,b3&title=Thursday%20Satsang&mode=projector&i=1',
+  );
+  assert.deepEqual(inlineList, {
+    kind: 'inline_playlist',
+    bhajanIds: ['b1', 'b2', 'b3'],
+    title: 'Thursday Satsang',
+    mode: 'projector',
+    view: {
+      slideIndex: 1,
+    },
+  });
+
+  const sharedList = parseMobileDeepLink('bhajami://open?sharedList=list_abc123&play=1');
+  assert.deepEqual(sharedList, {
+    kind: 'shared_list',
+    shareId: 'list_abc123',
+    mode: 'stream',
+    play: true,
+    view: {},
+  });
+
+  const sessionShare = parseMobileDeepLink(
+    'https://bhajamisai.app/?sessionShare=tok_live_99&mode=projector',
+  );
+  assert.deepEqual(sessionShare, {
+    kind: 'session_share',
+    shareToken: 'tok_live_99',
+    mode: 'projector',
+  });
+
+  const centerLink = parseMobileDeepLink(
+    'https://bhajamisai.app/?center=sai-center-sf&session=sess-1&teamInvite=INV42',
+  );
+  assert.deepEqual(centerLink, {
+    kind: 'center',
+    centerId: 'sai-center-sf',
+    sessionId: 'sess-1',
+    teamInviteCode: 'INV42',
+  });
+
+  assert.equal(parseMobileDeepLink('https://bhajamisai.app/__/auth/handler?code=123'), null);
+  assert.equal(parseMobileDeepLink('https://bhajamisai.app/api/health'), null);
+  assert.equal(parseMobileDeepLink('https://bhajamisai.app/admin/corrections'), null);
+  assert.equal(parseMobileDeepLink('https://bhajamisai.app/privacy'), null);
+  assert.equal(parseMobileDeepLink('https://bhajamisai.app/terms'), null);
+  assert.equal(parseMobileDeepLink('https://evil.example.com/?bhajan=foo'), null);
+  assert.equal(parseMobileDeepLink('https://bhajamisai.app/'), null);
+
+  assert.deepEqual(
+    parseMobileDeepLink('https://bhajamisai.app/bhajan/manasa-bhajore-guru-charanam'),
+    {
+      kind: 'bhajan',
+      bhajanParam: 'manasa-bhajore-guru-charanam',
+      mode: 'stream',
+      view: {},
+    },
+  );
+  assert.deepEqual(
+    parseMobileDeepLink(
+      'https://bhajamisai.app/bhajan/manasa-bhajore-guru-charanam?mode=projector&script=telugu&play=0',
+    ),
+    {
+      kind: 'bhajan',
+      bhajanParam: 'manasa-bhajore-guru-charanam',
+      mode: 'projector',
+      script: 'telugu',
+      play: false,
+      view: {},
+    },
+  );
+  assert.deepEqual(parseMobileDeepLink('bhajami://bhajan/om-namah-shivaya'), {
+    kind: 'bhajan',
+    bhajanParam: 'om-namah-shivaya',
+    mode: 'stream',
+    view: {},
+  });
+});
+
+test('resolveDefaultApiBase defaults to production bhajamisai.app when isDev is false', () => {
+  assert.equal(
+    resolveDefaultApiBase({ platformOs: 'ios', isDev: false }),
+    PRODUCTION_API_BASE_URL,
+  );
+  assert.equal(
+    resolveDefaultApiBase({ platformOs: 'android', isDev: false }),
+    PRODUCTION_API_BASE_URL,
+  );
+  assert.equal(PRODUCTION_API_BASE_URL, 'https://bhajamisai.app');
+});
+
+test('Store readiness static guards: expo-audio migration, SafeAreaContext, Projector parity, and YouTube background pause', () => {
+  const mobileRoot = path.resolve(__dirname, '..');
+  const componentDir = path.join(mobileRoot, 'src', 'components');
+  const libDir = path.join(mobileRoot, 'src', 'lib');
+  const sourceFiles = [
+    path.join(mobileRoot, 'App.tsx'),
+    ...fs.readdirSync(componentDir).filter((f) => f.endsWith('.tsx')).map((f) => path.join(componentDir, f)),
+    ...fs.readdirSync(libDir).filter((f) => f.endsWith('.ts')).map((f) => path.join(libDir, f)),
+  ];
+
+  for (const filePath of sourceFiles) {
+    const src = fs.readFileSync(filePath, 'utf8');
+    assert.equal(
+      /from\s+['"]expo-av['"]|require\(['"]expo-av['"]\)/.test(src),
+      false,
+      `${path.basename(filePath)} must not import deprecated expo-av`,
+    );
+    if (filePath.endsWith('.tsx')) {
+      assert.equal(
+        /import\s*\{[^}]*\bSafeAreaView\b[^}]*\}\s*from\s*['"]react-native['"]/s.test(src),
+        false,
+        `${path.basename(filePath)} must import SafeAreaView from react-native-safe-area-context`,
+      );
+    }
+  }
+
+  const slideshowSrc = fs.readFileSync(path.join(componentDir, 'SlideshowModal.tsx'), 'utf8');
+  assert.match(slideshowSrc, /resolveProjectorLyricsPlan/);
+  assert.match(slideshowSrc, /truncateProjectorMeaning/);
+  assert.match(slideshowSrc, /expo-keep-awake/);
+
+  const appSrc = fs.readFileSync(path.join(mobileRoot, 'App.tsx'), 'utf8');
+  assert.match(appSrc, /from\s+['"]expo-audio['"]/);
+  assert.match(appSrc, /SafeAreaProvider/);
+  assert.match(appSrc, /ytStreamRef\.current\?\.pause\(\)/);
 });

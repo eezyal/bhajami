@@ -1,5 +1,7 @@
 import React from 'react';
-import { Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { getMobileAppVersion } from '../lib/mobile-integrity';
 import { recordMobileActivityEvent } from '../lib/mobile-storage';
 import { AppFeedbackModal, type AppFeedbackModalTheme } from './AppFeedbackModal';
 
@@ -50,7 +52,7 @@ export class MobileErrorBoundary extends React.Component<
     void recordMobileActivityEvent('crash', {
       errorName: (error?.name || 'Error').slice(0, 60),
       source: 'mobile_error_boundary',
-      appVersion: '0.2.0',
+      appVersion: getMobileAppVersion(),
     });
   }
 

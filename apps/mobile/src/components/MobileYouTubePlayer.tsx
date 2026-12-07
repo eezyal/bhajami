@@ -110,6 +110,7 @@ function buildNativeYouTubeHtml(params: {
     modestbranding: 1,
     playsinline: 1,
     enablejsapi: 1,
+    origin: 'https://bhajamisai.app',
     autoplay: params.autoPlay ? 1 : 0,
   };
   if (typeof params.startSec === 'number' && params.startSec > 0) {
@@ -485,11 +486,30 @@ export const MobileYouTubePlayer = forwardRef<
             key={`${videoId}-${startSec ?? 0}-${endSec ?? 0}`}
             ref={webViewRef}
             originWhitelist={['*']}
-            source={{ html: nativeHtml, baseUrl: 'https://www.youtube.com' }}
+            source={{ html: nativeHtml, baseUrl: 'https://bhajamisai.app' }}
             allowsInlineMediaPlayback
+            allowsFullscreenVideo
             mediaPlaybackRequiresUserAction={false}
             javaScriptEnabled
             domStorageEnabled
+            onShouldStartLoadWithRequest={(req) => {
+              const u = (req.url || '').trim();
+              if (
+                !u ||
+                u === 'about:blank' ||
+                u.startsWith('data:') ||
+                u.startsWith('https://bhajamisai.app') ||
+                u.startsWith('https://www.youtube.com/embed/') ||
+                u.startsWith('https://www.youtube-nocookie.com/embed/') ||
+                u.startsWith('https://accounts.google.com/')
+              ) {
+                return true;
+              }
+              if (/^https?:\/\//i.test(u)) {
+                void Linking.openURL(u).catch(() => {});
+              }
+              return false;
+            }}
             onMessage={handleNativeMessage}
             style={styles.webHost}
           />

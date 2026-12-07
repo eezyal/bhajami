@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
+import { getMobileAppVersion } from './mobile-integrity';
 
 const GA_CLIENT_ID_KEY = 'bhajami_mobile_ga_cid_v1';
 let cachedClientId: string | null = null;
@@ -79,7 +80,7 @@ export async function sendMobileGaEvent(
             name: eventName,
             params: {
               engagement_time_msec: 100,
-              app_version: '0.2.0',
+              app_version: getMobileAppVersion(),
               platform: resolveMobilePlatformTag(),
               ...params,
             },

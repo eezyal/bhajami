@@ -13,6 +13,7 @@ import {
 import type { DailyActivityLog } from '@bhajami/shared';
 import {
   buildMobileWriteSecurityHeaders,
+  getMobileAppVersion,
   getMobilePlatformName,
 } from '../lib/mobile-integrity';
 import {
@@ -112,7 +113,7 @@ export function AppFeedbackModal({
           category,
           message: trimmed.slice(0, 2000),
           platform: getMobilePlatformName(),
-          appVersion: '0.2.0',
+          appVersion: getMobileAppVersion(),
           theme: themeId || 'system',
           route: activeRoute,
           ...(latestLog ? { activityLog: latestLog } : {}),
