@@ -6,6 +6,16 @@ import { afterEach, describe, it } from 'node:test';
 import { NextRequest } from 'next/server';
 import { projectSelectedSessionSlotsToSlideshowItems } from '@bhajami/shared';
 import {
+  buildLiveSessionProjection,
+  CENTER_MEMBER_SHARD_COUNT,
+  computeSharedSessionEtag,
+  fetchUserMembershipsByCollectionGroup,
+  LIVE_SESSION_CACHE_CONTROL,
+  pickMemberCountShardId,
+  publishLiveSessionProjectionToR2,
+  readShardedCenterMemberCount,
+} from '../src/lib/center-scale';
+import {
   GET as getCentersRoute,
   POST as postCentersRoute,
 } from '../src/app/api/centers/route';
@@ -982,5 +992,147 @@ describe('Phase 3 Sai Centers & Candidate-Pool Sign-Ups API contracts', () => {
     };
     assert.equal(gotPlaylistJson.playlist.title, 'Shivarathri Mix');
     assert.equal(gotPlaylistJson.playlist.items.length, 1);
+  });
+
+  it('Phase 4 scale-out: R2 live-session projection, ETag/304 on shared session GET, 10-shard memberCount & >10-center collectionGroup memberships', async () => {
+    setLocalStoreEnv(makeTempDir());
+
+    // 1. Live session projection excludes drafts/unshared sessions and publishes active shared sessions with short CDN TTL
+    const sampleCenter = { id: 'ctr-1', name: 'Prasanthi Center', city: 'Puttaparthi', region: 'AP' };
+    const draftSession = {
+      id: 'sess-1',
+      centerId: 'ctr-1',
+      title: 'Thursday Bhajans',
+      sessionDate: '2026-12-10',
+      sessionType: 'weekly' as const,
+      status: 'draft' as const,
+      shareAccess: 'view' as const,
+      shareToken: 'tok-live-1',
+      slots: [],
+      finalizedOrder: [],
+      version: 2,
+      createdByUid: 'coord-1',
+      createdAt: '2026-12-06T00:00:00Z',
+      updatedAt: '2026-12-06T00:00:00Z',
+    };
+    assert.equal(buildLiveSessionProjection(sampleCenter, draftSession), null);
+
+    const liveSession = { ...draftSession, status: 'in_progress' as const, liveSlotId: 'slot-1' };
+    const proj = buildLiveSessionProjection(sampleCenter, liveSession);
+    assert.ok(proj);
+    assert.equal(proj?.shareToken, 'tok-live-1');
+
+    let capturedCacheControl = '';
+    let capturedUrl = '';
+    const published = await publishLiveSessionProjectionToR2(sampleCenter, liveSession, {
+      configOverride: {
+        accountId: 'acc',
+        accessKeyId: 'key',
+        secretAccessKey: 'secret',
+        bucketName: 'bhajami-cdn',
+        publicBaseUrl: 'https://cdn.bhajamisai.app',
+        endpointHost: 'acc.r2.cloudflarestorage.com',
+      },
+      fetchImpl: (async (url: string | URL, init?: RequestInit) => {
+        capturedUrl = String(url);
+        const hdrs = (init?.headers ?? {}) as Record<string, string>;
+        capturedCacheControl = hdrs['Cache-Control'] || '';
+        return new Response('', { status: 200 });
+      }) as typeof fetch,
+    });
+    assert.equal(published, true);
+    assert.match(capturedUrl, /live-session\/tok-live-1\.json$/);
+    assert.equal(capturedCacheControl, LIVE_SESSION_CACHE_CONTROL);
+
+    // 2. Sharded memberCount spans 0..9 and rolls up base + shard deltas accurately
+    assert.equal(CENTER_MEMBER_SHARD_COUNT, 10);
+    assert.equal(pickMemberCountShardId(() => 0), '0');
+    assert.equal(pickMemberCountShardId(() => 0.95), '9');
+    const fakeDbForShards = {
+      collection: () => ({
+        doc: () => ({
+          collection: () => ({
+            get: async () => ({
+              docs: [
+                { data: () => ({ delta: 3 }) },
+                { data: () => ({ delta: -1 }) },
+                { data: () => ({ delta: 5 }) },
+              ],
+            }),
+          }),
+        }),
+      }),
+    } as unknown as Parameters<typeof readShardedCenterMemberCount>[0];
+    const totalCount = await readShardedCenterMemberCount(fakeDbForShards, {
+      id: 'ctr-1',
+      memberCount: 10,
+    });
+    assert.equal(totalCount, 17);
+
+    // 3. collectionGroup('members') fetches >10 centers including pending memberships
+    const fakeMembersDocs = Array.from({ length: 12 }, (_, idx) => ({
+      data: () => ({
+        uid: 'devotee-many',
+        centerId: `ctr-${idx + 1}`,
+        role: 'member',
+        status: idx === 11 ? 'pending' : 'active',
+        displayLabel: 'Sai D.',
+        joinedAt: '2026-12-06T00:00:00Z',
+        updatedAt: '2026-12-06T00:00:00Z',
+      }),
+      ref: { parent: { parent: { id: `ctr-${idx + 1}` } } },
+    }));
+    const fakeDbForCg = {
+      collectionGroup: () => ({
+        where: () => ({
+          get: async () => ({ docs: fakeMembersDocs }),
+        }),
+      }),
+    } as unknown as Parameters<typeof fetchUserMembershipsByCollectionGroup>[0];
+    const memberships = await fetchUserMembershipsByCollectionGroup(fakeDbForCg, 'devotee-many');
+    assert.equal(memberships?.size, 12);
+    assert.equal(memberships?.get('ctr-12')?.status, 'pending');
+
+    // 4. GET /api/centers/shared/[shareToken] returns ETag + short public Cache-Control and 304 on If-None-Match
+    const adminActor = { uid: 'etag-admin', name: 'Admin', isAdmin: true };
+    const createCtr = await postCentersRoute(
+      makeJsonReq(
+        'http://localhost/api/centers',
+        'POST',
+        { name: 'ETag Test Center', city: 'Austin', joinMode: 'invite_code' },
+        adminActor,
+      ),
+    );
+    const { center } = (await createCtr.json()) as { center: { id: string } };
+    const createSess = await postSessionsRoute(
+      makeJsonReq(
+        `http://localhost/api/centers/${center.id}/sessions`,
+        'POST',
+        { title: 'Live ETag Bhajans', sessionDate: '2026-12-10', shareAccess: 'view' },
+        adminActor,
+      ),
+      { params: Promise.resolve({ centerId: center.id }) },
+    );
+    const { session } = (await createSess.json()) as { session: { id: string; shareToken: string } };
+    const firstGet = await getSharedSessionRoute(
+      makeJsonReq(`http://localhost/api/centers/shared/${session.shareToken}`, 'GET'),
+      { params: Promise.resolve({ shareToken: session.shareToken }) },
+    );
+    assert.equal(firstGet.status, 200);
+    const etag = firstGet.headers.get('etag');
+    assert.ok(etag && etag.startsWith('W/"'));
+    assert.equal(firstGet.headers.get('cache-control'), LIVE_SESSION_CACHE_CONTROL);
+
+    const payload = (await firstGet.json()) as Parameters<typeof computeSharedSessionEtag>[0];
+    assert.equal(computeSharedSessionEtag(payload), etag);
+
+    const condReq = new NextRequest(
+      `http://localhost/api/centers/shared/${session.shareToken}`,
+      { method: 'GET', headers: { 'If-None-Match': etag! } },
+    );
+    const secondGet = await getSharedSessionRoute(condReq, {
+      params: Promise.resolve({ shareToken: session.shareToken }),
+    });
+    assert.equal(secondGet.status, 304);
   });
 });

@@ -5,9 +5,25 @@ import test from 'node:test';
 import {
   fetchCloudBhajanDetail,
   fetchCloudCatalogIndex,
+  fetchCloudDevaPack,
   fromFirestoreFields,
   parseFirestoreBhajan,
 } from '../src/lib/cloud-catalog';
+import {
+  capBhajanRecordLru,
+  evictCachedBhajanDetails,
+  getCachedBhajanDetail,
+  loadCachedCatalogIndex,
+  MOBILE_BHAJAN_CACHE_MAX,
+  saveCachedBhajanDetail,
+  saveCachedCatalogIndex,
+  setMobileFileSystemAdapterForTest,
+  type MobileFileSystemAdapter,
+} from '../src/lib/mobile-storage';
+import {
+  computeMobileLivePollDelayMs,
+  fetchMobileLiveSessionPoll,
+} from '../src/lib/live-session-poll';
 import {
   buildYouTubeWatchUrl,
   cleanYouTubeDisplayTitle,
@@ -22,7 +38,12 @@ import {
   type ManagedAudioPlaybackStatus,
   type ManagedAudioSound,
 } from '../src/lib/audio-controller';
-import { canonicalizePhrase, pickStreamRecording, type BhajanIndexEntry } from '@bhajami/shared';
+import {
+  canonicalizePhrase,
+  pickStreamRecording,
+  type Bhajan,
+  type BhajanIndexEntry,
+} from '@bhajami/shared';
 
 test('cleanYouTubeDisplayTitle & parseFirestoreBhajan handle legacy YouTube and nullable fields safely', () => {
   assert.equal(
@@ -805,4 +826,255 @@ test('fetchCloudCatalogIndex skips shard downloads when cachedIndex version and 
   assert.equal(result.source, 'cached');
   assert.equal(result.payload.version, 50);
   assert.equal(result.payload.entries[0]?.id, 'sai-bhajan-1');
+});
+
+test('Phase 4 Mobile 0.2.0: CDN-first catalog, deva pack, and bhajan detail make 0 Firestore requests', async () => {
+  const seenUrls: string[] = [];
+  const mockFetch = (async (input: string | URL) => {
+    const url = String(input);
+    seenUrls.push(url);
+    if (url === 'https://cdn.bhajamisai.app/meta.json') {
+      return new Response(
+        JSON.stringify({
+          version: 72,
+          totalBhajans: 1,
+          updatedAt: '2026-12-06T20:00:00Z',
+          changedBhajanIds: ['sai-bhajan-1'],
+          hasDevaPack: true,
+          indexPath: '/catalog/v72/index.json',
+          stats: {
+            totalBhajans: 1,
+            verifiedCount: 1,
+            verifiedSaiRhythmsCount: 1,
+            inferredCount: 0,
+            missingLyricsCount: 0,
+            totalRecordings: 1,
+            totalLocalRecordings: 1,
+            withAudioCount: 1,
+            bhajanDownloaderCount: 0,
+            raviMp3Count: 0,
+          },
+        }),
+        { status: 200 },
+      );
+    }
+    if (url === 'https://cdn.bhajamisai.app/catalog/v72/index.json') {
+      return new Response(
+        JSON.stringify({
+          version: 72,
+          generatedAt: '2026-12-06T20:00:00Z',
+          entries: [
+            {
+              id: 'sai-bhajan-1',
+              slug: 'sai-bhajan-1',
+              title: 'Sai Bhajan One',
+              searchText: 'Sai Bhajan One',
+              phoneticTokens: ['sai', 'bhajan', 'one'],
+              lyricsMissing: false,
+              matchStatus: 'verified',
+              missingFields: [],
+              recordingCount: 1,
+              metadataSource: 'sairhythms_verified',
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    if (url === 'https://cdn.bhajamisai.app/catalog/v72/deva.json') {
+      return new Response(
+        JSON.stringify({
+          version: 72,
+          generatedAt: '2026-12-06T20:00:00Z',
+          entries: { 'sai-bhajan-1': ['साईं भजन'] },
+        }),
+        { status: 200 },
+      );
+    }
+    if (url === 'https://cdn.bhajamisai.app/bhajans/sai-bhajan-1.v72.json') {
+      return new Response(
+        JSON.stringify({
+          bhajan: {
+            id: 'sai-bhajan-1',
+            slug: 'sai-bhajan-1',
+            title: 'Sai Bhajan One',
+            lyricsSets: [{ language: 'Roman', script: 'roman', lines: ['Sai Bhajan One'] }],
+            glossary: [],
+            recordings: [],
+          },
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+
+  const res = await fetchCloudCatalogIndex({
+    cdnBaseUrl: 'https://cdn.bhajamisai.app',
+    fetchImpl: mockFetch,
+  });
+  assert.equal(res.source, 'cdn');
+  assert.equal(res.payload.version, 72);
+  assert.deepEqual(res.changedBhajanIds, ['sai-bhajan-1']);
+  assert.equal(res.hasDevaPack, true);
+
+  const cachedHit = await fetchCloudCatalogIndex({
+    cdnBaseUrl: 'https://cdn.bhajamisai.app',
+    cachedIndex: res.payload,
+    fetchImpl: mockFetch,
+  });
+  assert.equal(cachedHit.source, 'cached');
+
+  const devaPack = await fetchCloudDevaPack({
+    version: 72,
+    cdnBaseUrl: 'https://cdn.bhajamisai.app',
+    fetchImpl: mockFetch,
+  });
+  assert.deepEqual(devaPack?.entries['sai-bhajan-1'], ['साईं भजन']);
+
+  const detail = await fetchCloudBhajanDetail('sai-bhajan-1', {
+    cdnBaseUrl: 'https://cdn.bhajamisai.app',
+    catalogVersion: 72,
+    fetchImpl: mockFetch,
+  });
+  assert.equal(detail?.id, 'sai-bhajan-1');
+  assert.equal(
+    seenUrls.some((u) => u.includes('firestore.googleapis.com')),
+    false,
+    'CDN-first mobile boot should perform 0 Firestore reads',
+  );
+});
+
+test('Phase 4 Mobile 0.2.0: FileSystem storage enforces 80-item LRU and surgical changedBhajanIds eviction', async () => {
+  const files = new Map<string, string>();
+  const dirs = new Set<string>();
+  const mockFs: MobileFileSystemAdapter = {
+    documentDirectory: 'file:///sandbox/documents/',
+    getInfoAsync: async (uri) => ({ exists: files.has(uri) || dirs.has(uri) }),
+    makeDirectoryAsync: async (uri) => {
+      dirs.add(uri);
+    },
+    readAsStringAsync: async (uri) => {
+      const val = files.get(uri);
+      if (val === undefined) throw new Error(`ENOENT: ${uri}`);
+      return val;
+    },
+    writeAsStringAsync: async (uri, contents) => {
+      files.set(uri, contents);
+    },
+    deleteAsync: async (uri) => {
+      files.delete(uri);
+    },
+  };
+
+  setMobileFileSystemAdapterForTest(mockFs);
+  try {
+    const sampleIndex = {
+      generatedAt: '2026-12-06T20:00:00Z',
+      version: 72,
+      stats: {
+        totalBhajans: 2,
+        verifiedCount: 2,
+        verifiedSaiRhythmsCount: 2,
+        inferredCount: 0,
+        missingLyricsCount: 0,
+        totalRecordings: 0,
+        totalLocalRecordings: 0,
+        withAudioCount: 0,
+        bhajanDownloaderCount: 0,
+        raviMp3Count: 0,
+      },
+      entries: [],
+    };
+    await saveCachedCatalogIndex(sampleIndex);
+    const loadedIdx = await loadCachedCatalogIndex();
+    assert.equal(loadedIdx?.version, 72);
+
+    const makeBhajan = (id: string) => ({
+      id,
+      slug: id,
+      title: `Title ${id}`,
+      deity: null,
+      language: null,
+      raga: null,
+      beat: null,
+      tala: null,
+      tempo: null,
+      level: null,
+      gentsPitch: null,
+      ladiesPitch: null,
+      gentsPitchRaw: null,
+      ladiesPitchRaw: null,
+      firstLineNotes: null,
+      notesRange: null,
+      meaning: null,
+      lyricsSets: [],
+      glossary: [],
+      recordings: [],
+      sheetMusicUrl: null,
+      sourceUrl: null,
+      metadataSource: 'sairhythms_verified' as const,
+    });
+
+    await saveCachedBhajanDetail(72, makeBhajan('keep-me'));
+    await saveCachedBhajanDetail(72, makeBhajan('evict-me'));
+    await evictCachedBhajanDetails(['evict-me'], 73);
+
+    assert.equal((await getCachedBhajanDetail('evict-me')), null);
+    assert.equal((await getCachedBhajanDetail('keep-me'))?.id, 'keep-me');
+
+    // Verify 80-item React RAM LRU cap preserves pinned IDs
+    let record: Record<string, Bhajan> = {};
+    for (let i = 0; i < MOBILE_BHAJAN_CACHE_MAX + 5; i++) {
+      record = capBhajanRecordLru(record, makeBhajan(`b-${i}`), ['b-0']);
+    }
+    assert.equal(Object.keys(record).length, MOBILE_BHAJAN_CACHE_MAX);
+    assert.ok(record['b-0'], 'Pinned bhajan must survive LRU eviction');
+    assert.equal(record['b-1'], undefined, 'Oldest unpinned bhajan must be evicted');
+  } finally {
+    setMobileFileSystemAdapterForTest(undefined);
+  }
+});
+
+test('Phase 4 Mobile 0.2.0: Live center session CDN polling respects ETag/304 and 5-8s jitter', async () => {
+  assert.equal(computeMobileLivePollDelayMs(() => 0), 5_000);
+  assert.equal(computeMobileLivePollDelayMs(() => 0.999), 7_997);
+
+  let seenIfNoneMatch: string | null = null;
+  const mockFetch = (async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    assert.equal(url, 'https://cdn.bhajamisai.app/live-session/tok-123.json');
+    const hdrs = (init?.headers ?? {}) as Record<string, string>;
+    seenIfNoneMatch = hdrs['If-None-Match'] ?? null;
+    if (seenIfNoneMatch === 'W/"v5"') {
+      return new Response(null, { status: 304, headers: { ETag: 'W/"v5"' } });
+    }
+    return new Response(
+      JSON.stringify({
+        version: 5,
+        session: { id: 'sess-1', status: 'in_progress', liveSlotId: 'slot-2', slots: [], finalizedOrder: [] },
+      }),
+      { status: 200, headers: { ETag: 'W/"v5"' } },
+    );
+  }) as typeof fetch;
+
+  const first = await fetchMobileLiveSessionPoll('https://bhajamisai.app', {
+    shareToken: 'tok-123',
+    cdnBaseUrl: 'https://cdn.bhajamisai.app',
+    fetchImpl: mockFetch,
+  });
+  assert.equal(first.notModified, false);
+  if (!first.notModified) {
+    assert.equal(first.source, 'cdn');
+    assert.equal(first.etag, 'W/"v5"');
+  }
+
+  const second = await fetchMobileLiveSessionPoll('https://bhajamisai.app', {
+    shareToken: 'tok-123',
+    etag: 'W/"v5"',
+    cdnBaseUrl: 'https://cdn.bhajamisai.app',
+    fetchImpl: mockFetch,
+  });
+  assert.equal(seenIfNoneMatch, 'W/"v5"');
+  assert.equal(second.notModified, true);
 });

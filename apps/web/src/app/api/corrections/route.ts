@@ -22,7 +22,11 @@ import {
   saveNewCorrection,
 } from '@/lib/catalog-store';
 import { ADMIN_EMAIL, dispatchAdminCorrectionEmail, isAdminDigestModeEnabled } from '@/lib/email';
-import { extractBearerToken, verifyUserBearerToken } from '@/lib/firebase-admin';
+import {
+  extractBearerToken,
+  verifyFirebaseAppCheckToken,
+  verifyUserBearerToken,
+} from '@/lib/firebase-admin';
 import {
   hasCloudConfig,
   sanitizeProposedMetadata,
@@ -161,15 +165,29 @@ export async function POST(request: NextRequest) {
           { status: 429, headers: { 'Retry-After': String(rate.retryAfterSec) } },
         );
       }
-      const turnstile = await verifyTurnstileToken({
-        token: body.turnstileToken,
-        remoteIp: clientIp,
-      });
-      if (!turnstile.ok) {
-        return NextResponse.json(
-          { error: turnstile.error || 'Human verification required.', code: 'turnstile_failed' },
-          { status: 403 },
-        );
+      const appCheckHeader = request.headers.get('x-firebase-appcheck');
+      let mobileAttested = false;
+      if (appCheckHeader && appCheckHeader.trim()) {
+        const appCheck = await verifyFirebaseAppCheckToken(appCheckHeader);
+        if (!appCheck.ok) {
+          return NextResponse.json(
+            { error: appCheck.error, code: appCheck.code },
+            { status: 403 },
+          );
+        }
+        mobileAttested = !appCheck.skipped;
+      }
+      if (!mobileAttested) {
+        const turnstile = await verifyTurnstileToken({
+          token: body.turnstileToken,
+          remoteIp: clientIp,
+        });
+        if (!turnstile.ok) {
+          return NextResponse.json(
+            { error: turnstile.error || 'Human verification required.', code: 'turnstile_failed' },
+            { status: 403 },
+          );
+        }
       }
     } else if (verifiedUid) {
       const rate = uidCorrectionLimiter.checkAndRecord(`uid:${verifiedUid}`);

@@ -69,7 +69,9 @@ import {
   type UserSetlist,
 } from '@bhajami/shared';
 import {
+  computeLiveSessionPollDelayMs,
   createSharedPlaylistApi,
+  fetchLiveSessionPollApi,
   fetchSharedPlaylistApi,
   fetchSharedSessionApi,
   patchCenterSessionApi,
@@ -1975,6 +1977,63 @@ export function JamStudioClient({
       cancelled = true;
     };
   }, [sharedSessionView?.shareToken, user?.uid]);
+
+  // CDN-first 5-8s jittered live polling for public ?sessionShare= viewers when session is in_progress
+  // Automatically pauses while tab is hidden (document.visibilityState !== 'visible') and uses ETag/304
+  useEffect(() => {
+    const shareToken = sharedSessionView?.shareToken;
+    const isLive = sharedSessionView?.data?.session?.status === 'in_progress';
+    if (!shareToken || !isLive) return;
+    let cancelled = false;
+    let timerId: number | null = null;
+    let lastEtag: string | null = null;
+
+    const runPoll = async () => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      try {
+        const res = await fetchLiveSessionPollApi({ shareToken, etag: lastEtag });
+        if (cancelled) return;
+        lastEtag = res.etag;
+        if (!res.notModified) {
+          setSharedSessionView((prev) =>
+            prev && prev.shareToken === shareToken && prev.data
+              ? { ...prev, data: { ...prev.data, session: res.session } }
+              : prev,
+          );
+        }
+      } catch {
+        // Non-fatal background poll
+      }
+    };
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      timerId = window.setTimeout(() => {
+        void runPoll().finally(() => scheduleNext());
+      }, computeLiveSessionPollDelayMs());
+    };
+
+    const handleVisibility = () => {
+      if (cancelled) return;
+      if (document.visibilityState === 'visible') {
+        if (timerId !== null) window.clearTimeout(timerId);
+        void runPoll().finally(() => scheduleNext());
+      } else if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    scheduleNext();
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [sharedSessionView?.shareToken, sharedSessionView?.data?.session?.status]);
 
   // Next-track detail prefetch: warm up IndexedDB & memory cache for the next 2 upcoming tracks
   useEffect(() => {

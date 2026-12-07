@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { verifyAdminBearerToken } from '@/lib/firebase-admin';
+import {
+  verifyAdminBearerToken,
+  verifyFirebaseAppCheckToken,
+  verifyUserBearerToken,
+} from '@/lib/firebase-admin';
 import { hasCloudConfig } from '@/lib/firestore-rest';
 import {
   buildAppFeedbackRecord,
@@ -56,15 +60,42 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: parsed.error }, { status: parsed.status });
     }
 
-    const turnstile = await verifyTurnstileToken({
-      token: parsed.data.turnstileToken,
-      remoteIp: clientIp,
-    });
-    if (!turnstile.ok) {
-      return NextResponse.json(
-        { error: turnstile.error || 'Human verification failed.', code: 'turnstile_failed' },
-        { status: 403 },
-      );
+    const appCheckHeader = request.headers.get('x-firebase-appcheck');
+    const authHeader = request.headers.get('authorization');
+    const rawPlatform =
+      typeof parsed.data.platform === 'string' ? parsed.data.platform.trim().toLowerCase() : '';
+    const isNativeMobile = rawPlatform === 'ios' || rawPlatform === 'android';
+
+    let humanVerified = false;
+    if (appCheckHeader && appCheckHeader.trim()) {
+      const appCheck = await verifyFirebaseAppCheckToken(appCheckHeader);
+      if (!appCheck.ok) {
+        return NextResponse.json(
+          { error: appCheck.error, code: appCheck.code },
+          { status: 403 },
+        );
+      }
+      humanVerified = !appCheck.skipped;
+    }
+
+    if (!humanVerified && isNativeMobile && authHeader && hasCloudConfig()) {
+      const userAuth = await verifyUserBearerToken(authHeader);
+      if (userAuth.ok) {
+        humanVerified = true;
+      }
+    }
+
+    if (!humanVerified) {
+      const turnstile = await verifyTurnstileToken({
+        token: parsed.data.turnstileToken,
+        remoteIp: clientIp,
+      });
+      if (!turnstile.ok) {
+        return NextResponse.json(
+          { error: turnstile.error || 'Human verification failed.', code: 'turnstile_failed' },
+          { status: 403 },
+        );
+      }
     }
 
     const built = buildAppFeedbackRecord(parsed.data);

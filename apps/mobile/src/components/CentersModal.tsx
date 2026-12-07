@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   Linking,
   Modal,
+  Platform,
   Pressable,
   SafeAreaView,
   ScrollView,
@@ -49,7 +51,9 @@ import {
   type SetlistItem,
   type UserPitchVoicePreference,
 } from '@bhajami/shared';
+import { DEFAULT_CDN_BASE_URL } from '../lib/cloud-catalog';
 import {
+  computeMobileLivePollDelayMs,
   createMobileCenter,
   createMobileCenterSession,
   createMobileCenterTeamInvite,
@@ -60,6 +64,7 @@ import {
   fetchMobileCenterSessionDetail,
   fetchMobileCenterSessions,
   fetchMobileCenterTeamInvites,
+  fetchMobileLiveSessionPoll,
   fetchMobileSlotThread,
   joinOrLeaveMobileCenter,
   mutateMobileCenterMember,
@@ -343,25 +348,88 @@ export function CentersModal({
     [activeSession, sessions],
   );
 
+  const livePollEtagRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (!visible || !liveInProgressSession || !selectedCenterId || !canAccessWorkspace) return;
-    const timer = setInterval(() => {
-      void fetchMobileCenterSessionDetail(apiBaseUrl, selectedCenterId, liveInProgressSession.id)
-        .then((res) => {
+    let cancelled = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const sessionId = liveInProgressSession.id;
+    const shareToken =
+      liveInProgressSession.shareAccess && liveInProgressSession.shareAccess !== 'off'
+        ? liveInProgressSession.shareToken ?? null
+        : null;
+    livePollEtagRef.current = null;
+
+    const isForeground = (): boolean => {
+      if (Platform.OS === 'web' && typeof document !== 'undefined') {
+        return document.visibilityState === 'visible';
+      }
+      return AppState.currentState === 'active';
+    };
+
+    const runPoll = async () => {
+      if (cancelled || !isForeground()) return;
+      try {
+        const res = await fetchMobileLiveSessionPoll(apiBaseUrl, {
+          centerId: selectedCenterId,
+          sessionId,
+          shareToken,
+          etag: livePollEtagRef.current,
+          cdnBaseUrl: DEFAULT_CDN_BASE_URL,
+        });
+        if (cancelled) return;
+        livePollEtagRef.current = res.etag;
+        if (!res.notModified) {
           setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
           if (selectedSessionId === res.session.id) {
             setActiveSession(res.session);
           }
-        })
-        .catch(() => {
-          // Non-fatal background poll
-        });
-    }, 15_000);
-    return () => clearInterval(timer);
+        }
+      } catch {
+        // Non-fatal background poll
+      }
+    };
+
+    const scheduleNext = () => {
+      if (cancelled || !isForeground()) return;
+      timerId = setTimeout(() => {
+        void runPoll().finally(() => scheduleNext());
+      }, computeMobileLivePollDelayMs());
+    };
+
+    const handleResumeOrPause = () => {
+      if (cancelled) return;
+      if (isForeground()) {
+        if (timerId !== null) clearTimeout(timerId);
+        void runPoll().finally(() => scheduleNext());
+      } else if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    scheduleNext();
+    const appStateSub = AppState.addEventListener('change', handleResumeOrPause);
+    const hasWebDoc = Platform.OS === 'web' && typeof document !== 'undefined';
+    if (hasWebDoc) {
+      document.addEventListener('visibilitychange', handleResumeOrPause);
+    }
+
+    return () => {
+      cancelled = true;
+      if (timerId !== null) clearTimeout(timerId);
+      appStateSub.remove();
+      if (hasWebDoc) {
+        document.removeEventListener('visibilitychange', handleResumeOrPause);
+      }
+    };
   }, [
     apiBaseUrl,
     canAccessWorkspace,
-    liveInProgressSession,
+    liveInProgressSession?.id,
+    liveInProgressSession?.shareAccess,
+    liveInProgressSession?.shareToken,
     selectedCenterId,
     selectedSessionId,
     visible,

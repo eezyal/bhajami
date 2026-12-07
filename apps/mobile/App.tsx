@@ -105,20 +105,30 @@ import {
   MobileYouTubePlayer,
   type MobileYouTubePlayerHandle,
 } from './src/components/MobileYouTubePlayer';
+import { AppFeedbackModal } from './src/components/AppFeedbackModal';
+import { MobileErrorBoundary } from './src/components/MobileErrorBoundary';
 import {
   createSingleActiveAudioController,
   type SingleActiveAudioController,
 } from './src/lib/audio-controller';
 import {
+  DEFAULT_CDN_BASE_URL,
   DEFAULT_FIREBASE_PROJECT_ID,
   fetchCloudBhajanDetail,
   fetchCloudCatalogIndex,
+  fetchCloudDevaPack,
   getBundledCatalogIndex,
 } from './src/lib/cloud-catalog';
 import {
-  clearCachedBhajanDetails,
+  trackMobileLyricsScriptSelected,
+  trackMobileScreenView,
+} from './src/lib/mobile-analytics';
+import {
+  capBhajanRecordLru,
+  evictCachedBhajanDetails,
   loadCachedBhajanDetails,
   loadCachedCatalogIndex,
+  loadCachedDevaPack,
   loadPendingFavoriteOps,
   loadStoredLikedIds,
   loadStoredLyricsFontSize,
@@ -126,8 +136,10 @@ import {
   loadStoredPracticePrefs,
   loadStoredRecentlyPlayedIds,
   loadStoredThemePreference,
+  recordMobileActivityEvent,
   saveCachedBhajanDetail,
   saveCachedCatalogIndex,
+  saveCachedDevaPack,
   savePendingFavoriteOps,
   saveStoredLikedIds,
   saveStoredLyricsFontSize,
@@ -252,7 +264,7 @@ const ABOUT_US_TEXT =
 const PUBLIC_CONTACT_MAILTO = 'mailto:admin@bhajamisai.app';
 const PRIVACY_POLICY_URL = 'https://bhajamisai.app/privacy';
 
-export default function App() {
+function AppShell() {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const isPhoneLandscape = windowWidth > windowHeight && windowHeight <= 520;
   const systemSchemeRaw = useColorScheme();
@@ -261,6 +273,7 @@ export default function App() {
   const [themePickerOpen, setThemePickerOpen] = useState(false);
   const [brandMenuOpen, setBrandMenuOpen] = useState(false);
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
+  const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [centersModalOpen, setCentersModalOpen] = useState(false);
   const [suggestLyricsBhajan, setSuggestLyricsBhajan] = useState<Bhajan | null>(null);
@@ -356,14 +369,29 @@ export default function App() {
   const [bootHydrated, setBootHydrated] = useState(false);
   const [bootProgress, setBootProgress] = useState(0.2);
 
-  // Two-tier cloud index + lazy detail cache
-  const [catalogIndex, setCatalogIndex] = useState<CatalogIndexPayload>(() =>
-    getBundledCatalogIndex(),
-  );
+  // Two-tier cloud index + lazy detail cache (80-item RAM LRU + FileSystem)
+  const [catalogIndex, setCatalogIndex] = useState<CatalogIndexPayload>(() => ({
+    generatedAt: '',
+    version: 0,
+    stats: {
+      totalBhajans: 0,
+      verifiedCount: 0,
+      verifiedSaiRhythmsCount: 0,
+      inferredCount: 0,
+      missingLyricsCount: 0,
+      totalRecordings: 0,
+      totalLocalRecordings: 0,
+      withAudioCount: 0,
+      bhajanDownloaderCount: 0,
+      raviMp3Count: 0,
+    },
+    entries: [],
+  }));
   const catalogIndexRef = useRef(catalogIndex);
   catalogIndexRef.current = catalogIndex;
   const [syncingIndex, setSyncingIndex] = useState(false);
   const [bhajanCache, setBhajanCache] = useState<Record<string, Bhajan>>({});
+  const devaPackVersionRef = useRef<number>(0);
 
   // Home state
   const [homeQuery, setHomeQuery] = useState('');
@@ -670,19 +698,82 @@ export default function App() {
       const cachedCandidate = seedCachedIndex ?? catalogIndexRef.current;
       const result = await fetchCloudCatalogIndex({
         projectId: DEFAULT_FIREBASE_PROJECT_ID,
-        cachedIndex: cachedCandidate,
+        cdnBaseUrl: DEFAULT_CDN_BASE_URL,
+        apiBaseUrl,
+        cachedIndex: cachedCandidate && cachedCandidate.entries.length > 0 ? cachedCandidate : null,
       });
-      if (result.source === 'cloud' && result.payload.entries.length > 0) {
+      if ((result.source === 'cdn' || result.source === 'cloud') && result.payload.entries.length > 0) {
         setCatalogIndex(result.payload);
         catalogIndexRef.current = result.payload;
-        setBhajanCache({});
-        await clearCachedBhajanDetails();
+        const changedIds = result.changedBhajanIds ?? [];
+        if (changedIds.length > 0) {
+          const evictSet = new Set(changedIds);
+          setBhajanCache((prev) => {
+            const next = { ...prev };
+            for (const id of evictSet) delete next[id];
+            return next;
+          });
+          await evictCachedBhajanDetails(changedIds, result.payload.version);
+        }
         await saveCachedCatalogIndex(result.payload);
+      } else if (
+        result.source === 'bundled' &&
+        catalogIndexRef.current.entries.length === 0 &&
+        result.payload.entries.length > 0
+      ) {
+        setCatalogIndex(result.payload);
+        catalogIndexRef.current = result.payload;
       }
+      void recordMobileActivityEvent('boot', {
+        indexVersion: result.payload.version,
+        indexSource: result.source,
+        appVersion: '0.2.0',
+      });
     } finally {
       setSyncingIndex(false);
     }
-  }, []);
+  }, [apiBaseUrl]);
+
+  // Lazily warm Tier-A2 Devanagari pack when non-Roman script is active
+  useEffect(() => {
+    const script = practicePrefs.preferredScript;
+    const version = catalogIndex.version;
+    if (!version || !script || script === 'roman' || script === 'auto') return;
+    if (devaPackVersionRef.current === version) return;
+    devaPackVersionRef.current = version;
+    void (async () => {
+      const cachedPack = await loadCachedDevaPack(version);
+      if (cachedPack) return;
+      const fetched = await fetchCloudDevaPack({
+        version,
+        cdnBaseUrl: DEFAULT_CDN_BASE_URL,
+        apiBaseUrl,
+      });
+      if (fetched) {
+        await saveCachedDevaPack(fetched);
+      }
+    })();
+  }, [apiBaseUrl, catalogIndex.version, practicePrefs.preferredScript]);
+
+  // Privacy-safe GA4 & daily activity log hooks (zero PII)
+  const prevTrackedScriptRef = useRef<string | null>(null);
+  useEffect(() => {
+    void trackMobileScreenView(activeTab);
+    void recordMobileActivityEvent('nav', { view: activeTab });
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (!bootHydrated) return;
+    const script = practicePrefs.preferredScript || 'roman';
+    const isInitial = prevTrackedScriptRef.current === null;
+    if (!isInitial && prevTrackedScriptRef.current === script) return;
+    prevTrackedScriptRef.current = script;
+    void trackMobileLyricsScriptSelected({
+      script,
+      source: isInitial ? 'session_init' : 'user_switch',
+    });
+    void recordMobileActivityEvent('script', { script });
+  }, [bootHydrated, practicePrefs.preferredScript]);
 
   // Boot AsyncStorage preferences + cloud catalog index
   useEffect(() => {
@@ -729,6 +820,11 @@ export default function App() {
           setCatalogIndex(cachedIndex);
           catalogIndexRef.current = cachedIndex;
           effectiveIndex = cachedIndex;
+        } else if (effectiveIndex.entries.length === 0) {
+          const bundled = getBundledCatalogIndex();
+          setCatalogIndex(bundled);
+          catalogIndexRef.current = bundled;
+          effectiveIndex = bundled;
         }
         const persistedDetails = await loadCachedBhajanDetails(effectiveIndex.version);
         if (!cancelled && Object.keys(persistedDetails).length > 0) {
@@ -1242,9 +1338,15 @@ export default function App() {
       setLoading(true);
       setFailed(false);
       try {
-        const doc = await fetchCloudBhajanDetail(id, { projectId: DEFAULT_FIREBASE_PROJECT_ID });
+        const doc = await fetchCloudBhajanDetail(id, {
+          projectId: DEFAULT_FIREBASE_PROJECT_ID,
+          cdnBaseUrl: DEFAULT_CDN_BASE_URL,
+          apiBaseUrl,
+          catalogVersion: catalogIndexRef.current.version,
+        });
         if (doc) {
-          setBhajanCache((prev) => ({ ...prev, [id]: doc, [doc.id]: doc }));
+          const pinned = activeStreamEntryRef.current?.id ? [activeStreamEntryRef.current.id, id] : [id];
+          setBhajanCache((prev) => capBhajanRecordLru(prev, doc, pinned));
           void saveCachedBhajanDetail(catalogIndexRef.current.version, doc);
         } else {
           setFailed(true);
@@ -1255,21 +1357,27 @@ export default function App() {
         setLoading(false);
       }
     },
-    [],
+    [apiBaseUrl],
   );
 
   const ensureDetailForSlideshow = useCallback(
     async (id: string): Promise<Bhajan | null> => {
       if (bhajanCache[id]) return bhajanCache[id];
-      const doc = await fetchCloudBhajanDetail(id, { projectId: DEFAULT_FIREBASE_PROJECT_ID });
+      const doc = await fetchCloudBhajanDetail(id, {
+        projectId: DEFAULT_FIREBASE_PROJECT_ID,
+        cdnBaseUrl: DEFAULT_CDN_BASE_URL,
+        apiBaseUrl,
+        catalogVersion: catalogIndexRef.current.version,
+      });
       if (doc) {
-        setBhajanCache((prev) => ({ ...prev, [id]: doc, [doc.id]: doc }));
+        const pinned = activeStreamEntryRef.current?.id ? [activeStreamEntryRef.current.id, id] : [id];
+        setBhajanCache((prev) => capBhajanRecordLru(prev, doc, pinned));
         void saveCachedBhajanDetail(catalogIndexRef.current.version, doc);
         return doc;
       }
       return null;
     },
-    [bhajanCache],
+    [apiBaseUrl, bhajanCache],
   );
 
   const ensureSetlistsLoaded = useCallback(async () => {
@@ -1330,10 +1438,16 @@ export default function App() {
         try {
           const doc = await fetchCloudBhajanDetail(candidate.id, {
             projectId: DEFAULT_FIREBASE_PROJECT_ID,
+            cdnBaseUrl: DEFAULT_CDN_BASE_URL,
+            apiBaseUrl,
+            catalogVersion: catalogIndexRef.current.version,
           });
           if (doc) {
+            const pinned = activeStreamEntryRef.current?.id
+              ? [activeStreamEntryRef.current.id, candidate.id]
+              : [candidate.id];
             setBhajanCache((prev) =>
-              prev[candidate.id] ? prev : { ...prev, [candidate.id]: doc, [doc.id]: doc },
+              prev[candidate.id] ? prev : capBhajanRecordLru(prev, doc, pinned),
             );
             void saveCachedBhajanDetail(catalogIndexRef.current.version, doc);
           }
@@ -1538,9 +1652,15 @@ export default function App() {
       try {
         const doc = await fetchCloudBhajanDetail(targetId, {
           projectId: DEFAULT_FIREBASE_PROJECT_ID,
+          cdnBaseUrl: DEFAULT_CDN_BASE_URL,
+          apiBaseUrl,
+          catalogVersion: catalogIndexRef.current.version,
         });
         if (!doc) return;
-        setBhajanCache((prev) => ({ ...prev, [targetId]: doc, [doc.id]: doc }));
+        const pinned = activeStreamEntryRef.current?.id
+          ? [activeStreamEntryRef.current.id, targetId]
+          : [targetId];
+        setBhajanCache((prev) => capBhajanRecordLru(prev, doc, pinned));
         playEntryInStream(
           {
             id: doc.id,
@@ -6012,6 +6132,16 @@ export default function App() {
               >
                 <Text style={[styles.brandMenuRowText, { color: theme.text }]}>Privacy Policy</Text>
               </Pressable>
+              <Pressable
+                onPress={() => {
+                  setBrandMenuOpen(false);
+                  setFeedbackModalOpen(true);
+                }}
+                style={[styles.brandMenuRow, { borderTopWidth: 1, borderTopColor: theme.border }]}
+                accessibilityRole="menuitem"
+              >
+                <Text style={[styles.brandMenuRowText, { color: theme.text }]}>App Feedback</Text>
+              </Pressable>
             </Pressable>
           </Pressable>
         </Modal>
@@ -6175,6 +6305,15 @@ export default function App() {
         apiBaseUrl={apiBaseUrl}
       />
 
+      <AppFeedbackModal
+        visible={feedbackModalOpen}
+        apiBaseUrl={apiBaseUrl}
+        theme={theme}
+        themeId={themePreference}
+        activeRoute={`/${activeTab}`}
+        onClose={() => setFeedbackModalOpen(false)}
+      />
+
       <BhajamiSplashOverlay
         visible={showSplashOverlay}
         ready={bootHydrated}
@@ -6182,6 +6321,14 @@ export default function App() {
         onFinish={() => setShowSplashOverlay(false)}
       />
     </SafeAreaView>
+  );
+}
+
+export default function App() {
+  return (
+    <MobileErrorBoundary apiBaseUrl={DEFAULT_API_BASE}>
+      <AppShell />
+    </MobileErrorBoundary>
   );
 }
 

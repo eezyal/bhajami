@@ -8,6 +8,7 @@ import {
   type CatalogIndexShardDoc,
   type CatalogMetaDoc,
   type CatalogPayload,
+  type DevanagariPackPayload,
   type MatchCandidate,
   type MissingFieldKey,
   type PitchInfo,
@@ -16,11 +17,35 @@ import {
   type RelatedLanguageVersion,
   type TrackType,
 } from '@bhajami/shared';
-import bundledCatalogJson from '../../../../packages/shared/data/catalog.json';
-import bundledIndexJson from '../../../../packages/shared/data/catalog-index.v1.json';
 import { cleanYouTubeDisplayTitle } from './search-and-playback';
 
 export const DEFAULT_FIREBASE_PROJECT_ID = 'saibhajanverse';
+export const DEFAULT_CDN_BASE_URL = (
+  process.env.EXPO_PUBLIC_CDN_BASE_URL || 'https://cdn.bhajamisai.app'
+)
+  .trim()
+  .replace(/\/+$/, '');
+
+// Lazy-loaded offline fallback caches so Hermes avoids eagerly parsing large static JSON
+// on every warm boot when FileSystem + Cloudflare R2 CDN are already available.
+let cachedBundledIndex: CatalogIndexPayload | null = null;
+let cachedBundledCatalog: CatalogPayload | null = null;
+
+function loadBundledIndexLazy(): CatalogIndexPayload {
+  if (!cachedBundledIndex) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedBundledIndex = require('../../../../packages/shared/data/catalog-index.v1.json') as CatalogIndexPayload;
+  }
+  return cachedBundledIndex;
+}
+
+function loadBundledCatalogLazy(): CatalogPayload {
+  if (!cachedBundledCatalog) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedBundledCatalog = require('../../../../packages/shared/data/catalog.json') as CatalogPayload;
+  }
+  return cachedBundledCatalog;
+}
 
 export type FirestoreValue =
   | { nullValue: null }
@@ -270,9 +295,9 @@ export function parseFirestoreBhajan(
   return bhajan;
 }
 
-/** Returns the bundled slim `CatalogIndexPayload` (`catalog-index.v1.json`) for instant offline startup. */
+/** Returns the lazily-loaded bundled slim `CatalogIndexPayload` (`catalog-index.v1.json`) for offline fallback. */
 export function getBundledCatalogIndex(): CatalogIndexPayload {
-  const payload = bundledIndexJson as unknown as CatalogIndexPayload;
+  const payload = loadBundledIndexLazy();
   return {
     generatedAt: payload.generatedAt,
     version: 0,
@@ -281,11 +306,11 @@ export function getBundledCatalogIndex(): CatalogIndexPayload {
   };
 }
 
-/** Looks up a full `Bhajan` record from the bundled local fallback catalog when offline. */
+/** Looks up a full `Bhajan` record from the lazily-loaded bundled local fallback catalog when offline. */
 export function getBundledBhajanById(id: string): Bhajan | null {
   const cleanId = id.trim();
   if (!cleanId) return null;
-  const catalog = bundledCatalogJson as unknown as CatalogPayload;
+  const catalog = loadBundledCatalogLazy();
   const match =
     catalog.bhajans.find(
       (b) => b.id === cleanId || b.slug === cleanId || b.slugAliases?.includes(cleanId),
@@ -331,38 +356,144 @@ async function fetchJsonWithTimeout(
   }
 }
 
+interface CdnMetaPayload {
+  version?: number;
+  totalBhajans?: number;
+  updatedAt?: string;
+  stats?: CatalogIndexPayload['stats'];
+  changedBhajanIds?: string[];
+  hasDevaPack?: boolean;
+  indexPath?: string;
+  devaPath?: string;
+}
+
+export interface FetchCloudCatalogResult {
+  payload: CatalogIndexPayload;
+  source: 'cdn' | 'cloud' | 'cached' | 'bundled';
+  changedBhajanIds?: string[];
+  hasDevaPack?: boolean;
+}
+
 /**
- * Loads the live two-tier cloud catalog index (`catalogMeta/latest` + parallel `catalogIndexShards`)
- * directly via Firestore REST APIs, skipping shard downloads when `cachedIndex.version` matches
- * `catalogMeta/latest.version`, and falling back seamlessly to the bundled index when offline.
+ * Loads the live catalog index:
+ * - When `cdnBaseUrl` is supplied (Mobile `0.2.0+`), reads `meta.json` and immutable
+ *   `catalog/v{N}/index.json` from Cloudflare R2 (`cdn.bhajamisai.app`) with **0 Firestore boot reads**,
+ *   returning `changedBhajanIds` for surgical detail cache eviction.
+ * - Falls back cleanly to Firestore REST shards (`0.1.0` compatibility / CDN outage) and finally
+ *   to the lazily-loaded offline bundled index.
  */
 export async function fetchCloudCatalogIndex(
   options: {
     projectId?: string;
+    cdnBaseUrl?: string | null;
+    apiBaseUrl?: string | null;
     fetchImpl?: typeof fetch;
     timeoutMs?: number;
     cachedIndex?: CatalogIndexPayload | null;
   } = {},
-): Promise<{ payload: CatalogIndexPayload; source: 'cloud' | 'cached' | 'bundled' }> {
+): Promise<FetchCloudCatalogResult> {
   const projectId = options.projectId || DEFAULT_FIREBASE_PROJECT_ID;
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? 8000;
+  const cached = options.cachedIndex ?? null;
+  const cleanCdn = options.cdnBaseUrl?.trim().replace(/\/+$/, '') || '';
+
+  // 1. Mobile 0.2.0+ CDN-first path (0 Firestore reads on normal boot)
+  if (cleanCdn) {
+    try {
+      const metaRes = await fetchJsonWithTimeout(`${cleanCdn}/meta.json`, fetchImpl, timeoutMs);
+      if (metaRes.ok) {
+        const meta = (await metaRes.json()) as CdnMetaPayload;
+        const remoteVersion = Number(meta.version || 0);
+        const cachedCount = cached?.entries?.length ?? 0;
+        const remoteTotal = Number(meta.totalBhajans ?? meta.stats?.totalBhajans ?? cachedCount);
+        const changedBhajanIds = Array.isArray(meta.changedBhajanIds)
+          ? meta.changedBhajanIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+          : [];
+        const hasDevaPack = Boolean(meta.hasDevaPack);
+
+        if (
+          cached &&
+          cached.version > 0 &&
+          cachedCount > 0 &&
+          remoteVersion > 0 &&
+          remoteVersion <= cached.version &&
+          remoteTotal === cachedCount
+        ) {
+          return { payload: cached, source: 'cached', changedBhajanIds: [], hasDevaPack };
+        }
+
+        if (remoteVersion > 0) {
+          const indexPath =
+            typeof meta.indexPath === 'string' && meta.indexPath.startsWith('/')
+              ? meta.indexPath
+              : `/catalog/v${remoteVersion}/index.json`;
+          const idxRes = await fetchJsonWithTimeout(`${cleanCdn}${indexPath}`, fetchImpl, timeoutMs);
+          if (idxRes.ok) {
+            const idxJson = (await idxRes.json()) as Partial<CatalogIndexPayload>;
+            if (Array.isArray(idxJson.entries) && idxJson.entries.length > 0) {
+              return {
+                source: 'cdn',
+                changedBhajanIds,
+                hasDevaPack,
+                payload: {
+                  generatedAt: idxJson.generatedAt || meta.updatedAt || new Date().toISOString(),
+                  version: Number(idxJson.version || remoteVersion),
+                  stats: idxJson.stats ?? meta.stats ?? cached?.stats ?? getBundledCatalogIndex().stats,
+                  entries: idxJson.entries,
+                },
+              };
+            }
+          }
+        }
+      }
+    } catch {
+      // Fall through cleanly to API / Firestore / bundled fallback
+    }
+
+    const cleanApi = options.apiBaseUrl?.trim().replace(/\/+$/, '') || '';
+    if (cleanApi) {
+      try {
+        const apiRes = await fetchJsonWithTimeout(`${cleanApi}/api/bhajans`, fetchImpl, timeoutMs);
+        if (apiRes.ok) {
+          const idxJson = (await apiRes.json()) as Partial<CatalogIndexPayload>;
+          if (Array.isArray(idxJson.entries) && idxJson.entries.length > 0) {
+            return {
+              source: 'cloud',
+              payload: {
+                generatedAt: idxJson.generatedAt || new Date().toISOString(),
+                version: Number(idxJson.version || 1),
+                stats: idxJson.stats ?? cached?.stats ?? getBundledCatalogIndex().stats,
+                entries: idxJson.entries,
+              },
+            };
+          }
+        }
+      } catch {
+        // Fall through to Firestore REST fallback
+      }
+    }
+  }
+
+  // 2. Legacy / Fallback Firestore REST path (also preserves 0.1.0 compatibility)
   const baseUrl = buildDocsBaseUrl(projectId);
 
   try {
     const metaRes = await fetchJsonWithTimeout(`${baseUrl}/catalogMeta/latest`, fetchImpl, timeoutMs);
     if (!metaRes.ok) {
-      return { payload: getBundledCatalogIndex(), source: 'bundled' };
+      return { payload: cached ?? getBundledCatalogIndex(), source: cached ? 'cached' : 'bundled' };
     }
     const metaJson = (await metaRes.json()) as { fields?: Record<string, FirestoreValue> };
     if (!metaJson.fields) {
-      return { payload: getBundledCatalogIndex(), source: 'bundled' };
+      return { payload: cached ?? getBundledCatalogIndex(), source: cached ? 'cached' : 'bundled' };
     }
     const meta = fromFirestoreFields(metaJson.fields) as unknown as CatalogMetaDoc;
     const remoteVersion = Number(meta.version || 0);
-    const cached = options.cachedIndex;
     const cachedCount = cached?.entries?.length ?? 0;
     const remoteTotal = Number(meta.stats?.totalBhajans ?? cachedCount);
+    const changedBhajanIds = Array.isArray(meta.changedBhajanIds)
+      ? meta.changedBhajanIds.filter((id): id is string => typeof id === 'string')
+      : [];
     if (
       cached &&
       cached.version > 0 &&
@@ -371,11 +502,11 @@ export async function fetchCloudCatalogIndex(
       remoteVersion <= cached.version &&
       remoteTotal === cachedCount
     ) {
-      return { payload: cached, source: 'cached' };
+      return { payload: cached, source: 'cached', changedBhajanIds: [] };
     }
     const shardIds = Array.isArray(meta.shardIds) ? meta.shardIds : [];
     if (shardIds.length === 0) {
-      return { payload: getBundledCatalogIndex(), source: 'bundled' };
+      return { payload: cached ?? getBundledCatalogIndex(), source: cached ? 'cached' : 'bundled' };
     }
 
     const shardResults = await Promise.all(
@@ -393,12 +524,13 @@ export async function fetchCloudCatalogIndex(
     );
 
     if (shardResults.some((s) => s === null)) {
-      return { payload: getBundledCatalogIndex(), source: 'bundled' };
+      return { payload: cached ?? getBundledCatalogIndex(), source: cached ? 'cached' : 'bundled' };
     }
 
     const entries: BhajanIndexEntry[] = shardResults.flatMap((s) => s?.entries ?? []);
     return {
       source: 'cloud',
+      changedBhajanIds,
       payload: {
         generatedAt: meta.updatedAt,
         version: Number(meta.version || 1),
@@ -407,18 +539,63 @@ export async function fetchCloudCatalogIndex(
       },
     };
   } catch {
-    return { payload: getBundledCatalogIndex(), source: 'bundled' };
+    return { payload: cached ?? getBundledCatalogIndex(), source: cached ? 'cached' : 'bundled' };
   }
 }
 
 /**
- * Lazily fetches a single full `bhajans/{id}` document from Cloud Firestore REST,
- * supporting `slugAliases` fallback lookup and bundled offline fallback.
+ * Lazily fetches the Tier-A2 Devanagari lyrics pack (`catalog/v{N}/deva.json`) from R2 CDN
+ * (with `/api/bhajans/deva?v={N}` fallback) ONLY when the user reads in a non-Roman Indic script.
+ */
+export async function fetchCloudDevaPack(options: {
+  version: number;
+  cdnBaseUrl?: string | null;
+  apiBaseUrl?: string | null;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): Promise<DevanagariPackPayload | null> {
+  if (!options.version || options.version <= 0) return null;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? 8000;
+  const cleanCdn = options.cdnBaseUrl?.trim().replace(/\/+$/, '') || '';
+  const cleanApi = options.apiBaseUrl?.trim().replace(/\/+$/, '') || '';
+
+  const urls: string[] = [];
+  if (cleanCdn) urls.push(`${cleanCdn}/catalog/v${options.version}/deva.json`);
+  if (cleanApi) urls.push(`${cleanApi}/api/bhajans/deva?v=${options.version}`);
+
+  for (const url of urls) {
+    try {
+      const res = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
+      if (!res.ok) continue;
+      const json = (await res.json()) as Partial<DevanagariPackPayload>;
+      if (json && json.entries && typeof json.entries === 'object') {
+        return {
+          version: Number(json.version || options.version),
+          generatedAt: json.generatedAt || new Date().toISOString(),
+          entries: json.entries,
+        };
+      }
+    } catch {
+      // Try next URL
+    }
+  }
+  return null;
+}
+
+/**
+ * Lazily fetches a single full `bhajans/{id}` document:
+ * - When `cdnBaseUrl` is supplied (`0.2.0+`), checks immutable R2 `bhajans/{id}.v{N}.json`
+ *   and `bhajans/{id}.json` first (**0 Firestore reads**).
+ * - Falls back seamlessly to Firestore REST (supporting `slugAliases`) and lazily-loaded bundled catalog.
  */
 export async function fetchCloudBhajanDetail(
   id: string,
   options: {
     projectId?: string;
+    cdnBaseUrl?: string | null;
+    apiBaseUrl?: string | null;
+    catalogVersion?: number;
     fetchImpl?: typeof fetch;
     timeoutMs?: number;
   } = {},
@@ -428,6 +605,38 @@ export async function fetchCloudBhajanDetail(
   const projectId = options.projectId || DEFAULT_FIREBASE_PROJECT_ID;
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? 6000;
+  const cleanCdn = options.cdnBaseUrl?.trim().replace(/\/+$/, '') || '';
+  const cleanApi = options.apiBaseUrl?.trim().replace(/\/+$/, '') || '';
+
+  // 1. R2 CDN-first lookup (0 Firestore reads)
+  if (cleanCdn) {
+    const encodedId = encodeURIComponent(cleanId);
+    const cdnCandidates: string[] = [];
+    if (options.catalogVersion && options.catalogVersion > 0) {
+      cdnCandidates.push(`${cleanCdn}/bhajans/${encodedId}.v${options.catalogVersion}.json`);
+    }
+    cdnCandidates.push(`${cleanCdn}/bhajans/${encodedId}.json`);
+    if (cleanApi) {
+      const vq = options.catalogVersion && options.catalogVersion > 0 ? `?v=${options.catalogVersion}` : '';
+      cdnCandidates.push(`${cleanApi}/api/bhajans/${encodedId}${vq}`);
+    }
+
+    for (const url of cdnCandidates) {
+      try {
+        const res = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
+        if (!res.ok) continue;
+        const json = (await res.json()) as { bhajan?: Bhajan } & Partial<Bhajan>;
+        const candidate = json.bhajan ?? (json.id ? (json as Bhajan) : null);
+        if (candidate && candidate.id) {
+          return parseFirestoreBhajan(candidate.id, candidate as unknown as Record<string, unknown>);
+        }
+      } catch {
+        // Try next candidate
+      }
+    }
+  }
+
+  // 2. Firestore REST fallback (handles slugAliases & unpropagated edits)
   const baseUrl = buildDocsBaseUrl(projectId);
 
   try {

@@ -54,6 +54,15 @@ import {
 import { getBhajanDetail, saveNewCorrection } from './catalog-store';
 import type { CenterActor } from './center-auth';
 import {
+  adjustCenterMemberCountShard,
+  deleteLiveSessionProjectionFromR2,
+  fetchUserMembershipsByCollectionGroup,
+  loadCentersDirectoryFromR2,
+  publishCentersDirectoryToR2,
+  publishLiveSessionProjectionToR2,
+  readShardedCenterMemberCount,
+} from './center-scale';
+import {
   dispatchAdminCorrectionEmail,
   dispatchCenterRegistrationAdminEmail,
   dispatchCenterSlotCoordinationEmail,
@@ -419,14 +428,46 @@ export async function listCentersForUser(
     });
   }
 
-  const snap = await db.collection('centers').get();
-  const visibleCenters = snap.docs
-    .map((d) => d.data() as CenterDoc)
-    .filter((c) => actor.isAdmin || c.isActive)
-    .sort((a, b) => a.name.localeCompare(b.name));
+  let visibleCenters: CenterDoc[] = [];
+  if (!actor.isAdmin) {
+    const r2Directory = await loadCentersDirectoryFromR2();
+    if (r2Directory) {
+      visibleCenters = r2Directory.filter((c) => c.isActive);
+    }
+  }
+
+  if (visibleCenters.length === 0) {
+    const snap = await db.collection('centers').get();
+    const rawCenters = snap.docs
+      .map((d) => d.data() as CenterDoc)
+      .filter((c) => actor.isAdmin || c.isActive);
+    visibleCenters = (
+      await Promise.all(
+        rawCenters.map(async (c) => ({
+          ...c,
+          memberCount: await readShardedCenterMemberCount(db, c),
+        })),
+      )
+    ).sort((a, b) => a.name.localeCompare(b.name));
+    if (visibleCenters.length > 0 && !actor.isAdmin) {
+      void publishCentersDirectoryToR2(db);
+    }
+  }
 
   if (visibleCenters.length === 0) return { centers: [] };
 
+  // Collection-group query fetches ALL memberships (both `active` and `pending`, removing the 10-center cap)
+  const membershipMap = await fetchUserMembershipsByCollectionGroup(db, actor.uid);
+  if (membershipMap) {
+    return {
+      centers: visibleCenters.map((c) => ({
+        ...c,
+        myMembership: membershipMap.get(c.id) ?? null,
+      })),
+    };
+  }
+
+  // Fallback while collectionGroup(members) index is provisioning
   const memberRefs = visibleCenters.map((c) =>
     db.collection('centers').doc(c.id).collection('members').doc(actor.uid),
   );
@@ -531,6 +572,7 @@ export async function createCenter(
   batch.set(centerRef.collection('members').doc(actor.uid), membership);
   await batch.commit();
   await syncFirestoreUserCenterCache(db, actor.uid, centerId, 'add');
+  void publishCentersDirectoryToR2(db);
 
   return { center, myMembership: membership, initialInviteCode };
 }
@@ -688,18 +730,37 @@ export async function joinOrLeaveCenter(
       tx.get(memberRef),
       tx.get(authRef),
     ]);
+    const prevCenter = centerSnap.exists ? (centerSnap.data() as CenterDoc) : undefined;
+    const prevMember = memberSnap.exists ? (memberSnap.data() as CenterMemberDoc) : undefined;
     const res = applyLogic({
-      center: centerSnap.exists ? (centerSnap.data() as CenterDoc) : undefined,
-      existingMember: memberSnap.exists ? (memberSnap.data() as CenterMemberDoc) : undefined,
+      center: prevCenter,
+      existingMember: prevMember,
       authDoc: authSnap.exists ? (authSnap.data() as CenterPrivateAuthDoc) : undefined,
     });
-    tx.set(centerRef, res.center);
+    const memberDelta = prevCenter ? res.center.memberCount - prevCenter.memberCount : 0;
+    const rolesChanged =
+      !prevCenter ||
+      JSON.stringify(prevCenter.coordinatorUids) !== JSON.stringify(res.center.coordinatorUids) ||
+      JSON.stringify(prevCenter.bhajanTeamUids ?? []) !== JSON.stringify(res.center.bhajanTeamUids ?? []);
+    // Avoid hotspotting the parent center doc on ordinary joins/leaves; route count deltas to shards/0..9
+    if (rolesChanged) {
+      tx.set(centerRef, {
+        ...res.center,
+        memberCount: prevCenter?.memberCount ?? res.center.memberCount,
+      });
+    }
     tx.set(memberRef, res.membership);
-    return res;
+    return { ...res, memberDelta, rolesChanged };
   });
 
+  if (result.memberDelta !== 0) {
+    await adjustCenterMemberCountShard(db, centerId, result.memberDelta);
+  }
   if (result.userCacheOp) {
     await syncFirestoreUserCenterCache(db, actor.uid, centerId, result.userCacheOp);
+  }
+  if (result.memberDelta !== 0 || result.rolesChanged) {
+    void publishCentersDirectoryToR2(db);
   }
   return { center: result.center, membership: result.membership };
 }
@@ -1114,12 +1175,23 @@ export async function mutateCenterMembers(
       tx.get(memberRef),
       targetUid === actor.uid ? Promise.resolve(null) : tx.get(actorMemberRef),
     ]);
+    const prevCenter = centerSnap.exists ? (centerSnap.data() as CenterDoc) : undefined;
     const res = applyMemberMutation(
-      centerSnap.exists ? (centerSnap.data() as CenterDoc) : undefined,
+      prevCenter,
       memberSnap.exists ? (memberSnap.data() as CenterMemberDoc) : undefined,
       actorMemberSnap && actorMemberSnap.exists ? (actorMemberSnap.data() as CenterMemberDoc) : undefined,
     );
-    tx.set(centerRef, res.center);
+    const memberDelta = prevCenter ? res.center.memberCount - prevCenter.memberCount : 0;
+    const rolesChanged =
+      !prevCenter ||
+      JSON.stringify(prevCenter.coordinatorUids) !== JSON.stringify(res.center.coordinatorUids) ||
+      JSON.stringify(prevCenter.bhajanTeamUids ?? []) !== JSON.stringify(res.center.bhajanTeamUids ?? []);
+    if (rolesChanged) {
+      tx.set(centerRef, {
+        ...res.center,
+        memberCount: prevCenter?.memberCount ?? res.center.memberCount,
+      });
+    }
     tx.set(memberRef, res.member);
     if (res.extraMember) {
       tx.set(actorMemberRef, res.extraMember);
@@ -1127,11 +1199,17 @@ export async function mutateCenterMembers(
     if (res.notification) {
       tx.set(db.collection('centerNotifications').doc(res.notification.id), res.notification);
     }
-    return res;
+    return { ...res, memberDelta, rolesChanged };
   });
 
+  if (result.memberDelta !== 0) {
+    await adjustCenterMemberCountShard(db, centerId, result.memberDelta);
+  }
   if (result.userCacheOp) {
     await syncFirestoreUserCenterCache(db, targetUid, centerId, result.userCacheOp);
+  }
+  if (result.memberDelta !== 0 || result.rolesChanged) {
+    void publishCentersDirectoryToR2(db);
   }
   return { center: result.center, member: result.member };
 }
@@ -1318,6 +1396,9 @@ export async function createCenterSession(
     } satisfies SessionShareLookupDoc);
   }
   await batch.commit();
+  if (session.shareToken && session.status !== 'draft') {
+    void publishLiveSessionProjectionToR2(center, session);
+  }
 
   return { session };
 }
@@ -1739,13 +1820,14 @@ export async function patchCenterSession(
   const centerRef = db.collection('centers').doc(centerId);
   const sessionRef = centerRef.collection('sessions').doc(sessionId);
 
-  const session = await db.runTransaction(async (tx) => {
+  const txRes = await db.runTransaction(async (tx) => {
     const [centerSnap, sessionSnap] = await Promise.all([
       tx.get(centerRef),
       tx.get(sessionRef),
     ]);
+    const center = centerSnap.exists ? (centerSnap.data() as CenterDoc) : undefined;
     const res = applyPatch(
-      centerSnap.exists ? (centerSnap.data() as CenterDoc) : undefined,
+      center,
       sessionSnap.exists ? (sessionSnap.data() as CenterSessionDoc) : undefined,
     );
     tx.set(sessionRef, res.session);
@@ -1760,10 +1842,25 @@ export async function patchCenterSession(
         updatedAt: now,
       } satisfies SessionShareLookupDoc);
     }
-    return res.session;
+    return { ...res, center };
   });
 
-  return { session };
+  if (txRes.deleteShareToken && txRes.deleteShareToken !== txRes.session.shareToken) {
+    void deleteLiveSessionProjectionFromR2(txRes.deleteShareToken);
+  }
+  if (
+    txRes.center &&
+    txRes.session.shareToken &&
+    txRes.session.shareAccess &&
+    txRes.session.shareAccess !== 'off' &&
+    txRes.session.status !== 'draft'
+  ) {
+    void publishLiveSessionProjectionToR2(txRes.center, txRes.session);
+  } else if (txRes.session.shareToken) {
+    void deleteLiveSessionProjectionFromR2(txRes.session.shareToken);
+  }
+
+  return { session: txRes.session };
 }
 
 export type SessionSignupPayload =
@@ -2039,20 +2136,33 @@ export async function mutateSessionSignup(
   const memberRef = centerRef.collection('members').doc(actor.uid);
   const sessionRef = centerRef.collection('sessions').doc(sessionId);
 
-  return db.runTransaction(async (tx) => {
+  const txRes = await db.runTransaction(async (tx) => {
     const [centerSnap, memberSnap, sessionSnap] = await Promise.all([
       tx.get(centerRef),
       tx.get(memberRef),
       tx.get(sessionRef),
     ]);
+    const center = centerSnap.exists ? (centerSnap.data() as CenterDoc) : undefined;
     const res = applySignup({
-      center: centerSnap.exists ? (centerSnap.data() as CenterDoc) : undefined,
+      center,
       member: memberSnap.exists ? (memberSnap.data() as CenterMemberDoc) : undefined,
       session: sessionSnap.exists ? (sessionSnap.data() as CenterSessionDoc) : undefined,
     });
     tx.set(sessionRef, res.session);
-    return res;
+    return { ...res, center };
   });
+
+  if (
+    txRes.center &&
+    txRes.session.shareToken &&
+    txRes.session.shareAccess &&
+    txRes.session.shareAccess !== 'off' &&
+    txRes.session.status !== 'draft'
+  ) {
+    void publishLiveSessionProjectionToR2(txRes.center, txRes.session);
+  }
+
+  return { session: txRes.session, ...(txRes.slot ? { slot: txRes.slot } : {}) };
 }
 
 // ============================================================================
@@ -2381,6 +2491,7 @@ export async function reviewCenterRegistrationRequest(
 
   if (res.center) {
     await syncFirestoreUserCenterCache(db, res.request.requesterUid, res.center.id, 'add');
+    void publishCentersDirectoryToR2(db);
   }
   return res;
 }
@@ -2811,7 +2922,11 @@ export async function respondToBhajanTeamInvite(
       respondedAt: now,
       respondedByUid: actor.uid,
     };
-    tx.set(centerRef, updatedCenter);
+    const memberDelta = wasActive ? 0 : 1;
+    tx.set(centerRef, {
+      ...updatedCenter,
+      memberCount: center.memberCount,
+    });
     tx.set(memberRef, membership);
     tx.set(inviteRef, accepted);
 
@@ -2819,13 +2934,22 @@ export async function respondToBhajanTeamInvite(
       invite: toPublicTeamInviteView(accepted),
       center: updatedCenter,
       membership,
+      memberDelta,
     };
   });
 
   if (res.center) {
+    if (res.memberDelta) {
+      await adjustCenterMemberCountShard(db, res.center.id, res.memberDelta);
+    }
     await syncFirestoreUserCenterCache(db, actor.uid, res.center.id, 'add');
+    void publishCentersDirectoryToR2(db);
   }
-  return res;
+  return {
+    invite: res.invite,
+    ...(res.center ? { center: res.center } : {}),
+    ...(res.membership ? { membership: res.membership } : {}),
+  };
 }
 
 export async function dismissCenterNotification(
@@ -3253,6 +3377,14 @@ export async function submitSlotLyricsToCatalog(
       tx.set(sessionRef, next);
       return next;
     });
+    if (
+      updatedSession.shareToken &&
+      updatedSession.shareAccess &&
+      updatedSession.shareAccess !== 'off' &&
+      updatedSession.status !== 'draft'
+    ) {
+      void publishLiveSessionProjectionToR2(center, updatedSession);
+    }
   }
 
   return { correction, session: updatedSession };

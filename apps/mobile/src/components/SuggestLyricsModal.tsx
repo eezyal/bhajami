@@ -28,6 +28,7 @@ import {
 } from '@bhajami/shared';
 import { DevotionalButton } from './DevotionalButton';
 import { getMobileFirebaseIdToken, type MobileSessionUser } from '../lib/mobile-firebase';
+import { buildMobileWriteSecurityHeaders } from '../lib/mobile-integrity';
 
 const MOBILE_SCRIPT_OPTIONS = [
   'Sanskrit / Hindi (Roman)',
@@ -247,13 +248,11 @@ export function SuggestLyricsModal({
     setUploadingAudio(true);
     setErrorMsg(null);
     try {
-      const idToken = user ? await getMobileFirebaseIdToken() : null;
+      const securityHeaders = await buildMobileWriteSecurityHeaders('uploaded_audio');
       const formData = new FormData();
       formData.append('file', file);
-      const headers: Record<string, string> = {};
-      if (idToken) {
-        headers.Authorization = `Bearer ${idToken}`;
-      } else {
+      const headers: Record<string, string> = { ...securityHeaders };
+      if (!headers.Authorization) {
         headers['x-bhajami-universal-sairam'] = '1';
       }
       const base = apiBaseUrl.replace(/\/$/, '');
@@ -348,6 +347,7 @@ export function SuggestLyricsModal({
     setSubmitting(true);
     setErrorMsg(null);
     try {
+      const securityHeaders = await buildMobileWriteSecurityHeaders('correction');
       const idToken = user ? await getMobileFirebaseIdToken() : null;
       const useUniversalSairam = !user || !idToken;
       const submitterName = useUniversalSairam
@@ -361,6 +361,7 @@ export function SuggestLyricsModal({
       const res = await fetch(`${base}/api/corrections`, {
         method: 'POST',
         headers: {
+          ...securityHeaders,
           'Content-Type': 'application/json',
           ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
         },

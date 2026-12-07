@@ -17,6 +17,18 @@ test.describe('Phase 0 P1 Feature & Resilience E2E Suite @p1', () => {
       data: { inviteCode: 'WRONG123' },
     });
     expect([401, 403, 400]).toContain(badJoinRes.status());
+
+    // Phase 4: Shared live session API emits ETag + short CDN cache-control and honors If-None-Match -> 304
+    const sharedRes1 = await request.get('/api/centers/shared/e2e-shared-session-1');
+    expect(sharedRes1.status()).toBe(200);
+    const sharedEtag = sharedRes1.headers()['etag'];
+    expect(sharedEtag).toMatch(/^W\/"[a-f0-9]+"$/);
+    expect(sharedRes1.headers()['cache-control']).toContain('s-maxage=4');
+
+    const sharedRes2 = await request.get('/api/centers/shared/e2e-shared-session-1', {
+      headers: { 'If-None-Match': sharedEtag },
+    });
+    expect(sharedRes2.status()).toBe(304);
   });
 
   test('P1-3: Community audio upload & HTTP 206 byte-range streaming', async ({

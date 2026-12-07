@@ -7,6 +7,7 @@ import {
   initializeApp,
   type App,
 } from 'firebase-admin/app';
+import { getAppCheck } from 'firebase-admin/app-check';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
@@ -292,4 +293,37 @@ export async function verifyAdminBearerToken(
     };
   }
   return res;
+}
+
+export type AppCheckVerifyResult =
+  | { ok: true; skipped?: boolean; appId?: string }
+  | { ok: false; error: string; code: 'app_check_invalid' | 'app_check_unavailable' };
+
+/**
+ * Verifies a Firebase App Check attestation token (Play Integrity on Android, App Attest on iOS)
+ * sent via `X-Firebase-AppCheck`. Never throws; returns structured status.
+ */
+export async function verifyFirebaseAppCheckToken(
+  tokenHeader: string | null | undefined,
+): Promise<AppCheckVerifyResult> {
+  const token = typeof tokenHeader === 'string' ? tokenHeader.trim() : '';
+  if (!token) {
+    return { ok: true, skipped: true };
+  }
+  const { app, hasCreds } = ensureDefaultAdminApp();
+  if (!hasCreds || !app) {
+    return { ok: false, error: 'App Check verifier unavailable.', code: 'app_check_unavailable' };
+  }
+  try {
+    const claims = await getAppCheck(app).verifyToken(token);
+    return { ok: true, appId: claims.appId };
+  } catch (err) {
+    logEvent('warn', {
+      route: 'firebase-admin.app-check',
+      errCode: 'app_check_invalid',
+      httpStatus: 403,
+      message: err instanceof Error ? err.message : 'App Check token verification failed',
+    });
+    return { ok: false, error: 'Invalid mobile attestation token.', code: 'app_check_invalid' };
+  }
 }

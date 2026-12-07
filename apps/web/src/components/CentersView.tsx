@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   analyzeSessionFlow,
   buildCenterDeepLinkUrl,
@@ -38,6 +38,7 @@ import {
   type UserPitchVoicePreference,
 } from '@bhajami/shared';
 import {
+  computeLiveSessionPollDelayMs,
   createCenterApi,
   createCenterSessionApi,
   createCenterTeamInviteApi,
@@ -48,6 +49,7 @@ import {
   fetchCenterSessionDetailApi,
   fetchCenterSessionsApi,
   fetchCenterTeamInvitesApi,
+  fetchLiveSessionPollApi,
   fetchSlotThreadApi,
   joinOrLeaveCenterApi,
   mutateCenterMemberApi,
@@ -407,22 +409,80 @@ export function CentersView({
     [activeSession, sessions],
   );
 
+  const livePollEtagRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (!liveInProgressSession || !selectedCenterId || !canAccessSelectedWorkspace) return;
-    const timer = window.setInterval(() => {
-      void fetchCenterSessionDetailApi(selectedCenterId, liveInProgressSession.id)
-        .then((res) => {
+    let cancelled = false;
+    let timerId: number | null = null;
+    const sessionId = liveInProgressSession.id;
+    const shareToken =
+      liveInProgressSession.shareAccess && liveInProgressSession.shareAccess !== 'off'
+        ? liveInProgressSession.shareToken ?? null
+        : null;
+    livePollEtagRef.current = null;
+
+    const runPoll = async () => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
+      try {
+        const res = await fetchLiveSessionPollApi({
+          centerId: selectedCenterId,
+          sessionId,
+          shareToken,
+          etag: livePollEtagRef.current,
+        });
+        if (cancelled) return;
+        livePollEtagRef.current = res.etag;
+        if (!res.notModified) {
           setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
           if (selectedSessionId === res.session.id) {
             setActiveSession(res.session);
           }
-        })
-        .catch(() => {
-          // Non-fatal background refresh
-        });
-    }, 15_000);
-    return () => window.clearInterval(timer);
-  }, [canAccessSelectedWorkspace, liveInProgressSession, selectedCenterId, selectedSessionId]);
+        }
+      } catch {
+        // Non-fatal background refresh
+      }
+    };
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
+      timerId = window.setTimeout(() => {
+        void runPoll().finally(() => scheduleNext());
+      }, computeLiveSessionPollDelayMs());
+    };
+
+    const handleVisibility = () => {
+      if (cancelled) return;
+      if (document.visibilityState === 'visible') {
+        if (timerId !== null) window.clearTimeout(timerId);
+        void runPoll().finally(() => scheduleNext());
+      } else if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    scheduleNext();
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [
+    canAccessSelectedWorkspace,
+    liveInProgressSession?.id,
+    liveInProgressSession?.shareAccess,
+    liveInProgressSession?.shareToken,
+    selectedCenterId,
+    selectedSessionId,
+  ]);
 
   const bhajanSuggestions = useMemo(() => {
     const q = signupSearch.trim();

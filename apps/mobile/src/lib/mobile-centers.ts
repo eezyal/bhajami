@@ -21,7 +21,15 @@ import type {
   SetlistItem,
   SharedPlaylistDoc,
 } from '@bhajami/shared';
+import {
+  computeMobileLivePollDelayMs,
+  fetchMobileLiveSessionPoll as fetchMobileLiveSessionPollCore,
+  type MobileLiveSessionPollResult,
+} from './live-session-poll';
 import { getMobileFirebaseIdToken } from './mobile-firebase';
+import { buildMobileWriteSecurityHeaders } from './mobile-integrity';
+
+export { computeMobileLivePollDelayMs, type MobileLiveSessionPollResult };
 
 export interface MobileCenterSummary extends CenterDoc {
   myMembership: CenterMemberDoc | null;
@@ -41,18 +49,22 @@ async function mobileCenterFetch<T>(
   path: string,
   options: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown } = {},
 ): Promise<T> {
-  const token = await getMobileFirebaseIdToken();
+  const method = options.method ?? 'GET';
   const base = apiBaseUrl.replace(/\/+$/, '');
-  const headers: Record<string, string> = {};
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+  const headers: Record<string, string> =
+    method === 'GET' ? {} : await buildMobileWriteSecurityHeaders('centers');
+  if (method === 'GET') {
+    const token = await getMobileFirebaseIdToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
   }
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
 
   const res = await fetch(`${base}${path}`, {
-    method: options.method ?? 'GET',
+    method,
     headers,
     ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
   });
@@ -425,5 +437,22 @@ export function createMobileSharedPlaylist(
   return mobileCenterFetch(apiBaseUrl, '/api/share/playlists', {
     method: 'POST',
     body: input,
+  });
+}
+
+export function fetchMobileLiveSessionPoll(
+  apiBaseUrl: string,
+  params: {
+    centerId?: string;
+    sessionId?: string;
+    shareToken?: string | null;
+    etag?: string | null;
+    cdnBaseUrl?: string | null;
+    fetchImpl?: typeof fetch;
+  },
+): Promise<MobileLiveSessionPollResult> {
+  return fetchMobileLiveSessionPollCore(apiBaseUrl, {
+    ...params,
+    fetchPrivateFallback: (cId, sId) => fetchMobileCenterSessionDetail(apiBaseUrl, cId, sId),
   });
 }
