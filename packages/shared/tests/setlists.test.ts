@@ -26,9 +26,11 @@ import {
   resolveSecondaryScriptIndex,
   resolveSharePlayFlag,
   resolveSlideshowLayout,
+  resolveThemedPlaylistCoverColors,
   sanitizeUserSetlist,
   toggleBhajanInSetlist,
 } from '../src/setlists';
+import { DEVOTIONAL_THEMES } from '../src/themes';
 
 test('buildRuleCompliantSetlistDoc enforces firestore.rules allowedKeys and <= 200 bounds', () => {
   const longItems = Array.from({ length: 220 }, (_, i) => ({
@@ -541,11 +543,29 @@ test('personal playlist helpers create, rename, add, remove, toggle, and cap at 
   assert.equal(remLast.removed, true);
   assert.equal(remLast.setlist.items.length, 0);
 
-  // Deterministic cover visual
+  // Deterministic cover visual: sacred motif + monochrome glyph (never full-color emoji)
   const coverA = getPlaylistCoverVisual(created.id);
   const coverB = getPlaylistCoverVisual(created.id);
   assert.deepEqual(coverA, coverB);
   assert.ok(coverA.glyph.length > 0);
+  assert.ok(['om', 'note', 'lotus', 'diya', 'wave', 'sparkle'].includes(coverA.motif));
+  for (let i = 0; i < 32; i++) {
+    const sample = getPlaylistCoverVisual(`playlist-sample-${i}`);
+    assert.ok(!sample.glyph.includes('🪷'), 'Playlist cover glyph must stay monochrome');
+  }
+
+  // Theme-native tonal washes derive directly from each Light & Dark devotional theme
+  const dawnTheme = DEVOTIONAL_THEMES.find((t) => t.id === 'dawn-warmth');
+  const darkTheme = DEVOTIONAL_THEMES.find((t) => t.id === 'evening-sanctuary');
+  assert.ok(dawnTheme && darkTheme);
+  for (let toneIdx = 0; toneIdx < 6; toneIdx++) {
+    const lightTone = resolveThemedPlaylistCoverColors(dawnTheme, toneIdx);
+    const darkTone = resolveThemedPlaylistCoverColors(darkTheme, toneIdx);
+    assert.ok(lightTone.bg && lightTone.border && lightTone.icon);
+    assert.ok(darkTone.bg && darkTone.border && darkTone.icon);
+    assert.notEqual(lightTone.icon, '#6d28d9');
+    assert.notEqual(darkTone.icon, '#1d4ed8');
+  }
 
   // 200-item bound enforcement
   const fullItems = Array.from({ length: MAX_SETLIST_ITEMS }, (_, i) => ({

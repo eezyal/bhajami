@@ -8,6 +8,7 @@ import {
   type BhajanIndexEntry,
   type UserSetlist,
 } from '@bhajami/shared';
+import { PlaylistMotifIcon } from './PlaylistMotifIcon';
 
 interface PlaylistDetailDialogProps {
   open: boolean;
@@ -100,13 +101,10 @@ export function PlaylistDetailDialog({
       <div className="dialog-inner" style={{ display: 'grid', gap: '1rem' }}>
         <div className="playlist-detail-head">
           <div
-            className="playlist-detail-cover"
-            style={{
-              background: `linear-gradient(135deg, ${cover.gradientStart}, ${cover.gradientEnd})`,
-            }}
+            className={`playlist-detail-cover playlist-tone-${cover.index}`}
             aria-hidden="true"
           >
-            <span>{cover.glyph}</span>
+            <PlaylistMotifIcon motif={cover.motif} size={32} />
           </div>
 
           <div className="playlist-detail-meta">

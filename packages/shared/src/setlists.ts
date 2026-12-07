@@ -1,4 +1,5 @@
 import { resolveBhajanLyricsSets } from './indic-script-convert';
+import { withHexAlpha } from './themes';
 import type { Bhajan, BhajanIndexEntry, LyricsSet } from './types';
 import {
   pickPreferredLyricsSetIndex,
@@ -449,23 +450,25 @@ export function toggleBhajanInSetlist(
   return addBhajanToSetlist(setlist, entry);
 }
 
+export type PlaylistMotifId = 'om' | 'note' | 'lotus' | 'diya' | 'wave' | 'sparkle';
+
 export interface PlaylistCoverVisual {
   index: number;
+  motif: PlaylistMotifId;
+  /** Monochrome unicode fallback glyph (no full-color emojis) for native/text surfaces. */
   glyph: string;
-  gradientStart: string;
-  gradientEnd: string;
 }
 
 const PLAYLIST_COVER_STYLES: readonly Omit<PlaylistCoverVisual, 'index'>[] = [
-  { glyph: 'ॐ', gradientStart: '#b45309', gradientEnd: '#78350f' },
-  { glyph: '♫', gradientStart: '#9d174d', gradientEnd: '#500724' },
-  { glyph: '✦', gradientStart: '#0f766e', gradientEnd: '#134e4a' },
-  { glyph: '🪷', gradientStart: '#6d28d9', gradientEnd: '#3b0764' },
-  { glyph: '♪', gradientStart: '#1d4ed8', gradientEnd: '#1e3a8a' },
-  { glyph: '☀', gradientStart: '#c2410c', gradientEnd: '#7c2d12' },
+  { motif: 'om', glyph: 'ॐ' },
+  { motif: 'note', glyph: '♫' },
+  { motif: 'lotus', glyph: '❀' },
+  { motif: 'diya', glyph: '✦' },
+  { motif: 'wave', glyph: '♪' },
+  { motif: 'sparkle', glyph: '☀' },
 ];
 
-/** Deterministic devotional cover art tile visual derived from a playlist ID (0 network requests). */
+/** Deterministic devotional cover visual (tone index 0..5 + sacred motif) derived from a playlist ID. */
 export function getPlaylistCoverVisual(setlistId: string): PlaylistCoverVisual {
   let hash = 0;
   for (let i = 0; i < setlistId.length; i++) {
@@ -473,6 +476,75 @@ export function getPlaylistCoverVisual(setlistId: string): PlaylistCoverVisual {
   }
   const idx = hash % PLAYLIST_COVER_STYLES.length;
   return { index: idx, ...PLAYLIST_COVER_STYLES[idx] };
+}
+
+export interface PlaylistThemeColorInput {
+  accent: string;
+  accentSecondary?: string;
+  tonalContainer?: string;
+  surfaceRaised: string;
+  sketchInk?: string;
+  scheme?: 'light' | 'dark';
+}
+
+export interface ResolvedPlaylistCoverColors {
+  bg: string;
+  border: string;
+  icon: string;
+}
+
+/**
+ * Derives a calm, theme-native tonal wash (background, border, icon ink) for a playlist badge
+ * directly from the active devotional theme's palette — never hardcoded rainbow hexes.
+ */
+export function resolveThemedPlaylistCoverColors(
+  theme: PlaylistThemeColorInput,
+  visualIndex: number,
+): ResolvedPlaylistCoverColors {
+  const isDark = theme.scheme === 'dark';
+  const primary = theme.accent;
+  const secondary = theme.accentSecondary || theme.accent;
+  const sketch = theme.sketchInk || theme.accent;
+  const idx = ((Math.trunc(visualIndex) % 6) + 6) % 6;
+
+  switch (idx) {
+    case 0:
+      return {
+        bg: withHexAlpha(primary, isDark ? 0.22 : 0.14),
+        border: withHexAlpha(primary, isDark ? 0.36 : 0.26),
+        icon: primary,
+      };
+    case 1:
+      return {
+        bg: withHexAlpha(secondary, isDark ? 0.22 : 0.14),
+        border: withHexAlpha(secondary, isDark ? 0.36 : 0.26),
+        icon: secondary,
+      };
+    case 2:
+      return {
+        bg: withHexAlpha(primary, isDark ? 0.15 : 0.1),
+        border: withHexAlpha(primary, isDark ? 0.28 : 0.2),
+        icon: sketch,
+      };
+    case 3:
+      return {
+        bg: withHexAlpha(secondary, isDark ? 0.16 : 0.11),
+        border: withHexAlpha(secondary, isDark ? 0.3 : 0.22),
+        icon: primary,
+      };
+    case 4:
+      return {
+        bg: theme.tonalContainer || theme.surfaceRaised,
+        border: withHexAlpha(primary, isDark ? 0.3 : 0.2),
+        icon: primary,
+      };
+    default:
+      return {
+        bg: withHexAlpha(sketch, isDark ? 0.2 : 0.12),
+        border: withHexAlpha(sketch, isDark ? 0.34 : 0.24),
+        icon: secondary,
+      };
+  }
 }
 
 export type SlideshowLayoutMode = 'portrait_stacked' | 'landscape_split';

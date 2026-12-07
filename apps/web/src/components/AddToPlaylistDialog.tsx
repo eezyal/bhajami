@@ -7,6 +7,7 @@ import {
   type BhajanIndexEntry,
   type UserSetlist,
 } from '@bhajami/shared';
+import { PlaylistMotifIcon } from './PlaylistMotifIcon';
 
 interface AddToPlaylistDialogProps {
   open: boolean;
@@ -171,13 +172,10 @@ export function AddToPlaylistDialog({
                   onClick={() => void handleToggle(playlist)}
                 >
                   <span
-                    className="playlist-mini-cover"
-                    style={{
-                      background: `linear-gradient(135deg, ${cover.gradientStart}, ${cover.gradientEnd})`,
-                    }}
+                    className={`playlist-mini-cover playlist-tone-${cover.index}`}
                     aria-hidden="true"
                   >
-                    {cover.glyph}
+                    <PlaylistMotifIcon motif={cover.motif} size={18} />
                   </span>
                   <span className="playlist-check-copy">
                     <strong>{playlist.title}</strong>

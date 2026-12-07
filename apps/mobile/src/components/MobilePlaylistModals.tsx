@@ -11,6 +11,7 @@ import {
 import {
   getPlaylistCoverVisual,
   isBhajanInSetlist,
+  resolveThemedPlaylistCoverColors,
   searchBhajanIndexEntries,
   withHexAlpha,
   type BhajanIndexEntry,
@@ -25,7 +26,11 @@ export interface MobilePlaylistTheme {
   border: string;
   borderStrong: string;
   accent: string;
+  accentSecondary?: string;
   accentText: string;
+  tonalContainer?: string;
+  sketchInk?: string;
+  scheme?: 'light' | 'dark';
   danger: string;
 }
 
@@ -162,13 +167,10 @@ export function MobileMyPlaylistsShelf({
           </Text>
         </Pressable>
       ) : (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.horizontalRow}
-        >
+        <View style={styles.compactGrid}>
           {playlists.map((pl) => {
             const cover = getPlaylistCoverVisual(pl.id);
+            const tone = resolveThemedPlaylistCoverColors(theme, cover.index);
             return (
               <Pressable
                 key={pl.id}
@@ -176,30 +178,21 @@ export function MobileMyPlaylistsShelf({
                 style={[
                   styles.playlistTile,
                   {
-                    backgroundColor: withHexAlpha(theme.surface, 0.88),
+                    backgroundColor: withHexAlpha(theme.surface, 0.78),
                     borderColor: theme.border,
                   },
                 ]}
               >
-                <View style={[styles.coverTile, { backgroundColor: cover.gradientStart }]}>
-                  <Text style={styles.coverGlyph}>{cover.glyph}</Text>
-                  <Pressable
-                    disabled={pl.items.length === 0}
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      onPlayPlaylist(pl);
-                    }}
-                    style={[
-                      styles.coverPlayBtn,
-                      { backgroundColor: theme.accent, opacity: pl.items.length === 0 ? 0.45 : 1 },
-                    ]}
-                    accessibilityLabel={`Play ${pl.title}`}
-                  >
-                    <Text style={[styles.coverPlayText, { color: theme.accentText }]}>▶</Text>
-                  </Pressable>
+                <View
+                  style={[
+                    styles.coverBadge,
+                    { backgroundColor: tone.bg, borderColor: tone.border },
+                  ]}
+                >
+                  <Text style={[styles.coverGlyph, { color: tone.icon }]}>{cover.glyph}</Text>
                 </View>
                 <View style={styles.tileCopy}>
-                  <Text numberOfLines={2} style={[styles.cardTitle, { color: theme.text }]}>
+                  <Text numberOfLines={1} style={[styles.cardTitle, { color: theme.text }]}>
                     {pl.title}
                   </Text>
                   <Text numberOfLines={1} style={[styles.metaText, { color: theme.textMuted }]}>
@@ -209,10 +202,24 @@ export function MobileMyPlaylistsShelf({
                     {pl.occasion ? ` · ${pl.occasion}` : ''}
                   </Text>
                 </View>
+                <Pressable
+                  disabled={pl.items.length === 0}
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    onPlayPlaylist(pl);
+                  }}
+                  style={[
+                    styles.coverPlayBtn,
+                    { backgroundColor: theme.accent, opacity: pl.items.length === 0 ? 0.4 : 1 },
+                  ]}
+                  accessibilityLabel={`Play ${pl.title}`}
+                >
+                  <Text style={[styles.coverPlayText, { color: theme.accentText }]}>▶</Text>
+                </Pressable>
               </Pressable>
             );
           })}
-        </ScrollView>
+        </View>
       )}
     </View>
   );
@@ -323,6 +330,7 @@ export function MobileAddToPlaylistModal({
               playlists.map((pl) => {
                 const checked = isBhajanInSetlist(pl, entry.id);
                 const cover = getPlaylistCoverVisual(pl.id);
+                const tone = resolveThemedPlaylistCoverColors(theme, cover.index);
                 return (
                   <Pressable
                     key={pl.id}
@@ -335,8 +343,15 @@ export function MobileAddToPlaylistModal({
                       },
                     ]}
                   >
-                    <View style={[styles.miniCover, { backgroundColor: cover.gradientStart }]}>
-                      <Text style={{ color: '#fff', fontSize: 15 }}>{cover.glyph}</Text>
+                    <View
+                      style={[
+                        styles.miniCover,
+                        { backgroundColor: tone.bg, borderColor: tone.border },
+                      ]}
+                    >
+                      <Text style={{ color: tone.icon, fontSize: 16, fontWeight: '600' }}>
+                        {cover.glyph}
+                      </Text>
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text numberOfLines={1} style={[styles.cardTitle, { color: theme.text }]}>
@@ -429,6 +444,9 @@ export function MobilePlaylistDetailModal({
 
   if (!visible || !playlist) return null;
 
+  const detailCover = getPlaylistCoverVisual(playlist.id);
+  const detailTone = resolveThemedPlaylistCoverColors(theme, detailCover.index);
+
   const handleSaveRename = async () => {
     const clean = titleDraft.trim();
     if (!clean) return;
@@ -447,12 +465,24 @@ export function MobilePlaylistDetailModal({
         >
           <ScrollView showsVerticalScrollIndicator={false}>
             <View style={styles.sheetHeader}>
-              <View style={{ flex: 1, paddingRight: 10 }}>
-                <Text style={[styles.modalTitle, { color: theme.text }]}>{playlist.title}</Text>
-                <Text style={[styles.metaText, { color: theme.textMuted }]}>
-                  {playlist.items.length} {playlist.items.length === 1 ? 'bhajan' : 'bhajans'}
-                  {playlist.occasion ? ` · ${playlist.occasion}` : ''}
-                </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, paddingRight: 10 }}>
+                <View
+                  style={[
+                    styles.detailBadge,
+                    { backgroundColor: detailTone.bg, borderColor: detailTone.border },
+                  ]}
+                >
+                  <Text style={{ color: detailTone.icon, fontSize: 22, fontWeight: '600' }}>
+                    {detailCover.glyph}
+                  </Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.modalTitle, { color: theme.text }]}>{playlist.title}</Text>
+                  <Text style={[styles.metaText, { color: theme.textMuted }]}>
+                    {playlist.items.length} {playlist.items.length === 1 ? 'bhajan' : 'bhajans'}
+                    {playlist.occasion ? ` · ${playlist.occasion}` : ''}
+                  </Text>
+                </View>
               </View>
               <Pressable
                 onPress={onClose}
@@ -714,43 +744,52 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 14,
   },
-  horizontalRow: {
-    gap: 10,
-    paddingVertical: 2,
+  compactGrid: {
+    gap: 8,
   },
   playlistTile: {
-    width: 152,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
     borderRadius: 14,
     borderWidth: 1,
-    overflow: 'hidden',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
   },
-  coverTile: {
-    height: 84,
+  coverBadge: {
+    width: 42,
+    height: 42,
+    borderRadius: 11,
+    borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    position: 'relative',
+  },
+  detailBadge: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   coverGlyph: {
-    fontSize: 30,
-    color: 'rgba(255,255,255,0.92)',
+    fontSize: 19,
+    fontWeight: '600',
   },
   coverPlayBtn: {
-    position: 'absolute',
-    right: 8,
-    bottom: 8,
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 31,
+    height: 31,
+    borderRadius: 16,
     justifyContent: 'center',
     alignItems: 'center',
   },
   coverPlayText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
   },
   tileCopy: {
-    padding: 9,
-    gap: 3,
+    flex: 1,
+    gap: 2,
   },
   cardTitle: {
     fontSize: 13,
@@ -829,7 +868,8 @@ const styles = StyleSheet.create({
   miniCover: {
     width: 34,
     height: 34,
-    borderRadius: 8,
+    borderRadius: 9,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },

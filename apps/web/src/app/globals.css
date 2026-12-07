@@ -7094,6 +7094,7 @@ dialog.picture-delete-dialog {
 
 /* ============================================================================
  * Personal Playlists ("My Playlists" Home Shelf, Add-to-Playlist & Detail)
+ * Compact Spotify-style translucent glass tiles + theme-native tonal badges
  * ============================================================================ */
 
 .playlist-quick-create-form {
@@ -7104,8 +7105,11 @@ dialog.picture-delete-dialog {
   padding: 0.75rem;
   border-radius: 14px;
   background: var(--surface);
+  background: color-mix(in oklab, var(--surface) 88%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   border: 1px solid var(--border-strong);
-  margin-bottom: 0.85rem;
+  margin-bottom: 0.75rem;
 }
 
 .playlist-empty-banner {
@@ -7114,114 +7118,177 @@ dialog.picture-delete-dialog {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.95rem 1.05rem;
-  border-radius: 16px;
+  padding: 0.9rem 1.05rem;
+  border-radius: 14px;
   border: 1.5px dashed var(--border-strong);
   background: var(--surface);
+  background: color-mix(in oklab, var(--surface) 72%, transparent);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
 }
 
 .playlist-cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
-  gap: 0.8rem;
+  grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+  gap: 0.55rem;
 }
 
-.playlist-card {
-  display: flex;
-  flex-direction: column;
-  border-radius: 15px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  overflow: visible;
-  position: relative;
-  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
-}
-
-.playlist-card:hover {
-  border-color: var(--border-strong);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.08);
-}
-
-.playlist-cover-tile {
-  position: relative;
-  height: 108px;
-  border-radius: 14px 14px 0 0;
+.playlist-tile {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  min-width: 0;
+  padding: 0.48rem 0.6rem 0.48rem 0.52rem;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  background: color-mix(in oklab, var(--surface) 74%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  position: relative;
+  transition: transform 0.16s var(--spring-easing), border-color 0.16s ease, background 0.16s ease;
+}
+
+.playlist-tile:hover {
+  border-color: var(--accent);
+  background: var(--surface-elevated);
+  background: color-mix(in oklab, var(--surface-elevated) 88%, transparent);
+}
+
+.playlist-tile-menu-open {
+  z-index: 25;
+}
+
+.playlist-tile-renaming {
+  display: block;
+  padding: 0.6rem;
+  background: var(--surface);
+}
+
+.playlist-tile-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.62rem;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--ink);
+  text-align: left;
   cursor: pointer;
-  user-select: none;
 }
 
-.playlist-cover-glyph {
-  font-size: 2.3rem;
-  color: rgba(255, 255, 255, 0.92);
-  text-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+.playlist-tile-badge {
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
-.playlist-cover-play {
-  position: absolute;
-  right: 0.55rem;
-  bottom: 0.55rem;
-  width: 34px;
-  height: 34px;
+/* 6 theme-native tonal washes derived solely from the active theme's CSS tokens */
+.playlist-tone-0 {
+  background: color-mix(in srgb, var(--accent) 16%, var(--tonal-container, var(--surface-elevated)));
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--accent);
+}
+
+.playlist-tone-1 {
+  background: color-mix(
+    in srgb,
+    var(--accent-secondary, var(--accent)) 16%,
+    var(--tonal-container, var(--surface-elevated))
+  );
+  border-color: color-mix(in srgb, var(--accent-secondary, var(--accent)) 28%, transparent);
+  color: var(--accent-secondary, var(--accent));
+}
+
+.playlist-tone-2 {
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface-elevated));
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--sketch-ink, var(--accent));
+}
+
+.playlist-tone-3 {
+  background: color-mix(in srgb, var(--accent-secondary, var(--accent)) 12%, var(--surface-elevated));
+  border-color: color-mix(in srgb, var(--accent-secondary, var(--accent)) 24%, transparent);
+  color: var(--accent);
+}
+
+.playlist-tone-4 {
+  background: var(--tonal-container, var(--surface-elevated));
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent);
+}
+
+.playlist-tone-5 {
+  background: color-mix(in srgb, var(--sketch-ink, var(--accent)) 14%, var(--surface-elevated));
+  border-color: color-mix(in srgb, var(--sketch-ink, var(--accent)) 26%, transparent);
+  color: var(--accent-secondary, var(--accent));
+}
+
+.playlist-tile-copy {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 0.1rem;
+}
+
+.playlist-tile-title {
+  display: block;
+  font-size: 0.91rem;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.playlist-tile-meta {
+  display: block;
+  margin: 0;
+  font-size: 0.77rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.playlist-tile-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-shrink: 0;
+}
+
+.playlist-tile-play {
+  width: 31px;
+  height: 31px;
   border-radius: 999px;
   border: 0;
-  background: var(--accent);
+  background: linear-gradient(180deg, var(--btn-grad-start) 0%, var(--btn-grad-end) 100%);
   color: var(--accent-ink, #fff);
-  font-size: 0.85rem;
+  font-size: 0.74rem;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  flex-shrink: 0;
+  transition: transform 0.14s var(--spring-easing), opacity 0.14s ease;
 }
 
-.playlist-cover-play:disabled {
-  opacity: 0.45;
+.playlist-tile-play:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.playlist-tile-play:disabled {
+  opacity: 0.4;
   cursor: not-allowed;
-}
-
-.playlist-card-body {
-  padding: 0.65rem 0.72rem 0.72rem;
-  display: grid;
-  gap: 0.2rem;
-}
-
-.playlist-card-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.35rem;
-}
-
-.playlist-card-title-btn {
-  background: transparent;
-  border: 0;
-  padding: 0;
-  text-align: left;
-  color: var(--ink);
-  cursor: pointer;
-  min-width: 0;
-  flex: 1;
-}
-
-.playlist-card-title {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  font-size: 0.92rem;
-  line-height: 1.25;
-}
-
-.playlist-card-meta {
-  margin: 0;
-  font-size: 0.78rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .playlist-card-menu-wrap {
@@ -7230,8 +7297,9 @@ dialog.picture-delete-dialog {
 }
 
 .playlist-card-menu-btn {
-  padding: 0.15rem 0.42rem;
-  min-height: 28px;
+  padding: 0.12rem 0.38rem;
+  min-height: 30px;
+  min-width: 28px;
 }
 
 .playlist-card-dropdown {
@@ -7250,7 +7318,6 @@ dialog.picture-delete-dialog {
 }
 
 .playlist-inline-rename {
-  padding: 0.6rem;
   display: grid;
   gap: 0.4rem;
 }
@@ -7258,42 +7325,6 @@ dialog.picture-delete-dialog {
 .playlist-inline-rename-actions {
   display: flex;
   gap: 0.35rem;
-}
-
-.playlist-create-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.25rem;
-  min-height: 176px;
-  padding: 0.9rem;
-  border-radius: 15px;
-  border: 1.5px dashed var(--border-strong);
-  background: transparent;
-  color: var(--ink);
-  cursor: pointer;
-  text-align: center;
-  transition: background 0.14s ease, border-color 0.14s ease;
-}
-
-.playlist-create-card:hover {
-  background: var(--surface);
-  border-color: var(--accent);
-}
-
-.playlist-create-plus {
-  width: 38px;
-  height: 38px;
-  border-radius: 999px;
-  background: var(--surface-elevated);
-  color: var(--accent);
-  font-size: 1.4rem;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 0.2rem;
 }
 
 .playlist-modal-dialog {
@@ -7346,11 +7377,10 @@ dialog.picture-delete-dialog {
   width: 36px;
   height: 36px;
   border-radius: 9px;
-  color: #fff;
+  border: 1px solid var(--border);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 1rem;
   flex-shrink: 0;
 }
 
@@ -7393,14 +7423,13 @@ dialog.picture-delete-dialog {
 }
 
 .playlist-detail-cover {
-  width: 78px;
-  height: 78px;
+  width: 72px;
+  height: 72px;
   border-radius: 14px;
+  border: 1px solid var(--border);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 2rem;
-  color: #fff;
   flex-shrink: 0;
 }
 
@@ -7518,12 +7547,8 @@ dialog.picture-delete-dialog {
   }
 
   .playlist-cards-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.6rem;
-  }
-
-  .playlist-cover-tile {
-    height: 88px;
+    grid-template-columns: 1fr;
+    gap: 0.5rem;
   }
 
   .playlist-detail-head {
@@ -7531,8 +7556,7 @@ dialog.picture-delete-dialog {
   }
 
   .playlist-detail-cover {
-    width: 58px;
-    height: 58px;
-    font-size: 1.55rem;
+    width: 56px;
+    height: 56px;
   }
 }

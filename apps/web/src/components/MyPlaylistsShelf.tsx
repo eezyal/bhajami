@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { getPlaylistCoverVisual, type UserSetlist } from '@bhajami/shared';
+import { PlaylistMotifIcon } from './PlaylistMotifIcon';
 
 interface MyPlaylistsShelfProps {
   playlists: UserSetlist[];
@@ -159,41 +160,10 @@ export function MyPlaylistsShelf({
                 : `${playlist.items.length} ${playlist.items.length === 1 ? 'bhajan' : 'bhajans'}`;
 
             return (
-              <article key={playlist.id} className="playlist-card">
-                <div
-                  className="playlist-cover-tile"
-                  style={{
-                    background: `linear-gradient(135deg, ${cover.gradientStart}, ${cover.gradientEnd})`,
-                  }}
-                  onClick={() => onOpenPlaylist(playlist)}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`Open playlist ${playlist.title}`}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onOpenPlaylist(playlist);
-                    }
-                  }}
-                >
-                  <span className="playlist-cover-glyph" aria-hidden="true">
-                    {cover.glyph}
-                  </span>
-                  <button
-                    type="button"
-                    className="playlist-cover-play"
-                    disabled={playlist.items.length === 0}
-                    aria-label={`Play ${playlist.title}`}
-                    title={playlist.items.length === 0 ? 'Add bhajans to play' : `Play ${playlist.title}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onPlayPlaylist(playlist);
-                    }}
-                  >
-                    ▶
-                  </button>
-                </div>
-
+              <article
+                key={playlist.id}
+                className={`playlist-tile${isMenuOpen ? ' playlist-tile-menu-open' : ''}${isRenaming ? ' playlist-tile-renaming' : ''}`}
+              >
                 {isRenaming ? (
                   <form
                     className="playlist-inline-rename"
@@ -238,14 +208,45 @@ export function MyPlaylistsShelf({
                     </div>
                   </form>
                 ) : (
-                  <div className="playlist-card-body">
-                    <div className="playlist-card-top">
+                  <>
+                    <button
+                      type="button"
+                      className="playlist-tile-main"
+                      aria-label={`Open playlist ${playlist.title}`}
+                      onClick={() => onOpenPlaylist(playlist)}
+                    >
+                      <span
+                        className={`playlist-tile-badge playlist-tone-${cover.index}`}
+                        aria-hidden="true"
+                      >
+                        <PlaylistMotifIcon motif={cover.motif} size={20} />
+                      </span>
+                      <span className="playlist-tile-copy">
+                        <strong className="playlist-tile-title">{playlist.title}</strong>
+                        <span className="field-hint playlist-tile-meta">
+                          {countLabel}
+                          {playlist.occasion ? ` · ${playlist.occasion}` : ''}
+                        </span>
+                      </span>
+                    </button>
+
+                    <div className="playlist-tile-actions">
                       <button
                         type="button"
-                        className="playlist-card-title-btn"
-                        onClick={() => onOpenPlaylist(playlist)}
+                        className="playlist-tile-play"
+                        disabled={playlist.items.length === 0}
+                        aria-label={`Play ${playlist.title}`}
+                        title={
+                          playlist.items.length === 0
+                            ? 'Add bhajans to play'
+                            : `Play ${playlist.title}`
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onPlayPlaylist(playlist);
+                        }}
                       >
-                        <strong className="playlist-card-title">{playlist.title}</strong>
+                        ▶
                       </button>
                       <div className="playlist-card-menu-wrap">
                         <button
@@ -321,27 +322,11 @@ export function MyPlaylistsShelf({
                         )}
                       </div>
                     </div>
-                    <p className="field-hint playlist-card-meta">
-                      {countLabel}
-                      {playlist.occasion ? ` · ${playlist.occasion}` : ''}
-                    </p>
-                  </div>
+                  </>
                 )}
               </article>
             );
           })}
-
-          <button
-            type="button"
-            className="playlist-create-card"
-            onClick={() => setCreateOpen(true)}
-          >
-            <span className="playlist-create-plus" aria-hidden="true">
-              +
-            </span>
-            <strong>New Playlist</strong>
-            <span className="field-hint">Name &amp; add bhajans</span>
-          </button>
         </div>
       )}
     </section>
