@@ -379,4 +379,55 @@ export default async function globalSetup(): Promise<void> {
     path.join(E2E_DATA_DIR, 'centers-store.json'),
     JSON.stringify(centersStore, null, 2),
   );
+
+  // 6) Seeded Phase 5 Admin Metrics summary & App Feedback sample for /admin/corrections tabs
+  const adminMetricsSummary = {
+    updatedAt: nowIso,
+    totalUsers: 48,
+    scriptCounts: {
+      roman: 24,
+      telugu: 14,
+      devanagari: 10,
+    },
+    themeCounts: {
+      'sacred-parchment': 28,
+      'evening-sanctuary': 20,
+    },
+    activeLast7d: 22,
+    activeLast30d: 41,
+  };
+  fs.writeFileSync(
+    path.join(E2E_DATA_DIR, 'admin-metrics-summary.json'),
+    JSON.stringify(adminMetricsSummary, null, 2),
+  );
+
+  const seededFeedback = [
+    {
+      id: 'fb_e2e_seed_001',
+      category: 'bug',
+      message: 'Seeded E2E feedback report: Telugu font size looks great on Projector.',
+      platform: 'web_desktop',
+      appVersion: '0.2.0',
+      viewport: '1440x900',
+      theme: 'sacred-parchment',
+      route: '/',
+      activityLog: {
+        version: 1,
+        date: nowIso.slice(0, 10),
+        events: [
+          { t: '10:00:01', act: 'boot', d: { indexVersion: 1, indexSource: 'local' } },
+          { t: '10:00:15', act: 'script', d: { script: 'telugu' } },
+        ],
+      },
+      status: 'new',
+      createdAt: nowIso,
+      adminNote: null,
+      reviewedAt: null,
+      reviewedBy: null,
+    },
+  ];
+  fs.writeFileSync(
+    path.join(E2E_DATA_DIR, 'app-feedback.json'),
+    JSON.stringify(seededFeedback, null, 2),
+  );
 }

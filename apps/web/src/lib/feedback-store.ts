@@ -141,7 +141,10 @@ export async function saveAppFeedback(record: AppFeedbackRecord): Promise<void> 
   fs.writeFileSync(filePath, JSON.stringify(items, null, 2), 'utf-8');
 }
 
-export async function listAppFeedback(limit = 100): Promise<AppFeedbackRecord[]> {
+export async function listAppFeedback(
+  limit = 100,
+  statusFilter?: FeedbackStatus | null,
+): Promise<AppFeedbackRecord[]> {
   const safeLimit = Math.max(1, Math.min(200, limit));
   const db = hasCloudConfig() ? getAdminFirestore() : null;
   if (db) {
@@ -150,14 +153,80 @@ export async function listAppFeedback(limit = 100): Promise<AppFeedbackRecord[]>
       .orderBy('createdAt', 'desc')
       .limit(safeLimit)
       .get();
-    return snap.docs.map((d) => d.data() as AppFeedbackRecord);
+    const docs = snap.docs.map((d) => d.data() as AppFeedbackRecord);
+    return statusFilter ? docs.filter((item) => item.status === statusFilter) : docs;
   }
   const filePath = resolveFeedbackStorePath();
   if (!fs.existsSync(filePath)) return [];
   try {
     const items = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as AppFeedbackRecord[];
-    return items.slice(0, safeLimit);
+    const filtered = statusFilter ? items.filter((item) => item.status === statusFilter) : items;
+    return filtered.slice(0, safeLimit);
   } catch {
     return [];
+  }
+}
+
+const VALID_STATUSES = new Set<FeedbackStatus>(['new', 'reviewed', 'resolved']);
+
+export function isValidFeedbackStatus(value: unknown): value is FeedbackStatus {
+  return typeof value === 'string' && VALID_STATUSES.has(value as FeedbackStatus);
+}
+
+/**
+ * Updates an App Feedback submission's triage status (`new` | `reviewed` | `resolved`)
+ * and optional `adminNote` in Firestore or the local dev/E2E JSON store.
+ */
+export async function updateAppFeedbackStatus(params: {
+  id: string;
+  status: FeedbackStatus;
+  adminNote?: string | null;
+  reviewedBy: string;
+}): Promise<AppFeedbackRecord | null> {
+  const cleanId = params.id.trim();
+  if (!cleanId || !isValidFeedbackStatus(params.status)) return null;
+  const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const cleanNote =
+    typeof params.adminNote === 'string'
+      ? params.adminNote.trim().slice(0, 1000) || null
+      : params.adminNote === null
+        ? null
+        : undefined;
+
+  const db = hasCloudConfig() ? getAdminFirestore() : null;
+  if (db) {
+    const ref = db.collection('appFeedback').doc(cleanId);
+    const snap = await ref.get();
+    if (!snap.exists) return null;
+    const existing = snap.data() as AppFeedbackRecord;
+    const updated: AppFeedbackRecord = {
+      ...existing,
+      status: params.status,
+      ...(cleanNote !== undefined ? { adminNote: cleanNote } : {}),
+      reviewedAt: nowIso,
+      reviewedBy: params.reviewedBy.slice(0, 120),
+    };
+    await ref.set(updated, { merge: true });
+    return updated;
+  }
+
+  const filePath = resolveFeedbackStorePath();
+  if (!fs.existsSync(filePath)) return null;
+  try {
+    const items = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as AppFeedbackRecord[];
+    const idx = items.findIndex((item) => item.id === cleanId);
+    if (idx < 0) return null;
+    const updated: AppFeedbackRecord = {
+      ...items[idx],
+      status: params.status,
+      ...(cleanNote !== undefined ? { adminNote: cleanNote } : {}),
+      reviewedAt: nowIso,
+      reviewedBy: params.reviewedBy.slice(0, 120),
+    };
+    items[idx] = updated;
+    fs.writeFileSync(filePath, JSON.stringify(items, null, 2), 'utf-8');
+    return updated;
+  } catch {
+    return null;
   }
 }

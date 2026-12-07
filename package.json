@@ -13,7 +13,7 @@
     "apphosting:build": "npm run build --workspace=apps/web",
     "start": "npm run start --workspace=apps/web",
     "test:phase1": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/missing-fields.test.ts packages/shared/tests/activity-log.test.ts apps/web/tests/api-auth-contracts.test.ts",
-    "test:phase5": "tsx --tsconfig apps/web/tsconfig.json --test apps/web/tests/curation-and-playback.test.ts",
+    "test:phase5": "tsx --tsconfig apps/web/tsconfig.json --test apps/web/tests/curation-and-playback.test.ts apps/web/tests/phase5-metrics-feedback.test.ts",
     "test:themes": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/themes.test.ts",
     "test:user-prefs": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/user-prefs.test.ts",
     "test:scripts": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/indic-script-convert.test.ts packages/shared/tests/japanese-script-convert.test.ts",

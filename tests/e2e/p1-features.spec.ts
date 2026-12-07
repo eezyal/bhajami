@@ -227,4 +227,55 @@ test.describe('Phase 0 P1 Feature & Resilience E2E Suite @p1', () => {
       }
     }
   });
+
+  test('P1-13: Admin Workbench Metrics Dashboard & App Feedback Triage Tab', async ({
+    page,
+    isMobile,
+    e2eEnv: _e2eEnv,
+  }) => {
+    test.skip(isMobile, 'Admin workbench triage workflow runs in desktop project');
+
+    await page.goto('/admin/corrections');
+    await waitForAppReady(page);
+
+    // 1. Metrics Tab renders Live Users, DAU/WAU/MAU, and ad-blocker-proof Signed-In Script chart
+    await page.getByRole('tab', { name: /^Metrics$/i }).click();
+    await expect(page.getByRole('heading', { name: /Live Traffic & Script Metrics/i })).toBeVisible();
+    await expect(page.getByText(/LIVE NOW \(GA4 REALTIME\)/i)).toBeVisible();
+    await expect(page.getByText(/Signed-In Script Preferences/i)).toBeVisible();
+    await expect(page.getByText(/14 devotees/i)).toBeVisible();
+
+    // 2. App Feedback Tab displays seeded report, expands no-PII activity log, and triages status
+    await page.getByRole('tab', { name: /App Feedback/i }).click();
+    await expect(page.getByRole('heading', { name: /App Feedback & Crash Triage/i })).toBeVisible();
+    const seededCard = page
+      .locator('#admin-panel-app_feedback article')
+      .filter({ hasText: 'Seeded E2E feedback report' })
+      .first();
+    await expect(seededCard).toBeVisible();
+
+    // Expand collapsible daily activity log viewer on the seeded feedback item
+    await seededCard.getByRole('button', { name: /View Attached Daily Activity Log/i }).click();
+    await expect(seededCard.locator('pre')).toContainText('[script]');
+
+    // Add triage note and transition new -> reviewed -> resolved
+    const noteInput = seededCard.locator('#fb-note-fb_e2e_seed_001');
+    await noteInput.fill('Verified in E2E triage test');
+
+    const reviewPatch = page.waitForResponse(
+      (res) =>
+        res.url().includes('/api/feedback/fb_e2e_seed_001') && res.request().method() === 'PATCH',
+    );
+    await seededCard.getByRole('button', { name: 'Mark Reviewed', exact: true }).click();
+    expect((await reviewPatch).status()).toBe(200);
+    await expect(seededCard.locator('.badge-info-requested')).toHaveText('reviewed');
+
+    const resolvePatch = page.waitForResponse(
+      (res) =>
+        res.url().includes('/api/feedback/fb_e2e_seed_001') && res.request().method() === 'PATCH',
+    );
+    await seededCard.getByRole('button', { name: 'Mark Resolved', exact: true }).click();
+    expect((await resolvePatch).status()).toBe(200);
+    await expect(seededCard.locator('.badge-verified')).toHaveText('resolved');
+  });
 });

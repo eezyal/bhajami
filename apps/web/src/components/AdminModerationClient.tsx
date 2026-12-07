@@ -37,6 +37,8 @@ import {
   type FormattedAuthError,
 } from '@/lib/firebase-client';
 import { ThemeToggle } from './ThemeToggle';
+import { AdminFeedbackPanel } from './AdminFeedbackPanel';
+import { AdminMetricsPanel } from './AdminMetricsPanel';
 import { AdminPictureUpdates } from './AdminPictureUpdates';
 import { AdminSketchStudio } from './AdminSketchStudio';
 import { YouTubeSegmentPlayer } from './YouTubeSegmentPlayer';
@@ -53,7 +55,9 @@ type AdminTab =
   | 'pipeline_health'
   | 'center_requests'
   | 'swami_sketches'
-  | 'picture_updates';
+  | 'picture_updates'
+  | 'metrics'
+  | 'app_feedback';
 
 type CurationQueueView =
   | 'missing_lyrics'
@@ -169,7 +173,12 @@ export function AdminModerationClient({
   const [outbox, setOutbox] = useState(initialOutbox);
   const [revisions, setRevisions] = useState(initialRevisions);
   const [activeTab, setActiveTab] = useState<AdminTab>(() => {
-    if (initialTab === 'swami_sketches' || initialTab === 'picture_updates') {
+    if (
+      initialTab === 'swami_sketches' ||
+      initialTab === 'picture_updates' ||
+      initialTab === 'metrics' ||
+      initialTab === 'app_feedback'
+    ) {
       return initialTab;
     }
     return !initialSelectedId &&
@@ -179,6 +188,7 @@ export function AdminModerationClient({
       ? 'daily_curation'
       : 'pending';
   });
+  const [newFeedbackCount, setNewFeedbackCount] = useState<number>(0);
   const [authResolved, setAuthResolved] = useState(!cloudMode);
   const [isAuthorizedAdmin, setIsAuthorizedAdmin] = useState(!cloudMode);
 
@@ -1186,6 +1196,8 @@ export function AdminModerationClient({
       'center_requests',
       'swami_sketches',
       'picture_updates',
+      'metrics',
+      'app_feedback',
     ];
     const idx = order.indexOf(activeTab);
     if (e.key === 'ArrowRight') {
@@ -1582,6 +1594,32 @@ export function AdminModerationClient({
               onClick={() => setActiveTab('picture_updates')}
             >
               Picture Updates
+            </button>
+            <button
+              id="admin-tab-metrics"
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'metrics'}
+              {...({ focusgroupstart: activeTab === 'metrics' ? '' : undefined } as Record<
+                string,
+                string | undefined
+              >)}
+              onClick={() => setActiveTab('metrics')}
+            >
+              Metrics
+            </button>
+            <button
+              id="admin-tab-app_feedback"
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'app_feedback'}
+              {...({ focusgroupstart: activeTab === 'app_feedback' ? '' : undefined } as Record<
+                string,
+                string | undefined
+              >)}
+              onClick={() => setActiveTab('app_feedback')}
+            >
+              App Feedback{newFeedbackCount > 0 ? ` (${newFeedbackCount})` : ''}
             </button>
           </div>
 
@@ -3107,6 +3145,44 @@ export function AdminModerationClient({
                     cloudMode={cloudMode}
                     getAuthHeaders={getSketchAuthHeaders}
                     onOpenSketchUpload={() => setActiveTab('swami_sketches')}
+                  />
+                </AdminPanelErrorBoundary>
+              )}
+            </div>
+          </div>
+
+          <div
+            id="admin-panel-metrics"
+            role="tabpanel"
+            aria-labelledby="admin-tab-metrics"
+            hidden={activeTab !== 'metrics' ? ('until-found' as unknown as boolean) : false}
+            tabIndex={activeTab === 'metrics' ? 0 : undefined}
+          >
+            <div className="tabpanel-inner">
+              {activeTab === 'metrics' && (
+                <AdminPanelErrorBoundary panelName="Admin Metrics">
+                  <AdminMetricsPanel
+                    getAuthHeaders={getSketchAuthHeaders}
+                    onOpenFeedbackTab={() => setActiveTab('app_feedback')}
+                  />
+                </AdminPanelErrorBoundary>
+              )}
+            </div>
+          </div>
+
+          <div
+            id="admin-panel-app_feedback"
+            role="tabpanel"
+            aria-labelledby="admin-tab-app_feedback"
+            hidden={activeTab !== 'app_feedback' ? ('until-found' as unknown as boolean) : false}
+            tabIndex={activeTab === 'app_feedback' ? 0 : undefined}
+          >
+            <div className="tabpanel-inner">
+              {activeTab === 'app_feedback' && (
+                <AdminPanelErrorBoundary panelName="App Feedback Triage">
+                  <AdminFeedbackPanel
+                    getAuthHeaders={getSketchAuthHeaders}
+                    onNewCountChange={setNewFeedbackCount}
                   />
                 </AdminPanelErrorBoundary>
               )}

@@ -398,6 +398,9 @@ jobs:
             echo "0 catalog/transliteration deltas ingested and not weekly maintenance window — skipping full-catalog enrich/dedup/index rebuild to save Firestore reads/writes."
           fi
 
+          echo "Rolling up ad-blocker-proof signed-in user metrics into adminMetrics/signedInSummary..."
+          python3 tools/catalog-pipeline/rollup_admin_metrics.py --publish-firestore || echo "Warning: signed-in metrics rollup failed (non-fatal)."
+
       - name: Clean up temporary credentials
         if: always()
         run: rm -f "${{ runner.temp }}/firebase-sa.json"

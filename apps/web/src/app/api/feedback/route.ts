@@ -7,6 +7,7 @@ import {
 import { hasCloudConfig } from '@/lib/firestore-rest';
 import {
   buildAppFeedbackRecord,
+  isValidFeedbackStatus,
   listAppFeedback,
   saveAppFeedback,
 } from '@/lib/feedback-store';
@@ -30,7 +31,9 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: auth.error, code: auth.code }, { status: auth.status });
     }
   }
-  const items = await listAppFeedback(100);
+  const rawStatus = request.nextUrl.searchParams.get('status')?.trim().toLowerCase();
+  const statusFilter = isValidFeedbackStatus(rawStatus) ? rawStatus : null;
+  const items = await listAppFeedback(200, statusFilter);
   return NextResponse.json({ feedback: items });
 }
 
