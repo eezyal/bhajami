@@ -148,13 +148,19 @@ test('pickPreferredLyricsSetIndex selects matching scriptKind, label, or languag
   assert.equal(formatLyricsSetLabel({ script: 'roman', language: 'Sanskrit / Hindi' }, 'short'), 'Roman');
   assert.equal(formatLyricsSetLabel({ script: 'roman', language: 'Tamil' }, 'short'), 'Roman');
   assert.equal(formatLyricsSetLabel({ script: 'roman', language: 'Tamil' }, 'full'), 'Roman (Tamil)');
+  assert.equal(formatLyricsSetLabel({ script: 'roman', language: 'Marathi' }, 'full'), 'Roman (Marathi)');
+  assert.equal(formatLyricsSetLabel({ script: 'roman', language: 'Nepali' }, 'full'), 'Roman (Nepali)');
   assert.equal(formatLyricsSetLabel({ script: 'roman', language: 'Spanish' }, 'full'), 'Spanish');
 
   assert.equal(mapScriptLabelToKind('Sanskrit / Hindi (Roman)'), 'roman');
   assert.equal(mapScriptLabelToKind('Devanagari (Hindi / Sanskrit)'), 'devanagari');
+  assert.equal(mapScriptLabelToKind('Devanagari (Hindi / Sanskrit / Marathi / Nepali)'), 'devanagari');
+  assert.equal(mapScriptLabelToKind('Marathi'), 'devanagari');
+  assert.equal(mapScriptLabelToKind('Nepali'), 'devanagari');
   assert.equal(mapScriptLabelToKind('Telugu'), 'telugu');
   assert.equal(mapScriptLabelToKind('Japanese (日本語)'), 'japanese');
   assert.equal(mapScriptLabelToKind('Spanish'), 'roman');
+  assert.equal(scriptKindToFormChoice('devanagari'), 'Devanagari (Hindi / Sanskrit / Marathi / Nepali)');
   assert.equal(scriptKindToFormChoice('telugu'), 'Telugu');
   assert.equal(scriptKindToFormChoice('japanese'), 'Japanese (日本語)');
 

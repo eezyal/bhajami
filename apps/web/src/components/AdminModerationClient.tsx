@@ -75,7 +75,7 @@ const QUICK_DISTINCT_REASONS = [
 
 const CURATION_SCRIPT_CHOICES = [
   'Sanskrit / Hindi (Roman)',
-  'Devanagari (Hindi / Sanskrit)',
+  'Devanagari (Hindi / Sanskrit / Marathi / Nepali)',
   'Telugu',
   'Tamil',
   'Kannada',

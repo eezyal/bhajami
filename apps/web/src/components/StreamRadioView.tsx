@@ -42,6 +42,7 @@ export interface StreamShareSnapshot {
 
 export interface StreamRadioViewHandle {
   togglePlayPause: () => void;
+  pause: () => void;
   toggleMute: () => void;
   seekTo: (nextSec: number) => void;
   getShareSnapshot: () => StreamShareSnapshot;
@@ -839,6 +840,16 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     onExpand?.();
   }, [activeRec?.youtubeVideoId, audioUrl, isDirectAudio, minimized, onExpand, ytMiniExpanded]);
 
+  const handlePauseMedia = useCallback(() => {
+    setPendingYtPlay(false);
+    if (audioRef.current && !audioRef.current.paused) {
+      audioRef.current.pause();
+    }
+    ytRef.current?.pause();
+    setIsPlaying(false);
+    setAudioBuffering(false);
+  }, []);
+
   const handleToggleMute = useCallback(() => {
     setIsMuted((prev) => {
       const next = !prev;
@@ -853,6 +864,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     ref,
     () => ({
       togglePlayPause: handleTogglePlayPause,
+      pause: handlePauseMedia,
       toggleMute: handleToggleMute,
       seekTo: handleSeekMedia,
       getShareSnapshot: () => ({
@@ -866,6 +878,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
       audioCurrentSec,
       audioUrl,
       effectivePlaying,
+      handlePauseMedia,
       handleSeekMedia,
       handleToggleMute,
       handleTogglePlayPause,

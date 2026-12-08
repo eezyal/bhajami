@@ -70,7 +70,7 @@ const SUBMISSION_OPTIONS: Array<{
 ];
 
 const SCRIPT_CHOICES = [
-  'Devanagari (Hindi / Sanskrit)',
+  'Devanagari (Hindi / Sanskrit / Marathi / Nepali)',
   'Sanskrit / Hindi (Roman)',
   'Telugu',
   'Tamil',
@@ -81,6 +81,7 @@ const SCRIPT_CHOICES = [
   'Odia',
   'Gurmukhi (Punjabi)',
   'Marathi',
+  'Nepali',
   'Assamese',
   'English',
   'Spanish',
@@ -148,7 +149,7 @@ export function SuggestCorrectionDialog({
   const [step, setStep] = useState<'edit' | 'summary'>('edit');
   const [mode, setMode] = useState<SubmissionType>(initialMode);
   const [lyricsText, setLyricsText] = useState('');
-  const [altScript, setAltScript] = useState('Devanagari (Hindi / Sanskrit)');
+  const [altScript, setAltScript] = useState(scriptKindToFormChoice('devanagari'));
   const [altScriptKind, setAltScriptKind] = useState('');
 
   // Metadata fields (all optional on Change Request / Add Bhajan)
@@ -236,7 +237,7 @@ export function SuggestCorrectionDialog({
       ? scriptKindToFormChoice(requestedNonRoman)
       : !hasAuthenticLyrics(bhajan, romanSet?.lines)
         ? 'Sanskrit / Hindi (Roman)'
-        : 'Devanagari (Hindi / Sanskrit)';
+        : scriptKindToFormChoice('devanagari');
     setAltScript(nextAltChoice);
 
     if (resolvedMode === 'alternate_lyrics' && bhajan) {

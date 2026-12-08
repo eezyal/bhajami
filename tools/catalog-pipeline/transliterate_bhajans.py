@@ -646,7 +646,7 @@ def build_transliteration_prompt(batch_items: Sequence[Mapping[str, Any]]) -> st
         for item in batch_items
     ]
     return (
-        "You are an expert Indian languages scholar specializing in Sathya Sai Baba devotional bhajans across Sanskrit, Hindi, Tamil, Telugu, Kannada, Malayalam, Marathi, Gujarati, Bengali, and Punjabi.\n"
+        "You are an expert Indian languages scholar specializing in Sathya Sai Baba devotional bhajans across Sanskrit, Hindi, Tamil, Telugu, Kannada, Malayalam, Marathi, Nepali, Gujarati, Bengali, and Punjabi.\n"
         "Transliterate each bhajan's informal Romanized `lines` array line-by-line into accurate Devanagari script (the canonical Indic master script used to derive regional Indian scripts).\n\n"
         "Strict rules:\n"
         "1. Preserve the EXACT number of lines per bhajan — never merge, split, or omit lines.\n"

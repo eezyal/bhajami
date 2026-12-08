@@ -191,7 +191,7 @@ function buildVoiceTranscribePrompt(
   const langLine = cleanLangHint ? `Speaker locale hint: ${cleanLangHint}.\n` : '';
   return (
     'You are an expert speech recognizer for a Sathya Sai Baba devotional bhajan catalog (bhaJamISai).\n' +
-    'Listen carefully to this short voice command (which may mix English commands with Sanskrit, Hindi, Telugu, Tamil, Kannada, Malayalam, Marathi, Gujarati, Bengali, Punjabi, or Japanese devotional words).\n' +
+    'Listen carefully to this short voice command (which may mix English commands with Sanskrit, Hindi, Telugu, Tamil, Kannada, Malayalam, Marathi, Nepali, Gujarati, Bengali, Punjabi, or Japanese devotional words).\n' +
     langLine +
     `Known deities: ${hints.deities.join(', ')}.\n` +
     `Known ragas: ${hints.ragas.join(', ')}.\n\n` +

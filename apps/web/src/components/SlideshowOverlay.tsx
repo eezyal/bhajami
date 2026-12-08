@@ -98,6 +98,12 @@ interface SlideshowOverlayProps {
   onSelectRecording?: (bhajanId: string, recordingId: string) => void;
   autoplayBlocked?: boolean;
   sketchPool?: readonly DevotionalSketchAsset[];
+  projectorWindowActive?: boolean;
+  onOpenProjectorWindow?: () => void;
+  explicitNextEntry?: BhajanIndexEntry | null;
+  onQueueNextEntry?: (entry: BhajanIndexEntry) => void;
+  onClearQueuedNext?: () => void;
+  onProjectEntryNow?: (entry: BhajanIndexEntry) => void;
 }
 
 export function SlideshowOverlay({
@@ -133,6 +139,12 @@ export function SlideshowOverlay({
   onSelectRecording,
   autoplayBlocked = false,
   sketchPool,
+  projectorWindowActive = false,
+  onOpenProjectorWindow,
+  explicitNextEntry = null,
+  onQueueNextEntry,
+  onClearQueuedNext,
+  onProjectEntryNow,
   initialDualScript,
   initialAspectRatio,
   initialShowMeaning,
@@ -140,6 +152,7 @@ export function SlideshowOverlay({
   const containerRef = useRef<HTMLDivElement>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const lastBroadcastPayloadRef = useRef<SlideshowBroadcastPayload | null>(null);
+  const quickInsertInputRef = useRef<HTMLInputElement>(null);
 
   const [deckItems, setDeckItems] = useState<SetlistItem[]>(() => [...items]);
   const [slideIndex, setSlideIndex] = useState(0);
@@ -155,6 +168,7 @@ export function SlideshowOverlay({
   const [versionsModalOpen, setVersionsModalOpen] = useState(false);
   const [lineupDrawerOpen, setLineupDrawerOpen] = useState(false);
   const [quickInsertQuery, setQuickInsertQuery] = useState('');
+  const [explicitDeckNextIds, setExplicitDeckNextIds] = useState<string[]>([]);
   const [cachedCount, setCachedCount] = useState(0);
   const [viewport, setViewport] = useState({ width: 1280, height: 800 });
   const [aspectRatio, setAspectRatio] = useState<ProjectorAspectRatio>('auto');
@@ -469,6 +483,27 @@ export function SlideshowOverlay({
   const nextTitle = nextCue?.title ?? null;
   const nextCueText = formatSlideshowNextCueText(nextCue, nextTitle);
 
+  const nextDeckItem = !followStream && safeIdx + 1 < deckItems.length ? deckItems[safeIdx + 1] : null;
+  const nextDeckKey = nextDeckItem ? nextDeckItem.slotId || nextDeckItem.bhajanId : '';
+  const explicitNextDeckKey =
+    !followStream && nextDeckKey && explicitDeckNextIds.includes(nextDeckKey);
+  const hasExplicitNext = followStream
+    ? Boolean(explicitNextEntry)
+    : Boolean(nextCue && (sessionMode || explicitNextDeckKey));
+  const broadcastNextCue: SlideshowNextCue | null = followStream
+    ? explicitNextEntry
+      ? { title: explicitNextEntry.title }
+      : null
+    : hasExplicitNext
+      ? nextCue
+      : null;
+  const broadcastNextTitle = broadcastNextCue?.title ?? null;
+  const footerNextHint = hasExplicitNext
+    ? formatSlideshowNextCueText(broadcastNextCue, broadcastNextTitle)
+    : projectorWindowActive
+      ? null
+      : nextCueText;
+
   const activeScriptPrefKey = activeItem?.preferredScript ?? preferredScript;
   const slideKey = slide
     ? `${slide.bhajanId}:${slide.lyricsSets.length}:${activeScriptPrefKey}`
@@ -656,8 +691,9 @@ export function SlideshowOverlay({
       slideIndex: safeIdx,
       totalSlides: followStream ? 1 : deckItems.length,
       slide,
-      nextTitle,
-      nextCue,
+      nextTitle: broadcastNextTitle,
+      nextCue: broadcastNextCue,
+      showNextCue: hasExplicitNext,
       activeScriptIdx: safeScriptIdx,
       dualScript,
       secondScriptIdx: secondaryScriptIdx,
@@ -683,14 +719,15 @@ export function SlideshowOverlay({
   }, [
     aspectRatio,
     blackout,
+    broadcastNextCue,
+    broadcastNextTitle,
     deckItems.length,
     dualScript,
     followStream,
     fontSizePx,
+    hasExplicitNext,
     isPlaying,
     meaningModalOpen,
-    nextCue,
-    nextTitle,
     open,
     preferredPitchVoice,
     projectorSketch,
@@ -723,12 +760,21 @@ export function SlideshowOverlay({
       setSlideIndex(wrapped);
       const targetItem = deckItems[wrapped];
       const targetEntry = targetItem ? entryMap.get(targetItem.bhajanId) : undefined;
-      if (!sessionMode && targetEntry && onPlaySlideEntry) {
+      if (!sessionMode && !projectorWindowActive && targetEntry && onPlaySlideEntry) {
         onPlaySlideEntry(targetEntry);
       }
     },
-    [deckItems, entryMap, onPlaySlideEntry, sessionMode],
+    [deckItems, entryMap, onPlaySlideEntry, projectorWindowActive, sessionMode],
   );
+
+  useEffect(() => {
+    if (lineupDrawerOpen) {
+      const timer = window.setTimeout(() => {
+        quickInsertInputRef.current?.focus();
+      }, 40);
+      return () => window.clearTimeout(timer);
+    }
+  }, [lineupDrawerOpen]);
 
   const insertNextInDeck = useCallback(
     (newItem: SetlistItem, jumpImmediately = false) => {
@@ -751,7 +797,7 @@ export function SlideshowOverlay({
   const quickInsertResults = useMemo(() => {
     const q = quickInsertQuery.trim();
     if (!q) return [];
-    return searchBhajanIndexEntries(catalogEntries, q, { limit: 6 }).results.map((r) => r.entry);
+    return searchBhajanIndexEntries(catalogEntries, q, { limit: 8 }).results.map((r) => r.entry);
   }, [catalogEntries, quickInsertQuery]);
 
   const toggleFullscreen = useCallback(() => {
@@ -764,13 +810,17 @@ export function SlideshowOverlay({
   }, []);
 
   const openProjectorWindow = useCallback(() => {
+    if (onOpenProjectorWindow) {
+      onOpenProjectorWindow();
+      return;
+    }
     if (typeof window === 'undefined') return;
     window.open(
       '/slideshow/projector',
       'bhajami-projector',
       'noopener=no,width=1280,height=720',
     );
-  }, []);
+  }, [onOpenProjectorWindow]);
 
   const canStepDeck = followStream ? Boolean(onPrevTrack && onNextTrack) : deckItems.length > 1;
   const canStepSlides = canStepDeck || totalParts > 1;
@@ -866,6 +916,9 @@ export function SlideshowOverlay({
       } else if (lower === 'f') {
         event.preventDefault();
         toggleFullscreen();
+      } else if (lower === 'q') {
+        event.preventDefault();
+        setLineupDrawerOpen((v) => !v);
       } else if (event.key === '+' || event.key === '=') {
         event.preventDefault();
         setFontOffset((v) => Math.min(20, v + 2));
@@ -1064,10 +1117,44 @@ export function SlideshowOverlay({
       />
     ) : null;
 
+  const lineupDrawerTitle =
+    !followStream && (deckItems.length > 1 || alternates.length > 0 || sessionMode)
+      ? `Queue Next & Lineup (${deckItems.length})`
+      : 'Search & Queue Next Bhajan';
+
+  const queuedNextCallout = followStream
+    ? explicitNextEntry
+      ? {
+          title: explicitNextEntry.title,
+          meta: [explicitNextEntry.deity, explicitNextEntry.ragaName].filter(Boolean).join(' · '),
+          onProjectNow: () => {
+            onProjectEntryNow?.(explicitNextEntry);
+            setLineupDrawerOpen(false);
+          },
+          onClear: () => onClearQueuedNext?.(),
+        }
+      : null
+    : hasExplicitNext && broadcastNextTitle && nextDeckItem
+      ? {
+          title: broadcastNextTitle,
+          meta: [nextDeckItem.deity, nextDeckItem.ragaName].filter(Boolean).join(' · '),
+          onProjectNow: () => {
+            setSlideIndex(safeIdx + 1);
+            setLineupDrawerOpen(false);
+          },
+          onClear: !sessionMode
+            ? () => {
+                setDeckItems((prev) => prev.filter((_, idx) => idx !== safeIdx + 1));
+                setExplicitDeckNextIds((prev) => prev.filter((id) => id !== nextDeckKey));
+              }
+            : undefined,
+        }
+      : null;
+
   const lineupDrawerEl = lineupDrawerOpen ? (
-    <aside className="slideshow-lineup-drawer" aria-label="Session Lineup and Quick Insert">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <strong>Lineup &amp; Quick Jump ({deckItems.length})</strong>
+    <aside className="slideshow-lineup-drawer" aria-label="Search Queue Next and Lineup">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+        <strong>{lineupDrawerTitle}</strong>
         <button
           type="button"
           className="btn btn-sm"
@@ -1076,34 +1163,154 @@ export function SlideshowOverlay({
           ✕
         </button>
       </div>
-      <div style={{ display: 'grid', gap: '0.35rem' }}>
-        {deckItems.map((it, idx) => {
-          const entry = entryMap.get(it.bhajanId);
-          const title = entry?.title || it.titleFallback || it.bhajanId;
-          const isCur = idx === safeIdx;
-          return (
+
+      {queuedNextCallout && (
+        <div className="slideshow-queued-next-card">
+          <div className="slideshow-queued-next-label">Next in Projector</div>
+          <div className="slideshow-queued-next-title">{queuedNextCallout.title}</div>
+          {queuedNextCallout.meta && (
+            <div className="slideshow-queued-next-meta">{queuedNextCallout.meta}</div>
+          )}
+          <div className="slideshow-queue-result-actions">
             <button
-              key={`${it.slotId || it.bhajanId}-${idx}`}
               type="button"
-              className={`btn btn-sm${isCur ? ' btn-primary' : ''}`}
-              style={{ justifyContent: 'flex-start', textAlign: 'left', flexDirection: 'column', alignItems: 'flex-start', gap: '0.1rem' }}
-              onClick={() => {
-                setSlideIndex(idx);
-                setLineupDrawerOpen(false);
-              }}
+              className="btn btn-sm btn-primary"
+              onClick={queuedNextCallout.onProjectNow}
             >
-              <span>
-                {idx + 1}. {title}
-              </span>
-              {(it.singerLabel || it.customPitch) && (
-                <span style={{ fontSize: '0.72rem', opacity: 0.85 }}>
-                  {[it.singerLabel, it.customPitch].filter(Boolean).join(' · ')}
-                </span>
-              )}
+              Project Now
             </button>
-          );
-        })}
+            {queuedNextCallout.onClear && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={queuedNextCallout.onClear}
+              >
+                Clear Next
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div>
+        <strong style={{ fontSize: '0.84rem', display: 'block', marginBottom: '0.35rem' }}>
+          Search Catalog to Queue Next or Project
+        </strong>
+        <input
+          ref={quickInsertInputRef}
+          type="search"
+          className="input-control"
+          placeholder="Search bhajan, raga, or deity…"
+          value={quickInsertQuery}
+          onChange={(e) => setQuickInsertQuery(e.target.value)}
+        />
+        {quickInsertResults.length > 0 && (
+          <div style={{ display: 'grid', gap: '0.4rem', marginTop: '0.45rem' }}>
+            {quickInsertResults.map((entry) => {
+              const subtitle = [entry.deity, entry.ragaName, entry.tempo]
+                .filter((v) => v && v.toLowerCase() !== 'unspecified')
+                .join(' · ');
+              return (
+                <div key={`qi-${entry.id}`} className="slideshow-queue-result-row">
+                  <div className="slideshow-queue-result-info">
+                    <div className="slideshow-queue-result-title">{entry.title}</div>
+                    {subtitle && (
+                      <div className="slideshow-queue-result-meta">{subtitle}</div>
+                    )}
+                  </div>
+                  <div className="slideshow-queue-result-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={() => {
+                        if (followStream) {
+                          onQueueNextEntry?.(entry);
+                        } else {
+                          insertNextInDeck(
+                            {
+                              bhajanId: entry.id,
+                              titleFallback: entry.title,
+                              deity: entry.deity,
+                              ragaName: entry.ragaName,
+                              beat: entry.beat,
+                              tempo: entry.tempo,
+                            },
+                            false,
+                          );
+                          setExplicitDeckNextIds((prev) =>
+                            prev.includes(entry.id) ? prev : [...prev, entry.id],
+                          );
+                        }
+                        setQuickInsertQuery('');
+                        setLineupDrawerOpen(false);
+                      }}
+                    >
+                      + Queue Next
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        if (followStream && onProjectEntryNow) {
+                          onProjectEntryNow(entry);
+                        } else {
+                          insertNextInDeck(
+                            {
+                              bhajanId: entry.id,
+                              titleFallback: entry.title,
+                              deity: entry.deity,
+                              ragaName: entry.ragaName,
+                              beat: entry.beat,
+                              tempo: entry.tempo,
+                            },
+                            true,
+                          );
+                        }
+                        setQuickInsertQuery('');
+                        setLineupDrawerOpen(false);
+                      }}
+                    >
+                      Project Now
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
+
+      {!followStream && deckItems.length > 0 && (
+        <div style={{ display: 'grid', gap: '0.35rem', borderTop: '1px solid var(--border)', paddingTop: '0.55rem' }}>
+          <strong style={{ fontSize: '0.84rem' }}>Current Deck ({deckItems.length})</strong>
+          {deckItems.map((it, idx) => {
+            const entry = entryMap.get(it.bhajanId);
+            const title = entry?.title || it.titleFallback || it.bhajanId;
+            const isCur = idx === safeIdx;
+            return (
+              <button
+                key={`${it.slotId || it.bhajanId}-${idx}`}
+                type="button"
+                className={`btn btn-sm${isCur ? ' btn-primary' : ''}`}
+                style={{ justifyContent: 'flex-start', textAlign: 'left', flexDirection: 'column', alignItems: 'flex-start', gap: '0.1rem' }}
+                onClick={() => {
+                  setSlideIndex(idx);
+                  setLineupDrawerOpen(false);
+                }}
+              >
+                <span>
+                  {idx + 1}. {title}
+                </span>
+                {(it.singerLabel || it.customPitch) && (
+                  <span style={{ fontSize: '0.72rem', opacity: 0.85 }}>
+                    {[it.singerLabel, it.customPitch].filter(Boolean).join(' · ')}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {alternates.length > 0 && (
         <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.55rem' }}>
@@ -1131,48 +1338,6 @@ export function SlideshowOverlay({
           </div>
         </div>
       )}
-
-      <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.55rem' }}>
-        <strong style={{ fontSize: '0.84rem', display: 'block', marginBottom: '0.3rem' }}>
-          + Quick-Insert Impromptu Bhajan
-        </strong>
-        <input
-          type="search"
-          className="input-control"
-          placeholder="Search catalog to insert & project…"
-          value={quickInsertQuery}
-          onChange={(e) => setQuickInsertQuery(e.target.value)}
-        />
-        {quickInsertResults.length > 0 && (
-          <div style={{ display: 'grid', gap: '0.25rem', marginTop: '0.35rem' }}>
-            {quickInsertResults.map((entry) => (
-              <button
-                key={`qi-${entry.id}`}
-                type="button"
-                className="btn btn-sm"
-                style={{ justifyContent: 'flex-start', textAlign: 'left' }}
-                onClick={() => {
-                  insertNextInDeck(
-                    {
-                      bhajanId: entry.id,
-                      titleFallback: entry.title,
-                      deity: entry.deity,
-                      ragaName: entry.ragaName,
-                      beat: entry.beat,
-                      tempo: entry.tempo,
-                    },
-                    true,
-                  );
-                  setQuickInsertQuery('');
-                  setLineupDrawerOpen(false);
-                }}
-              >
-                + {entry.title} {entry.ragaName ? `(${entry.ragaName})` : ''}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
     </aside>
   ) : null;
 
@@ -1543,6 +1708,9 @@ export function SlideshowOverlay({
             {allReady ? `Offline Ready · ${uniqueCount}/${uniqueCount}` : `Caching ${cachedCount}/${uniqueCount}…`}
           </span>
           {sessionMode && <span className="badge">Live Hall Mode (Audio Off)</span>}
+          {!sessionMode && projectorWindowActive && (
+            <span className="badge badge-verified">Projector Window · Audio Off</span>
+          )}
         </div>
 
         <div className="slideshow-topbar-controls">
@@ -1651,22 +1819,22 @@ export function SlideshowOverlay({
 
           <button
             type="button"
-            className="btn btn-sm"
+            className={`btn btn-sm${projectorWindowActive ? ' btn-primary' : ''}`}
             onClick={openProjectorWindow}
-            title="Open second distraction-free window for HDMI projector"
+            title="Open second distraction-free window for HDMI projector (keeps audio off)"
           >
             Projector Window
           </button>
 
-          {showLineupButton && (
-            <button
-              type="button"
-              className={`btn btn-sm${lineupDrawerOpen ? ' btn-primary' : ''}`}
-              onClick={() => setLineupDrawerOpen((v) => !v)}
-            >
-              ☰ Lineup
-            </button>
-          )}
+          <button
+            type="button"
+            className={`btn btn-sm${lineupDrawerOpen ? ' btn-primary' : ''}`}
+            aria-expanded={lineupDrawerOpen}
+            onClick={() => setLineupDrawerOpen((v) => !v)}
+            title="Search catalog to queue the next bhajan or jump immediately (Q)"
+          >
+            {showLineupButton ? '☰ Queue / Lineup' : '🔍 Queue Next'}
+          </button>
 
           {onShareDeck && (
             <button
@@ -1876,7 +2044,10 @@ export function SlideshowOverlay({
             )}
           </div>
           <div className="slideshow-next-hint">
-            {nextCueText || 'Esc Close · B Blackout · +/- Size · F Fullscreen'}
+            {footerNextHint ||
+              (projectorWindowActive
+                ? 'Queue Next (Q) · Esc Close · B Blackout · +/- Size · F Fullscreen'
+                : 'Esc Close · B Blackout · +/- Size · F Fullscreen')}
           </div>
         </footer>
       )}

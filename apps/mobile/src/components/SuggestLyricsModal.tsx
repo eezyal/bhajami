@@ -32,7 +32,7 @@ import { buildMobileWriteSecurityHeaders } from '../lib/mobile-integrity';
 
 const MOBILE_SCRIPT_OPTIONS = [
   'Sanskrit / Hindi (Roman)',
-  'Devanagari (Hindi / Sanskrit)',
+  'Devanagari (Hindi / Sanskrit / Marathi / Nepali)',
   'Telugu',
   'Tamil',
   'Kannada',
@@ -124,7 +124,7 @@ export function SuggestLyricsModal({
     const nextScriptChoice = requestedNonRoman
       ? scriptKindToFormChoice(requestedNonRoman)
       : resolvedMode === 'alternate_lyrics'
-        ? 'Devanagari (Hindi / Sanskrit)'
+        ? scriptKindToFormChoice('devanagari')
         : hasExisting
           ? romanSet?.language || 'Sanskrit / Hindi (Roman)'
           : 'Sanskrit / Hindi (Roman)';
@@ -165,7 +165,7 @@ export function SuggestLyricsModal({
       const nextChoice =
         initialScript && initialScript !== 'roman'
           ? scriptKindToFormChoice(initialScript)
-          : 'Devanagari (Hindi / Sanskrit)';
+          : scriptKindToFormChoice('devanagari');
       setScript(nextChoice);
       const targetSet = bhajan
         ? findResolvedLyricsSetForScript(bhajan, mapScriptLabelToKind(nextChoice) ?? nextChoice)

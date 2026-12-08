@@ -41,7 +41,7 @@ export interface LyricsScriptOption {
 export const LYRICS_SCRIPT_OPTIONS: ReadonlyArray<LyricsScriptOption> = [
   { value: 'auto', label: 'Auto (Roman / Default First)', shortLabel: 'Auto', nativeLabel: 'Auto' },
   { value: 'roman', label: 'Roman (English transliteration)', shortLabel: 'Roman', nativeLabel: 'Roman' },
-  { value: 'devanagari', label: 'Hindi / Sanskrit (देवनागरी)', shortLabel: 'हिन्दी', nativeLabel: 'देवनागरी' },
+  { value: 'devanagari', label: 'Devanagari · Hindi / Sanskrit / Marathi / Nepali (देवनागरी)', shortLabel: 'देवनागरी', nativeLabel: 'देवनागरी' },
   { value: 'telugu', label: 'Telugu (తెలుగు)', shortLabel: 'తెలుగు', nativeLabel: 'తెలుగు' },
   { value: 'tamil', label: 'Tamil (தமிழ்)', shortLabel: 'தமிழ்', nativeLabel: 'தமிழ்' },
   { value: 'kannada', label: 'Kannada (ಕನ್ನಡ)', shortLabel: 'ಕನ್ನಡ', nativeLabel: 'ಕನ್ನಡ' },
@@ -54,7 +54,7 @@ export const LYRICS_SCRIPT_OPTIONS: ReadonlyArray<LyricsScriptOption> = [
 ];
 
 const SCRIPT_DISPLAY_MAP: Record<string, { full: string; short: string }> = {
-  devanagari: { full: 'हिन्दी (Devanagari)', short: 'हिन्दी' },
+  devanagari: { full: 'देवनागरी (Hindi / Marathi / Nepali)', short: 'देवनागरी' },
   telugu: { full: 'తెలుగు (Telugu)', short: 'తెలుగు' },
   tamil: { full: 'தமிழ் (Tamil)', short: 'தமிழ்' },
   kannada: { full: 'ಕನ್ನಡ (Kannada)', short: 'ಕನ್ನಡ' },
@@ -94,7 +94,7 @@ export function formatLyricsSetLabel(
     if (/^variation$/i.test(lang)) {
       return mode === 'short' ? 'Roman (Alt)' : 'Roman · Alternate Wording';
     }
-    if (/^(tamil|telugu|kannada|malayalam|marathi|gujarati|bengali|punjabi|assamese|odia|oriya)$/i.test(lang)) {
+    if (/^(tamil|telugu|kannada|malayalam|marathi|nepali|gujarati|bengali|punjabi|assamese|odia|oriya)$/i.test(lang)) {
       return mode === 'short' ? 'Roman' : `Roman (${lang})`;
     }
     return mode === 'short' ? lang.slice(0, 10) : lang;
@@ -146,7 +146,7 @@ export function mapScriptLabelToKind(scriptLabel?: string | null): LyricsScriptK
 
 const SCRIPT_KIND_FORM_CHOICES: Record<LyricsScriptKind, string> = {
   roman: 'Sanskrit / Hindi (Roman)',
-  devanagari: 'Devanagari (Hindi / Sanskrit)',
+  devanagari: 'Devanagari (Hindi / Sanskrit / Marathi / Nepali)',
   telugu: 'Telugu',
   tamil: 'Tamil',
   kannada: 'Kannada',

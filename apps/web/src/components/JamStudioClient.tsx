@@ -54,6 +54,7 @@ import {
   resolveRecentlyPlayedEntries,
   sanitizeSyncedUserPreferences,
   searchBhajanIndexEntries,
+  SLIDESHOW_BROADCAST_CHANNEL,
   toggleBhajanInSetlist,
   VALID_LYRICS_SCRIPT_KINDS,
   VOICE_RECOGNITION_LANG_OPTIONS,
@@ -69,6 +70,7 @@ import {
   type PreferredScriptPreference,
   type SetlistItem,
   type ShareViewState,
+  type SlideshowBroadcastMessage,
   type StreamLanguageFilter,
   type StreamMediaMode,
   type StreamModeKind,
@@ -532,6 +534,10 @@ export function JamStudioClient({
   const lastProfilePullAtRef = useRef(0);
   const [miniDockFlashToken, setMiniDockFlashToken] = useState(0);
   const [queueToast, setQueueToast] = useState<string | null>(null);
+  const [projectorWindowActive, setProjectorWindowActive] = useState(false);
+  const projectorWindowActiveRef = useRef(false);
+  projectorWindowActiveRef.current = projectorWindowActive;
+  const projectorWinRef = useRef<Window | null>(null);
   const streamViewRef = useRef<StreamRadioViewHandle>(null);
   const homeSearchInputRef = useRef<HTMLInputElement>(null);
   const prefetchingIdsRef = useRef<Set<string>>(new Set());
@@ -2243,9 +2249,57 @@ export function JamStudioClient({
     URL.revokeObjectURL(url);
   }, [recentlyPlayedIds]);
 
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel(SLIDESHOW_BROADCAST_CHANNEL);
+    const onMessage = (event: MessageEvent<SlideshowBroadcastMessage>) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'PROJECTOR_OPENED' || msg.type === 'REQUEST_STATE') {
+        setProjectorWindowActive(true);
+        streamViewRef.current?.pause();
+      } else if (msg.type === 'PROJECTOR_CLOSED') {
+        projectorWinRef.current = null;
+        setProjectorWindowActive(false);
+      }
+    };
+    channel.addEventListener('message', onMessage);
+    return () => {
+      channel.removeEventListener('message', onMessage);
+      channel.close();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!projectorWindowActive) return;
+    streamViewRef.current?.pause();
+    const timer = window.setInterval(() => {
+      if (projectorWinRef.current && projectorWinRef.current.closed) {
+        projectorWinRef.current = null;
+        setProjectorWindowActive(false);
+      }
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [projectorWindowActive]);
+
+  const handleOpenProjectorWindow = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    streamViewRef.current?.pause();
+    setProjectorWindowActive(true);
+    const win = window.open(
+      '/slideshow/projector',
+      'bhajami-projector',
+      'noopener=no,width=1280,height=720',
+    );
+    if (win) {
+      projectorWinRef.current = win;
+    }
+  }, []);
+
   const playEntryInStream = useCallback(
-    (entry: BhajanIndexEntry, options?: { openPlayer?: boolean }) => {
+    (entry: BhajanIndexEntry, options?: { openPlayer?: boolean; silent?: boolean }) => {
       pinnedDeepLinkEntryRef.current = null;
+      const keepSilent = Boolean(options?.silent || projectorWindowActiveRef.current);
       if (
         streamSessionActiveRef.current &&
         activeViewRef.current !== 'stream' &&
@@ -2253,13 +2307,20 @@ export function JamStudioClient({
         activeStreamEntryRef.current?.id === entry.id
       ) {
         setMiniDockFlashToken((t) => t + 1);
-        if (!streamEffectivePlayingRef.current) {
+        if (keepSilent) {
+          streamViewRef.current?.pause();
+          showQueueToast(`Projecting "${entry.title}" (Audio Off)`);
+        } else if (!streamEffectivePlayingRef.current) {
           streamViewRef.current?.togglePlayPause();
           showQueueToast(`Resumed "${entry.title}" in mini player`);
         } else {
           showQueueToast(`Already playing "${entry.title}" in mini player`);
         }
         return;
+      }
+
+      if (keepSilent) {
+        streamViewRef.current?.pause();
       }
 
       void prefetchBhajanDetail(entry.id);
@@ -2285,6 +2346,11 @@ export function JamStudioClient({
       setStreamSessionActive(true);
       if (options?.openPlayer) {
         setActiveView('stream');
+      }
+      if (keepSilent) {
+        queueMicrotask(() => {
+          streamViewRef.current?.pause();
+        });
       }
     },
     [prefetchBhajanDetail, showQueueToast],
@@ -2345,7 +2411,10 @@ export function JamStudioClient({
       }));
       const target = entries[Math.max(0, Math.min(entries.length - 1, initialIdx))];
       if (target) {
-        playEntryInStream(target, { openPlayer: false });
+        playEntryInStream(target, {
+          openPlayer: false,
+          silent: projectorWindowActiveRef.current,
+        });
       }
       setSlideshowState({
         open: true,
@@ -2365,7 +2434,10 @@ export function JamStudioClient({
         (e) => e.id === targetItem?.bhajanId || e.slug === targetItem?.bhajanId,
       );
       if (matched) {
-        playEntryInStream(matched, { openPlayer: false });
+        playEntryInStream(matched, {
+          openPlayer: false,
+          silent: projectorWindowActiveRef.current,
+        });
       }
       setSlideshowState({
         open: true,
@@ -2391,7 +2463,10 @@ export function JamStudioClient({
 
   const handleQuickProject = useCallback(
     (entry: BhajanIndexEntry) => {
-      playEntryInStream(entry, { openPlayer: false });
+      playEntryInStream(entry, {
+        openPlayer: false,
+        silent: projectorWindowActiveRef.current,
+      });
       setSlideshowState({
         open: true,
         deckTitle: tempPlaylistRef.current?.label || entry.title,
@@ -4504,7 +4579,7 @@ export function JamStudioClient({
             playingFromUserQueue={Boolean(activeUserEntry)}
             likedSet={likedSet}
             canLike={isSignedInAccount}
-            autoPlay={streamAutoPlay}
+            autoPlay={streamAutoPlay && !projectorWindowActive}
             onToggleAutoPlay={() => setStreamAutoPlay((v) => !v)}
             onToggleLike={handleToggleLike}
             onPrev={() => handleAdvanceStream(-1)}
@@ -5394,7 +5469,27 @@ export function JamStudioClient({
         }}
         onSeek={(nextSec) => streamViewRef.current?.seekTo(nextSec)}
         onToggleMute={() => streamViewRef.current?.toggleMute()}
-        onPlaySlideEntry={(entry) => playEntryInStream(entry, { openPlayer: false })}
+        onPlaySlideEntry={(entry) =>
+          playEntryInStream(entry, {
+            openPlayer: false,
+            silent: projectorWindowActiveRef.current,
+          })
+        }
+        projectorWindowActive={projectorWindowActive}
+        onOpenProjectorWindow={handleOpenProjectorWindow}
+        explicitNextEntry={userQueue[0] ?? null}
+        onQueueNextEntry={(entry) => handlePlayNext(entry)}
+        onClearQueuedNext={() => {
+          if (userQueue[0]) {
+            handleRemoveUserQueueItem(userQueue[0].id);
+          }
+        }}
+        onProjectEntryNow={(entry) =>
+          playEntryInStream(entry, {
+            openPlayer: false,
+            silent: projectorWindowActiveRef.current,
+          })
+        }
         followStream={Boolean(slideshowState?.followStream)}
         sessionMode={Boolean(slideshowState?.sessionMode)}
         alternates={slideshowState?.alternates}

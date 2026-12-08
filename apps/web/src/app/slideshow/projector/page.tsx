@@ -37,7 +37,15 @@ export default function ProjectorPage() {
     const channel = new BroadcastChannel(SLIDESHOW_BROADCAST_CHANNEL);
     const onMessage = (event: MessageEvent<SlideshowBroadcastMessage>) => {
       const data = event.data;
-      if (!data || typeof data !== 'object' || data.type === 'REQUEST_STATE') return;
+      if (
+        !data ||
+        typeof data !== 'object' ||
+        data.type === 'REQUEST_STATE' ||
+        data.type === 'PROJECTOR_OPENED' ||
+        data.type === 'PROJECTOR_CLOSED'
+      ) {
+        return;
+      }
       if (data.themeId && typeof document !== 'undefined') {
         document.documentElement.dataset.theme = data.themeId;
       }
@@ -63,11 +71,24 @@ export default function ProjectorPage() {
     };
     channel.addEventListener('message', onMessage);
     try {
+      channel.postMessage({ type: 'PROJECTOR_OPENED' } satisfies SlideshowBroadcastMessage);
       channel.postMessage({ type: 'REQUEST_STATE' } satisfies SlideshowBroadcastMessage);
     } catch {
       // ignore
     }
+    const notifyClosed = () => {
+      try {
+        channel.postMessage({ type: 'PROJECTOR_CLOSED' } satisfies SlideshowBroadcastMessage);
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('pagehide', notifyClosed);
+    window.addEventListener('beforeunload', notifyClosed);
     return () => {
+      window.removeEventListener('pagehide', notifyClosed);
+      window.removeEventListener('beforeunload', notifyClosed);
+      notifyClosed();
       channel.removeEventListener('message', onMessage);
       channel.close();
     };
@@ -375,7 +396,7 @@ export default function ProjectorPage() {
         )}
       </div>
 
-      {(state.nextCue || state.nextTitle) && (
+      {state.showNextCue && (state.nextCue || state.nextTitle) && (
         <footer className="projector-next-footer">
           {formatSlideshowNextCueText(state.nextCue, state.nextTitle)}
         </footer>

@@ -28,6 +28,8 @@ export const DEFAULT_VOICE_RECOGNITION_LANG = 'en-IN';
 export const VOICE_RECOGNITION_LANG_OPTIONS: ReadonlyArray<VoiceRecognitionLangOption> = [
   { code: 'en-IN', label: 'English (India)', shortLabel: 'EN-IN' },
   { code: 'hi-IN', label: 'हिन्दी (Hindi)', shortLabel: 'हिन्दी' },
+  { code: 'mr-IN', label: 'मराठी (Marathi)', shortLabel: 'मराठी' },
+  { code: 'ne-NP', label: 'नेपाली (Nepali)', shortLabel: 'नेपाली' },
   { code: 'te-IN', label: 'తెలుగు (Telugu)', shortLabel: 'తెలుగు' },
   { code: 'ta-IN', label: 'தமிழ் (Tamil)', shortLabel: 'தமிழ்' },
   { code: 'kn-IN', label: 'ಕನ್ನಡ (Kannada)', shortLabel: 'ಕನ್ನಡ' },
@@ -47,6 +49,8 @@ const SCRIPT_SPOKEN_ALIASES: Record<string, PreferredScriptPreference> = {
   devanagari: 'devanagari',
   hindi: 'devanagari',
   sanskrit: 'devanagari',
+  marathi: 'devanagari',
+  nepali: 'devanagari',
   telugu: 'telugu',
   tamil: 'tamil',
   kannada: 'kannada',

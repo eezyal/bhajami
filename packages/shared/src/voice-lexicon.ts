@@ -118,6 +118,7 @@ export const PROTECTED_VOICE_WORDS = new Set<string>([
   'kannada',
   'malayalam',
   'marathi',
+  'nepali',
   'gujarati',
   'bengali',
   'bangla',

@@ -103,11 +103,15 @@ export interface SlideshowBroadcastPayload {
   aspectRatio?: ProjectorAspectRatio;
   slidePartIndex?: number;
   meaningExpanded?: boolean;
+  /** When false, `/slideshow/projector` hides the bottom-right `Next:` bar (e.g., unplanned live sessions before a next bhajan is queued). */
+  showNextCue?: boolean;
 }
 
 export type SlideshowBroadcastMessage =
   | SlideshowBroadcastPayload
-  | { type: 'REQUEST_STATE' };
+  | { type: 'REQUEST_STATE' }
+  | { type: 'PROJECTOR_OPENED' }
+  | { type: 'PROJECTOR_CLOSED' };
 
 function utcNowIso(): string {
   return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');

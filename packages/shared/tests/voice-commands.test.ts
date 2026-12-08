@@ -97,6 +97,14 @@ test('parseVoiceCommand parses script and meaning preferences', () => {
     kind: 'preference',
     preferredScript: 'devanagari',
   });
+  assert.deepEqual(parseVoiceCommand('Switch to Marathi'), {
+    kind: 'preference',
+    preferredScript: 'devanagari',
+  });
+  assert.deepEqual(parseVoiceCommand('Switch to Nepali'), {
+    kind: 'preference',
+    preferredScript: 'devanagari',
+  });
   assert.deepEqual(parseVoiceCommand('Change script to Roman'), {
     kind: 'preference',
     preferredScript: 'roman',
@@ -162,6 +170,8 @@ test('VOICE_RECOGNITION_LANG_OPTIONS defaults to en-IN and includes Indian & Jap
   assert.ok(VOICE_RECOGNITION_LANG_OPTIONS.some((l) => l.code === 'en-IN'));
   assert.ok(VOICE_RECOGNITION_LANG_OPTIONS.some((l) => l.code === 'te-IN'));
   assert.ok(VOICE_RECOGNITION_LANG_OPTIONS.some((l) => l.code === 'hi-IN'));
+  assert.ok(VOICE_RECOGNITION_LANG_OPTIONS.some((l) => l.code === 'mr-IN'));
+  assert.ok(VOICE_RECOGNITION_LANG_OPTIONS.some((l) => l.code === 'ne-NP'));
   assert.ok(VOICE_RECOGNITION_LANG_OPTIONS.some((l) => l.code === 'ja-JP'));
 });
 
