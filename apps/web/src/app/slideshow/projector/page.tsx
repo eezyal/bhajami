@@ -66,6 +66,9 @@ export default function ProjectorPage() {
       if (data.type === 'CLOSED') {
         setState(null);
       } else if (data.type === 'STATE') {
+        if (data.hideSketch && typeof document !== 'undefined') {
+          delete document.documentElement.dataset.sketch;
+        }
         setState(data);
       }
     };
@@ -230,6 +233,12 @@ export default function ProjectorPage() {
     ? state.sketchDarkUrl
     : `/images/sketch/mask-dark-${sketchId}.png`;
 
+  const customImageUrl =
+    typeof state.customImageUrl === 'string' && state.customImageUrl.startsWith('data:image/')
+      ? state.customImageUrl
+      : null;
+  const hideSketch = Boolean(state.hideSketch) && !customImageUrl;
+
   return (
     <main className="projector-viewport">
       <div
@@ -285,20 +294,36 @@ export default function ProjectorPage() {
             } as React.CSSProperties
           }
         >
-          <div className="slideshow-artwork-pane">
-            <div className="slideshow-artwork-medallion slideshow-artwork-medallion-static">
-              <span
-                className="slideshow-artwork-portrait"
-                style={
-                  {
-                    '--projector-sketch-light': `url("${sketchLightUrl}")`,
-                    '--projector-sketch-dark': `url("${sketchDarkUrl}")`,
-                  } as React.CSSProperties
-                }
-                aria-hidden="true"
-              />
+          {!hideSketch && (
+            <div className="slideshow-artwork-pane">
+              <div className="slideshow-artwork-medallion slideshow-artwork-medallion-static">
+                {customImageUrl ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={customImageUrl}
+                    alt={slide.title ? `${slide.title} artwork` : 'Slide artwork'}
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'contain',
+                      borderRadius: '14px',
+                    }}
+                  />
+                ) : (
+                  <span
+                    className="slideshow-artwork-portrait"
+                    style={
+                      {
+                        '--projector-sketch-light': `url("${sketchLightUrl}")`,
+                        '--projector-sketch-dark': `url("${sketchDarkUrl}")`,
+                      } as React.CSSProperties
+                    }
+                    aria-hidden="true"
+                  />
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="slideshow-content-pane">
             {primary && primary.lines.length > 0 && activePage ? (

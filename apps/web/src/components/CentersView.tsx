@@ -82,6 +82,7 @@ interface CentersViewProps {
   initialTeamInviteCode?: string;
   onRequestAuth: () => void;
   onStartImpromptuSession?: () => void;
+  onOpenMakeSlides?: () => void;
   onOpenSlideshow: (
     deckTitle: string,
     items: SetlistItem[],
@@ -106,6 +107,7 @@ export function CentersView({
   initialTeamInviteCode,
   onRequestAuth,
   onStartImpromptuSession,
+  onOpenMakeSlides,
   onOpenSlideshow,
 }: CentersViewProps) {
   const isAdmin = isSessionUserAdmin(user, cloudMode);
@@ -1341,10 +1343,20 @@ export function CentersView({
             </p>
           </div>
           <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-            {onStartImpromptuSession && (
+            {onOpenMakeSlides && (
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
+                onClick={onOpenMakeSlides}
+                title="Build custom bhajan slides with singer, key, theme, and per-slide pictures (no login needed)"
+              >
+                ▤ Make Slides
+              </button>
+            )}
+            {onStartImpromptuSession && (
+              <button
+                type="button"
+                className="btn btn-sm"
                 onClick={onStartImpromptuSession}
                 title="Open a blank live projector console + Om hall window to search and project bhajans on the fly"
               >

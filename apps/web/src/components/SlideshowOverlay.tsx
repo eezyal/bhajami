@@ -22,6 +22,7 @@ import {
   type Bhajan,
   type BhajanIndexEntry,
   type DevotionalSketchAsset,
+  type DevotionalThemeId,
   type PreferredScriptPreference,
   type ProjectorAspectRatio,
   type SetlistItem,
@@ -89,6 +90,7 @@ interface SlideshowOverlayProps {
   initialDualScript?: boolean;
   initialAspectRatio?: ProjectorAspectRatio;
   initialShowMeaning?: boolean;
+  initialThemeId?: DevotionalThemeId | null;
   activeStreamEntry?: BhajanIndexEntry | null;
   upcomingStreamEntries?: readonly BhajanIndexEntry[];
   streamPositionLabel?: string | null;
@@ -150,6 +152,7 @@ export function SlideshowOverlay({
   initialDualScript,
   initialAspectRatio,
   initialShowMeaning,
+  initialThemeId = null,
 }: SlideshowOverlayProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
@@ -158,6 +161,9 @@ export function SlideshowOverlay({
   const impromptuInputRef = useRef<HTMLInputElement>(null);
 
   const [deckItems, setDeckItems] = useState<SetlistItem[]>(() => [...items]);
+  const [overrideThemeId, setOverrideThemeId] = useState<DevotionalThemeId | null>(
+    initialThemeId ?? null,
+  );
   const [slideIndex, setSlideIndex] = useState(0);
   const [slidePartIdx, setSlidePartIdx] = useState(0);
   const [scriptIdx, setScriptIdx] = useState(0);
@@ -233,6 +239,7 @@ export function SlideshowOverlay({
 
   useEffect(() => {
     if (!open) return;
+    setOverrideThemeId(initialThemeId ?? null);
     const bounded = Math.max(0, Math.min(items.length - 1, initialIndex));
     setSlideIndex(bounded);
     setSlidePartIdx(0);
@@ -640,6 +647,24 @@ export function SlideshowOverlay({
 
   const resolvedDeckTitle = streamPositionLabel || deckTitle;
 
+  const slideCustomImageUrl =
+    typeof slide?.customImageDataUrl === 'string' &&
+    slide.customImageDataUrl.startsWith('data:image/')
+      ? slide.customImageDataUrl
+      : null;
+
+  const slideHideSketch = Boolean(slideCustomImageUrl) || slide?.sketchId === 'none';
+
+  const activeSlideSketch = useMemo(() => {
+    if (!slide?.sketchId || slide.sketchId === 'none' || slide.sketchId === 'auto') {
+      return projectorSketch;
+    }
+    const found =
+      effectiveSketchPool.find((s) => s.id === slide.sketchId) ||
+      BUILTIN_DEVOTIONAL_SKETCHES.find((s) => s.id === slide.sketchId);
+    return found ?? projectorSketch;
+  }, [effectiveSketchPool, projectorSketch, slide?.sketchId]);
+
   // Broadcast live slide state to `/slideshow/projector` via BroadcastChannel
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
@@ -687,7 +712,8 @@ export function SlideshowOverlay({
       channelRef.current = channel;
     }
     const themeId =
-      typeof document !== 'undefined' ? document.documentElement.dataset.theme || undefined : undefined;
+      overrideThemeId ||
+      (typeof document !== 'undefined' ? document.documentElement.dataset.theme || undefined : undefined);
     const payload = {
       type: 'STATE',
       deckTitle: resolvedDeckTitle,
@@ -706,9 +732,11 @@ export function SlideshowOverlay({
       isPlaying,
       preferredPitchVoice,
       themeId,
-      sketchId: projectorSketch.id,
-      sketchLightUrl: projectorSketch.lightUrl,
-      sketchDarkUrl: projectorSketch.darkUrl,
+      sketchId: activeSlideSketch.id,
+      sketchLightUrl: activeSlideSketch.lightUrl,
+      sketchDarkUrl: activeSlideSketch.darkUrl,
+      hideSketch: slideHideSketch,
+      customImageUrl: slideCustomImageUrl,
       aspectRatio,
       slidePartIndex: safePartIdx,
       meaningExpanded: meaningModalOpen,
@@ -720,6 +748,7 @@ export function SlideshowOverlay({
       // ignore
     }
   }, [
+    activeSlideSketch,
     aspectRatio,
     blackout,
     broadcastNextCue,
@@ -732,8 +761,8 @@ export function SlideshowOverlay({
     isPlaying,
     meaningModalOpen,
     open,
+    overrideThemeId,
     preferredPitchVoice,
-    projectorSketch,
     resolvedDeckTitle,
     safeIdx,
     safePartIdx,
@@ -741,6 +770,8 @@ export function SlideshowOverlay({
     secondaryScriptIdx,
     showMeaning,
     slide,
+    slideCustomImageUrl,
+    slideHideSketch,
   ]);
 
   useEffect(() => {
@@ -1015,33 +1046,64 @@ export function SlideshowOverlay({
     );
   };
 
-  const renderArtworkMedallion = (sizeOverridePx?: number) => (
-    <div className="slideshow-artwork-pane">
-      <button
-        type="button"
-        className="slideshow-artwork-medallion"
-        style={
-          sizeOverridePx
-            ? ({ '--projector-art-size': `${sizeOverridePx}px` } as React.CSSProperties)
-            : undefined
-        }
-        onClick={() => setProjectorSketch((prev) => pickRandomSketchAsset(effectiveSketchPool, prev.id))}
-        title="Click for another devotional picture"
-        aria-label="Change devotional picture"
-      >
-        <span
-          className="slideshow-artwork-portrait"
+  const renderArtworkMedallion = (sizeOverridePx?: number) => {
+    if (slideHideSketch && !slideCustomImageUrl) {
+      return null;
+    }
+    if (slideCustomImageUrl) {
+      return (
+        <div className="slideshow-artwork-pane">
+          <div
+            className="slideshow-artwork-medallion slideshow-artwork-medallion-static"
+            style={
+              sizeOverridePx
+                ? ({ '--projector-art-size': `${sizeOverridePx}px` } as React.CSSProperties)
+                : undefined
+            }
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={slideCustomImageUrl}
+              alt={slide?.title ? `${slide.title} artwork` : 'Slide artwork'}
+              style={{
+                width: '100%',
+                height: '100%',
+                objectFit: 'contain',
+                borderRadius: '14px',
+              }}
+            />
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="slideshow-artwork-pane">
+        <button
+          type="button"
+          className="slideshow-artwork-medallion"
           style={
-            {
-              '--projector-sketch-light': `url("${projectorSketch.lightUrl}")`,
-              '--projector-sketch-dark': `url("${projectorSketch.darkUrl}")`,
-            } as React.CSSProperties
+            sizeOverridePx
+              ? ({ '--projector-art-size': `${sizeOverridePx}px` } as React.CSSProperties)
+              : undefined
           }
-          aria-hidden="true"
-        />
-      </button>
-    </div>
-  );
+          onClick={() => setProjectorSketch((prev) => pickRandomSketchAsset(effectiveSketchPool, prev.id))}
+          title="Click for another devotional picture"
+          aria-label="Change devotional picture"
+        >
+          <span
+            className="slideshow-artwork-portrait"
+            style={
+              {
+                '--projector-sketch-light': `url("${activeSlideSketch.lightUrl}")`,
+                '--projector-sketch-dark': `url("${activeSlideSketch.darkUrl}")`,
+              } as React.CSSProperties
+            }
+            aria-hidden="true"
+          />
+        </button>
+      </div>
+    );
+  };
 
   const renderLyricLines = (lines: readonly string[], keyPrefix: string) =>
     lines.map((line, i) =>
@@ -1488,6 +1550,7 @@ export function SlideshowOverlay({
         ref={containerRef}
         className={overlayClassName}
         style={forcedStyle}
+        data-theme={overrideThemeId || undefined}
         role="dialog"
         aria-modal="true"
         aria-label={slide ? `Lyrics projection: ${slide.title}` : 'Impromptu Bhajan Session Projector'}

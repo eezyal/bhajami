@@ -65,6 +65,7 @@ import {
   type CatalogStats,
   type DevanagariPackPayload,
   type DevotionalSketchAsset,
+  type DevotionalThemeId,
   type LyricCorrection,
   type LyricsScriptKind,
   type PreferredScriptPreference,
@@ -146,6 +147,7 @@ import {
   recordActivityEvent,
 } from '@/lib/activity-logger';
 import { AppFeedbackDialog } from './AppFeedbackDialog';
+import { MakeSlidesModal } from './MakeSlidesModal';
 import { AddToPlaylistDialog } from './AddToPlaylistDialog';
 import { MyPlaylistsShelf } from './MyPlaylistsShelf';
 import { PlaylistDetailDialog } from './PlaylistDetailDialog';
@@ -427,6 +429,8 @@ export function JamStudioClient({
   const [editingSetlistId, setEditingSetlistId] = useState<string | null>(null);
   const [addToPlaylistEntry, setAddToPlaylistEntry] = useState<BhajanIndexEntry | null>(null);
   const [openPlaylistId, setOpenPlaylistId] = useState<string | null>(null);
+  const [makeSlidesOpen, setMakeSlidesOpen] = useState(false);
+  const [makeSlidesInitialBhajanId, setMakeSlidesInitialBhajanId] = useState<string | null>(null);
   const [saveSetlistDraft, setSaveSetlistDraft] = useState<{
     title: string;
     occasion: string;
@@ -447,6 +451,8 @@ export function JamStudioClient({
     initialDualScript?: boolean;
     initialAspectRatio?: 'auto' | '16:9' | '6:4';
     initialShowMeaning?: boolean;
+    initialThemeId?: DevotionalThemeId | null;
+    initialPreferredScript?: PreferredScriptPreference;
   } | null>(null);
   const [shareStartPosition, setShareStartPosition] = useState<{
     bhajanId: string;
@@ -1775,6 +1781,18 @@ export function JamStudioClient({
         teamInviteCode: teamInviteParam || undefined,
       });
       setActiveView('centers');
+      return;
+    }
+
+    const viewParam = params.get('view')?.trim().toLowerCase();
+    const makeSlidesParam = params.get('makeSlides')?.trim();
+    if (makeSlidesParam || viewParam === 'centers') {
+      urlHydratedRef.current = true;
+      setActiveView('centers');
+      if (makeSlidesParam) {
+        setMakeSlidesInitialBhajanId(makeSlidesParam);
+        setMakeSlidesOpen(true);
+      }
       return;
     }
 
@@ -5022,6 +5040,10 @@ export function JamStudioClient({
             initialSessionId={centerDeepLinkTarget?.sessionId}
             initialTeamInviteCode={centerDeepLinkTarget?.teamInviteCode}
             onRequestAuth={() => setAuthOpen(true)}
+            onOpenMakeSlides={() => {
+              setMakeSlidesInitialBhajanId(null);
+              setMakeSlidesOpen(true);
+            }}
             onStartImpromptuSession={handleStartImpromptuSession}
             onOpenSlideshow={(deckTitle, items, initialIndex = 0, options) =>
               setSlideshowState({
@@ -5486,7 +5508,12 @@ export function JamStudioClient({
         catalogEntries={catalogIndex.entries}
         bhajanCache={bhajanCache}
         ensureDetail={ensureBhajanDetailForSlideshow}
-        preferredScript={urlScriptOverride ?? practicePrefs.preferredScript ?? 'auto'}
+        preferredScript={
+          slideshowState?.initialPreferredScript ??
+          urlScriptOverride ??
+          practicePrefs.preferredScript ??
+          'auto'
+        }
         showMeaningDefault={practicePrefs.showMeaning ?? true}
         preferredPitchVoice={practicePrefs.preferredPitchVoice ?? 'both'}
         isPlaying={streamEffectivePlaying}
@@ -5587,12 +5614,46 @@ export function JamStudioClient({
         initialDualScript={slideshowState?.initialDualScript}
         initialAspectRatio={slideshowState?.initialAspectRatio}
         initialShowMeaning={slideshowState?.initialShowMeaning}
+        initialThemeId={slideshowState?.initialThemeId ?? null}
         onSelectRecording={(bhajanId, recordingId) => {
           setSelectedStreamRecording({ bhajanId, recordingId });
           if (bhajanId !== activeStreamEntry?.id) {
             const target = catalogIndex.entries.find((e) => e.id === bhajanId);
             if (target) playEntryInStream(target, { openPlayer: false });
           }
+        }}
+      />
+
+      <MakeSlidesModal
+        open={makeSlidesOpen}
+        onClose={() => {
+          setMakeSlidesOpen(false);
+          setMakeSlidesInitialBhajanId(null);
+        }}
+        catalogEntries={catalogIndex.entries}
+        bhajanCache={bhajanCache}
+        ensureDetail={fetchAndCacheBhajanDetail}
+        sketchPool={sketchPool}
+        initialBhajanId={makeSlidesInitialBhajanId}
+        defaultThemeId={
+          practicePrefs.theme && practicePrefs.theme !== 'system'
+            ? practicePrefs.theme
+            : DEFAULT_GUEST_THEME_ID
+        }
+        defaultScript={practicePrefs.preferredScript ?? 'roman'}
+        onLaunchSlideshow={(deckTitle, deckItems, opts) => {
+          setMakeSlidesOpen(false);
+          setSlideshowState({
+            open: true,
+            deckTitle,
+            items: deckItems,
+            initialIndex: 0,
+            initialThemeId: opts.themeId,
+            initialDualScript: opts.dualScript,
+            initialAspectRatio: opts.aspectRatio,
+            initialShowMeaning: opts.showMeaning,
+            initialPreferredScript: opts.preferredScript,
+          });
         }}
       />
     </>

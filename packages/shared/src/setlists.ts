@@ -26,6 +26,10 @@ export interface SetlistItem {
   hasThirdSpeed?: boolean;
   customLyrics?: string[];
   customLyricsScript?: string;
+  /** Optional per-slide devotional sketch ID (`'none'` suppresses the artwork medallion). */
+  sketchId?: string | null;
+  /** Optional client-side custom image data URL (`data:image/...`) for this slide. */
+  customImageDataUrl?: string | null;
 }
 
 export interface UserSetlist {
@@ -76,6 +80,8 @@ export interface SlideshowSlide {
   lyricsSets: LyricsSet[];
   meaning?: string;
   loaded: boolean;
+  sketchId?: string | null;
+  customImageDataUrl?: string | null;
 }
 
 export type ProjectorAspectRatio = 'auto' | '16:9' | '6:4';
@@ -100,6 +106,8 @@ export interface SlideshowBroadcastPayload {
   sketchId?: string;
   sketchLightUrl?: string;
   sketchDarkUrl?: string;
+  hideSketch?: boolean;
+  customImageUrl?: string | null;
   aspectRatio?: ProjectorAspectRatio;
   slidePartIndex?: number;
   meaningExpanded?: boolean;
@@ -1409,6 +1417,10 @@ export function buildSlideshowSlide(params: {
     lyricsSets,
     meaning: detail?.meaning ?? undefined,
     loaded: Boolean(detail) || hasCustomLyrics || isCustomUnlisted,
+    ...(item?.sketchId !== undefined ? { sketchId: item.sketchId } : {}),
+    ...(item?.customImageDataUrl !== undefined
+      ? { customImageDataUrl: item.customImageDataUrl }
+      : {}),
   };
 }
 
