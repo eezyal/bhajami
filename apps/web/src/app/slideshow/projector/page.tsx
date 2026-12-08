@@ -191,7 +191,7 @@ export default function ProjectorPage() {
     [activeSlide?.meaning],
   );
 
-  if (!state || !activeSlide) {
+  if (!state) {
     return (
       <main className="projector-viewport">
         <div className="projector-ready">
@@ -207,7 +207,7 @@ export default function ProjectorPage() {
     );
   }
 
-  if (state.blackout) {
+  if (state.blackout || !activeSlide) {
     return (
       <main className="projector-viewport">
         <div className="slideshow-blackout">

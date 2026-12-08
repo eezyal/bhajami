@@ -81,6 +81,7 @@ interface CentersViewProps {
   initialSessionId?: string;
   initialTeamInviteCode?: string;
   onRequestAuth: () => void;
+  onStartImpromptuSession?: () => void;
   onOpenSlideshow: (
     deckTitle: string,
     items: SetlistItem[],
@@ -104,6 +105,7 @@ export function CentersView({
   initialSessionId,
   initialTeamInviteCode,
   onRequestAuth,
+  onStartImpromptuSession,
   onOpenSlideshow,
 }: CentersViewProps) {
   const isAdmin = isSessionUserAdmin(user, cloudMode);
@@ -1339,6 +1341,16 @@ export function CentersView({
             </p>
           </div>
           <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+            {onStartImpromptuSession && (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={onStartImpromptuSession}
+                title="Open a blank live projector console + Om hall window to search and project bhajans on the fly"
+              >
+                ॐ Start Impromptu Bhajan Session
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-sm"

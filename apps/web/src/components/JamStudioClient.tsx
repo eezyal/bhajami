@@ -439,6 +439,7 @@ export function JamStudioClient({
     centerId?: string;
     sessionId?: string;
     isLiveSession?: boolean;
+    impromptuMode?: boolean;
     initialDualScript?: boolean;
     initialAspectRatio?: 'auto' | '16:9' | '6:4';
     initialShowMeaning?: boolean;
@@ -2295,6 +2296,18 @@ export function JamStudioClient({
       projectorWinRef.current = win;
     }
   }, []);
+
+  const handleStartImpromptuSession = useCallback(() => {
+    handleOpenProjectorWindow();
+    setSlideshowState({
+      open: true,
+      deckTitle: 'Impromptu Bhajan Session',
+      items: [],
+      initialIndex: 0,
+      sessionMode: true,
+      impromptuMode: true,
+    });
+  }, [handleOpenProjectorWindow]);
 
   const playEntryInStream = useCallback(
     (entry: BhajanIndexEntry, options?: { openPlayer?: boolean; silent?: boolean }) => {
@@ -4992,6 +5005,7 @@ export function JamStudioClient({
             initialSessionId={centerDeepLinkTarget?.sessionId}
             initialTeamInviteCode={centerDeepLinkTarget?.teamInviteCode}
             onRequestAuth={() => setAuthOpen(true)}
+            onStartImpromptuSession={handleStartImpromptuSession}
             onOpenSlideshow={(deckTitle, items, initialIndex = 0, options) =>
               setSlideshowState({
                 open: true,
@@ -5492,6 +5506,7 @@ export function JamStudioClient({
         }
         followStream={Boolean(slideshowState?.followStream)}
         sessionMode={Boolean(slideshowState?.sessionMode)}
+        impromptuMode={Boolean(slideshowState?.impromptuMode)}
         alternates={slideshowState?.alternates}
         onActiveSlotChange={(slotId) => {
           if (slideshowState?.isLiveSession && slideshowState.centerId && slideshowState.sessionId) {

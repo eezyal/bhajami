@@ -77,6 +77,7 @@ interface SlideshowOverlayProps {
   onPlaySlideEntry?: (entry: BhajanIndexEntry) => void;
   followStream?: boolean;
   sessionMode?: boolean;
+  impromptuMode?: boolean;
   alternates?: readonly SetlistItem[];
   onActiveSlotChange?: (slotId: string | null) => void;
   onShareDeck?: (context: {
@@ -126,6 +127,7 @@ export function SlideshowOverlay({
   onPlaySlideEntry,
   followStream = false,
   sessionMode = false,
+  impromptuMode = false,
   alternates = [],
   onActiveSlotChange,
   onShareDeck,
@@ -153,6 +155,7 @@ export function SlideshowOverlay({
   const channelRef = useRef<BroadcastChannel | null>(null);
   const lastBroadcastPayloadRef = useRef<SlideshowBroadcastPayload | null>(null);
   const quickInsertInputRef = useRef<HTMLInputElement>(null);
+  const impromptuInputRef = useRef<HTMLInputElement>(null);
 
   const [deckItems, setDeckItems] = useState<SetlistItem[]>(() => [...items]);
   const [slideIndex, setSlideIndex] = useState(0);
@@ -690,7 +693,7 @@ export function SlideshowOverlay({
       deckTitle: resolvedDeckTitle,
       slideIndex: safeIdx,
       totalSlides: followStream ? 1 : deckItems.length,
-      slide,
+      slide: slide ?? null,
       nextTitle: broadcastNextTitle,
       nextCue: broadcastNextCue,
       showNextCue: hasExplicitNext,
@@ -699,7 +702,7 @@ export function SlideshowOverlay({
       secondScriptIdx: secondaryScriptIdx,
       showMeaning,
       fontSizePx,
-      blackout,
+      blackout: blackout || !slide,
       isPlaying,
       preferredPitchVoice,
       themeId,
@@ -774,11 +777,21 @@ export function SlideshowOverlay({
       }, 40);
       return () => window.clearTimeout(timer);
     }
-  }, [lineupDrawerOpen]);
+    if (open && impromptuMode && !slide) {
+      const timer = window.setTimeout(() => {
+        impromptuInputRef.current?.focus();
+      }, 60);
+      return () => window.clearTimeout(timer);
+    }
+  }, [impromptuMode, lineupDrawerOpen, open, slide]);
 
   const insertNextInDeck = useCallback(
     (newItem: SetlistItem, jumpImmediately = false) => {
       setDeckItems((prev) => {
+        if (prev.length === 0) {
+          setSlideIndex(0);
+          return [newItem];
+        }
         const next = [...prev];
         const insertAt = Math.min(next.length, safeIdx + 1);
         next.splice(insertAt, 0, newItem);
@@ -787,6 +800,9 @@ export function SlideshowOverlay({
         }
         return next;
       });
+      if (jumpImmediately) {
+        setBlackout(false);
+      }
       if (!newItem.bhajanId.startsWith('custom:')) {
         void ensureDetail(newItem.bhajanId);
       }
@@ -955,16 +971,18 @@ export function SlideshowOverlay({
     setScrubSec(null);
   }, [liveBhajanId, open, playbackProgress?.mediaKind]);
 
-  if (!open || !slide) return null;
+  if (!open || (!slide && !impromptuMode)) return null;
 
   const uniqueCount = followStream
     ? Math.max(1, watchedIdsKey ? watchedIdsKey.split('|').filter(Boolean).length : 1)
-    : new Set(deckItems.map((item) => item.bhajanId)).size;
-  const allReady = cachedCount >= uniqueCount && slide.loaded;
+    : Math.max(1, new Set(deckItems.map((item) => item.bhajanId)).size);
+  const allReady = !slide || (cachedCount >= uniqueCount && slide.loaded);
   const isDeck = followStream || deckItems.length > 1;
   const showLineupButton = !followStream && (deckItems.length > 1 || alternates.length > 0 || sessionMode);
 
-  const renderMetaPills = () => (
+  const renderMetaPills = () => {
+    if (!slide) return null;
+    return (
     <div className="slideshow-meta-row">
       {slide.singerLabel && (
         <span className="badge badge-verified">Lead: {slide.singerLabel}</span>
@@ -994,7 +1012,8 @@ export function SlideshowOverlay({
         </span>
       )}
     </div>
-  );
+    );
+  };
 
   const renderArtworkMedallion = (sizeOverridePx?: number) => (
     <div className="slideshow-artwork-pane">
@@ -1039,7 +1058,7 @@ export function SlideshowOverlay({
     if (!primarySet || primarySet.lines.length === 0 || !activePage) {
       return (
         <div className="slideshow-empty">
-          {slide.loaded ? 'Lyrics are not available for this bhajan yet.' : 'Loading bhajan lyrics…'}
+          {slide?.loaded ? 'Lyrics are not available for this bhajan yet.' : 'Loading bhajan lyrics…'}
         </div>
       );
     }
@@ -1111,7 +1130,7 @@ export function SlideshowOverlay({
   };
 
   const versionsModalEl =
-    liveBhajanId && !liveBhajanId.startsWith('custom:') && onSelectRecording ? (
+    slide && liveBhajanId && !liveBhajanId.startsWith('custom:') && onSelectRecording ? (
       <RecordingVersionsModal
         open={versionsModalOpen}
         onClose={() => setVersionsModalOpen(false)}
@@ -1471,7 +1490,7 @@ export function SlideshowOverlay({
         style={forcedStyle}
         role="dialog"
         aria-modal="true"
-        aria-label={`Lyrics projection: ${slide.title}`}
+        aria-label={slide ? `Lyrics projection: ${slide.title}` : 'Impromptu Bhajan Session Projector'}
       >
       {isCompactMobile ? (
         <header className="slideshow-topbar slideshow-topbar-compact">
@@ -1708,11 +1727,15 @@ export function SlideshowOverlay({
               ? resolvedDeckTitle || 'Live Projector'
               : isDeck
                 ? `${deckTitle} · ${safeIdx + 1}/${deckItems.length}`
-                : 'Big Lyrics View'}
+                : impromptuMode
+                  ? deckTitle || 'Impromptu Session'
+                  : 'Big Lyrics View'}
           </span>
-          <span className="badge badge-verified">
-            {allReady ? `Offline Ready · ${uniqueCount}/${uniqueCount}` : `Caching ${cachedCount}/${uniqueCount}…`}
-          </span>
+          {slide && (
+            <span className="badge badge-verified">
+              {allReady ? `Offline Ready · ${uniqueCount}/${uniqueCount}` : `Caching ${cachedCount}/${uniqueCount}…`}
+            </span>
+          )}
           {sessionMode && <span className="badge">Live Hall Mode (Audio Off)</span>}
           {!sessionMode && projectorWindowActive && (
             <span className="badge badge-verified">Projector Window · Audio Off</span>
@@ -1890,6 +1913,72 @@ export function SlideshowOverlay({
           <div className="slideshow-blackout" aria-label="Blackout pause screen">
             <div className="slideshow-blackout-om">ॐ</div>
             <p className="slideshow-blackout-sub">Om Sai Ram · Press B or click Show Lyrics to resume</p>
+          </div>
+        ) : !slide ? (
+          <div className="slideshow-impromptu-stage">
+            <div className="slideshow-impromptu-card">
+              <div className="slideshow-impromptu-om" aria-hidden="true">ॐ</div>
+              <h1 style={{ margin: 0, fontSize: '1.35rem' }}>Impromptu Bhajan Session</h1>
+              <p className="field-hint" style={{ margin: 0 }}>
+                {projectorWindowActive
+                  ? 'Projector Window is showing Om (Audio Off). Search any bhajan below and click Project Now.'
+                  : 'Open Projector Window for the hall screen, then search any bhajan below to project immediately.'}
+              </p>
+              <input
+                ref={impromptuInputRef}
+                type="search"
+                className="input-control"
+                placeholder="Search bhajan title, raga, deity, or first line…"
+                value={quickInsertQuery}
+                onChange={(e) => setQuickInsertQuery(e.target.value)}
+              />
+              {quickInsertResults.length > 0 && (
+                <div className="slideshow-impromptu-results">
+                  {quickInsertResults.map((entry) => {
+                    const subtitle = [entry.deity, entry.ragaName, entry.tempo]
+                      .filter((v) => v && v.toLowerCase() !== 'unspecified')
+                      .join(' · ');
+                    return (
+                      <div key={`imp-${entry.id}`} className="slideshow-queue-result-row">
+                        <div className="slideshow-queue-result-info">
+                          <div className="slideshow-queue-result-title">{entry.title}</div>
+                          {subtitle && (
+                            <div className="slideshow-queue-result-meta">{subtitle}</div>
+                          )}
+                        </div>
+                        <div className="slideshow-queue-result-actions">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            onClick={() => {
+                              insertNextInDeck(
+                                {
+                                  bhajanId: entry.id,
+                                  titleFallback: entry.title,
+                                  deity: entry.deity,
+                                  ragaName: entry.ragaName,
+                                  beat: entry.beat,
+                                  tempo: entry.tempo,
+                                },
+                                true,
+                              );
+                              setQuickInsertQuery('');
+                            }}
+                          >
+                            Project Now
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {quickInsertQuery.trim().length > 0 && quickInsertResults.length === 0 && (
+                <p className="field-hint" style={{ margin: 0 }}>
+                  No matching bhajans found for &ldquo;{quickInsertQuery.trim()}&rdquo;.
+                </p>
+              )}
+            </div>
           </div>
         ) : (
           <div
