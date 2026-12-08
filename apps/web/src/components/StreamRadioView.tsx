@@ -1598,7 +1598,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                     type="button"
                     className="btn btn-sm"
                     aria-expanded={practiceMoreOpen}
-                    aria-label="Filters, Share, and Suggest Change"
+                    aria-label="Filters, Share, and Edit"
                     title="More options & filters"
                     onClick={() => setPracticeMoreOpen((v) => !v)}
                   >
@@ -1671,8 +1671,9 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                                 activeLyricsSet?.script,
                               );
                             }}
+                            title="Edit this bhajan"
                           >
-                            ✎ Suggest
+                            ✎ Edit
                           </button>
                         )}
                       </div>
@@ -1832,6 +1833,25 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                     title="Copy shareable link for this bhajan"
                   >
                     ↗ Share
+                  </button>
+                )}
+
+                {onSuggestLyrics && currentEntry && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() =>
+                      onSuggestLyrics(
+                        currentEntry.id,
+                        activeLyricsSet && activeLyricsSet.script !== 'roman'
+                          ? 'alternate_lyrics'
+                          : 'lyric_correction',
+                        activeLyricsSet?.script,
+                      )
+                    }
+                    title="Edit lyrics, metadata, or audio (sent for admin review)"
+                  >
+                    ✎ Edit
                   </button>
                 )}
 
@@ -2121,7 +2141,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                               )
                             }
                           >
-                            + Suggest Change
+                            ✎ Edit
                           </button>
                         )}
                       </div>
@@ -2139,6 +2159,24 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                       }
                     >
                       {formatLyricsSetLabel(activeLyricsSet, 'short')}
+                    </button>
+                  )}
+                  {onSuggestLyrics && currentEntry && (
+                    <button
+                      type="button"
+                      className="mini-lyrics-script-btn"
+                      title="Edit lyrics, metadata, or audio (sent for admin review)"
+                      onClick={() =>
+                        onSuggestLyrics(
+                          currentEntry.id,
+                          activeLyricsSet && activeLyricsSet.script !== 'roman'
+                            ? 'alternate_lyrics'
+                            : 'lyric_correction',
+                          activeLyricsSet?.script,
+                        )
+                      }
+                    >
+                      ✎ Edit
                     </button>
                   )}
                   {onOpenProjector && (
@@ -2394,7 +2432,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                         {onSuggestLyrics && currentEntry && (
                           <button
                             type="button"
-                            className="btn btn-sm np-suggest-desktop"
+                            className="btn btn-sm"
                             onClick={() =>
                               onSuggestLyrics(
                                 currentEntry.id,
@@ -2404,9 +2442,9 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                                 activeLyricsSet?.script,
                               )
                             }
-                            title="Suggest a lyric, metadata, or audio change for admin review"
+                            title="Edit lyrics, metadata, or audio (sent for admin review)"
                           >
-                            ✎ Suggest Change
+                            ✎ Edit
                           </button>
                         )}
                       </div>
@@ -2493,7 +2531,7 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                             className="btn btn-sm btn-primary"
                             onClick={() => onSuggestLyrics(currentEntry.id, 'lyric_correction')}
                           >
-                            + Suggest Change
+                            ✎ Edit
                           </button>
                           <span className="field-hint" style={{ margin: 0 }}>
                             Enters Admin Queue as a Change Request · No login required (submitted as Universal Sairam when signed out)

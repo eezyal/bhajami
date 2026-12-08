@@ -153,6 +153,7 @@ export default async function BhajanSeoPage({
 
   const studioUrl = `/?bhajan=${encodeURIComponent(bhajan.id)}&play=1`;
   const projectorUrl = `/?bhajan=${encodeURIComponent(bhajan.id)}&mode=projector&play=0`;
+  const editUrl = `/?bhajan=${encodeURIComponent(bhajan.id)}&edit=1`;
 
   return (
     <main
@@ -264,6 +265,24 @@ export default async function BhajanSeoPage({
                 }}
               >
                 Open in Projector Mode
+              </Link>
+              <Link
+                href={editUrl}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '10px 16px',
+                  borderRadius: '999px',
+                  border: '1px solid var(--border)',
+                  background: 'var(--bg)',
+                  color: 'var(--ink)',
+                  fontWeight: 600,
+                  fontSize: '0.92rem',
+                  textDecoration: 'none',
+                }}
+              >
+                &#9998; Edit
               </Link>
             </div>
           </header>

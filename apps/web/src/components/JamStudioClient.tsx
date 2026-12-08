@@ -1725,6 +1725,7 @@ export function JamStudioClient({
     const params = new URLSearchParams(window.location.search);
     const modeParam = params.get('mode')?.trim().toLowerCase();
     const isProjectorMode = modeParam === 'projector';
+    const shouldOpenEdit = params.get('edit') === '1' || modeParam === 'edit';
 
     const rawScriptParam = params.get('script')?.trim().toLowerCase();
     const validScriptParam: PreferredScriptPreference | null =
@@ -1978,6 +1979,14 @@ export function JamStudioClient({
           });
         } else {
           setActiveView('stream');
+          if (shouldOpenEdit) {
+            setRespondToCorrection(null);
+            setCorrectionTargetId(matched.id);
+            setCorrectionInitialNewTitle('');
+            setCorrectionInitialMode('lyric_correction');
+            setCorrectionInitialScript(null);
+            setCorrectionOpen(true);
+          }
         }
       };
 
@@ -3494,11 +3503,11 @@ export function JamStudioClient({
       <button
         type="button"
         className="btn btn-sm"
-        title={`Suggest Change for ${entry.title}`}
-        aria-label={`Suggest Change for ${entry.title}`}
+        title={`Edit ${entry.title}`}
+        aria-label={`Edit ${entry.title}`}
         onClick={() => handleOpenSuggestLyrics(entry.id, 'lyric_correction')}
       >
-        ✎ Suggest Change
+        ✎ Edit
       </button>
     </>
   );

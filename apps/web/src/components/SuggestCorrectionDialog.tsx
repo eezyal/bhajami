@@ -49,7 +49,7 @@ const SUBMISSION_OPTIONS: Array<{
 }> = [
   {
     value: 'lyric_correction',
-    title: '1) Suggest Change (Lyrics, Metadata & Audio)',
+    title: '1) Edit (Lyrics, Metadata & Audio)',
     description: 'Update lyrics, raga, pitch, beat, tempo, deity, meaning, or audio/video link',
   },
   {
@@ -872,7 +872,7 @@ export function SuggestCorrectionDialog({
                   ? 'Review Change Request Summary'
                   : mode === 'new_bhajan'
                     ? 'Add New Bhajan'
-                    : 'Suggest Change'}
+                    : 'Edit'}
             </h2>
             <span className="field-hint">
               {respondToCorrection ? (

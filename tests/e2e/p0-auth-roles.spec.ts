@@ -92,13 +92,13 @@ test.describe('Signed-In Regular Devotee & Admin UI P0 Suite @p0', () => {
 
     // On mobile, Suggest lives inside the `⋯` More options sheet; on desktop it's directly visible
     if (isMobile) {
-      await page.getByRole('button', { name: 'Filters, Share, and Suggest Change' }).click();
+      await page.getByRole('button', { name: 'Filters, Share, and Edit' }).click();
       await page
         .getByRole('region', { name: 'More stream options and filters' })
-        .getByRole('button', { name: /Suggest/i })
+        .getByRole('button', { name: /Edit/i })
         .click();
     } else {
-      await page.getByRole('button', { name: /Suggest Change/i }).first().click();
+      await page.getByRole('button', { name: /Edit/i }).first().click();
     }
     await expect(page.locator('#corr-name')).toHaveValue('Meera Devotee');
     await expect(page.locator('#corr-email')).toHaveValue('meera.devotee@example.com');

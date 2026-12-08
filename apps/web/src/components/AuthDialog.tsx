@@ -687,7 +687,7 @@ export function AuthDialog({
                 <p className="field-hint" style={{ margin: 0 }}>
                   {loadingSuggestions
                     ? 'Loading your submitted change requests…'
-                    : 'No change requests submitted yet. Tap "✎ Suggest Change" near any bhajan or "+ Add this bhajan" when searching.'}
+                    : 'No change requests submitted yet. Tap "✎ Edit" near any bhajan or "+ Add this bhajan" when searching.'}
                 </p>
               ) : (
                 <div style={{ display: 'grid', gap: '0.45rem', maxHeight: '220px', overflowY: 'auto' }}>

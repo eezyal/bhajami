@@ -424,7 +424,7 @@ export function SuggestLyricsModal({
                 ? 'Review Summary'
                 : mode === 'new_bhajan'
                   ? 'Add New Bhajan'
-                  : `Suggest Change · ${bhajan?.title || 'Bhajan'}`}
+                  : `Edit · ${bhajan?.title || 'Bhajan'}`}
             </Text>
             <Text style={[styles.subtitle, { color: theme.textMuted }]} numberOfLines={1}>
               {isAnonymous
