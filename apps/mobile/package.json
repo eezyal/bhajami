@@ -14,6 +14,7 @@
     "@bhajami/shared": "file:../../packages/shared",
     "@expo/metro-runtime": "~6.1.2",
     "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-native-google-signin/google-signin": "^17.0.0",
     "expo": "^54.0.38",
     "expo-asset": "~12.0.14",
     "expo-audio": "~1.1.1",

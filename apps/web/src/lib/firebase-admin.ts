@@ -8,7 +8,7 @@ import {
   type App,
 } from 'firebase-admin/app';
 import { getAppCheck } from 'firebase-admin/app-check';
-import { getAuth } from 'firebase-admin/auth';
+import { getAuth, type Auth } from 'firebase-admin/auth';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import { logEvent } from './logger';
@@ -156,6 +156,25 @@ export function getAdminStorageBucket() {
       route: 'firebase-admin',
       errCode: 'storage_bucket_init_failed',
       message: err instanceof Error ? err.message : 'Unable to obtain Admin Storage bucket',
+    });
+    return null;
+  }
+}
+
+/**
+ * Returns Firebase Admin Auth when Admin credentials are configured, or `null` in local zero-credential mode.
+ */
+export function getAdminAuth(): Auth | null {
+  if (isCloudSyncExplicitlyDisabled()) return null;
+  try {
+    const { app, hasCreds } = ensureDefaultAdminApp();
+    if (!hasCreds || !app) return null;
+    return getAuth(app);
+  } catch (err) {
+    logEvent('warn', {
+      route: 'firebase-admin',
+      errCode: 'auth_init_failed',
+      message: err instanceof Error ? err.message : 'Unable to obtain Admin Auth instance',
     });
     return null;
   }

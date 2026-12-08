@@ -242,7 +242,7 @@ export function AccountModal({
     if (!user?.uid) return;
     setBusy(true);
     setStatusMessage(null);
-    const res = await deleteMobileAccount(user.uid);
+    const res = await deleteMobileAccount(user.uid, apiBaseUrl);
     setBusy(false);
     if (!res.ok) {
       setStatusMessage(res.error ?? 'Could not delete account.');

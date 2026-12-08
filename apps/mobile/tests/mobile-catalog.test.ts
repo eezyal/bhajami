@@ -1226,4 +1226,17 @@ test('Store readiness static guards: expo-audio migration, SafeAreaContext, Proj
   assert.match(appSrc, /from\s+['"]expo-audio['"]/);
   assert.match(appSrc, /SafeAreaProvider/);
   assert.match(appSrc, /ytStreamRef\.current\?\.pause\(\)/);
+
+  const appJson = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'app.json'), 'utf8')) as {
+    expo?: { plugins?: unknown[] };
+  };
+  assert.ok(
+    Array.isArray(appJson.expo?.plugins) &&
+      appJson.expo.plugins.includes('@react-native-google-signin/google-signin'),
+    'app.json plugins must include @react-native-google-signin/google-signin',
+  );
+
+  const mobileFirebaseSrc = fs.readFileSync(path.join(libDir, 'mobile-firebase.ts'), 'utf8');
+  assert.match(mobileFirebaseSrc, /signInWithCredential/);
+  assert.match(mobileFirebaseSrc, /\/api\/account/);
 });

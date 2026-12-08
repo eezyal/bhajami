@@ -10,6 +10,7 @@ import {
   GoogleAuthProvider,
   initializeAuth,
   sendEmailVerification,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
@@ -179,22 +180,142 @@ export async function consumeMobileGoogleRedirect(): Promise<User | null> {
   }
 }
 
+let googleSigninConfigured = false;
+
+function resolveGoogleWebClientId(): string {
+  const fromEnv = (process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '').trim();
+  if (fromEnv) return fromEnv;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('expo-constants') as {
+      default?: { expoConfig?: { extra?: { googleWebClientId?: string } } };
+      expoConfig?: { extra?: { googleWebClientId?: string } };
+    };
+    const fromExtra = (mod.default ?? mod)?.expoConfig?.extra?.googleWebClientId;
+    if (typeof fromExtra === 'string' && fromExtra.trim()) {
+      return fromExtra.trim();
+    }
+  } catch {
+    // Safe fallback outside Expo runtime
+  }
+  return '';
+}
+
+function getNativeGoogleSigninModule(): {
+  GoogleSignin: {
+    configure: (opts: { webClientId: string; offlineAccess?: boolean }) => void;
+    hasPlayServices: (opts?: { showPlayServicesUpdateDialog?: boolean }) => Promise<boolean>;
+    signIn: () => Promise<{
+      type?: string;
+      data?: { idToken?: string | null };
+      idToken?: string | null;
+    }>;
+    signOut: () => Promise<void>;
+  };
+  statusCodes?: Record<string, string>;
+} | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('@react-native-google-signin/google-signin');
+    if (mod && mod.GoogleSignin) {
+      return mod;
+    }
+  } catch {
+    // Native Google Sign-In module is not linked in Expo Go / Web
+  }
+  return null;
+}
+
 export async function signInMobileWithGoogle(): Promise<{
   user: MobileSessionUser | null;
   redirected?: boolean;
   error?: string;
 }> {
-  if (Platform.OS !== 'web') {
-    return {
-      user: null,
-      error:
-        'Google Sign-In on native iOS/Android builds requires configuring native Google OAuth client IDs. Please sign in with Email / Password below for now.',
-    };
-  }
   const auth = getMobileFirebaseAuth();
   if (!auth) {
     return { user: null, error: 'Firebase client keys are not configured.' };
   }
+
+  if (Platform.OS !== 'web') {
+    const webClientId = resolveGoogleWebClientId();
+    if (!webClientId) {
+      return {
+        user: null,
+        error:
+          'Google Sign-In Web Client ID (EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID) is not configured yet.',
+      };
+    }
+    const nativeMod = getNativeGoogleSigninModule();
+    if (!nativeMod) {
+      return {
+        user: null,
+        error:
+          'Native Google Sign-In requires a development or EAS Android/iOS build (unavailable in Expo Go). Use Email / Password below.',
+      };
+    }
+
+    const { GoogleSignin, statusCodes } = nativeMod;
+    try {
+      if (!googleSigninConfigured) {
+        GoogleSignin.configure({
+          webClientId,
+          offlineAccess: false,
+        });
+        googleSigninConfigured = true;
+      }
+      if (Platform.OS === 'android') {
+        await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+      }
+      const res = await GoogleSignin.signIn();
+      if (res?.type === 'cancelled') {
+        return { user: null };
+      }
+      const idToken = res?.data?.idToken ?? res?.idToken ?? null;
+      if (!idToken) {
+        return {
+          user: null,
+          error: 'Google Sign-In did not return an ID token. Please retry or use Email Sign-In.',
+        };
+      }
+      const credential = GoogleAuthProvider.credential(idToken);
+      const userCred = await signInWithCredential(auth, credential);
+      return { user: mapFirebaseUserToMobileSession(userCred.user) };
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+      if (
+        (statusCodes?.SIGN_IN_CANCELLED && code === String(statusCodes.SIGN_IN_CANCELLED)) ||
+        code === 'SIGN_IN_CANCELLED'
+      ) {
+        return { user: null };
+      }
+      if (
+        (statusCodes?.IN_PROGRESS && code === String(statusCodes.IN_PROGRESS)) ||
+        code === 'IN_PROGRESS'
+      ) {
+        return { user: null, error: 'Google Sign-In is already in progress.' };
+      }
+      if (
+        (statusCodes?.PLAY_SERVICES_NOT_AVAILABLE &&
+          code === String(statusCodes.PLAY_SERVICES_NOT_AVAILABLE)) ||
+        code === 'PLAY_SERVICES_NOT_AVAILABLE'
+      ) {
+        return {
+          user: null,
+          error: 'Google Play Services are required on this device for Google Sign-In.',
+        };
+      }
+      if (code === '10' || code === 'DEVELOPER_ERROR') {
+        return {
+          user: null,
+          error:
+            'Android Google Sign-In requires registering this build’s SHA-1 fingerprint in Firebase Console (DEVELOPER_ERROR).',
+        };
+      }
+      return { user: null, error: formatMobileAuthError(err, 'Google Sign-In failed') };
+    }
+  }
+
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   try {
@@ -270,6 +391,12 @@ export async function resendMobileVerificationEmail(): Promise<{ ok: boolean; me
 }
 
 export async function signOutMobile(): Promise<void> {
+  if (Platform.OS !== 'web') {
+    const nativeMod = getNativeGoogleSigninModule();
+    if (nativeMod) {
+      await nativeMod.GoogleSignin.signOut().catch(() => {});
+    }
+  }
   const auth = getMobileFirebaseAuth();
   if (!auth) return;
   try {
@@ -279,10 +406,41 @@ export async function signOutMobile(): Promise<void> {
   }
 }
 
-export async function deleteMobileAccount(uid: string): Promise<{ ok: boolean; error?: string }> {
+export async function deleteMobileAccount(
+  uid: string,
+  apiBaseUrl?: string,
+): Promise<{ ok: boolean; error?: string }> {
   const db = getMobileFirebaseFirestore();
   const auth = getMobileFirebaseAuth();
   try {
+    const base = (apiBaseUrl || '').trim().replace(/\/$/, '');
+    const idToken = base ? await getMobileFirebaseIdToken(true) : null;
+    if (base && idToken) {
+      try {
+        const res = await fetch(`${base}/api/account`, {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+          },
+        });
+        if (res.ok) {
+          await saveStoredLikedIds([], uid);
+          await savePendingFavoriteOps(uid, { add: [], remove: [] });
+          await signOutMobile();
+          return { ok: true };
+        }
+        if (res.status < 500 && res.status !== 404) {
+          const payload = (await res.json().catch(() => null)) as { error?: string } | null;
+          return {
+            ok: false,
+            error: payload?.error || 'Could not delete account.',
+          };
+        }
+      } catch {
+        // Offline / local mode fallback below
+      }
+    }
+
     if (db && uid) {
       const setlistSnap = await getDocs(collection(db, 'users', uid, 'setlists'));
       if (!setlistSnap.empty) {

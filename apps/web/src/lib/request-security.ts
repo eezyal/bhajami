@@ -150,6 +150,10 @@ export const voiceTranscribeHourlyLimiter = new BoundedRateLimiter({
   maxRequests: 100,
   windowMs: 60 * 60 * 1000,
 });
+export const accountDeleteLimiter = new BoundedRateLimiter({
+  maxRequests: 5,
+  windowMs: 15 * 60 * 1000,
+});
 
 export interface TurnstileVerifyResult {
   ok: boolean;

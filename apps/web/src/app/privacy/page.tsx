@@ -89,7 +89,12 @@ export default function PrivacyPage() {
         <section>
           <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>5. Data Deletion &amp; Contact</h2>
           <p style={{ margin: 0 }}>
-            You can request removal of your synced account data at any time by emailing{' '}
+            You can permanently delete your account and synced data anytime via our{' '}
+            <Link href="/delete-account" style={{ color: 'var(--accent)', fontWeight: 600 }}>
+              Delete Account page
+            </Link>
+            , inside the mobile or web app under <strong>Account &rarr; Delete Account</strong>, or
+            by emailing{' '}
             <a href="mailto:admin@bhajamisai.app" style={{ color: 'var(--accent)' }}>
               admin@bhajamisai.app
             </a>

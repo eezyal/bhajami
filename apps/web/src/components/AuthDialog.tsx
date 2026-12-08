@@ -406,11 +406,43 @@ export function AuthDialog({
     try {
       const fb = getFirebaseClientAuth();
       const currentUser = fb?.auth.currentUser;
-      if (onDeleteAccountData) {
-        await onDeleteAccountData(uid);
+      const idToken =
+        currentUser && currentUser.uid === uid
+          ? await currentUser.getIdToken(true).catch(() => null)
+          : await getCurrentFirebaseIdToken(true);
+
+      let deletedViaServer = false;
+      if (idToken) {
+        try {
+          const res = await fetch('/api/account', {
+            method: 'DELETE',
+            headers: {
+              Authorization: `Bearer ${idToken}`,
+            },
+          });
+          if (res.ok) {
+            deletedViaServer = true;
+            if (fb?.auth) {
+              await signOut(fb.auth).catch(() => {});
+            }
+          } else if (res.status < 500 && res.status !== 404) {
+            const payload = (await res.json().catch(() => null)) as { error?: string } | null;
+            throw new Error(payload?.error || 'Could not delete account.');
+          }
+        } catch (apiErr) {
+          if (apiErr instanceof Error && apiErr.message && !/fetch|network/i.test(apiErr.message)) {
+            throw apiErr;
+          }
+        }
       }
-      if (currentUser && currentUser.uid === uid) {
-        await deleteUser(currentUser);
+
+      if (!deletedViaServer) {
+        if (onDeleteAccountData) {
+          await onDeleteAccountData(uid);
+        }
+        if (currentUser && currentUser.uid === uid) {
+          await deleteUser(currentUser);
+        }
       }
       setConfirmDeleteOpen(false);
       onSignOut();

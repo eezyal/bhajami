@@ -27,3 +27,5 @@ playwright-report/
 test-results/
 .playwright-data/
 apps/web/.next-e2e/
+apps/mobile/google-services.json
+apps/mobile/GoogleService-Info.plist

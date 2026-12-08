@@ -118,7 +118,8 @@
             "targetSdkVersion": 36
           }
         }
-      ]
+      ],
+      "@react-native-google-signin/google-signin"
     ],
     "extra": {
       "firebaseProjectId": "saibhajanverse"
