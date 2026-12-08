@@ -5696,9 +5696,9 @@ input.header-search-input::-webkit-search-cancel-button {
   transform-origin: center center;
 }
 
-.slideshow-overlay-forced-landscape .slideshow-lineup-drawer {
+.slideshow-overlay-forced-landscape > .slideshow-lineup-drawer {
   position: absolute;
-  z-index: 65;
+  z-index: 1020;
   top: 3.2rem;
   bottom: 0.75rem;
   width: min(380px, calc(var(--forced-land-w, 100dvh) - 1.5rem));
@@ -5831,13 +5831,14 @@ input.header-search-input::-webkit-search-cancel-button {
   text-align: right;
 }
 
+.slideshow-overlay > .slideshow-lineup-drawer,
 .slideshow-lineup-drawer {
   position: fixed;
   right: 1rem;
-  top: 3.8rem;
-  bottom: 3.8rem;
-  width: min(380px, calc(100vw - 2rem));
-  z-index: 65;
+  top: 5.5rem;
+  bottom: 4.2rem;
+  width: min(390px, calc(100vw - 2rem));
+  z-index: 1020;
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: 16px;

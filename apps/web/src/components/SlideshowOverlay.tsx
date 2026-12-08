@@ -868,6 +868,11 @@ export function SlideshowOverlay({
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName;
+      if (event.key === 'Escape' && lineupDrawerOpen) {
+        event.preventDefault();
+        setLineupDrawerOpen(false);
+        return;
+      }
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
       if (event.key === 'Escape') {
@@ -934,6 +939,7 @@ export function SlideshowOverlay({
     canStepSlides,
     canDualScript,
     handleStep,
+    lineupDrawerOpen,
     lyricsSets.length,
     meaningModalOpen,
     onToggleMute,
@@ -2051,10 +2057,9 @@ export function SlideshowOverlay({
           </div>
         </footer>
       )}
-      {isForcedLandscape && lineupDrawerEl}
+      {lineupDrawerEl}
       {isForcedLandscape && versionsModalEl}
     </div>
-    {!isForcedLandscape && lineupDrawerEl}
     {!isForcedLandscape && versionsModalEl}
   </>
   );
