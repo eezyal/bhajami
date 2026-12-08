@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { NextRequest } from 'next/server';
 import {
+  aggregateSignedInUserDocs,
   clearAdminMetricsCacheForTest,
   fetchGa4MetricsSnapshot,
   getAdminMetricsDashboard,
@@ -12,8 +13,14 @@ import {
   parseGa4ScriptUsageResponse,
   parseGa4TrendResponse,
 } from '../src/lib/admin-metrics';
+import {
+  loadVisitorMetricsSummary,
+  recordFirstPartyVisit,
+} from '../src/lib/visitor-metrics';
+import { visitPingLimiter } from '../src/lib/request-security';
 import { buildAppFeedbackRecord, saveAppFeedback } from '../src/lib/feedback-store';
 import { GET as getAdminMetricsRoute } from '../src/app/api/admin/metrics/route';
+import { POST as postVisitRoute } from '../src/app/api/metrics/visit/route';
 import { GET as getFeedbackRoute } from '../src/app/api/feedback/route';
 import { PATCH as patchFeedbackByIdRoute } from '../src/app/api/feedback/[id]/route';
 
@@ -28,6 +35,7 @@ function makeTempDir(): string {
 
 afterEach(() => {
   clearAdminMetricsCacheForTest();
+  visitPingLimiter.clear();
   for (const key of Object.keys(process.env)) {
     if (!(key in ORIGINAL_ENV)) delete process.env[key];
   }
@@ -155,6 +163,7 @@ describe('Phase 5 Admin Metrics Dashboard & App Feedback Triage APIs', () => {
     assert.equal(first.ga4.configured, false);
     assert.equal(first.signedIn.totalUsers, 42);
     assert.equal(first.signedIn.scriptCounts.telugu, 10);
+    assert.equal(first.visitors.totalUnique, 0);
 
     const second = await getAdminMetricsDashboard();
     assert.equal(second.fromCache, true);
@@ -163,9 +172,14 @@ describe('Phase 5 Admin Metrics Dashboard & App Feedback Triage APIs', () => {
       new NextRequest('http://localhost/api/admin/metrics?refresh=1', { method: 'GET' }),
     );
     assert.equal(routeRes.status, 200);
-    const routeJson = (await routeRes.json()) as { fromCache: boolean; signedIn: { totalUsers: number } };
+    const routeJson = (await routeRes.json()) as {
+      fromCache: boolean;
+      signedIn: { totalUsers: number };
+      visitors: { totalUnique: number };
+    };
     assert.equal(routeJson.fromCache, false);
     assert.equal(routeJson.signedIn.totalUsers, 42);
+    assert.equal(routeJson.visitors.totalUnique, 0);
 
     // Cloud mode blocks unauthenticated callers with 401
     delete process.env.DISABLE_CLOUD_FIRESTORE_SYNC;
@@ -268,5 +282,153 @@ describe('Phase 5 Admin Metrics Dashboard & App Feedback Triage APIs', () => {
       { params: Promise.resolve({ id: built.record.id }) },
     );
     assert.equal(unauthPatch.status, 401);
+  });
+
+  it('validates POST /api/metrics/visit, deduplicates same-day pings, and tracks multi-day returning visitors', async () => {
+    const dir = makeTempDir();
+    process.env.DISABLE_CLOUD_FIRESTORE_SYNC = '1';
+    process.env.BHAJAMI_DATA_DIR = dir;
+
+    const badReq = new NextRequest('http://localhost/api/metrics/visit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ visitorId: 'short' }),
+    });
+    const badRes = await postVisitRoute(badReq);
+    assert.equal(badRes.status, 400);
+
+    const emptyReq = new NextRequest('http://localhost/api/metrics/visit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    const emptyRes = await postVisitRoute(emptyReq);
+    assert.equal(emptyRes.status, 400);
+
+    // Valid route call
+    const okReq = new NextRequest('http://localhost/api/metrics/visit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        visitorId: 'visitor_alpha_1234567890',
+        platform: 'web_desktop',
+        script: 'roman',
+      }),
+    });
+    const okRes = await postVisitRoute(okReq);
+    assert.equal(okRes.status, 200);
+    const okJson = (await okRes.json()) as { ok: boolean; counted: boolean; isNewVisitor: boolean };
+    assert.equal(okJson.ok, true);
+    assert.equal(okJson.counted, true);
+    assert.equal(okJson.isNewVisitor, true);
+
+    // Repeat ping on same day -> counted: false
+    const repeatRes = await postVisitRoute(
+      new NextRequest('http://localhost/api/metrics/visit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ visitorId: 'visitor_alpha_1234567890', platform: 'web_desktop' }),
+      }),
+    );
+    const repeatJson = (await repeatRes.json()) as { counted: boolean; isNewVisitor: boolean };
+    assert.equal(repeatJson.counted, false);
+    assert.equal(repeatJson.isNewVisitor, false);
+
+    // Reset local store and test multi-day deterministic counting with explicit dates
+    const dir2 = makeTempDir();
+    process.env.BHAJAMI_DATA_DIR = dir2;
+    const day1 = new Date('2026-12-07T10:00:00Z');
+    const day2 = new Date('2026-12-08T10:00:00Z');
+
+    const p1 = await recordFirstPartyVisit({
+      visitorId: 'visitor_beta_1234567890',
+      platform: 'web_desktop',
+      now: day1,
+    });
+    assert.deepEqual(p1, { ok: true, counted: true, isNewVisitor: true, day: '2026-12-07' });
+
+    const p1Dup = await recordFirstPartyVisit({
+      visitorId: 'visitor_beta_1234567890',
+      platform: 'web_desktop',
+      now: day1,
+    });
+    assert.deepEqual(p1Dup, { ok: true, counted: false, isNewVisitor: false, day: '2026-12-07' });
+
+    const p2Return = await recordFirstPartyVisit({
+      visitorId: 'visitor_beta_1234567890',
+      platform: 'web_desktop',
+      now: day2,
+    });
+    assert.deepEqual(p2Return, { ok: true, counted: true, isNewVisitor: false, day: '2026-12-08' });
+
+    const p2New = await recordFirstPartyVisit({
+      visitorId: 'visitor_gamma_1234567890',
+      platform: 'web_mobile',
+      now: day2,
+    });
+    assert.deepEqual(p2New, { ok: true, counted: true, isNewVisitor: true, day: '2026-12-08' });
+
+    const summary = await loadVisitorMetricsSummary(day2);
+    assert.equal(summary.totalUnique, 2);
+    assert.equal(summary.activeToday, 2);
+    assert.equal(summary.activeLast7d, 2);
+    assert.equal(summary.activeLast30d, 2);
+    assert.deepEqual(summary.byPlatform, { web_desktop: 1, web_mobile: 1 });
+    assert.deepEqual(summary.trend30d, [
+      { date: '2026-12-07', count: 1 },
+      { date: '2026-12-08', count: 2 },
+    ]);
+
+    const dashboard = await getAdminMetricsDashboard({ forceRefresh: true });
+    assert.equal(dashboard.visitors.totalUnique, 2);
+  });
+
+  it('aggregates nested preferences.theme, activeLast1d/7d/30d, listeners, favorites, and signupsByDay', () => {
+    const now = new Date('2026-12-08T12:00:00Z');
+    const summary = aggregateSignedInUserDocs(
+      [
+        {
+          preferredScript: 'telugu',
+          preferences: { theme: 'stillness-minimal' },
+          createdAt: '2026-12-08T01:00:00Z',
+          updatedAt: '2026-12-08T10:00:00Z',
+          recentlyPlayed: ['b1'],
+          favorites: ['b1', 'b2'],
+        },
+        {
+          preferences: { preferredScript: 'Devanagari', theme: 'dawn-warmth' },
+          createdAt: '2026-12-06T09:00:00Z',
+          lastLoginAt: '2026-12-06T09:00:00Z',
+          recentlyPlayed: ['b3'],
+          favorites: [],
+        },
+        {
+          theme: 'heritage-reverence',
+          createdAt: '2026-11-20T09:00:00Z',
+          updatedAt: '2026-11-20T09:00:00Z',
+        },
+      ],
+      now,
+      'live',
+    );
+
+    assert.equal(summary.source, 'live');
+    assert.equal(summary.totalUsers, 3);
+    assert.equal(summary.activeLast1d, 1);
+    assert.equal(summary.activeLast7d, 2);
+    assert.equal(summary.activeLast30d, 3);
+    assert.equal(summary.activeListeners, 2);
+    assert.equal(summary.usersWithFavorites, 1);
+    assert.deepEqual(summary.scriptCounts, { telugu: 1, devanagari: 1, roman: 1 });
+    assert.deepEqual(summary.themeCounts, {
+      'stillness-minimal': 1,
+      'dawn-warmth': 1,
+      'heritage-reverence': 1,
+    });
+    assert.deepEqual(summary.signupsByDay, [
+      { date: '2026-11-20', count: 1 },
+      { date: '2026-12-06', count: 1 },
+      { date: '2026-12-08', count: 1 },
+    ]);
   });
 });

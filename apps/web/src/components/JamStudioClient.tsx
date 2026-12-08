@@ -104,7 +104,11 @@ import {
   setCachedCatalogIndex,
   setCachedDevaPack,
 } from '@/lib/index-cache';
-import { trackLyricsScriptSelected, trackWebPageView } from '@/lib/analytics';
+import {
+  trackFirstPartyVisit,
+  trackLyricsScriptSelected,
+  trackWebPageView,
+} from '@/lib/analytics';
 import {
   isIndicAiVoiceSupported,
   isWebSpeechSupported,
@@ -678,6 +682,10 @@ export function JamStudioClient({
       cloudMode,
       script: practicePrefsRef.current.preferredScript ?? 'roman',
       source: 'session_init',
+    });
+    void trackFirstPartyVisit({
+      cloudMode,
+      script: practicePrefsRef.current.preferredScript ?? 'roman',
     });
   }, [cloudMode]);
 

@@ -5,6 +5,10 @@ import { getAdminFirestore } from './firebase-admin';
 import { hasCloudConfig } from './firestore-rest';
 import { listAppFeedback, type FeedbackCategory } from './feedback-store';
 import { logEvent } from './logger';
+import {
+  loadVisitorMetricsSummary,
+  type VisitorMetricsSummary,
+} from './visitor-metrics';
 
 export const ADMIN_METRICS_CACHE_TTL_MS = 5 * 60 * 1000; // 5-minute in-memory cache
 const GA4_ANALYTICS_SCOPE = 'https://www.googleapis.com/auth/analytics.readonly';
@@ -48,13 +52,23 @@ export interface Ga4MetricsSnapshot {
   };
 }
 
+export interface SignupDailyPoint {
+  date: string; // YYYY-MM-DD (UTC)
+  count: number;
+}
+
 export interface SignedInMetricsSummary {
+  source: 'live' | 'rollup' | 'local';
   updatedAt: string | null;
   totalUsers: number;
   scriptCounts: Record<string, number>;
   themeCounts: Record<string, number>;
+  activeLast1d: number;
   activeLast7d: number;
   activeLast30d: number;
+  activeListeners: number;
+  usersWithFavorites: number;
+  signupsByDay: SignupDailyPoint[];
 }
 
 export interface FeedbackMetricsSummary {
@@ -71,6 +85,7 @@ export interface AdminMetricsPayload {
   fromCache: boolean;
   ga4: Ga4MetricsSnapshot;
   signedIn: SignedInMetricsSummary;
+  visitors: VisitorMetricsSummary;
   feedback: FeedbackMetricsSummary;
 }
 
@@ -425,49 +440,204 @@ function sanitizeCountMap(raw: unknown): Record<string, number> {
   return out;
 }
 
-export async function loadSignedInMetricsSummary(): Promise<SignedInMetricsSummary> {
-  const empty: SignedInMetricsSummary = {
-    updatedAt: null,
-    totalUsers: 0,
-    scriptCounts: {},
-    themeCounts: {},
-    activeLast7d: 0,
-    activeLast30d: 0,
-  };
+function sanitizeSignupsByDay(raw: unknown): SignupDailyPoint[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SignupDailyPoint[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const date = typeof rec.date === 'string' ? rec.date.trim() : '';
+    const count = Number(rec.count || 0);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(count) && count >= 0) {
+      out.push({ date, count: Math.round(count) });
+    }
+  }
+  out.sort((a, b) => a.date.localeCompare(b.date));
+  return out.slice(-30);
+}
 
+function parseDocTimestampMs(raw: unknown): number | null {
+  if (typeof raw === 'string' && raw.trim()) {
+    const ms = Date.parse(raw.trim());
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (raw && typeof raw === 'object' && 'toMillis' in raw) {
+    const toMillis = (raw as { toMillis?: unknown }).toMillis;
+    if (typeof toMillis === 'function') {
+      const ms = (toMillis as () => number)();
+      return Number.isFinite(ms) ? ms : null;
+    }
+  }
+  if (raw instanceof Date && Number.isFinite(raw.getTime())) {
+    return raw.getTime();
+  }
+  return null;
+}
+
+/**
+ * Aggregates zero-PII signed-in user metrics from Firestore `users` documents.
+ */
+export function aggregateSignedInUserDocs(
+  docs: Array<Record<string, unknown>>,
+  now: Date = new Date(),
+  source: 'live' | 'rollup' | 'local' = 'live',
+): SignedInMetricsSummary {
+  const nowMs = now.getTime();
+  const cutoff1dMs = nowMs - 86_400_000;
+  const cutoff7dMs = nowMs - 7 * 86_400_000;
+  const cutoff30dMs = nowMs - 30 * 86_400_000;
+  const cutoff30dDay = new Date(nowMs - 29 * 86_400_000).toISOString().slice(0, 10);
+  const todayDay = now.toISOString().slice(0, 10);
+
+  let totalUsers = 0;
+  let activeLast1d = 0;
+  let activeLast7d = 0;
+  let activeLast30d = 0;
+  let activeListeners = 0;
+  let usersWithFavorites = 0;
+  const scriptCounts: Record<string, number> = {};
+  const themeCounts: Record<string, number> = {};
+  const signupMap: Record<string, number> = {};
+
+  for (const doc of docs) {
+    if (!doc || typeof doc !== 'object') continue;
+    totalUsers++;
+
+    const prefs =
+      doc.preferences && typeof doc.preferences === 'object' && !Array.isArray(doc.preferences)
+        ? (doc.preferences as Record<string, unknown>)
+        : null;
+
+    const rawScript =
+      typeof doc.preferredScript === 'string' && doc.preferredScript.trim()
+        ? doc.preferredScript
+        : typeof prefs?.preferredScript === 'string' && prefs.preferredScript.trim()
+          ? prefs.preferredScript
+          : 'roman';
+    const script = rawScript.trim().toLowerCase().slice(0, 32) || 'roman';
+    scriptCounts[script] = (scriptCounts[script] || 0) + 1;
+
+    const rawTheme =
+      typeof prefs?.theme === 'string' && prefs.theme.trim()
+        ? prefs.theme
+        : typeof doc.theme === 'string' && doc.theme.trim()
+          ? doc.theme
+          : '';
+    if (rawTheme) {
+      const theme = rawTheme.trim().toLowerCase().slice(0, 40);
+      themeCounts[theme] = (themeCounts[theme] || 0) + 1;
+    }
+
+    if (Array.isArray(doc.recentlyPlayed) && doc.recentlyPlayed.length > 0) {
+      activeListeners++;
+    }
+    if (Array.isArray(doc.favorites) && doc.favorites.length > 0) {
+      usersWithFavorites++;
+    }
+
+    const updatedMs = parseDocTimestampMs(doc.updatedAt);
+    const lastLoginMs = parseDocTimestampMs(doc.lastLoginAt);
+    const createdMs = parseDocTimestampMs(doc.createdAt);
+    const activityCandidates = [updatedMs, lastLoginMs, createdMs].filter(
+      (ms): ms is number => ms !== null,
+    );
+    if (activityCandidates.length > 0) {
+      const latestMs = Math.max(...activityCandidates);
+      if (latestMs >= cutoff30dMs) activeLast30d++;
+      if (latestMs >= cutoff7dMs) activeLast7d++;
+      if (latestMs >= cutoff1dMs) activeLast1d++;
+    }
+
+    if (createdMs !== null) {
+      const day = new Date(createdMs).toISOString().slice(0, 10);
+      if (day >= cutoff30dDay && day <= todayDay) {
+        signupMap[day] = (signupMap[day] || 0) + 1;
+      }
+    }
+  }
+
+  const signupsByDay = Object.entries(signupMap)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, count]) => ({ date, count }));
+
+  return {
+    source,
+    updatedAt: now.toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    totalUsers,
+    scriptCounts,
+    themeCounts,
+    activeLast1d,
+    activeLast7d,
+    activeLast30d,
+    activeListeners,
+    usersWithFavorites,
+    signupsByDay,
+  };
+}
+
+function hydrateSummaryRecord(
+  d: Record<string, unknown>,
+  source: 'rollup' | 'local',
+): SignedInMetricsSummary {
+  return {
+    source,
+    updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : null,
+    totalUsers: Math.max(0, Number(d.totalUsers || 0)),
+    scriptCounts: sanitizeCountMap(d.scriptCounts),
+    themeCounts: sanitizeCountMap(d.themeCounts),
+    activeLast1d: Math.max(0, Number(d.activeLast1d || 0)),
+    activeLast7d: Math.max(0, Number(d.activeLast7d || 0)),
+    activeLast30d: Math.max(0, Number(d.activeLast30d || 0)),
+    activeListeners: Math.max(0, Number(d.activeListeners || 0)),
+    usersWithFavorites: Math.max(0, Number(d.usersWithFavorites || 0)),
+    signupsByDay: sanitizeSignupsByDay(d.signupsByDay),
+  };
+}
+
+export async function loadSignedInMetricsSummary(): Promise<SignedInMetricsSummary> {
   const db = hasCloudConfig() ? getAdminFirestore() : null;
   if (db) {
     try {
-      const snap = await db.collection('adminMetrics').doc('signedInSummary').get();
-      if (!snap.exists) return empty;
-      const d = snap.data() as Record<string, unknown>;
-      return {
-        updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : null,
-        totalUsers: Math.max(0, Number(d.totalUsers || 0)),
-        scriptCounts: sanitizeCountMap(d.scriptCounts),
-        themeCounts: sanitizeCountMap(d.themeCounts),
-        activeLast7d: Math.max(0, Number(d.activeLast7d || 0)),
-        activeLast30d: Math.max(0, Number(d.activeLast30d || 0)),
-      };
+      const usersSnap = await db
+        .collection('users')
+        .select(
+          'preferredScript',
+          'preferences',
+          'theme',
+          'createdAt',
+          'updatedAt',
+          'lastLoginAt',
+          'recentlyPlayed',
+          'favorites',
+        )
+        .limit(5000)
+        .get();
+      if (usersSnap.size < 5000) {
+        const docs = usersSnap.docs.map((snap) => snap.data() as Record<string, unknown>);
+        return aggregateSignedInUserDocs(docs, new Date(), 'live');
+      }
     } catch {
-      return empty;
+      // Fall back to daily pre-aggregated summary document
+    }
+
+    try {
+      const snap = await db.collection('adminMetrics').doc('signedInSummary').get();
+      if (!snap.exists) {
+        return hydrateSummaryRecord({}, 'rollup');
+      }
+      return hydrateSummaryRecord(snap.data() as Record<string, unknown>, 'rollup');
+    } catch {
+      return hydrateSummaryRecord({}, 'rollup');
     }
   }
 
   const localPath = resolveLocalSignedInSummaryPath();
-  if (!fs.existsSync(localPath)) return empty;
+  if (!fs.existsSync(localPath)) return hydrateSummaryRecord({}, 'local');
   try {
     const d = JSON.parse(fs.readFileSync(localPath, 'utf-8')) as Record<string, unknown>;
-    return {
-      updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : null,
-      totalUsers: Math.max(0, Number(d.totalUsers || 0)),
-      scriptCounts: sanitizeCountMap(d.scriptCounts),
-      themeCounts: sanitizeCountMap(d.themeCounts),
-      activeLast7d: Math.max(0, Number(d.activeLast7d || 0)),
-      activeLast30d: Math.max(0, Number(d.activeLast30d || 0)),
-    };
+    return hydrateSummaryRecord(d, 'local');
   } catch {
-    return empty;
+    return hydrateSummaryRecord({}, 'local');
   }
 }
 
@@ -515,13 +685,14 @@ export async function getAdminMetricsDashboard(options?: {
     return { ...cachedMetrics.payload, fromCache: true };
   }
 
-  const [ga4, signedIn, feedback] = await Promise.all([
+  const [ga4, signedIn, visitors, feedback] = await Promise.all([
     fetchGa4MetricsSnapshot({
       propertyId: options?.propertyId,
       accessTokenOverride: options?.accessTokenOverride,
       fetchImpl: options?.fetchImpl,
     }),
     loadSignedInMetricsSummary(),
+    loadVisitorMetricsSummary(),
     computeFeedbackMetricsSummary(),
   ]);
 
@@ -532,6 +703,7 @@ export async function getAdminMetricsDashboard(options?: {
     fromCache: false,
     ga4,
     signedIn,
+    visitors,
     feedback,
   };
 

@@ -41,6 +41,25 @@ class RollupAdminMetricsTests(unittest.TestCase):
         self.assertEqual(summary["activeLast7d"], 2)
         self.assertEqual(summary["activeLast30d"], 3)
 
+        nested_summary = aggregate_signed_in_user_metrics(
+            [
+                {
+                    "preferences": {"theme": "stillness-minimal", "preferredScript": "kannada"},
+                    "createdAt": "2026-12-06T08:00:00Z",
+                    "updatedAt": "2026-12-06T09:00:00Z",
+                    "recentlyPlayed": ["b1"],
+                    "favorites": ["b2"],
+                }
+            ],
+            now=now,
+        )
+        self.assertEqual(nested_summary["themeCounts"], {"stillness-minimal": 1})
+        self.assertEqual(nested_summary["scriptCounts"], {"kannada": 1})
+        self.assertEqual(nested_summary["activeLast1d"], 1)
+        self.assertEqual(nested_summary["activeListeners"], 1)
+        self.assertEqual(nested_summary["usersWithFavorites"], 1)
+        self.assertEqual(nested_summary["signupsByDay"], [{"date": "2026-12-06", "count": 1}])
+
         serialized = str(summary)
         self.assertNotIn("should-never-appear@example.com", serialized)
         self.assertNotIn("uid-secret-1", serialized)
