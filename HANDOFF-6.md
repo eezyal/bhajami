@@ -75,12 +75,14 @@
    - Downloaded, matched, and uploaded all **25 vocal-removed MP3s** from the user's Google Drive `Practice Audios` folder to GCS `saibhajanverse.firebasestorage.app/practice-audio/{bhajanId}.mp3` (immutable public URLs) + updated Firestore `practiceAudioUrl`.
    - Added [tools/catalog-pipeline/sync_r2_assets.py](./tools/catalog-pipeline/sync_r2_assets.py) + [.github/workflows/sync-r2-assets.yml](./.github/workflows/sync-r2-assets.yml) to mirror `practice-audio/`, `pronounce-audio/`, `sync/`, and `slide-templates/` from GCS → Cloudflare R2 (`https://cdn.bhajamisai.app/...`) at `$0` egress.
    - Wired 1-tap **`🎹 Practice (No Vocals)`** toggle in [StreamRadioView.tsx](./apps/web/src/components/StreamRadioView.tsx) (Desktop & Mobile).
-2. **Colab L4 GPU Audio Pipeline + Live Projector Sync Highlighting:**
+2. **Colab L4 GPU Audio Pipeline + Live Projector Sync Highlighting (`67d5b88`, `48ac39e`, `bf2580c`):**
    - Created turnkey resumable notebook [tools/colab/bhajami_colab_audio_pipeline.ipynb](./tools/colab/bhajami_colab_audio_pipeline.ipynb) for the user's included **200 Colab CUs/mo** (`$0` GCP compute):
      - Stage 1: **BS-RoFormer** vocal removal for remaining direct-audio MP3s → `practice-audio/{id}.mp3`.
-     - Stage 2: **CTC Forced Alignment** against verified lyrics → `sync/{id}.json`.
+     - Stage 2: Refrain-aware **`faster-whisper` + phonetic matching** with Sai bhajan structural priors (chorus repeat, refrain jump back to Line 0, 2nd speed) → `sync/{id}.json`.
      - Stage 3: **`librosa` + `pYIN`** acoustic pitch-span, *gamaka* agility & speed-shift difficulty analysis → Firestore `acousticProfile`.
-   - Wired live audio-synced line highlighting & auto `Part 1 → Part 2` advancing (`findActiveSyncLineIndex` / `resolveSlidePartForLine` in [setlists.ts](./packages/shared/src/setlists.ts), [SlideshowOverlay.tsx](./apps/web/src/components/SlideshowOverlay.tsx), [projector/page.tsx](./apps/web/src/app/slideshow/projector/page.tsx)) — active **only** when audio is playing (`slidesOnly === false`).
+   - Wired live audio-synced line highlighting, per-column/per-page offset isolation (`computeProjectorPageLineOffsets` / `resolveProjectorPartForSyncLine`), refrain parser (`parseBhajanLineRefrain`), and runtime audio-duration/drift compatibility guard (`isSyncTimelineCompatibleWithAudio` in [setlists.ts](./packages/shared/src/setlists.ts), [SlideshowOverlay.tsx](./apps/web/src/components/SlideshowOverlay.tsx), [projector/page.tsx](./apps/web/src/app/slideshow/projector/page.tsx)) — active **only** when audio is playing (`slidesOnly === false`).
+   - Built reusable refrain-aware, `MM:SS.xx`-enforced, `ffprobe`/`afinfo` duration-validated batch aligner [tools/catalog-pipeline/align_bhajan_lyrics.py](./tools/catalog-pipeline/align_bhajan_lyrics.py) (`6/6` tests in [test_align_bhajan_lyrics.py](./tools/catalog-pipeline/test_align_bhajan_lyrics.py)) + cloud workflow [.github/workflows/align-lyric-sync.yml](./.github/workflows/align-lyric-sync.yml).
+   - Verified 4 live bhajans on R2 CDN (`govinda-bolo-gopala-bolo`, `soham-soham-dhyan-karo`, `kasturi-tilakam-narayanam`, `allah-allah-karo-pukar`) and kicked off **Wave 1 (`~385` SSSMC + Practice tracks, `service_tier=flex`, `workers=4`)** in GitHub Actions Run **`#48353936388`** (`https://github.com/eezyal/bhajami/actions/runs/48353936388`), which auto-mirrors `sync/*.json` to R2 CDN and rebuilds the catalog index on completion.
 3. **Wave A — 259-Raga Musicology Table + `gemini-decision-1` Tagging Across All `3,574` Bhajans:**
    - Curated all **259 catalog ragas** (Hindustani/Carnatic *rasa*, *prahar*, complexity) into [packages/shared/src/raga-musicology-data.json](./packages/shared/src/raga-musicology-data.json) + helpers in [raga-musicology.ts](./packages/shared/src/raga-musicology.ts).
    - Ran [tools/catalog-pipeline/tag_bhajan_vibes.py](./tools/catalog-pipeline/tag_bhajan_vibes.py) (`gemini-decision-1`, US\$0.10/1M input, \$0 output) across all `3,574` bhajans → wrote `moodTags`, `timeOfDay`, `difficultyLevel`, and `difficultyScore` to Firestore & index builders ([index_builder.py](./tools/catalog-pipeline/index_builder.py), [catalog-index-sync.ts](./apps/web/src/lib/catalog-index-sync.ts)).
@@ -109,11 +111,23 @@
 
 ## 5. Parallel Follow-Ups (Keep in Mind Outside Mobile Publishing)
 
-1. **User Action — Run Colab Notebook:** Open [tools/colab/bhajami_colab_audio_pipeline.ipynb](./tools/colab/bhajami_colab_audio_pipeline.ipynb) in Google Colab (L4 GPU, included in Google AI Pro) to generate vocal-removed practice tracks (`BS-RoFormer`) + live Projector sync timelines (`CTC Forced Aligner`) + acoustic difficulty profiles for the remaining ~556 direct-audio MP3s at `$0`.
-2. **User Action — Lalal.ai Remaining `328.37` Minutes:** Use remaining Lalal.ai minutes (~80–100 songs) on the trickiest live Mandir choir recordings via Lalal.ai web/desktop batch uploader; drop outputs into `Practice Audios` Drive folder for future R2 sync.
-3. **Admin Review (`/admin/corrections`):** Review & approve the **75 pending Multi-Script Audit repair proposals** queued by Wave C.
-4. **Optional Return to Make Slides Polish:** User noted *"we will come back to slide deck in a bit"* — 40 templates & 10 Deity medallions are now ready to iterate on whenever they return to Make Slides.
-5. **Optional `/bhajans` Full-Catalog ISR Note:** `/bhajans` currently prerenders at build time (`revalidate = 3600`); consider switching to R2 CDN hydration or `force-dynamic` if full 3,574 SSR listing is wanted immediately on deploy.
+1. **Live Projector Lyric-Sync Rollout Across All `1,785` Direct-Audio Bhajans:**
+   - **Wave 1 (`385` SSSMC + Practice tracks, ~CA\$3.50):** Currently running in GitHub Actions Run `#48353936388` (`align-lyric-sync.yml`, auto-mirrors to R2 & republishes catalog index when done). If any tracks stop early due to soft throttling, simply re-run the same command — it skips completed `sync/{id}.json` files automatically.
+   - **Wave 2 (Jan 2027, right after Spend Cap resets — ~CA\$6–\$8, first `700` Sai Rhythms tracks):**
+     ```bash
+     gh workflow run align-lyric-sync.yml --ref main -f scope=sairhythms -f limit=700 -f workers=4 -f service_tier=flex
+     ```
+   - **Wave 3 (Late Jan / Feb 2027 — ~CA\$6–\$8, remaining `700` Sai Rhythms tracks):**
+     ```bash
+     gh workflow run align-lyric-sync.yml --ref main -f scope=sairhythms -f limit=700 -f workers=4 -f service_tier=flex
+     ```
+   - **Ongoing Auto-Sync:** Optionally add a `--batch --scope all --limit 15 --service-tier flex` delta step to `daily-catalog-sync.yml` so new direct-audio bhajans get highlighted overnight automatically.
+   - *(Or run **Stage 2** of [bhajami_colab_audio_pipeline.ipynb](./tools/colab/bhajami_colab_audio_pipeline.ipynb) on free Colab L4 GPU for `$0` if preferred over Gemini credits for the `1,400` Sai Rhythms tracks.)*
+2. **User Action — Run Colab Notebook (Stages 1 & 3, `$0`):** Open [tools/colab/bhajami_colab_audio_pipeline.ipynb](./tools/colab/bhajami_colab_audio_pipeline.ipynb) in Google Colab (L4 GPU, included in Google AI Pro) to run **BS-RoFormer vocal removal** (`practice-audio/`) and **`librosa` + `pYIN` acoustic difficulty profiles** across direct-audio MP3s at `$0`.
+3. **User Action — Lalal.ai Remaining `328.37` Minutes:** Use remaining Lalal.ai minutes (~80–100 songs) on the trickiest live Mandir choir recordings via Lalal.ai web/desktop batch uploader; drop outputs into `Practice Audios` Drive folder for future R2 sync.
+4. **Admin Review (`/admin/corrections`):** Review & approve the **75 pending Multi-Script Audit repair proposals** queued by Wave C.
+5. **Optional Return to Make Slides Polish:** User noted *"we will come back to slide deck in a bit"* — 40 templates & 10 Deity medallions are now ready to iterate on whenever they return to Make Slides.
+6. **Optional `/bhajans` Full-Catalog ISR Note:** `/bhajans` currently prerenders at build time (`revalidate = 3600`); consider switching to R2 CDN hydration or `force-dynamic` if full 3,574 SSR listing is wanted immediately on deploy.
 
 ---
 
