@@ -1,0 +1,2677 @@
+{
+  "Aarabhi": {
+    "complexity": 2,
+    "note": "Triumphant early morning praise vibrating enthusiasm",
+    "prahar": "morning",
+    "rasas": [
+      "energetic",
+      "auspicious"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Abheri": {
+    "complexity": 2,
+    "note": "Sweet afternoon melody inspiring tranquil devotion",
+    "prahar": "afternoon",
+    "rasas": [
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Abheri / Bhimpalas": {
+    "complexity": 3,
+    "note": "Tender afternoon melody yearning for beloved divine union",
+    "prahar": "afternoon",
+    "rasas": [
+      "soul-stirring",
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "Abhogi": {
+    "complexity": 2,
+    "note": "Crisp symmetric pentatonic full of spiritual sparkle",
+    "prahar": "evening",
+    "rasas": [
+      "devotional",
+      "joyful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Amruthavarshini": {
+    "complexity": 2,
+    "note": "Uplifting rain-summoning melody of bright hope",
+    "prahar": "anytime",
+    "rasas": [
+      "auspicious",
+      "joyful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Ananda Bhairavi": {
+    "complexity": 4,
+    "note": "Nourishing maternal lullaby dripping with blissful devotion",
+    "prahar": "anytime",
+    "rasas": [
+      "joyful",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Asavari Todi": {
+    "complexity": 4,
+    "note": "Solemn morning raga heavy with ascetic pathos",
+    "prahar": "morning",
+    "rasas": [
+      "soul-stirring",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "Atana": {
+    "complexity": 4,
+    "note": "Spirited assertive energy commanding immediate attention",
+    "prahar": "anytime",
+    "rasas": [
+      "energetic",
+      "majestic"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Bageshri": {
+    "complexity": 3,
+    "note": "Intimate night raga whispering deep romance and longing",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "peaceful",
+      "meditative"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Bahudari": {
+    "complexity": 2,
+    "note": "Uplifting morning prayer inspiring joyous divine connection",
+    "prahar": "morning",
+    "rasas": [
+      "auspicious",
+      "devotional",
+      "joyful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Basanth": {
+    "complexity": 4,
+    "note": "Springtime night celebration overflowing with mystic color",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "auspicious"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Bhairavi - Carnatic": {
+    "complexity": 5,
+    "note": "Peerless multifaceted queen of ragas evoking total devotion",
+    "prahar": "anytime",
+    "rasas": [
+      "majestic",
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Bhatiyar": {
+    "complexity": 4,
+    "note": "Commanding dawn awakening heralding the sacred light",
+    "prahar": "dawn",
+    "rasas": [
+      "majestic",
+      "devotional"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Bhavapriya": {
+    "complexity": 4,
+    "note": "Deeply emotional melakarta raga evoking earnest supplication",
+    "prahar": "morning",
+    "rasas": [
+      "soul-stirring",
+      "meditative"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Bihag": {
+    "complexity": 3,
+    "note": "Warm nighttime melody glowing with romance and devotion",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "peaceful",
+      "devotional"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Bilahari": {
+    "complexity": 3,
+    "note": "Exuberant morning brilliance invoking pure jubilation",
+    "prahar": "morning",
+    "rasas": [
+      "joyful",
+      "energetic"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Bilaskhani Todi": {
+    "complexity": 4,
+    "note": "Mournful morning masterpiece transcending earthly sorrow",
+    "prahar": "morning",
+    "rasas": [
+      "soul-stirring",
+      "meditative"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Bowli": {
+    "complexity": 2,
+    "note": "Fragrant dawn raga welcoming the day with prayer",
+    "prahar": "dawn",
+    "rasas": [
+      "devotional",
+      "peaceful",
+      "meditative"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Brindavan Sarang": {
+    "complexity": 2,
+    "note": "Cooling midday raga evoking playful pastoral pastoral bliss",
+    "prahar": "afternoon",
+    "rasas": [
+      "joyful",
+      "peaceful",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "Brindavani / Brindavan Sarang": {
+    "complexity": 2,
+    "note": "Refreshing midday melody capturing divine pastoral innocence",
+    "prahar": "afternoon",
+    "rasas": [
+      "peaceful",
+      "devotional",
+      "joyful"
+    ],
+    "tradition": "Both"
+  },
+  "Chakravakam": {
+    "complexity": 3,
+    "note": "Warm morning sunlight radiating compassionate bhakti",
+    "prahar": "morning",
+    "rasas": [
+      "devotional",
+      "auspicious"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Chakravakam / Ahir Bhairav": {
+    "complexity": 3,
+    "note": "Noble dawn sunrise unfolding in serene devotional surrender",
+    "prahar": "dawn",
+    "rasas": [
+      "devotional",
+      "peaceful",
+      "meditative"
+    ],
+    "tradition": "Both"
+  },
+  "Chandrakauns": {
+    "complexity": 3,
+    "note": "Hypnotic midnight raga infused with cool lunar mystery",
+    "prahar": "night",
+    "rasas": [
+      "meditative",
+      "soul-stirring",
+      "majestic"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Charukeshi": {
+    "complexity": 3,
+    "note": "Blend of major sweetness with touching minor pathos",
+    "prahar": "afternoon",
+    "rasas": [
+      "devotional",
+      "soul-stirring",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "Darbari": {
+    "complexity": 5,
+    "note": "Grand midnight classic carrying solemn aristocratic gravity",
+    "prahar": "night",
+    "rasas": [
+      "majestic",
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Desh": {
+    "complexity": 2,
+    "note": "Soulful patriotic and devotional melody smelling of monsoon",
+    "prahar": "evening",
+    "rasas": [
+      "joyful",
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "Dharmavati": {
+    "complexity": 3,
+    "note": "Solemn twilight melody with prathi madhyamam",
+    "prahar": "evening",
+    "rasas": [
+      "meditative",
+      "majestic"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Dwijavanti / Jaijaivanti": {
+    "complexity": 4,
+    "note": "Stately romantic night raga woven with subtle contours",
+    "prahar": "night",
+    "rasas": [
+      "devotional",
+      "soul-stirring",
+      "majestic"
+    ],
+    "tradition": "Both"
+  },
+  "Folk tune (Kavadi Sindhu)": {
+    "complexity": 1,
+    "note": "Rhythmic folk march alive with ecstasy and fervor",
+    "prahar": "anytime",
+    "rasas": [
+      "energetic",
+      "joyful",
+      "devotional"
+    ],
+    "tradition": "Western/Folk"
+  },
+  "Gambhira Nattai": {
+    "complexity": 2,
+    "note": "Powerful vibrant pentatonic inaugurating devotional ceremonies",
+    "prahar": "anytime",
+    "rasas": [
+      "majestic",
+      "auspicious"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Gara": {
+    "complexity": 3,
+    "note": "Tender semi-classical evening mood filled with warmth",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "peaceful"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Gaud Sarang": {
+    "complexity": 4,
+    "note": "Intricate daytime melody conveying playful contentment and light",
+    "prahar": "afternoon",
+    "rasas": [
+      "joyful",
+      "peaceful"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Gavati": {
+    "complexity": 3,
+    "note": "Buoyant late-night raga celebrating devotional joy and vitality",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "energetic",
+      "devotional"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Gouri Manohari": {
+    "complexity": 2,
+    "note": "Balanced melodic beauty offering quiet meditative devotion",
+    "prahar": "evening",
+    "rasas": [
+      "peaceful",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Gowri Manohari / Patdeep": {
+    "complexity": 2,
+    "note": "Delicate late afternoon melody tinged with quiet yearning",
+    "prahar": "afternoon",
+    "rasas": [
+      "soul-stirring",
+      "peaceful",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "Hamir Kalyani / Kedar": {
+    "complexity": 4,
+    "note": "Complex evening structure radiating profound, worshipful reverence",
+    "prahar": "evening",
+    "rasas": [
+      "devotional",
+      "majestic",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "Hamsadhwani": {
+    "complexity": 1,
+    "note": "Resonant invocatory pentatonic sparkling with celebratory brilliance",
+    "prahar": "evening",
+    "rasas": [
+      "auspicious",
+      "joyful",
+      "energetic"
+    ],
+    "tradition": "Both"
+  },
+  "Hamsanadam": {
+    "complexity": 2,
+    "note": "Bright pentatonic ascent evoking celebratory divine praise",
+    "prahar": "evening",
+    "rasas": [
+      "joyful",
+      "energetic",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Hamsanandi / Marwa": {
+    "complexity": 4,
+    "note": "Intense twilight yearning bridging day and dusk",
+    "prahar": "evening",
+    "rasas": [
+      "meditative",
+      "majestic"
+    ],
+    "tradition": "Both"
+  },
+  "Hamsanandi / Sohini": {
+    "complexity": 3,
+    "note": "High-register midnight raga soaring with yearning brilliance",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "energetic",
+      "majestic"
+    ],
+    "tradition": "Both"
+  },
+  "Hamsavinodini": {
+    "complexity": 3,
+    "note": "Sprightly evening raga soaring with delight",
+    "prahar": "evening",
+    "rasas": [
+      "joyful",
+      "energetic"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Harikamboji": {
+    "complexity": 2,
+    "note": "Expansive melakarta raga radiating broad warmth and piety",
+    "prahar": "evening",
+    "rasas": [
+      "devotional",
+      "peaceful",
+      "auspicious"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Harikhambhoji": {
+    "complexity": 3,
+    "note": "Warm comprehensive evening scale steeped in bhakti",
+    "prahar": "evening",
+    "rasas": [
+      "peaceful",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Harmonic Minor": {
+    "complexity": 2,
+    "note": "Expressive harmonic minor scale with deep earnest pathos",
+    "prahar": "anytime",
+    "rasas": [
+      "soul-stirring",
+      "meditative"
+    ],
+    "tradition": "Western/Folk"
+  },
+  "Hemavati": {
+    "complexity": 3,
+    "note": "Intellectually rich and grand raga inspiring contemplative devotion",
+    "prahar": "night",
+    "rasas": [
+      "majestic",
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Hindolam": {
+    "complexity": 2,
+    "note": "Soothing pentatonic night lullaby of pure devotion",
+    "prahar": "night",
+    "rasas": [
+      "meditative",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Hindolam / Malkauns": {
+    "complexity": 3,
+    "note": "Mystical midnight pentatonic evoking profound inward absorption",
+    "prahar": "night",
+    "rasas": [
+      "meditative",
+      "soul-stirring",
+      "majestic"
+    ],
+    "tradition": "Both"
+  },
+  "Janasammohini": {
+    "complexity": 2,
+    "note": "Charming twilight harmony captivating listener hearts",
+    "prahar": "evening",
+    "rasas": [
+      "joyful",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "Jaunpuri": {
+    "complexity": 3,
+    "note": "Late morning melody offering compassionate devotional comfort",
+    "prahar": "morning",
+    "rasas": [
+      "devotional",
+      "soul-stirring",
+      "peaceful"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Jog": {
+    "complexity": 3,
+    "note": "Mystical night melody balancing dual gandhars",
+    "prahar": "night",
+    "rasas": [
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Kalavathi": {
+    "complexity": 2,
+    "note": "Bright late-night pentatonic lilt radiating blissful adoration",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "Kalyana Vasantham": {
+    "complexity": 3,
+    "note": "Gentle pathos blooming into spiritual grace",
+    "prahar": "night",
+    "rasas": [
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Kalyani": {
+    "complexity": 3,
+    "note": "Grand evening majesty glowing with divinity",
+    "prahar": "evening",
+    "rasas": [
+      "auspicious",
+      "majestic",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Kalyani / Yaman": {
+    "complexity": 2,
+    "note": "Prismatic evening glow radiating spiritual elevation and nobility",
+    "prahar": "evening",
+    "rasas": [
+      "auspicious",
+      "devotional",
+      "majestic"
+    ],
+    "tradition": "Both"
+  },
+  "Kanada": {
+    "complexity": 4,
+    "note": "Oscillating and regal contours creating profound midnight mystery",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "majestic",
+      "meditative"
+    ],
+    "tradition": "Both"
+  },
+  "Kapi": {
+    "complexity": 4,
+    "note": "Delicate semitone ornamentations steeped in tender emotional surrender",
+    "prahar": "afternoon",
+    "rasas": [
+      "devotional",
+      "soul-stirring",
+      "peaceful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Karaharapriya / Kafi": {
+    "complexity": 2,
+    "note": "Fundamental Dorian scale exuding grounded pastoral and devotional peace",
+    "prahar": "afternoon",
+    "rasas": [
+      "devotional",
+      "peaceful",
+      "soul-stirring"
+    ],
+    "tradition": "Both"
+  },
+  "Karna Ranjani": {
+    "complexity": 2,
+    "note": "Pleasant melodious phrase inspiring swift inner delight",
+    "prahar": "anytime",
+    "rasas": [
+      "joyful",
+      "energetic"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Keeravani": {
+    "complexity": 2,
+    "note": "Harmonic minor grandeur invoking tender contemplative devotion",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "devotional",
+      "meditative"
+    ],
+    "tradition": "Both"
+  },
+  "Khamaj": {
+    "complexity": 3,
+    "note": "Sensuous dusk raga blending charming devotion with grace",
+    "prahar": "evening",
+    "rasas": [
+      "joyful",
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "Khamas": {
+    "complexity": 3,
+    "note": "Expressive romantic mode radiating warmth and surrender",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "Kuntalavarali": {
+    "complexity": 2,
+    "note": "Fast-paced festive scale brimming with buoyant celebration",
+    "prahar": "anytime",
+    "rasas": [
+      "energetic",
+      "joyful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Lalit": {
+    "complexity": 4,
+    "note": "Solemn pre-dawn prayer weaving dual madhyams",
+    "prahar": "dawn",
+    "rasas": [
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Maand": {
+    "complexity": 2,
+    "note": "Folk-tinged celebratory melody brimming with sweet exuberance",
+    "prahar": "evening",
+    "rasas": [
+      "joyful",
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Madhuvanti": {
+    "complexity": 3,
+    "note": "Poignant late-afternoon mood colored by deep romantic longing",
+    "prahar": "afternoon",
+    "rasas": [
+      "soul-stirring",
+      "meditative",
+      "peaceful"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Madhyamavati / Madhmad Sarang": {
+    "complexity": 2,
+    "note": "Auspicious midday breeze conveying pure sanctified contentment",
+    "prahar": "afternoon",
+    "rasas": [
+      "auspicious",
+      "peaceful",
+      "joyful"
+    ],
+    "tradition": "Both"
+  },
+  "Major (Hamir Kalyani / Kedar)": {
+    "complexity": 4,
+    "note": "Glorious evening invocation echoing temple corridors",
+    "prahar": "evening",
+    "rasas": [
+      "devotional",
+      "majestic"
+    ],
+    "tradition": "Both"
+  },
+  "Major (Hamsadhwani)": {
+    "complexity": 1,
+    "note": "Invigorating invocation radiating bright divine joy",
+    "prahar": "evening",
+    "rasas": [
+      "auspicious",
+      "joyful"
+    ],
+    "tradition": "Both"
+  },
+  "Major (Jog)": {
+    "complexity": 3,
+    "note": "Gripping midnight contours vibrant with contrast",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "energetic"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Major (Khamaj)": {
+    "complexity": 2,
+    "note": "Playful night scale radiating buoyant charm",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "devotional"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Major (Maand)": {
+    "complexity": 2,
+    "note": "Festive dessert breeze singing joyous praise",
+    "prahar": "evening",
+    "rasas": [
+      "joyful",
+      "auspicious"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Major (Mohana Kalyani / Shuddha Kalyan)": {
+    "complexity": 2,
+    "note": "Graceful evening harmony spreading noble calm",
+    "prahar": "evening",
+    "rasas": [
+      "auspicious",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "Major (Mohanam / Bhoop)": {
+    "complexity": 1,
+    "note": "Gentle major pentatonic radiating sunny devotional upliftment",
+    "prahar": "evening",
+    "rasas": [
+      "joyful",
+      "peaceful",
+      "auspicious"
+    ],
+    "tradition": "Both"
+  },
+  "Major (Pahadi)": {
+    "complexity": 2,
+    "note": "Folk-tinged sweetness echoing pastoral mountain bliss",
+    "prahar": "evening",
+    "rasas": [
+      "joyful",
+      "peaceful"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Major (Shankarabharanam / Bilawal)": {
+    "complexity": 1,
+    "note": "Bright natural major scale expressing balanced joyous serenity",
+    "prahar": "anytime",
+    "rasas": [
+      "peaceful",
+      "joyful",
+      "auspicious"
+    ],
+    "tradition": "Both"
+  },
+  "Major (Yaman Kalyan)": {
+    "complexity": 2,
+    "note": "Luminous twilight melody invoking boundless divine calm",
+    "prahar": "evening",
+    "rasas": [
+      "auspicious",
+      "peaceful"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Major and Minor (Chakravakam / Ahir Bhairav)": {
+    "complexity": 3,
+    "note": "Compassionate dawn awakening bridging sorrow and peace",
+    "prahar": "dawn",
+    "rasas": [
+      "peaceful",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "Major and Minor (Mayamalavagowla / Bhairav)": {
+    "complexity": 3,
+    "note": "Primal dawn archetype offering sacred surrender",
+    "prahar": "dawn",
+    "rasas": [
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "Major and Minor (Shivaranjani)": {
+    "complexity": 2,
+    "note": "Haunting nocturnal prayer invoking profound pathos",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "Major and Minor (~ Charukeshi)": {
+    "complexity": 2,
+    "note": "Universal blend evoking tender longing",
+    "prahar": "anytime",
+    "rasas": [
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "Major and Minor (~ Shivaranjani)": {
+    "complexity": 2,
+    "note": "Wistful midnight mood touching deep emotions",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "meditative"
+    ],
+    "tradition": "Both"
+  },
+  "Malayamarutham": {
+    "complexity": 2,
+    "note": "Breezy daybreak melody heralding morning cheer",
+    "prahar": "dawn",
+    "rasas": [
+      "joyful",
+      "auspicious"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Maru Bihag": {
+    "complexity": 3,
+    "note": "Romantic late-evening melody alive with tender charm",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "soul-stirring"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Mayamalavagoula": {
+    "complexity": 3,
+    "note": "Foundational dawn raga instilling meditative spiritual focus",
+    "prahar": "dawn",
+    "rasas": [
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Mayamalavagowla": {
+    "complexity": 2,
+    "note": "Timeless foundational dawn raga inspiring surrender",
+    "prahar": "dawn",
+    "rasas": [
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Mayamalavagowla / Bhairav": {
+    "complexity": 3,
+    "note": "Primordial sacred dawn awakening with solemn meditative depth",
+    "prahar": "dawn",
+    "rasas": [
+      "devotional",
+      "meditative",
+      "majestic"
+    ],
+    "tradition": "Both"
+  },
+  "Megh": {
+    "complexity": 2,
+    "note": "Stately monsoon invocation bearing thundering divine grace",
+    "prahar": "afternoon",
+    "rasas": [
+      "majestic",
+      "peaceful",
+      "auspicious"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Minor (Darbari)": {
+    "complexity": 4,
+    "note": "Stately midnight contemplation with deep dignity",
+    "prahar": "night",
+    "rasas": [
+      "majestic",
+      "soul-stirring"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Minor (Hindolam / Malkauns)": {
+    "complexity": 2,
+    "note": "Profoundly introspective and meditative pentatonic grace",
+    "prahar": "night",
+    "rasas": [
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Both"
+  },
+  "Minor (Jaunpuri)": {
+    "complexity": 2,
+    "note": "Stirring late-morning prayer filled with sweet melancholy",
+    "prahar": "morning",
+    "rasas": [
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Minor (Natabhairavi)": {
+    "complexity": 1,
+    "note": "Natural minor framework evoking heartfelt reflective surrender",
+    "prahar": "anytime",
+    "rasas": [
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Both"
+  },
+  "Minor (Pilu)": {
+    "complexity": 3,
+    "note": "Intensely emotive melody evoking compassionate surrender",
+    "prahar": "afternoon",
+    "rasas": [
+      "soul-stirring",
+      "devotional"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Minor (Shuddha Dhanyasi)": {
+    "complexity": 1,
+    "note": "Sweet clear pentatonic brimming with loving adoration",
+    "prahar": "afternoon",
+    "rasas": [
+      "devotional",
+      "joyful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Minor (Sindhu Bhairavi / Bhairavi)": {
+    "complexity": 4,
+    "note": "Universal devotional hymn touching heartfelt pathos",
+    "prahar": "anytime",
+    "rasas": [
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Both"
+  },
+  "Minor (~ Hindolam / Malkauns)": {
+    "complexity": 2,
+    "note": "Profound midnight meditation dissolving the seeker into stillness",
+    "prahar": "night",
+    "rasas": [
+      "meditative",
+      "soul-stirring",
+      "majestic"
+    ],
+    "tradition": "Both"
+  },
+  "Minor (~ Natabhairavi)": {
+    "complexity": 3,
+    "note": "Tender minor mode inviting silent introspection",
+    "prahar": "night",
+    "rasas": [
+      "devotional",
+      "meditative"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Minor (~ Sindhu Bhairavi / Bhairavi)": {
+    "complexity": 3,
+    "note": "Universal embrace of pathos concluding sacred musical gatherings",
+    "prahar": "anytime",
+    "rasas": [
+      "devotional",
+      "soul-stirring",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "Mishra Abheri / Bhimpalas": {
+    "complexity": 3,
+    "note": "Gentle chromatic inflections sweetening an afternoon devotional prayer",
+    "prahar": "afternoon",
+    "rasas": [
+      "devotional",
+      "soul-stirring",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "Mishra Bageshri": {
+    "complexity": 3,
+    "note": "Tender midnight romanticism wrapped in contemplation",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "devotional"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Mishra Chandrakauns": {
+    "complexity": 3,
+    "note": "Contemplative midnight prayer with nuanced variations",
+    "prahar": "night",
+    "rasas": [
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Mishra Darbari": {
+    "complexity": 4,
+    "note": "Regal nocturnal resonance blended with soft emotion",
+    "prahar": "night",
+    "rasas": [
+      "majestic",
+      "soul-stirring"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Mishra Gara": {
+    "complexity": 3,
+    "note": "Sweet thumri mode expressing gentle melancholy",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "peaceful"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Mishra Gavati": {
+    "complexity": 3,
+    "note": "Charming late-night melody with fluid expressive variations",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "peaceful"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Mishra Gowri Manohari / Patdeep": {
+    "complexity": 3,
+    "note": "Charming afternoon reflection balancing solemnity and grace",
+    "prahar": "afternoon",
+    "rasas": [
+      "meditative",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "Mishra Hindolam / Malkauns": {
+    "complexity": 3,
+    "note": "Grand midnight resonance evoking meditative silence",
+    "prahar": "night",
+    "rasas": [
+      "meditative",
+      "majestic"
+    ],
+    "tradition": "Both"
+  },
+  "Mishra Jog": {
+    "complexity": 4,
+    "note": "Enchanting night meditation blending poignant shades",
+    "prahar": "night",
+    "rasas": [
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Mishra Kapi": {
+    "complexity": 3,
+    "note": "Tender semi-classical raga expressing emotional longing",
+    "prahar": "afternoon",
+    "rasas": [
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Mishra Keeravani": {
+    "complexity": 3,
+    "note": "Ornamented harmonic minor notes conveying passionate, tender devotion",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "Mishra Khamas": {
+    "complexity": 3,
+    "note": "Colorful romantic variations radiating sweet bhajan appeal",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "soul-stirring"
+    ],
+    "tradition": "Both"
+  },
+  "Mishra Maand": {
+    "complexity": 3,
+    "note": "Celebratory folk classical melody full of zest",
+    "prahar": "evening",
+    "rasas": [
+      "joyful",
+      "auspicious"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Mishra Mayamalavagowla": {
+    "complexity": 3,
+    "note": "Rich dawn canvas painted with heartfelt prayer",
+    "prahar": "dawn",
+    "rasas": [
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Mishra Pahadi": {
+    "complexity": 2,
+    "note": "Sweet pastoral hill song touching universal warmth",
+    "prahar": "evening",
+    "rasas": [
+      "peaceful",
+      "joyful"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Mishra Pilu": {
+    "complexity": 4,
+    "note": "Playful yet wistful composite melody popular in bhajans",
+    "prahar": "afternoon",
+    "rasas": [
+      "soul-stirring",
+      "devotional",
+      "joyful"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Mishra Rageshri": {
+    "complexity": 3,
+    "note": "Gentle romantic night melody glowing with contentment",
+    "prahar": "night",
+    "rasas": [
+      "peaceful",
+      "joyful"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Mishra Sarasangi / Nat Bhairav": {
+    "complexity": 3,
+    "note": "Stately dawn melody awakening inner consciousness",
+    "prahar": "dawn",
+    "rasas": [
+      "devotional",
+      "majestic"
+    ],
+    "tradition": "Both"
+  },
+  "Mishra Shankarabharanam / Bilawal": {
+    "complexity": 2,
+    "note": "Bright major scale radiating sovereign morning warmth",
+    "prahar": "morning",
+    "rasas": [
+      "auspicious",
+      "joyful"
+    ],
+    "tradition": "Both"
+  },
+  "Mishra Shanmukhapriya": {
+    "complexity": 3,
+    "note": "Embellished devotional mood vibrating with spiritual intensity",
+    "prahar": "evening",
+    "rasas": [
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Mishra Shekara Chandrika / Gujari Todi": {
+    "complexity": 4,
+    "note": "Pensive morning mode laden with devotion",
+    "prahar": "morning",
+    "rasas": [
+      "soul-stirring",
+      "meditative"
+    ],
+    "tradition": "Both"
+  },
+  "Mishra Shivaranjani": {
+    "complexity": 3,
+    "note": "Tender emotional ballad raga drenched in spiritual pathos",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "Mishra Sindhu Bhairavi / Bhairavi": {
+    "complexity": 4,
+    "note": "Universal bhajan finale dissolving hearts in ecstasy",
+    "prahar": "anytime",
+    "rasas": [
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Both"
+  },
+  "Mishra Srothaswini": {
+    "complexity": 3,
+    "note": "Embellished stream-like raga offering peaceful reflective solace",
+    "prahar": "evening",
+    "rasas": [
+      "peaceful",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Mishra Surya": {
+    "complexity": 3,
+    "note": "Radiant solar invocation banishing darkness with joy",
+    "prahar": "dawn",
+    "rasas": [
+      "energetic",
+      "auspicious"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Mishra Tilang": {
+    "complexity": 2,
+    "note": "Light classical melody filled with sweetness",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "devotional"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Mishra Vakulabharanam / Basant Mukhari": {
+    "complexity": 4,
+    "note": "Deeply reflective morning mode rich in emotion",
+    "prahar": "morning",
+    "rasas": [
+      "soul-stirring",
+      "meditative"
+    ],
+    "tradition": "Both"
+  },
+  "Mix": {
+    "complexity": 1,
+    "note": "Harmonious eclectic bhajan melody uniting souls",
+    "prahar": "anytime",
+    "rasas": [
+      "joyful",
+      "devotional"
+    ],
+    "tradition": "Western/Folk"
+  },
+  "Miyan ki Malhar": {
+    "complexity": 5,
+    "note": "Thundering monsoon raga marked by dense heavy oscillations",
+    "prahar": "night",
+    "rasas": [
+      "majestic",
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Mohana Kalyani / Shuddha Kalyan": {
+    "complexity": 2,
+    "note": "Resplendent dusk raga combining joy and spiritual nobility",
+    "prahar": "evening",
+    "rasas": [
+      "auspicious",
+      "joyful",
+      "majestic"
+    ],
+    "tradition": "Both"
+  },
+  "Mohanam": {
+    "complexity": 1,
+    "note": "Splendid Carnatic pentatonic glowing with sweet auspicious joy",
+    "prahar": "evening",
+    "rasas": [
+      "peaceful",
+      "joyful",
+      "auspicious"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Mohanam / Bhoop": {
+    "complexity": 1,
+    "note": "Timeless pentatonic raga breathing serene meditative peace",
+    "prahar": "evening",
+    "rasas": [
+      "peaceful",
+      "devotional",
+      "meditative"
+    ],
+    "tradition": "Both"
+  },
+  "Nadanamakriya": {
+    "complexity": 3,
+    "note": "Pious dawn prayer awakening deep humility",
+    "prahar": "dawn",
+    "rasas": [
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Naga Gandhari": {
+    "complexity": 3,
+    "note": "Serene traditional contour offering meditative morning prostrations",
+    "prahar": "morning",
+    "rasas": [
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Nand": {
+    "complexity": 4,
+    "note": "Intricate evening raga echoing celebratory grace",
+    "prahar": "evening",
+    "rasas": [
+      "joyful",
+      "majestic"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Nata Bhairavi": {
+    "complexity": 3,
+    "note": "Melancholic natural minor invoking earnest devotion",
+    "prahar": "night",
+    "rasas": [
+      "devotional",
+      "meditative"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Natabhairavi": {
+    "complexity": 2,
+    "note": "Carnatic parent raga full of gentle pathos",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Natai": {
+    "complexity": 4,
+    "note": "Vibrant celebratory invocation dispelling negative obstacles",
+    "prahar": "anytime",
+    "rasas": [
+      "energetic",
+      "auspicious"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Natakurinji": {
+    "complexity": 4,
+    "note": "Delicate vakra phrases flowing with sweet devotion",
+    "prahar": "evening",
+    "rasas": [
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Nattai": {
+    "complexity": 3,
+    "note": "Dynamic invocatory morning raga vibrant with celebratory power",
+    "prahar": "dawn",
+    "rasas": [
+      "energetic",
+      "auspicious",
+      "majestic"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Pahadi": {
+    "complexity": 2,
+    "note": "Pastoral folk-derived melody echoing pure idyllic contentment",
+    "prahar": "evening",
+    "rasas": [
+      "peaceful",
+      "joyful",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "Panchamkauns / Jayanthashri": {
+    "complexity": 3,
+    "note": "Poignant midnight introspection crowned with sudden dramatic grace",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "meditative"
+    ],
+    "tradition": "Both"
+  },
+  "Pantuvarali / Puriya Dhanashri": {
+    "complexity": 4,
+    "note": "Intense twilight raga invoking deep supplication and awe",
+    "prahar": "evening",
+    "rasas": [
+      "devotional",
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Both"
+  },
+  "Parameshwari": {
+    "complexity": 3,
+    "note": "Modern contemplative raga evoking quiet inward prayer",
+    "prahar": "night",
+    "rasas": [
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Pilu": {
+    "complexity": 4,
+    "note": "Light classical Thumri flavor bubbling with sweet yearning",
+    "prahar": "afternoon",
+    "rasas": [
+      "soul-stirring",
+      "devotional",
+      "joyful"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Punnagavarali": {
+    "complexity": 4,
+    "note": "Deep snake-charmer folk scale invoking inward prayer",
+    "prahar": "anytime",
+    "rasas": [
+      "devotional",
+      "meditative"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Purvikalyani / Puriya Kalyan": {
+    "complexity": 4,
+    "note": "Deep evening twilight invoking sacred surrender and majesty",
+    "prahar": "evening",
+    "rasas": [
+      "meditative",
+      "majestic",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "Raga Mishran": {
+    "complexity": 3,
+    "note": "Eclectic mixed raga tapestry enhancing emotion",
+    "prahar": "anytime",
+    "rasas": [
+      "joyful",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "Ragamalika": {
+    "complexity": 3,
+    "note": "Garland of varied melodic expressions and moods",
+    "prahar": "anytime",
+    "rasas": [
+      "joyful",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Ragavardhini": {
+    "complexity": 4,
+    "note": "Mystical Vivadi scale invoking deep awe and introspection",
+    "prahar": "night",
+    "rasas": [
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Rageshri": {
+    "complexity": 3,
+    "note": "Lyrical late-night scale expressing serene contentment",
+    "prahar": "night",
+    "rasas": [
+      "peaceful",
+      "joyful"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Ranjani": {
+    "complexity": 3,
+    "note": "Enchanting dusk raga melting hearts into quiet contemplation",
+    "prahar": "evening",
+    "rasas": [
+      "soul-stirring",
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Revagupti": {
+    "complexity": 2,
+    "note": "Gentle dawn awakening with prayerful serenity",
+    "prahar": "dawn",
+    "rasas": [
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Revathi": {
+    "complexity": 2,
+    "note": "Hauntingly pure modern pentatonic radiating mystical surrender",
+    "prahar": "anytime",
+    "rasas": [
+      "devotional",
+      "meditative"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Revathi / Bhairagi Bhairav": {
+    "complexity": 2,
+    "note": "Ascetic dawn pentatonic evoking austere detachment and prayer",
+    "prahar": "dawn",
+    "rasas": [
+      "meditative",
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Both"
+  },
+  "Sama": {
+    "complexity": 2,
+    "note": "Quintessential calming raga pacifying the restless mind",
+    "prahar": "anytime",
+    "rasas": [
+      "peaceful",
+      "meditative"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Saramathi": {
+    "complexity": 3,
+    "note": "Pathos-laden contemplative melody inspiring deep surrender",
+    "prahar": "anytime",
+    "rasas": [
+      "soul-stirring",
+      "peaceful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Sarasangi": {
+    "complexity": 3,
+    "note": "Bright morning melakarta inspiring reverence",
+    "prahar": "morning",
+    "rasas": [
+      "majestic",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Sarasangi / Nat Bhairav": {
+    "complexity": 3,
+    "note": "Noble morning prayer brimming with reverence",
+    "prahar": "morning",
+    "rasas": [
+      "devotional",
+      "majestic"
+    ],
+    "tradition": "Both"
+  },
+  "Saraswathi": {
+    "complexity": 2,
+    "note": "Scholarly twilight resonance invoking sacred wisdom",
+    "prahar": "evening",
+    "rasas": [
+      "meditative",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Senjurutti / Jhinjhoti": {
+    "complexity": 3,
+    "note": "Folk-tinged sweetness fostering gentle loving surrender",
+    "prahar": "night",
+    "rasas": [
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "Shankara": {
+    "complexity": 3,
+    "note": "Bold Shivite melody soaring with assertive celestial majesty",
+    "prahar": "night",
+    "rasas": [
+      "majestic",
+      "energetic",
+      "auspicious"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Shankara Bharanam": {
+    "complexity": 2,
+    "note": "Grand Carnatic major scale full of divine nobility",
+    "prahar": "morning",
+    "rasas": [
+      "majestic",
+      "auspicious",
+      "peaceful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Shankarabharanam / Bilawal": {
+    "complexity": 2,
+    "note": "Stately morning scale full of divine radiant grace",
+    "prahar": "morning",
+    "rasas": [
+      "majestic",
+      "auspicious",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "Shanmukhapriya": {
+    "complexity": 3,
+    "note": "Electrifying pratimadhyama raga pulsating with profound spiritual passion",
+    "prahar": "evening",
+    "rasas": [
+      "soul-stirring",
+      "meditative",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Shekara Chandrika / Gujari Todi": {
+    "complexity": 4,
+    "note": "Intensely prayerful morning asceticism seeking spiritual truth",
+    "prahar": "morning",
+    "rasas": [
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Both"
+  },
+  "Shivaranjani": {
+    "complexity": 2,
+    "note": "Haunting pentatonic contour laden with poignant heartfelt pathos",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "Shree - Carnatic": {
+    "complexity": 4,
+    "note": "Venerable ancient melody invoking profound spiritual blessings",
+    "prahar": "evening",
+    "rasas": [
+      "auspicious",
+      "majestic"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Shubha Pantuvarali / Miyan ki Todi": {
+    "complexity": 5,
+    "note": "Austere morning lament invoking supreme poignant surrender",
+    "prahar": "morning",
+    "rasas": [
+      "soul-stirring",
+      "meditative",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "Shubhapantuvarali": {
+    "complexity": 4,
+    "note": "Heart-rending morning austerity dissolving ego completely",
+    "prahar": "morning",
+    "rasas": [
+      "soul-stirring",
+      "meditative"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Shuddha Dhanyasi": {
+    "complexity": 1,
+    "note": "Soothing pentatonic flow inducing deep internal calm",
+    "prahar": "afternoon",
+    "rasas": [
+      "peaceful",
+      "meditative",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Shuddha Hindolam": {
+    "complexity": 2,
+    "note": "Serene midnight pentatonic vibration evoking stillness",
+    "prahar": "night",
+    "rasas": [
+      "meditative",
+      "peaceful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Shuddha Sarang": {
+    "complexity": 3,
+    "note": "Cool midday breeze calming inner turbulence",
+    "prahar": "afternoon",
+    "rasas": [
+      "peaceful",
+      "meditative"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Shuddha Saveri / Durga": {
+    "complexity": 2,
+    "note": "Heroic and pure pentatonic dispelling negativity with grace",
+    "prahar": "night",
+    "rasas": [
+      "auspicious",
+      "joyful",
+      "energetic"
+    ],
+    "tradition": "Both"
+  },
+  "Simhendramadhyamam": {
+    "complexity": 3,
+    "note": "Majestic evening scale stirring deep prayer",
+    "prahar": "evening",
+    "rasas": [
+      "meditative",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Sindhu Bhairavi": {
+    "complexity": 3,
+    "note": "Iconic bhajan raga embodying supreme yearning and universal love",
+    "prahar": "anytime",
+    "rasas": [
+      "devotional",
+      "soul-stirring",
+      "peaceful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Sindhu Bhairavi / Bhairavi": {
+    "complexity": 3,
+    "note": "Deeply moving universal melody of ultimate spiritual longing",
+    "prahar": "anytime",
+    "rasas": [
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Both"
+  },
+  "Sriranjani": {
+    "complexity": 2,
+    "note": "Quiet evening raga with soothing meditative flow",
+    "prahar": "night",
+    "rasas": [
+      "peaceful",
+      "meditative"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Srothaswini": {
+    "complexity": 2,
+    "note": "Flowing gentle melody resembling a tranquil mountain stream",
+    "prahar": "evening",
+    "rasas": [
+      "peaceful",
+      "meditative"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Suddha Dhanyasi": {
+    "complexity": 1,
+    "note": "Soothing pentatonic flow imparting inner tranquility",
+    "prahar": "afternoon",
+    "rasas": [
+      "peaceful",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Sumanesa Ranjani / Madhukauns": {
+    "complexity": 3,
+    "note": "Mystic night pentatonic weaving sweet reflective contours",
+    "prahar": "night",
+    "rasas": [
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Both"
+  },
+  "Sunada Vinodini / Hindol": {
+    "complexity": 2,
+    "note": "Bright buoyant vitality greeting the fresh morning",
+    "prahar": "morning",
+    "rasas": [
+      "energetic",
+      "auspicious"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Surya": {
+    "complexity": 2,
+    "note": "Radiant solar scale celebrating first light",
+    "prahar": "dawn",
+    "rasas": [
+      "majestic",
+      "energetic"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Suryakantham": {
+    "complexity": 3,
+    "note": "Splendid dawn melakarta reflecting radiant solar majesty",
+    "prahar": "dawn",
+    "rasas": [
+      "majestic",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Tilak Kamod": {
+    "complexity": 3,
+    "note": "Playful night melody undulating with cheerful romanticism",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "devotional"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Tilang": {
+    "complexity": 2,
+    "note": "Sweet late evening prayer touched with soft ecstasy",
+    "prahar": "night",
+    "rasas": [
+      "devotional",
+      "joyful",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "Todi - Carnatic": {
+    "complexity": 5,
+    "note": "Monumental gamaka-heavy morning canvas of sublime gravity",
+    "prahar": "morning",
+    "rasas": [
+      "majestic",
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Unspecified": {
+    "complexity": 1,
+    "note": "Versatile prayerful melody suitable for spontaneous spiritual singing",
+    "prahar": "anytime",
+    "rasas": [
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "Vachaspati": {
+    "complexity": 3,
+    "note": "Brilliant scalar beauty conveying philosophical grandeur",
+    "prahar": "evening",
+    "rasas": [
+      "majestic",
+      "meditative"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Vakulabharanam / Basant Mukhari": {
+    "complexity": 3,
+    "note": "Mystic dawn meditation weaving solemn sorrow with enlightenment",
+    "prahar": "dawn",
+    "rasas": [
+      "meditative",
+      "soul-stirring",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "Valaji / Kalavati": {
+    "complexity": 1,
+    "note": "Sparkling pentatonic scale bringing serene nighttime cheer",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "peaceful",
+      "energetic"
+    ],
+    "tradition": "Both"
+  },
+  "Varali": {
+    "complexity": 5,
+    "note": "Intensely mystical ghana raga full of ancient gravity",
+    "prahar": "morning",
+    "rasas": [
+      "auspicious",
+      "soul-stirring",
+      "meditative"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Vasantha": {
+    "complexity": 3,
+    "note": "Effervescent evening blossom ringing with devotional cheer",
+    "prahar": "evening",
+    "rasas": [
+      "joyful",
+      "auspicious"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Vasanthi": {
+    "complexity": 2,
+    "note": "Gentle spring twilight scale breathing sweetness",
+    "prahar": "evening",
+    "rasas": [
+      "peaceful",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Vasanthi / Prateeksha": {
+    "complexity": 3,
+    "note": "Quiet evening prayer radiating soft contemplation",
+    "prahar": "evening",
+    "rasas": [
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Veena Vadini": {
+    "complexity": 2,
+    "note": "Pure morning melody honoring divine strings",
+    "prahar": "morning",
+    "rasas": [
+      "peaceful",
+      "meditative"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Vibhas": {
+    "complexity": 2,
+    "note": "Austere dawn pentatonic greeting the sunrise",
+    "prahar": "dawn",
+    "rasas": [
+      "devotional",
+      "meditative"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Vijaya Saraswathi": {
+    "complexity": 3,
+    "note": "Victorious evening flow sparkling with illumination",
+    "prahar": "evening",
+    "rasas": [
+      "auspicious",
+      "energetic"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Yadukula Kamboji": {
+    "complexity": 4,
+    "note": "Ancient pastoral prayer overflowing with bhakti",
+    "prahar": "evening",
+    "rasas": [
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Carnatic"
+  },
+  "Yaman Kalyan": {
+    "complexity": 3,
+    "note": "Sublime dusk twilight invoking tranquil divine grace",
+    "prahar": "evening",
+    "rasas": [
+      "peaceful",
+      "devotional",
+      "auspicious"
+    ],
+    "tradition": "Hindustani"
+  },
+  "Yaman Kalyani": {
+    "complexity": 2,
+    "note": "Exquisite twilight prayer invoking serene contentment",
+    "prahar": "evening",
+    "rasas": [
+      "auspicious",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "~ Abheri / Bhimpalas": {
+    "complexity": 3,
+    "note": "Poignant afternoon surrender blossoming into deep devotion",
+    "prahar": "afternoon",
+    "rasas": [
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Both"
+  },
+  "~ Amruthavarshini": {
+    "complexity": 2,
+    "note": "Rain-bearing melodic jewel showering nectarous bliss",
+    "prahar": "anytime",
+    "rasas": [
+      "auspicious",
+      "joyful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "~ Bageshri": {
+    "complexity": 3,
+    "note": "Soulful nocturnal ballad yearning for union",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "meditative"
+    ],
+    "tradition": "Hindustani"
+  },
+  "~ Bihag": {
+    "complexity": 3,
+    "note": "Romantic late-night melody offering tender serenity",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "peaceful"
+    ],
+    "tradition": "Hindustani"
+  },
+  "~ Brindavan Sarang": {
+    "complexity": 2,
+    "note": "Cooling midday oasis providing soothing relief",
+    "prahar": "afternoon",
+    "rasas": [
+      "peaceful",
+      "joyful"
+    ],
+    "tradition": "Hindustani"
+  },
+  "~ Chandrakauns": {
+    "complexity": 3,
+    "note": "Profound midnight introspection with komal nishad",
+    "prahar": "night",
+    "rasas": [
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Hindustani"
+  },
+  "~ Charukeshi": {
+    "complexity": 3,
+    "note": "Heart-tugging scale blending joy with tender pathos",
+    "prahar": "evening",
+    "rasas": [
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Both"
+  },
+  "~ Darbari": {
+    "complexity": 5,
+    "note": "Midnight majesty resounding with royal depth and pathos",
+    "prahar": "night",
+    "rasas": [
+      "majestic",
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Hindustani"
+  },
+  "~ Desh": {
+    "complexity": 2,
+    "note": "Patriotic pastoral sweetness touching romantic longing",
+    "prahar": "evening",
+    "rasas": [
+      "joyful",
+      "devotional"
+    ],
+    "tradition": "Hindustani"
+  },
+  "~ Dharmavati": {
+    "complexity": 3,
+    "note": "Deep twilight prayer resonating with spiritual gravity",
+    "prahar": "evening",
+    "rasas": [
+      "meditative",
+      "majestic"
+    ],
+    "tradition": "Carnatic"
+  },
+  "~ Dwijavanti / Jaijaivanti": {
+    "complexity": 4,
+    "note": "Royal multifaceted night raga rich in devotion",
+    "prahar": "night",
+    "rasas": [
+      "majestic",
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Both"
+  },
+  "~ Gavati": {
+    "complexity": 2,
+    "note": "Delightful nocturnal current creating buoyant ease",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "peaceful"
+    ],
+    "tradition": "Hindustani"
+  },
+  "~ Gowri Manohari / Patdeep": {
+    "complexity": 2,
+    "note": "Wistful afternoon expression steeped in gentle musical emotion",
+    "prahar": "afternoon",
+    "rasas": [
+      "soul-stirring",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "~ Hamsa Vahini": {
+    "complexity": 2,
+    "note": "Graceful morning prayer with gentle melodic contours",
+    "prahar": "morning",
+    "rasas": [
+      "peaceful",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "~ Hamsadhwani": {
+    "complexity": 1,
+    "note": "Radiant pentatonic invocation initiating auspicious endeavors",
+    "prahar": "evening",
+    "rasas": [
+      "auspicious",
+      "joyful"
+    ],
+    "tradition": "Both"
+  },
+  "~ Harikamboji": {
+    "complexity": 3,
+    "note": "Expansive foundational scale rich in bhakti",
+    "prahar": "evening",
+    "rasas": [
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "~ Hindolam / Malkauns": {
+    "complexity": 2,
+    "note": "Deep introspective midnight peace dissolving all worry",
+    "prahar": "night",
+    "rasas": [
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Both"
+  },
+  "~ Janasammohini": {
+    "complexity": 2,
+    "note": "Charming evening scale uplifting the spirit",
+    "prahar": "evening",
+    "rasas": [
+      "joyful",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "~ Jaunpuri": {
+    "complexity": 3,
+    "note": "Uplifting late-morning devotion with regal charm",
+    "prahar": "morning",
+    "rasas": [
+      "devotional",
+      "majestic"
+    ],
+    "tradition": "Hindustani"
+  },
+  "~ Jog": {
+    "complexity": 3,
+    "note": "Hypnotic midnight blend of dual gandhars",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "energetic"
+    ],
+    "tradition": "Hindustani"
+  },
+  "~ Kalyani / Yaman": {
+    "complexity": 2,
+    "note": "Noble evening queen radiating divine benediction",
+    "prahar": "evening",
+    "rasas": [
+      "auspicious",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "~ Kanada": {
+    "complexity": 4,
+    "note": "Profound late-night oscillation expressing regal soulfulness",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "majestic",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "~ Kapi": {
+    "complexity": 3,
+    "note": "Soulful blend of tender yearning and soothing calm",
+    "prahar": "afternoon",
+    "rasas": [
+      "devotional",
+      "soul-stirring",
+      "peaceful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "~ Karaharapriya / Kafi": {
+    "complexity": 3,
+    "note": "Ancient soulful scale resonant with tender pathos",
+    "prahar": "afternoon",
+    "rasas": [
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Both"
+  },
+  "~ Keeravani": {
+    "complexity": 2,
+    "note": "Soulful harmonic minor scale with touch of tenderness",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "~ Maand": {
+    "complexity": 2,
+    "note": "Folkloric Rajasthani melody bursting with celebration",
+    "prahar": "evening",
+    "rasas": [
+      "joyful",
+      "devotional"
+    ],
+    "tradition": "Hindustani"
+  },
+  "~ Madhuvanti": {
+    "complexity": 3,
+    "note": "Plaintive afternoon raga expressing sweet yearning",
+    "prahar": "afternoon",
+    "rasas": [
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Hindustani"
+  },
+  "~ Madhyamavati / Madhmad Sarang": {
+    "complexity": 1,
+    "note": "Universally auspicious pentatonic concluding with peace",
+    "prahar": "afternoon",
+    "rasas": [
+      "auspicious",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "~ Major (Gavati)": {
+    "complexity": 2,
+    "note": "Warm nocturnal breeze imparting joyful ease",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "peaceful"
+    ],
+    "tradition": "Hindustani"
+  },
+  "~ Major (Harikamboji)": {
+    "complexity": 2,
+    "note": "Warm diatonic mode offering gentle, sunny devotional comfort",
+    "prahar": "evening",
+    "rasas": [
+      "joyful",
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "~ Major (Jog)": {
+    "complexity": 3,
+    "note": "Hypnotic dual-gandhara interplay casting deep midnight spell",
+    "prahar": "night",
+    "rasas": [
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Hindustani"
+  },
+  "~ Major (Shankarabharanam / Bilawal)": {
+    "complexity": 1,
+    "note": "Unadorned major scale expressing pure joyful simplicity",
+    "prahar": "anytime",
+    "rasas": [
+      "peaceful",
+      "joyful",
+      "auspicious"
+    ],
+    "tradition": "Both"
+  },
+  "~ Major (Tilang)": {
+    "complexity": 2,
+    "note": "Sparkling late-night simplicity offering pure loving surrender",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "~ Mayamalavagowla / Bhairav": {
+    "complexity": 3,
+    "note": "Sacred primordial dawn scale inspiring solemn worship",
+    "prahar": "dawn",
+    "rasas": [
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "~ Minor (Abheri / Bhimpalas)": {
+    "complexity": 2,
+    "note": "Poignant afternoon longing transforming into deep serenity",
+    "prahar": "afternoon",
+    "rasas": [
+      "soul-stirring",
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "~ Minor (Bilaskhani Todi)": {
+    "complexity": 4,
+    "note": "Heart-rending dawn elegy transcending grief into sublime light",
+    "prahar": "morning",
+    "rasas": [
+      "soul-stirring",
+      "meditative",
+      "devotional"
+    ],
+    "tradition": "Hindustani"
+  },
+  "~ Minor (Chandrakauns)": {
+    "complexity": 2,
+    "note": "Introspective midnight mood guiding quiet surrender",
+    "prahar": "night",
+    "rasas": [
+      "meditative",
+      "soul-stirring"
+    ],
+    "tradition": "Hindustani"
+  },
+  "~ Minor (Karaharapriya / Kafi)": {
+    "complexity": 2,
+    "note": "Deeply expressive mode inspiring natural devotion",
+    "prahar": "anytime",
+    "rasas": [
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "~ Minor (Natabhairavi)": {
+    "complexity": 3,
+    "note": "Solemn natural minor laden with yearning",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "meditative"
+    ],
+    "tradition": "Carnatic"
+  },
+  "~ Minor (Pilu)": {
+    "complexity": 4,
+    "note": "Sweet semi-classical mood of longing and surrender",
+    "prahar": "afternoon",
+    "rasas": [
+      "soul-stirring",
+      "devotional"
+    ],
+    "tradition": "Hindustani"
+  },
+  "~ Minor (Shubha Pantuvarali / Miyan ki Todi)": {
+    "complexity": 5,
+    "note": "Deeply poignant morning raga evoking profound penitence",
+    "prahar": "morning",
+    "rasas": [
+      "soul-stirring",
+      "meditative",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "~ Minor (Sindhu Bhairavi / Bhairavi)": {
+    "complexity": 3,
+    "note": "Universal devotional expression dissolving every worldly sorrow",
+    "prahar": "anytime",
+    "rasas": [
+      "soul-stirring",
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "~ Miyan ki Malhar": {
+    "complexity": 5,
+    "note": "Monsoon classic evoking thunderous skies and spiritual cleansing",
+    "prahar": "night",
+    "rasas": [
+      "majestic",
+      "soul-stirring"
+    ],
+    "tradition": "Hindustani"
+  },
+  "~ Mohanam / Bhoop": {
+    "complexity": 1,
+    "note": "Timeless pentatonic calm radiating sublime peace",
+    "prahar": "evening",
+    "rasas": [
+      "peaceful",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "~ Natabhairavi": {
+    "complexity": 2,
+    "note": "Melancholic devotional mood grounded in natural minor notes",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "~ Pahadi": {
+    "complexity": 2,
+    "note": "Sweet folk melody echoing serene mountain landscapes",
+    "prahar": "evening",
+    "rasas": [
+      "peaceful",
+      "joyful",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "~ Pantuvarali / Puriya Dhanashri": {
+    "complexity": 4,
+    "note": "Pungent sunset contemplation seeking divine truth",
+    "prahar": "evening",
+    "rasas": [
+      "meditative",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "~ Pilu": {
+    "complexity": 4,
+    "note": "Folk-tinged light raga with expressive chromatic touches",
+    "prahar": "afternoon",
+    "rasas": [
+      "joyful",
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Hindustani"
+  },
+  "~ Revathi / Bhairagi Bhairav": {
+    "complexity": 2,
+    "note": "Ascetic dawn melody awakening spiritual focus",
+    "prahar": "dawn",
+    "rasas": [
+      "meditative",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "~ Salaga Bhairavi": {
+    "complexity": 3,
+    "note": "Solemn and gentle morning raga of supplication",
+    "prahar": "morning",
+    "rasas": [
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Carnatic"
+  },
+  "~ Sarasangi / Nat Bhairav": {
+    "complexity": 3,
+    "note": "Stately morning prayer welcoming sacred dawn",
+    "prahar": "dawn",
+    "rasas": [
+      "devotional",
+      "majestic"
+    ],
+    "tradition": "Both"
+  },
+  "~ Senjurutti / Jhinjhoti": {
+    "complexity": 2,
+    "note": "Lyrical semi-classical charm evoking heartfelt devotional intimacy",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Both"
+  },
+  "~ Shankarabharanam / Bilawal": {
+    "complexity": 2,
+    "note": "Lyrical morning classic with uplifting and noble tonality",
+    "prahar": "morning",
+    "rasas": [
+      "auspicious",
+      "peaceful",
+      "majestic"
+    ],
+    "tradition": "Both"
+  },
+  "~ Shivaranjani": {
+    "complexity": 2,
+    "note": "Haunting pentatonic beauty drenched in pathos",
+    "prahar": "night",
+    "rasas": [
+      "soul-stirring",
+      "meditative"
+    ],
+    "tradition": "Both"
+  },
+  "~ Shubha Pantuvarali / Miyan ki Todi": {
+    "complexity": 5,
+    "note": "Unflinching morning contemplation filled with supreme emotional depth",
+    "prahar": "morning",
+    "rasas": [
+      "soul-stirring",
+      "meditative",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "~ Shuddha Dhanyasi": {
+    "complexity": 1,
+    "note": "Clear pentatonic stream evoking meditative calm",
+    "prahar": "afternoon",
+    "rasas": [
+      "peaceful",
+      "devotional"
+    ],
+    "tradition": "Carnatic"
+  },
+  "~ Shuddha Saveri / Durga": {
+    "complexity": 1,
+    "note": "Crisp pentatonic purity imparting maternal protection",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "devotional"
+    ],
+    "tradition": "Both"
+  },
+  "~ Sindhu Bhairavi / Bhairavi": {
+    "complexity": 4,
+    "note": "All-encompassing emotional surrender fit for any hour",
+    "prahar": "anytime",
+    "rasas": [
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Both"
+  },
+  "~ Tilak Kamod": {
+    "complexity": 3,
+    "note": "Romantic late-evening curves full of delight",
+    "prahar": "night",
+    "rasas": [
+      "joyful",
+      "auspicious"
+    ],
+    "tradition": "Hindustani"
+  },
+  "~ Vakulabharanam / Basant Mukhari": {
+    "complexity": 3,
+    "note": "Mystical dawn prayer evoking tearful surrender",
+    "prahar": "dawn",
+    "rasas": [
+      "devotional",
+      "soul-stirring"
+    ],
+    "tradition": "Both"
+  },
+  "~ Yaman Kalyan": {
+    "complexity": 2,
+    "note": "Serene evening prayer steeped in peaceful grace",
+    "prahar": "evening",
+    "rasas": [
+      "devotional",
+      "peaceful"
+    ],
+    "tradition": "Hindustani"
+  }
+}

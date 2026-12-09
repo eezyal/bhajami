@@ -16,3 +16,5 @@ export * from './centers';
 export * from './activity-log';
 export * from './voice-commands';
 export * from './voice-lexicon';
+export * from './raga-musicology';
+export * from './slide-templates';

@@ -2,6 +2,7 @@ import spec from '../data/indic-phonetics.json';
 import { containsIndicScript, transliterateIndicScriptToRoman } from './indic-translit';
 import { indicPhoneticSkeleton } from './phonetics';
 import { isSpecialOrInstrumentalTrack, normalizeRagaKey } from './recommendations';
+import { hasVibeIntent, parseVibeQueryIntent, scoreEntryVibeMatch } from './raga-musicology';
 import type { BhajanIndexEntry, CanonicalTempoValue } from './types';
 
 export type BhajanSearchMatchField =
@@ -2039,6 +2040,77 @@ export function searchBhajanIndexEntries(
   // Step 0: Check natural multi-facet devotional queries ("Shiva bhajans in Mohanam", "keherwa beat bhajans in bhoop")
   const facetQuery = parseNaturalFacetQuery(romanizedRaw, index);
   const wantsSpecial = SPECIAL_QUERY_RE.test(romanizedRaw);
+
+  // Step 0b: Check natural mood / time-of-day / difficulty / practice queries
+  // (e.g. "morning vibe bhajans", "soul stirring shiva", "beginner ganesha", "practice karaoke")
+  const vibeIntent = parseVibeQueryIntent(romanizedRaw);
+  if (hasVibeIntent(vibeIntent) && !facetQuery) {
+    const residual = vibeIntent.residualQuery.trim();
+    if (!residual) {
+      const vibeScored: BhajanSearchMatch[] = [];
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        if (!passesEntryFilters(entry, index.deityLower[i], deityFilterLow, onlyVerified)) {
+          continue;
+        }
+        const vScore = scoreEntryVibeMatch(entry, vibeIntent);
+        if (vScore <= 0) continue;
+        const audioBonus = entry.hasDirectAudio ? 12 : entry.recordingCount > 0 ? 6 : 0;
+        const score =
+          Math.round(
+            (700 + vScore + audioBonus + index.qualityBoost[i] + (!index.isSpecial[i] && !wantsSpecial ? 10 : 0)) *
+              100,
+          ) / 100;
+        vibeScored.push({ entry, score, matchedField: 'raga' });
+      }
+      if (vibeScored.length > 0) {
+        vibeScored.sort((a, b) => {
+          if (b.score !== a.score) return b.score - a.score;
+          return a.entry.title.localeCompare(b.entry.title);
+        });
+        return {
+          results: vibeScored.slice(0, limit),
+          totalMatches: vibeScored.length,
+          allMatchedEntries: vibeScored.map((m) => m.entry),
+          ragaProximityResults: [],
+          allRagaProximityEntries: [],
+          totalRagaMatches: 0,
+          seedRagas: [],
+          ragaContextLabel: null,
+          closeEnoughResults: [],
+        };
+      }
+    } else if (residual.toLowerCase() !== romanizedRaw.toLowerCase()) {
+      const baseRes = searchBhajanIndexEntries(entries, residual, {
+        ...options,
+        limit: entries.length,
+        ragaLimit: 0,
+        closeLimit: 0,
+      });
+      const combined = baseRes.results
+        .map((m) => {
+          const vScore = scoreEntryVibeMatch(m.entry, vibeIntent);
+          return vScore > 0
+            ? { ...m, score: Math.round((m.score + vScore * 2.5) * 100) / 100 }
+            : null;
+        })
+        .filter((x): x is BhajanSearchMatch => x !== null)
+        .sort((a, b) => b.score - a.score || a.entry.title.localeCompare(b.entry.title));
+      if (combined.length > 0) {
+        return {
+          results: combined.slice(0, limit),
+          totalMatches: combined.length,
+          allMatchedEntries: combined.map((m) => m.entry),
+          ragaProximityResults: [],
+          allRagaProximityEntries: [],
+          totalRagaMatches: 0,
+          seedRagas: [],
+          ragaContextLabel: null,
+          closeEnoughResults: [],
+        };
+      }
+    }
+  }
 
   if (facetQuery) {
     const sets = facetQuery.groups.map((g) => getDocsForOrGroup(g, index));

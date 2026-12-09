@@ -278,6 +278,9 @@ def project_bhajan_to_index_entry(
         for rec in all_recs
     )
 
+    has_practice_audio = bool(str(bhajan.get("practiceAudioUrl") or "").strip())
+    has_lyric_sync = bool(bhajan.get("hasLyricSync") or str(bhajan.get("lyricSyncUrl") or "").strip())
+
     entry: dict[str, Any] = {
         "id": str(bhajan.get("id") or bhajan.get("slug") or ""),
         "slug": str(bhajan.get("slug") or bhajan.get("id") or ""),
@@ -291,6 +294,22 @@ def project_bhajan_to_index_entry(
         "hasDirectAudio": has_direct_audio,
         "metadataSource": metadata_source,
     }
+    if has_practice_audio:
+        entry["hasPracticeAudio"] = True
+    if has_lyric_sync:
+        entry["hasLyricSync"] = True
+    mood_tags = [str(m).strip() for m in (bhajan.get("moodTags") or []) if str(m).strip()]
+    if mood_tags:
+        entry["moodTags"] = mood_tags[:3]
+    time_of_day = str(bhajan.get("timeOfDay") or "").strip()
+    if time_of_day:
+        entry["timeOfDay"] = time_of_day
+    diff_level = str(bhajan.get("difficultyLevel") or "").strip()
+    if diff_level:
+        entry["difficultyLevel"] = diff_level
+    diff_score = bhajan.get("difficultyScore")
+    if isinstance(diff_score, (int, float)):
+        entry["difficultyScore"] = round(float(diff_score), 2)
     if track_type != "bhajan":
         entry["trackType"] = track_type
     if deity:

@@ -1,0 +1,1812 @@
+{
+  "aadhaar": {
+    "phonetic": "AA-dhaar",
+    "syllables": "Ā-dhār",
+    "tip": "Hold both long ā's; soft breathy dh"
+  },
+  "aashritha": {
+    "phonetic": "AASH-ri-thuh",
+    "syllables": "Āsh-ri-tha",
+    "tip": "Long initial ā; soft unvoiced dental th"
+  },
+  "abhayankara": {
+    "phonetic": "uh-bhuh-yuhn-KUH-ruh",
+    "syllables": "A-bha-yan-ka-ra",
+    "tip": "Aspirate bh gently; nasalize n before k"
+  },
+  "achyutha": {
+    "phonetic": "uh-CHYOO-thuh",
+    "syllables": "A-chyu-tha",
+    "tip": "Soft th like 'thin', not 'the'"
+  },
+  "ahalyodharaka": {
+    "phonetic": "uh-hul-yodh-DHAA-ruh-kuh",
+    "syllables": "A-hal-yod-dhā-ra-ka",
+    "tip": "Strong aspirated 'dh'; open 'ā'."
+  },
+  "akhilandeshwari": {
+    "phonetic": "uh-khi-laan-DAY-shwuh-ree",
+    "syllables": "A-khi-lān-de-shwa-rī",
+    "tip": "Aspirate 'khi'; pure 'ay'; soft 'sh'."
+  },
+  "akhileshwara": {
+    "phonetic": "uh-khee-LAYSH-wuh-ruh",
+    "syllables": "A-khi-lēsh-wa-ra",
+    "tip": "Lightly breathy kh; clean sh sound"
+  },
+  "anandamaya": {
+    "phonetic": "aa-NUN-duh-muh-yuh",
+    "syllables": "Ā-nan-da-ma-ya",
+    "tip": "Hold initial aa; soft dental d"
+  },
+  "anantham": {
+    "phonetic": "uh-NUN-thum",
+    "syllables": "A-nan-tham",
+    "tip": "Soft unvoiced th sound like 'thin'"
+  },
+  "anjaneya": {
+    "phonetic": "aan-juh-NAY-yuh",
+    "syllables": "Ān-ja-ne-ya",
+    "tip": "Long initial 'ā'; pure 'ay' vowel."
+  },
+  "annapoorneshwari": {
+    "phonetic": "un-nuh-poor-NAYSH-wuh-ree",
+    "syllables": "An-na-pūr-nēsh-wa-rī",
+    "tip": "Double n; hold long oor and ee"
+  },
+  "antaryami": {
+    "phonetic": "un-tur-YAA-mee",
+    "syllables": "An-tar-yā-mī",
+    "tip": "Soft dental t; sustain yā."
+  },
+  "arunachala": {
+    "phonetic": "uh-roo-NAA-chuh-luh",
+    "syllables": "A-ru-nā-cha-la",
+    "tip": "Open wide on nā; sharp ch."
+  },
+  "bajaavey": {
+    "phonetic": "buh-JAA-vay",
+    "syllables": "Ba-jā-vey",
+    "tip": "Open long jā; pure final ey sound."
+  },
+  "balabheema": {
+    "phonetic": "baa-luh-BHEE-muh",
+    "syllables": "Bā-la-bhī-ma",
+    "tip": "Aspirate 'bh'; stretch long 'ee'."
+  },
+  "bandhava": {
+    "phonetic": "BAAN-dhuh-vuh",
+    "syllables": "Bān-dha-va",
+    "tip": "Soft dental dh with gentle breath"
+  },
+  "bansidhara": {
+    "phonetic": "bahn-SEE-dhuh-ruh",
+    "syllables": "Ban-sī-dha-ra",
+    "tip": "Long 'ī'; soft breathy dental 'dh'."
+  },
+  "bansidhari": {
+    "phonetic": "bun-see-dhuh-REE",
+    "syllables": "Ban-sī-dha-rī",
+    "tip": "Aspirate dh; sing long ī at end."
+  },
+  "bhaagavatha": {
+    "phonetic": "BHAA-guh-vuh-thuh",
+    "syllables": "Bhā-ga-va-tha",
+    "tip": "Aspirated deep bh; dental soft th"
+  },
+  "bhaashini": {
+    "phonetic": "BHAA-shi-nee",
+    "syllables": "Bhā-shi-nī",
+    "tip": "Deep breathy bh; hold aa and ee"
+  },
+  "bhadrachala": {
+    "phonetic": "bhuh-DRAA-chuh-luh",
+    "syllables": "Bha-drā-cha-la",
+    "tip": "Aspirate bh; dental dr; open long ā."
+  },
+  "bhagawan": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/bhagawan.wav",
+    "phonetic": "bhu-guh-VAAN",
+    "syllables": "Bha-ga-vān",
+    "tip": "Aspirated bh; hold final long vān"
+  },
+  "bhagawathey": {
+    "phonetic": "bhuh-guh-vuh-THAY",
+    "syllables": "Bha-ga-va-te",
+    "tip": "Aspirated 'bh'; dental 'th'; pure 'ay'."
+  },
+  "bhagawathi": {
+    "phonetic": "bhuh-guh-vuh-TEE",
+    "syllables": "Bha-ga-va-tī",
+    "tip": "Soft aspirated 'bh'; gentle dental 'th'."
+  },
+  "bhairavi": {
+    "phonetic": "BHY-ruh-vee",
+    "syllables": "Bhai-ra-vī",
+    "tip": "Bhai rhymes with 'my'; hold long ī"
+  },
+  "bhaiyya": {
+    "phonetic": "bhy-YAA",
+    "syllables": "Bhaiy-yā",
+    "tip": "Deep bh; crisp doubled y sound"
+  },
+  "bhajarey": {
+    "phonetic": "bhuh-juh-RAY",
+    "syllables": "Bha-ja-rey",
+    "tip": "Voiced aspirated bh; pure long ey"
+  },
+  "bhajorey": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/bhajorey.wav",
+    "phonetic": "bhu-JOH-ray",
+    "syllables": "Bha-jo-re",
+    "tip": "Aspirate bh; sustained pure ey"
+  },
+  "bhaktha": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/bhaktha.wav",
+    "phonetic": "BHUK-tuh",
+    "syllables": "Bhak-ta",
+    "tip": "Aspirate bh; crisp dental t"
+  },
+  "bhakthi": {
+    "phonetic": "BHUK-tee",
+    "syllables": "Bhak-thi",
+    "tip": "Aspirate bh; soft dental th."
+  },
+  "bhakthon": {
+    "phonetic": "bhuk-TOHN",
+    "syllables": "Bhak-thōn",
+    "tip": "Aspirate bh; nasalized long ōn."
+  },
+  "bhandari": {
+    "phonetic": "bhun-DAA-ree",
+    "syllables": "Bhan-dā-rī",
+    "tip": "Aspirate bh; hold both long ā and ī."
+  },
+  "bhanjana": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/bhanjana.wav",
+    "phonetic": "BHUN-juh-nuh",
+    "syllables": "Bhañ-ja-na",
+    "tip": "Aspirate bh; soft palatal nasal ñ"
+  },
+  "bhayankara": {
+    "phonetic": "bhuh-YUNG-kuh-ruh",
+    "syllables": "Bha-yan-ka-ra",
+    "tip": "Aspirate bh with warm breath; short vowels."
+  },
+  "bhooshana": {
+    "phonetic": "BHOO-shuh-nuh",
+    "syllables": "Bhū-sha-na",
+    "tip": "Aspirated bh; round long ū."
+  },
+  "bhuvaneshwara": {
+    "phonetic": "bhoo-vuh-NESH-wuh-ruh",
+    "syllables": "Bhu-va-nesh-wa-ra",
+    "tip": "Breathy voiced 'bh'; soft dental 'r'."
+  },
+  "bhuvaneshwari": {
+    "phonetic": "bhoo-vuh-nay-SHWUH-ree",
+    "syllables": "Bhu-va-ne-shwa-rī",
+    "tip": "Aspirated 'bh'; pure 'ay' vowel."
+  },
+  "bismillah": {
+    "phonetic": "bis-mil-LAAH",
+    "syllables": "Bis-mil-lāh",
+    "tip": "Double l; breathy aspirated final ah sound."
+  },
+  "brahmamayi": {
+    "phonetic": "bruh-muh-muh-YEE",
+    "syllables": "Brah-ma-ma-yī",
+    "tip": "Silent h color; long final ee"
+  },
+  "brahmananda": {
+    "phonetic": "bruh-maa-NUN-duh",
+    "syllables": "Brah-mā-nan-da",
+    "tip": "Keep 'h' subtle; dental 'd'."
+  },
+  "brindavan": {
+    "phonetic": "brin-DAA-vun",
+    "syllables": "Brin-dā-van",
+    "tip": "Hold the open 'dā'; dental 'd'."
+  },
+  "brindavana": {
+    "phonetic": "brin-DAA-vuh-nuh",
+    "syllables": "Brin-dā-va-na",
+    "tip": "Soft dental d; lengthen middle dā"
+  },
+  "chandana": {
+    "phonetic": "CHUN-duh-nuh",
+    "syllables": "Chan-da-na",
+    "tip": "Soft dental d; short vowels"
+  },
+  "chandrakala": {
+    "phonetic": "chun-druh-kuh-LAA",
+    "syllables": "Chan-dra-ka-lā",
+    "tip": "Crisp r blend; open final aa"
+  },
+  "chandrakaladhara": {
+    "phonetic": "chun-druh-kuh-LAA-dhuh-ruh",
+    "syllables": "Chan-dra-ka-lā-dha-ra",
+    "tip": "Lengthen 'lā'; breathy dental 'dha'."
+  },
+  "chandrashekara": {
+    "phonetic": "CHUN-druh-SHAY-khuh-ruh",
+    "syllables": "Chan-dra-shē-kha-ra",
+    "tip": "Dental dr; breathy aspirated kh."
+  },
+  "chandrashekaraya": {
+    "phonetic": "chun-druh-shay-khuh-RAA-yuh",
+    "syllables": "Chan-dra-shē-kha-rā-ya",
+    "tip": "Long e; breathy kh; open long aa"
+  },
+  "chandrashekhara": {
+    "phonetic": "chun-druh-SHAY-khuh-ruh",
+    "syllables": "Chan-dra-shē-kha-ra",
+    "tip": "Long e; breathy kh from throat"
+  },
+  "charanam": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/charanam.wav",
+    "phonetic": "CHUH-ruh-num",
+    "syllables": "Cha-ra-ṇam",
+    "tip": "Crisp ch; curl tongue for retroflex ṇ"
+  },
+  "charanon": {
+    "phonetic": "chuh-ruh-NOHN",
+    "syllables": "Cha-ra-noṅ",
+    "tip": "Hindi plural; nasalize final 'on'."
+  },
+  "charitha": {
+    "phonetic": "chuh-RIH-tuh",
+    "syllables": "Cha-ri-tha",
+    "tip": "Soft dental unvoiced 'th'; short vowels."
+  },
+  "chidambaresha": {
+    "phonetic": "chih-dum-buh-RAY-shuh",
+    "syllables": "Chi-dam-ba-rē-sha",
+    "tip": "Soft dental d; prolonged pure ey"
+  },
+  "chithravathi": {
+    "phonetic": "chit-ruh-vuh-TEE",
+    "syllables": "Chit-ra-va-tī",
+    "tip": "Soft dental 't'; sustain long 'ī'."
+  },
+  "daasharathey": {
+    "phonetic": "DAA-shuh-ruh-thay",
+    "syllables": "Dā-sha-ra-they",
+    "tip": "Long initial dā; soft unvoiced dental th"
+  },
+  "damodara": {
+    "phonetic": "dah-MOH-duh-ruh",
+    "syllables": "Dā-mō-da-ra",
+    "tip": "Soft dental d; round o sound"
+  },
+  "darshana": {
+    "phonetic": "DUR-shuh-nuh",
+    "syllables": "Dar-sha-na",
+    "tip": "Soft dental d; light unrolled r."
+  },
+  "dasharatha": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/dasharatha.wav",
+    "phonetic": "DUH-shuh-ruh-t-huh",
+    "syllables": "Da-śa-ra-tha",
+    "tip": "Soft dental d; breathy final tha"
+  },
+  "dayaghana": {
+    "phonetic": "duh-yuh-GHUH-nuh",
+    "syllables": "Da-ya-gha-na",
+    "tip": "Soft dental 'd'; deep voiced 'gh'."
+  },
+  "dayamaya": {
+    "phonetic": "duh-yuh-MUH-yuh",
+    "syllables": "Da-ya-ma-ya",
+    "tip": "Soft dental 'd'; gentle flow."
+  },
+  "deenavana": {
+    "phonetic": "DEE-nuh-vuh-nuh",
+    "syllables": "Dī-na-va-na",
+    "tip": "Soft dental d; hold long initial ī."
+  },
+  "deenodharana": {
+    "phonetic": "dee-NOHD-dhuh-ruh-nuh",
+    "syllables": "Dī-nōd-dha-ra-ṇa",
+    "tip": "Long ee; soft dental d and dh"
+  },
+  "despertaste": {
+    "phonetic": "des-pehr-TAHS-teh",
+    "syllables": "Des-per-tas-te",
+    "tip": "Spanish word; soft dental t; pure vowels."
+  },
+  "dhimitha": {
+    "phonetic": "dhee-MIH-tuh",
+    "syllables": "Dhi-mi-tha",
+    "tip": "Breathy 'dh'; soft unvoiced dental 'th'."
+  },
+  "dhimithaka": {
+    "phonetic": "dhee-mee-THUH-kuh",
+    "syllables": "Dhi-mi-tha-ka",
+    "tip": "Soft breathy dh; dental unvoiced th"
+  },
+  "dukhiyon": {
+    "phonetic": "doo-khi-YOHN",
+    "syllables": "Du-khi-yōn",
+    "tip": "Aspirated kh; nasalized long o ending"
+  },
+  "dwarakamayi": {
+    "phonetic": "dwah-ruh-kaa-muh-YEE",
+    "syllables": "Dwā-ra-kā-ma-yī",
+    "tip": "Hold long kā and yī"
+  },
+  "eshwaramba": {
+    "phonetic": "eesh-wuh-RAAM-baa",
+    "syllables": "Īś-wa-rām-bā",
+    "tip": "Hold long ee and final bā"
+  },
+  "gachchami": {
+    "phonetic": "guch-CHUH-mee",
+    "syllables": "Gach-cha-mi",
+    "tip": "Crisp double ch; quick light mi"
+  },
+  "gajamukha": {
+    "phonetic": "guh-juh-MOO-khuh",
+    "syllables": "Ga-ja-mu-kha",
+    "tip": "Aspirate the final 'kha' gently."
+  },
+  "gajanana": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/gajanana.wav",
+    "phonetic": "guh-JAA-nuh-nuh",
+    "syllables": "Ga-jā-na-na",
+    "tip": "Lengthen middle jā; soft dental n"
+  },
+  "gajananam": {
+    "phonetic": "guh-JAA-nuh-num",
+    "syllables": "Ga-jā-na-nam",
+    "tip": "Lengthen the middle syllable 'jā'."
+  },
+  "gajavadana": {
+    "phonetic": "guh-juh-vuh-DUH-nuh",
+    "syllables": "Ga-ja-va-da-na",
+    "tip": "Soft dental d; even short vowels"
+  },
+  "gambhira": {
+    "phonetic": "gum-BHEE-ruh",
+    "syllables": "Gam-bhī-ra",
+    "tip": "Deep aspirated bh; hold long middle ī."
+  },
+  "gananatha": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/gananatha.wav",
+    "phonetic": "guh-nuh-NAA-t-huh",
+    "syllables": "Ga-ṇa-nā-tha",
+    "tip": "Hold nā; soft breathy th"
+  },
+  "gananatham": {
+    "phonetic": "guh-nuh-NAA-thum",
+    "syllables": "Ga-na-nā-tham",
+    "tip": "Retroflex 'na'; soft dental 'th'."
+  },
+  "gananayaka": {
+    "phonetic": "guh-nuh-NAA-yuh-kuh",
+    "syllables": "Ga-na-nā-ya-ka",
+    "tip": "Hold long ā; keep both a sounds short"
+  },
+  "gananayakam": {
+    "phonetic": "guh-nuh-NAA-yuh-kum",
+    "syllables": "Ga-ṇa-nā-ya-kam",
+    "tip": "Retroflex n; broad aa; short ending"
+  },
+  "ganapathey": {
+    "phonetic": "guh-nuh-puh-THAY",
+    "syllables": "Ga-ṇa-pa-thē",
+    "tip": "Retroflex n; soft dental th sound"
+  },
+  "ganapathi": {
+    "phonetic": "GUH-nuh-puh-tee",
+    "syllables": "Ga-ṇa-pa-ti",
+    "tip": "Retroflex ṇa; crisp dental ti"
+  },
+  "ganaraya": {
+    "phonetic": "guh-nuh-RAA-yuh",
+    "syllables": "Ga-ṇa-rā-ya",
+    "tip": "Retroflex n; open broad aa sound"
+  },
+  "ganesham": {
+    "phonetic": "guh-NAY-shum",
+    "syllables": "Ga-nē-sham",
+    "tip": "Soft palatal sh; long pure ey"
+  },
+  "ganeshwara": {
+    "phonetic": "guh-NAYSH-wuh-ruh",
+    "syllables": "Ga-nēsh-wa-ra",
+    "tip": "Hold pure ē; soft sh sound."
+  },
+  "gangadhara": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/gangadhara.wav",
+    "phonetic": "gung-GAA-dhuh-ruh",
+    "syllables": "Gaṅ-gā-dha-ra",
+    "tip": "Nasalized gaṅ; breathy dental dha"
+  },
+  "gangadharaya": {
+    "phonetic": "gung-gaa-dhuh-RAA-yuh",
+    "syllables": "Gan-gā-dha-rā-ya",
+    "tip": "Aspirate dh; open long ā sounds cleanly."
+  },
+  "gangadhari": {
+    "phonetic": "gahn-gaa-dhuh-REE",
+    "syllables": "Gan-gā-dha-rī",
+    "tip": "Aspirated soft dh; hold long final ī"
+  },
+  "giridhara": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/giridhara.wav",
+    "phonetic": "gi-ri-DHUH-ruh",
+    "syllables": "Gi-ri-dha-ra",
+    "tip": "Soft breathy dh; lightly rolled r"
+  },
+  "giridhari": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/giridhari.wav",
+    "phonetic": "gi-ri-DHAA-ree",
+    "syllables": "Gi-ri-dhā-rī",
+    "tip": "Aspirate dh; hold long final vowels"
+  },
+  "gopalana": {
+    "phonetic": "goh-PAA-luh-nuh",
+    "syllables": "Go-pā-la-na",
+    "tip": "Hold long 'ā'; pure round 'o'."
+  },
+  "goparipala": {
+    "phonetic": "goh-puh-ri-PAA-luh",
+    "syllables": "Go-pa-ri-pā-la",
+    "tip": "Long o and ā; light tapped r"
+  },
+  "govardhana": {
+    "phonetic": "goh-VAR-dhuh-nuh",
+    "syllables": "Gō-var-dha-na",
+    "tip": "Round gō; breathy soft dental dh."
+  },
+  "govardhanadhara": {
+    "phonetic": "goh-vuhr-dhuh-nuh-DHAH-ruh",
+    "syllables": "Go-var-dha-na-dha-ra",
+    "tip": "Soft breathy dental dh; don't make d hard"
+  },
+  "govardhanodhara": {
+    "phonetic": "goh-vuhr-dhuh-NOH-dhuh-ruh",
+    "syllables": "Go-var-dha-no-dha-ra",
+    "tip": "Soft breathy dh sounds; pure o vowel"
+  },
+  "govindam": {
+    "phonetic": "goh-VIN-dum",
+    "syllables": "Go-vin-dam",
+    "tip": "Pure 'o'; soft dental 'd'."
+  },
+  "guruvara": {
+    "phonetic": "goo-roo-VUH-ruh",
+    "syllables": "Gu-ru-va-ra",
+    "tip": "Short 'u's; light rolled 'r'."
+  },
+  "guruvayurappa": {
+    "phonetic": "goo-roo-vaa-yoo-RUP-puh",
+    "syllables": "Gu-ru-vā-yū-rap-pa",
+    "tip": "Double p sound; soft r taps"
+  },
+  "haalaahala": {
+    "phonetic": "haa-laa-HUH-luh",
+    "syllables": "Hā-lā-ha-la",
+    "tip": "Sustain the first two open 'aa' sounds."
+  },
+  "hallelujah": {
+    "phonetic": "hahl-lay-LOO-yah",
+    "syllables": "Hal-le-lū-jah",
+    "tip": "Keep vowels pure and uplifting."
+  },
+  "hanumantha": {
+    "phonetic": "huh-noo-MAAN-tuh",
+    "syllables": "Ha-nu-mān-tha",
+    "tip": "Lengthen mān; soft dental th."
+  },
+  "hrudayanta": {
+    "phonetic": "hroo-duh-YUN-tuh",
+    "syllables": "Hru-da-yan-ta",
+    "tip": "Soft dental d and t sounds"
+  },
+  "hrudayeshwara": {
+    "phonetic": "hroo-duh-YESH-wuh-ruh",
+    "syllables": "Hru-da-yēsh-wa-ra",
+    "tip": "Soft dental d; smooth shw blend"
+  },
+  "jagadamba": {
+    "phonetic": "juh-guhd-UM-baa",
+    "syllables": "Ja-gad-am-bā",
+    "tip": "Soft dental d; lengthen final baa"
+  },
+  "jagadambe": {
+    "phonetic": "juh-guh-DUM-bay",
+    "syllables": "Ja-ga-dam-bē",
+    "tip": "Soft dental d; long pure ē."
+  },
+  "jagadeesha": {
+    "phonetic": "juh-guh-DEE-shuh",
+    "syllables": "Ja-ga-dī-śa",
+    "tip": "Soft dental d; hold long dī"
+  },
+  "jagadeeshunee": {
+    "phonetic": "juh-guh-DEE-shoo-nee",
+    "syllables": "Ja-ga-dī-shu-nī",
+    "tip": "Soft dental 'd'; sustain 'ī' and 'nī'."
+  },
+  "jagadeeshwara": {
+    "phonetic": "juh-guh-DEESH-wuh-ruh",
+    "syllables": "Ja-ga-dēesh-wa-ra",
+    "tip": "Hold dental dēē; soft sh sound."
+  },
+  "jagadeeshwari": {
+    "phonetic": "juh-guh-DEESH-wuh-ree",
+    "syllables": "Ja-ga-dīś-wa-rī",
+    "tip": "Hold long dī; soft dental d"
+  },
+  "jagadodhara": {
+    "phonetic": "juh-guh-DOH-dhuh-ruh",
+    "syllables": "Ja-ga-dō-dha-ra",
+    "tip": "Round ō; breathy dental dha."
+  },
+  "jagadodharana": {
+    "phonetic": "juh-guh-dohd-DHAAR-uh-nuh",
+    "syllables": "Ja-ga-dod-dhā-ra-na",
+    "tip": "Aspirate 'dh'; retroflex 'na'."
+  },
+  "jagadodharini": {
+    "phonetic": "juh-guh-doh-dhuh-ree-NEE",
+    "syllables": "Ja-ga-dō-dha-ri-nī",
+    "tip": "Breathy dh; bright long final ī."
+  },
+  "jaganmata": {
+    "phonetic": "juh-guhn-MAA-TAA",
+    "syllables": "Ja-gan-mā-tā",
+    "tip": "Hold long mā and tā; dental t"
+  },
+  "jagannatha": {
+    "phonetic": "juh-gun-NAA-tuh",
+    "syllables": "Ja-gan-nā-tha",
+    "tip": "Double 'n'; soft aspirated th."
+  },
+  "janardhana": {
+    "phonetic": "juh-NAAR-dhuh-nuh",
+    "syllables": "Ja-nār-dha-na",
+    "tip": "Hold nār; soft breathy dha"
+  },
+  "janashraya": {
+    "phonetic": "juh-NAASH-ruh-yuh",
+    "syllables": "Ja-nāsh-ra-ya",
+    "tip": "Broad long aa; crisp shr blend"
+  },
+  "janavana": {
+    "phonetic": "juh-nuh-VUH-nuh",
+    "syllables": "Ja-na-va-na",
+    "tip": "Crisp initial 'j'; short 'a' sounds."
+  },
+  "jatadhara": {
+    "phonetic": "juh-TAA-dhuh-ruh",
+    "syllables": "Ja-tā-dha-ra",
+    "tip": "Hold tā; breathy dental dh."
+  },
+  "kaalatheethaya": {
+    "phonetic": "kaa-laa-tee-THAA-yuh",
+    "syllables": "Kā-lā-tī-thā-ya",
+    "tip": "Lengthen 'kā', 'lā', 'tī', 'thā'."
+  },
+  "kadambari": {
+    "phonetic": "kuh-DUM-buh-ree",
+    "syllables": "Ka-dam-ba-rī",
+    "tip": "Short initial a; hold final long ī."
+  },
+  "kagayaku": {
+    "phonetic": "kah-gah-YAH-koo",
+    "syllables": "Ka-ga-ya-ku",
+    "tip": "Japanese loan; even vowels, light 'k'."
+  },
+  "kaivalya": {
+    "phonetic": "kye-VUL-yuh",
+    "syllables": "Kai-val-ya",
+    "tip": "Diphthong ai sounds like 'eye'"
+  },
+  "kalavathi": {
+    "phonetic": "kuh-laa-vuh-THEE",
+    "syllables": "Ka-lā-va-thī",
+    "tip": "Open laa; soft dental th sound"
+  },
+  "kalimala": {
+    "phonetic": "kuh-li-MUH-luh",
+    "syllables": "Ka-li-ma-la",
+    "tip": "Short crisp vowels throughout"
+  },
+  "kaliyuga": {
+    "phonetic": "kuh-li-YOO-guh",
+    "syllables": "Ka-li-yu-ga",
+    "tip": "Short crisp vowels; soft g sound"
+  },
+  "kamakshi": {
+    "phonetic": "kaa-MAAK-shee",
+    "syllables": "Kā-māk-ṣhī",
+    "tip": "Elongate both aa vowels cleanly"
+  },
+  "kamaneeya": {
+    "phonetic": "kuh-muh-NEE-yuh",
+    "syllables": "Ka-ma-nī-ya",
+    "tip": "Hold long ee; soft y glide."
+  },
+  "kamisama": {
+    "phonetic": "kah-mee-SAH-mah",
+    "syllables": "Ka-mi-sa-ma",
+    "tip": "Pure Japanese vowels; no diphthongs."
+  },
+  "kanhaiya": {
+    "phonetic": "kun-HIGH-yah",
+    "syllables": "Kan-hai-yā",
+    "tip": "Crisp diphthong hai; open final ā."
+  },
+  "kapalini": {
+    "phonetic": "kuh-PAA-li-nee",
+    "syllables": "Ka-pā-li-nī",
+    "tip": "Long aa and long final ee"
+  },
+  "karthikeya": {
+    "phonetic": "kaar-ti-KAY-yuh",
+    "syllables": "Kār-thi-ke-ya",
+    "tip": "Soft unvoiced th; pure long e sound"
+  },
+  "karunakara": {
+    "phonetic": "kuh-roo-NAA-kuh-ruh",
+    "syllables": "Ka-ru-nā-ka-ra",
+    "tip": "Retroflex 'n'; lengthen the 'nā'."
+  },
+  "karunamaya": {
+    "phonetic": "kuh-roo-NAA-muh-yuh",
+    "syllables": "Ka-ru-nā-ma-ya",
+    "tip": "Hold open 'nā'; gentle flow."
+  },
+  "karunamayi": {
+    "phonetic": "kuh-roo-naa-muh-YEE",
+    "syllables": "Ka-ru-nā-ma-yī",
+    "tip": "Hold long 'nā' and 'yī'."
+  },
+  "karunanta": {
+    "phonetic": "kuh-roo-NAAN-tuh",
+    "syllables": "Ka-ru-nān-ta",
+    "tip": "Soft dental t; open long aan"
+  },
+  "kausalya": {
+    "phonetic": "kow-SUHL-yah",
+    "syllables": "Kau-sal-yā",
+    "tip": "Dipthong 'au' like cow; long final 'ā'."
+  },
+  "kausalyatmaja": {
+    "phonetic": "kow-sul-YAAT-muh-juh",
+    "syllables": "Kau-sal-yāt-ma-ja",
+    "tip": "Diphthong au ('ow'); soft dental t"
+  },
+  "kaustubha": {
+    "phonetic": "KOWS-too-bhuh",
+    "syllables": "Kaus-tu-bha",
+    "tip": "Au sounds like 'cow'; breathy bha"
+  },
+  "krishna": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/krishna.wav",
+    "phonetic": "KRISH-nuh",
+    "syllables": "Kṛṣ-ṇa",
+    "tip": "Retroflex sh and n; tap r"
+  },
+  "krishnam": {
+    "phonetic": "KRISH-nuhm",
+    "syllables": "Kri-shnam",
+    "tip": "Curl tongue back for sh and n"
+  },
+  "krishnaya": {
+    "phonetic": "krish-NAA-yuh",
+    "syllables": "Krish-nā-ya",
+    "tip": "Retroflex sh and n; hold long aa"
+  },
+  "ksheerabdhi": {
+    "phonetic": "kshee-RUB-dhee",
+    "syllables": "Kshī-rab-dhi",
+    "tip": "Crisp 'ksh'; breathy dental 'dh'."
+  },
+  "lakshmana": {
+    "phonetic": "LUKSH-muh-nuh",
+    "syllables": "Laksh-ma-na",
+    "tip": "Crisp 'ksh' cluster; retroflex final 'n'."
+  },
+  "lambodhara": {
+    "phonetic": "lum-BOH-dhuh-ruh",
+    "syllables": "Lam-bō-dha-ra",
+    "tip": "Soft breathy dh; round long ō."
+  },
+  "lingeshwara": {
+    "phonetic": "ling-GAYSH-wuh-ruh",
+    "syllables": "Lin-gēsh-wa-ra",
+    "tip": "Pure long e; crisp shw combination"
+  },
+  "lingodhbhavakara": {
+    "phonetic": "lin-gohd-bhuh-vuh-KUH-ruh",
+    "syllables": "Lin-god-bha-va-ka-ra",
+    "tip": "Soft dental d; voiced aspirated bh"
+  },
+  "maakhan": {
+    "phonetic": "MAA-khun",
+    "syllables": "Mā-khan",
+    "tip": "Long aa; breathy aspirated kh"
+  },
+  "madanaantaka": {
+    "phonetic": "muh-dhuh-NAAN-tuh-kuh",
+    "syllables": "Ma-da-nān-ta-ka",
+    "tip": "Soft dental d and t; hold nān."
+  },
+  "madhuram": {
+    "phonetic": "muh-DHOO-rum",
+    "syllables": "Ma-dhu-ram",
+    "tip": "Breathy soft dh; pure short u."
+  },
+  "madhusudhana": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/madhusudhana.wav",
+    "phonetic": "muh-dhoo-SOO-dhuh-nuh",
+    "syllables": "Ma-dhu-sū-dha-na",
+    "tip": "Soft breathy dh; hold long sū"
+  },
+  "madhuvana": {
+    "phonetic": "muh-dhoo-VUH-nuh",
+    "syllables": "Ma-dhu-va-na",
+    "tip": "Soft breathy dental dh; short clean u"
+  },
+  "mahadeva": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/mahadeva.wav",
+    "phonetic": "muh-HAA-day-vuh",
+    "syllables": "Ma-hā-de-va",
+    "tip": "Lengthen hā; soft dental d"
+  },
+  "mahalakshmi": {
+    "phonetic": "muh-haa-LUK-shmee",
+    "syllables": "Ma-hā-lak-shmī",
+    "tip": "Long 'hā'; crisp compound 'k-shm'."
+  },
+  "mahaveer": {
+    "phonetic": "muh-haa-VEER",
+    "syllables": "Ma-hā-vīr",
+    "tip": "Hold open haa; stretch long veer"
+  },
+  "mahavira": {
+    "phonetic": "muh-haa-VEE-ruh",
+    "syllables": "Ma-hā-vī-ra",
+    "tip": "Elongate both hā and vī vowels."
+  },
+  "maheshwara": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/maheshwara.wav",
+    "phonetic": "muh-HAYSH-wuh-ruh",
+    "syllables": "Ma-heś-wa-ra",
+    "tip": "Pure 'ay' sound; soft palatal sh"
+  },
+  "maheshwari": {
+    "phonetic": "muh-HAYSH-wuh-ree",
+    "syllables": "Ma-heś-wa-rī",
+    "tip": "Pure 'ay' sound; hold final rī"
+  },
+  "mahishasura": {
+    "phonetic": "muh-hi-SHAA-soo-ruh",
+    "syllables": "Ma-hi-ṣhā-su-ra",
+    "tip": "Retroflex sh; long aa; light r"
+  },
+  "manohara": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/manohara.wav",
+    "phonetic": "muh-NOH-huh-ruh",
+    "syllables": "Ma-no-ha-ra",
+    "tip": "Pure round o; light tapped r"
+  },
+  "manohari": {
+    "phonetic": "muh-noh-huh-REE",
+    "syllables": "Ma-no-ha-rī",
+    "tip": "Pure 'o'; prolong final 'ī'."
+  },
+  "mardhana": {
+    "phonetic": "mur-DHUH-nuh",
+    "syllables": "Mar-da-na",
+    "tip": "Soft dental 'd'; short clean vowels."
+  },
+  "mardhini": {
+    "phonetic": "MAR-dhi-nee",
+    "syllables": "Mar-dhi-nī",
+    "tip": "Aspirated dental dh; hold final long ī."
+  },
+  "mathuradhipathey": {
+    "phonetic": "muh-too-RAA-dhi-puh-thay",
+    "syllables": "Ma-thu-rā-dhi-pa-they",
+    "tip": "Soft dental th and dh; long rā"
+  },
+  "michibiki": {
+    "phonetic": "mee-chee-BEE-kee",
+    "syllables": "Mi-chi-bi-ki",
+    "tip": "Even Japanese meter; pure short i."
+  },
+  "michibiku": {
+    "phonetic": "mee-chee-BEE-koo",
+    "syllables": "Mi-chi-bi-ku",
+    "tip": "Even Japanese syllables; crisp u."
+  },
+  "misugata": {
+    "phonetic": "mee-soo-GAH-tah",
+    "syllables": "Mi-su-ga-ta",
+    "tip": "Soft pure t; avoid English aspiration"
+  },
+  "mooshika": {
+    "phonetic": "MOO-shee-kuh",
+    "syllables": "Mū-shi-ka",
+    "tip": "Long round mū; soft sh sound."
+  },
+  "mrudanga": {
+    "phonetic": "mroo-DUN-guh",
+    "syllables": "Mru-dan-ga",
+    "tip": "Soft dental d; resonant nasal n"
+  },
+  "mruthyunjaya": {
+    "phonetic": "mrit-yoon-JUH-yuh",
+    "syllables": "Mṛt-yun-ja-ya",
+    "tip": "Vocalic 'r'; soft dental 't'."
+  },
+  "mukharavinda": {
+    "phonetic": "moo-khuh-ruh-VIN-duh",
+    "syllables": "Mu-kha-ra-vin-da",
+    "tip": "Aspirated kh; soft dental d"
+  },
+  "mukutadhara": {
+    "phonetic": "moo-koo-tuh-DHAH-ruh",
+    "syllables": "Mu-ku-ṭa-dha-ra",
+    "tip": "Retroflex t; breathy soft dental dh"
+  },
+  "munijana": {
+    "phonetic": "moo-nee-JUH-nuh",
+    "syllables": "Mu-ni-ja-na",
+    "tip": "Short 'u' and 'i'; light tap 'j'."
+  },
+  "murahara": {
+    "phonetic": "moo-ruh-HUH-ruh",
+    "syllables": "Mu-ra-ha-ra",
+    "tip": "All short vowels; light tap 'r'."
+  },
+  "muralidhara": {
+    "phonetic": "moo-ruh-li-DHUH-ruh",
+    "syllables": "Mu-ra-li-dha-ra",
+    "tip": "Short u; soft breathy dha"
+  },
+  "muralidhari": {
+    "phonetic": "moo-ruh-li-dhuh-REE",
+    "syllables": "Mu-ra-li-dha-rī",
+    "tip": "Aspirated dental 'dh'; long ending 'ee'."
+  },
+  "nacherey": {
+    "phonetic": "NAA-chay-ray",
+    "syllables": "Nā-chē-rē",
+    "tip": "Bright open aa; clean pure ey"
+  },
+  "nagabharana": {
+    "phonetic": "NAA-gaa-bhuh-ruh-nuh",
+    "syllables": "Nā-gā-bha-ra-na",
+    "tip": "Elongate nā and gā; aspirated bh"
+  },
+  "namasthey": {
+    "phonetic": "nuh-mus-THAY",
+    "syllables": "Na-mas-they",
+    "tip": "Soft dental 'th'; no English 'th' buzz."
+  },
+  "namosthuthey": {
+    "phonetic": "nuh-mohs-TOO-thay",
+    "syllables": "Na-mos-thu-they",
+    "tip": "Soft dental th in both final syllables"
+  },
+  "namostuthey": {
+    "phonetic": "nuh-MOS-too-tay",
+    "syllables": "Na-mos-tu-te",
+    "tip": "Soft dental t's; pure final ey"
+  },
+  "nandalal": {
+    "phonetic": "NUN-duh-LAAL",
+    "syllables": "Nan-da-lāl",
+    "tip": "Soft dental d; long open lāl."
+  },
+  "nandalala": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/nandalala.wav",
+    "phonetic": "nun-duh-LAA-luh",
+    "syllables": "Nan-da-lā-la",
+    "tip": "Soft dental d; linger on lā"
+  },
+  "narahari": {
+    "phonetic": "nuh-ruh-HUH-ri",
+    "syllables": "Na-ra-ha-ri",
+    "tip": "All short open vowels; light tapped r"
+  },
+  "narayana": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/narayana.wav",
+    "phonetic": "naa-RAA-yuh-nuh",
+    "syllables": "Nā-rā-ya-ṇa",
+    "tip": "Elongate both ā vowels; retroflex n"
+  },
+  "narayanam": {
+    "phonetic": "nah-RAA-yuh-num",
+    "syllables": "Nā-rā-ya-nam",
+    "tip": "Sustain long ā; close resonant m."
+  },
+  "narayanaya": {
+    "phonetic": "naa-raa-yuh-NAA-yuh",
+    "syllables": "Nā-rā-ya-nā-ya",
+    "tip": "Lengthen all 'ā's; retroflex 'n'."
+  },
+  "narayani": {
+    "phonetic": "nah-RAA-yuh-nee",
+    "syllables": "Nā-rā-ya-nī",
+    "tip": "Long ā vowels; bright final ī."
+  },
+  "narthana": {
+    "phonetic": "nuhr-TUH-nuh",
+    "syllables": "Nar-tha-na",
+    "tip": "Soft unvoiced dental th; crisp r"
+  },
+  "nataraja": {
+    "phonetic": "nuh-tuh-RAA-juh",
+    "syllables": "Na-ta-rā-ja",
+    "tip": "Crisp t; long open rā."
+  },
+  "natavara": {
+    "phonetic": "NUH-tuh-vuh-ruh",
+    "syllables": "Na-ta-va-ra",
+    "tip": "Crisp dental t; short light vowels."
+  },
+  "navaneetha": {
+    "phonetic": "nuh-vuh-NEE-t-huh",
+    "syllables": "Na-va-nī-tha",
+    "tip": "Hold nī; soft breathy tha"
+  },
+  "nayanabhi": {
+    "phonetic": "nuh-yuh-NAA-bhee",
+    "syllables": "Na-ya-nā-bhi",
+    "tip": "Elongate 'nā'; voiced aspirated 'bhi'."
+  },
+  "neelakanta": {
+    "phonetic": "NEE-luh-KUN-tuh",
+    "syllables": "Nēe-la-kan-tha",
+    "tip": "Long nēē; soft dental th."
+  },
+  "niketana": {
+    "phonetic": "nih-KAY-tuh-nuh",
+    "syllables": "Ni-kē-ta-na",
+    "tip": "Pure long ey; soft dental t"
+  },
+  "nikhandana": {
+    "phonetic": "ni-KHUHN-duh-nuh",
+    "syllables": "Ni-khan-da-na",
+    "tip": "Aspirate kh sharply; retroflex nd"
+  },
+  "niranjana": {
+    "phonetic": "nee-RUN-juh-nuh",
+    "syllables": "Ni-ran-ja-na",
+    "tip": "Short i; crisp nasal n sound."
+  },
+  "nirupama": {
+    "phonetic": "nih-ROO-puh-muh",
+    "syllables": "Ni-ru-pa-ma",
+    "tip": "Short vowels throughout; light 'r'."
+  },
+  "nithyananda": {
+    "phonetic": "nith-YAA-nun-duh",
+    "syllables": "Ni-tyā-nan-da",
+    "tip": "Dental 't'; hold long 'yā'."
+  },
+  "nivasini": {
+    "phonetic": "nee-VAA-see-nee",
+    "syllables": "Ni-vā-si-nī",
+    "tip": "Hold vā; bright final ī."
+  },
+  "omkareshwara": {
+    "phonetic": "ohm-kaa-RESH-wuh-ruh",
+    "syllables": "Om-kā-resh-wa-ra",
+    "tip": "Resonant 'Om'; open palatal 'sh'."
+  },
+  "padmanabha": {
+    "phonetic": "pud-muh-NAA-bhuh",
+    "syllables": "Pad-ma-nā-bha",
+    "tip": "Soft dental d; long aa; breathy bh"
+  },
+  "panduranga": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/panduranga.wav",
+    "phonetic": "paan-doo-RUNG-guh",
+    "syllables": "Pāṇ-ḍu-raṅ-ga",
+    "tip": "Retroflex nd; resonant nasal ga"
+  },
+  "parabrahma": {
+    "phonetic": "puh-ruh-BRUH-muh",
+    "syllables": "Pa-ra-brah-ma",
+    "tip": "Light r; soft breathy h-ma."
+  },
+  "paramananda": {
+    "phonetic": "puh-ruh-mah-NUN-duh",
+    "syllables": "Pa-ra-mā-nan-da",
+    "tip": "Hold long mā; soft dental d."
+  },
+  "paramatma": {
+    "phonetic": "puh-ruh-MAAT-muh",
+    "syllables": "Pa-ra-māt-ma",
+    "tip": "Lengthen 'māt'; dental 't'."
+  },
+  "paramesha": {
+    "phonetic": "puh-ruh-MAY-shuh",
+    "syllables": "Pa-ra-mē-sha",
+    "tip": "Pure long ē; soft sh sound."
+  },
+  "parameshwara": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/parameshwara.wav",
+    "phonetic": "puh-ruh-MAYSH-wuh-ruh",
+    "syllables": "Pa-ra-meś-wa-ra",
+    "tip": "Pure 'ay' sound; soft palatal sh"
+  },
+  "parameshwari": {
+    "phonetic": "puh-ruh-MAYSH-wuh-ree",
+    "syllables": "Pa-ra-mēsh-wa-rī",
+    "tip": "Pure long ē; ringing final ī."
+  },
+  "parandhama": {
+    "phonetic": "puh-ruhn-DHAA-muh",
+    "syllables": "Pa-ran-dhā-ma",
+    "tip": "Hold 'dhā'; soft breathy dental 'dh'."
+  },
+  "parashakthi": {
+    "phonetic": "puh-ruh-SHUHK-tee",
+    "syllables": "Pa-ra-shak-ti",
+    "tip": "Crisp k; soft dental t"
+  },
+  "parathpara": {
+    "phonetic": "puh-RAAT-puh-ruh",
+    "syllables": "Pa-rāt-pa-ra",
+    "tip": "Crisp dental t; short final uh"
+  },
+  "parayana": {
+    "phonetic": "puh-RAA-yuh-nuh",
+    "syllables": "Pa-rā-ya-na",
+    "tip": "Hold long rā; keep ending short"
+  },
+  "paripala": {
+    "phonetic": "puh-ri-PAA-luh",
+    "syllables": "Pa-ri-pā-la",
+    "tip": "Hold long aa; light tapped r"
+  },
+  "partheesha": {
+    "phonetic": "paar-THAY-shuh",
+    "syllables": "Pār-thē-sha",
+    "tip": "Lengthen pār; soft dental th."
+  },
+  "partheeshwara": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/partheeshwara.wav",
+    "phonetic": "paar-TEESH-wuh-ruh",
+    "syllables": "Pār-thīś-wa-ra",
+    "tip": "Soft breathy th; hold long ee"
+  },
+  "partheeshwari": {
+    "phonetic": "paar-THEESH-wuh-ree",
+    "syllables": "Pār-thēesh-wa-rī",
+    "tip": "Soft dental th; sustain long ī."
+  },
+  "parthipureeshwara": {
+    "phonetic": "paar-thee-poo-REESH-wuh-ruh",
+    "syllables": "Pār-thi-pū-rīsh-wa-ra",
+    "tip": "Soft th; hold long oo and ee"
+  },
+  "parthipuri": {
+    "phonetic": "PAAR-tee-poo-ree",
+    "syllables": "Pār-thi-pu-rī",
+    "tip": "Long pār; pure short u."
+  },
+  "parthipurisha": {
+    "phonetic": "paar-thee-poo-REE-shuh",
+    "syllables": "Pār-thi-pu-rī-sha",
+    "tip": "Soft dental th; lengthen pār and rī."
+  },
+  "parvathi": {
+    "phonetic": "PAAR-vuh-tee",
+    "syllables": "Pār-va-tī",
+    "tip": "Hold pār; crisp dental tee"
+  },
+  "pashupathey": {
+    "phonetic": "puh-shoo-PUH-thay",
+    "syllables": "Pa-shu-pa-thē",
+    "tip": "Soft sh; gentle dental th sound"
+  },
+  "pashupathi": {
+    "phonetic": "puh-shoo-PUH-thee",
+    "syllables": "Pa-shu-pa-ti",
+    "tip": "Soft palatal 'sh'; dental 'ti'."
+  },
+  "patithodharana": {
+    "phonetic": "puh-ti-tohd-DHAA-ruh-nuh",
+    "syllables": "Pa-ti-to-ddhā-ra-na",
+    "tip": "Soft dental t; strongly aspirate ddhā."
+  },
+  "pattabhi": {
+    "phonetic": "putt-TAA-bhee",
+    "syllables": "Pat-tā-bhi",
+    "tip": "Crisp double t; aspirate bh smoothly"
+  },
+  "peetambara": {
+    "phonetic": "pee-TAAM-buh-ruh",
+    "syllables": "Pī-tām-ba-ra",
+    "tip": "Soft dental 't'; hold long 'pī'."
+  },
+  "ponnaiappa": {
+    "phonetic": "pon-NYE-uhp-puh",
+    "syllables": "Pon-nai-ap-pa",
+    "tip": "Hold double n and p; nai rhymes with 'eye'"
+  },
+  "poornavatara": {
+    "phonetic": "poor-nuh-vuh-TAA-ruh",
+    "syllables": "Pūr-ṇa-va-tā-ra",
+    "tip": "Long oo and aa; retroflex n"
+  },
+  "pradatha": {
+    "phonetic": "pruh-DAA-thaa",
+    "syllables": "Pra-dā-tā",
+    "tip": "Soft dental 'd' and 'th'."
+  },
+  "pradayaka": {
+    "phonetic": "pruh-DAA-yuh-kuh",
+    "syllables": "Pra-dā-ya-ka",
+    "tip": "Lengthen dā; soft dental d"
+  },
+  "pradayini": {
+    "phonetic": "pruh-DAA-yi-nee",
+    "syllables": "Pra-dā-yi-nī",
+    "tip": "Hold dā; soft dental d"
+  },
+  "prakasha": {
+    "phonetic": "pruh-KAA-shuh",
+    "syllables": "Pra-kā-sha",
+    "tip": "Crisp pr; elongate middle kā vowel."
+  },
+  "pralayankara": {
+    "phonetic": "pruh-luh-YUNG-kuh-ruh",
+    "syllables": "Pra-la-yan-ka-ra",
+    "tip": "Rhythmic tempo; avoid elongating short vowels."
+  },
+  "pranamami": {
+    "phonetic": "pruh-nuh-MAA-mee",
+    "syllables": "Pra-na-mā-mi",
+    "tip": "Elongate mā; keep final i light."
+  },
+  "pranamamyaham": {
+    "phonetic": "pruh-nuh-maam-YUH-hum",
+    "syllables": "Pra-na-mā-mya-ham",
+    "tip": "Retroflex 'n'; hold the open 'mā'."
+  },
+  "pranavakaara": {
+    "phonetic": "pruh-nuh-vuh-KAA-ruh",
+    "syllables": "Pra-na-va-kā-ra",
+    "tip": "Hold long kā; soft retroflex n"
+  },
+  "prasanna": {
+    "phonetic": "pruh-SUHN-nuh",
+    "syllables": "Pra-san-na",
+    "tip": "Hold doubled dental 'nn'."
+  },
+  "prashanthi": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/prashanthi.wav",
+    "phonetic": "pruh-SHAAN-tee",
+    "syllables": "Pra-śān-ti",
+    "tip": "Soft palatal sh; hold long shān"
+  },
+  "prathah": {
+    "phonetic": "PRAA-thuh",
+    "syllables": "Prā-thah",
+    "tip": "Dental th; crisp light visarga breath"
+  },
+  "prathama": {
+    "phonetic": "PRUH-tuh-muh",
+    "syllables": "Pra-tha-ma",
+    "tip": "Crisp pr; soft dental th."
+  },
+  "premamayi": {
+    "phonetic": "pray-muh-muh-YEE",
+    "syllables": "Prē-ma-ma-yī",
+    "tip": "Long pure e; long final ee"
+  },
+  "premamrutha": {
+    "phonetic": "pray-MAAM-ri-thuh",
+    "syllables": "Pre-mām-ri-tha",
+    "tip": "Long mām; soft unvoiced dental th"
+  },
+  "premananda": {
+    "phonetic": "pray-maa-NUN-duh",
+    "syllables": "Pre-mā-nan-da",
+    "tip": "Pure e sound; lengthen mā; dental d."
+  },
+  "premavatara": {
+    "phonetic": "pray-mah-vuh-TAA-ruh",
+    "syllables": "Pre-mā-va-tā-ra",
+    "tip": "Lengthen 'mā' and 'tā'; soft dental 't'."
+  },
+  "priyakara": {
+    "phonetic": "pri-yuh-KUH-ruh",
+    "syllables": "Pri-ya-ka-ra",
+    "tip": "Short clean vowels; light flipped r"
+  },
+  "pundarikaaksha": {
+    "phonetic": "poon-duh-ree-KAAK-shuh",
+    "syllables": "Pun-da-rī-kāk-sha",
+    "tip": "Hold 'rī' and 'kā'; crisp 'ksh'."
+  },
+  "purandara": {
+    "phonetic": "poo-RUHN-duh-ruh",
+    "syllables": "Pu-ran-da-ra",
+    "tip": "Soft dental d; short u like 'put'"
+  },
+  "pureesha": {
+    "phonetic": "poo-REE-shuh",
+    "syllables": "Pu-rī-śa",
+    "tip": "Hold long rī; soft palatal sh"
+  },
+  "pureeshwara": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/pureeshwara.wav",
+    "phonetic": "poo-REESH-wuh-ruh",
+    "syllables": "Pu-rīś-wa-ra",
+    "tip": "Hold long ee; soft palatal sh"
+  },
+  "pureeshwari": {
+    "phonetic": "poo-REESH-wuh-ree",
+    "syllables": "Pu-rēesh-wa-rī",
+    "tip": "Hold long ēē; bright final ī."
+  },
+  "puttaparthi": {
+    "phonetic": "POOT-tuh-par-tee",
+    "syllables": "Put-ta-par-tī",
+    "tip": "Crisp dental tt; hold final tī"
+  },
+  "raghukula": {
+    "phonetic": "RUH-ghoo-koo-luh",
+    "syllables": "Ra-ghu-ku-la",
+    "tip": "Breathy gh; pure light u vowels."
+  },
+  "raghupathey": {
+    "phonetic": "ruh-GOO-puh-thay",
+    "syllables": "Ra-ghu-pa-they",
+    "tip": "Aspirated gh; soft dental th at end"
+  },
+  "raghupathi": {
+    "phonetic": "RUH-ghoo-puh-tee",
+    "syllables": "Ra-ghu-pa-thi",
+    "tip": "Soft breathy gh; light dental th."
+  },
+  "raghuvara": {
+    "phonetic": "RUH-ghoo-vuh-ruh",
+    "syllables": "Ra-ghu-va-ra",
+    "tip": "Aspirated gh sound from throat"
+  },
+  "raghuveera": {
+    "phonetic": "ruh-ghoo-VEE-ruh",
+    "syllables": "Ra-ghu-vī-ra",
+    "tip": "Aspirated 'gh'; hold long 'vī'."
+  },
+  "rajeshwari": {
+    "phonetic": "raa-JAY-shwuh-ree",
+    "syllables": "Rā-je-shwa-rī",
+    "tip": "Pure 'ay'; soft palatal 'sh'."
+  },
+  "rakshaka": {
+    "phonetic": "RUK-shuh-kuh",
+    "syllables": "Rak-sha-ka",
+    "tip": "Clean 'ksh'; quick, light final 'a'."
+  },
+  "rakumayi": {
+    "phonetic": "raa-koo-MAA-yee",
+    "syllables": "Rā-ku-mā-yī",
+    "tip": "Lengthen both 'rā' and 'mā'."
+  },
+  "ramachandra": {
+    "phonetic": "RAH-muh-CHUN-drah",
+    "syllables": "Rā-ma-chan-dra",
+    "tip": "Long first ā; crisp dental dr sound."
+  },
+  "ranadheera": {
+    "phonetic": "ruh-nuh-DHEE-ruh",
+    "syllables": "Ra-na-dhī-ra",
+    "tip": "Soft dental 'dh'; long 'ee' sound."
+  },
+  "ravikula": {
+    "phonetic": "ruh-vi-KOO-luh",
+    "syllables": "Ra-vi-ku-la",
+    "tip": "Short crisp vowels; light tapped r"
+  },
+  "sadaashiva": {
+    "phonetic": "suh-DAA-shi-vuh",
+    "syllables": "Sa-dā-shi-va",
+    "tip": "Soft dental d; hold long aa vowel"
+  },
+  "sadananda": {
+    "phonetic": "suh-daa-NUN-duh",
+    "syllables": "Sa-dā-nan-da",
+    "tip": "Soft dental d; long open ā sound."
+  },
+  "sadashiva": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/sadashiva.wav",
+    "phonetic": "suh-DAA-shi-vuh",
+    "syllables": "Sa-dā-śi-va",
+    "tip": "Soft dental d; lengthen middle dā"
+  },
+  "saishwari": {
+    "phonetic": "saa-EESH-wuh-ree",
+    "syllables": "Sā-īsh-wa-rī",
+    "tip": "Separate Sa-i; linger on long ee"
+  },
+  "sambhavi": {
+    "phonetic": "SHAAM-bhuh-vee",
+    "syllables": "Śām-bha-vī",
+    "tip": "Aspirate 'bh'; hold final 'ī'."
+  },
+  "samhaarini": {
+    "phonetic": "sum-HAA-ri-nee",
+    "syllables": "Sam-hā-ri-nī",
+    "tip": "Hold long hā; finish on long nī."
+  },
+  "samrakshaka": {
+    "phonetic": "sum-RUK-shuh-kuh",
+    "syllables": "Sam-rak-sha-ka",
+    "tip": "Crisp 'ksh'; short ending vowel."
+  },
+  "sanathana": {
+    "phonetic": "suh-NAA-tuh-nuh",
+    "syllables": "Sa-nā-tha-na",
+    "tip": "Long nā; soft dental th."
+  },
+  "sanathani": {
+    "phonetic": "suh-NAA-tuh-nee",
+    "syllables": "Sa-nā-tha-nī",
+    "tip": "Long aa and ee; soft th"
+  },
+  "sanchara": {
+    "phonetic": "sun-CHAA-ruh",
+    "syllables": "San-chā-ra",
+    "tip": "Hold central cha; roll light r"
+  },
+  "sanchari": {
+    "phonetic": "sahn-CHAA-ree",
+    "syllables": "San-cā-rī",
+    "tip": "Soft ch sound; hold long ā and ī"
+  },
+  "sangeeta": {
+    "phonetic": "sun-GEE-tuh",
+    "syllables": "San-gī-ta",
+    "tip": "Hold long ee; soft dental t"
+  },
+  "saraswathi": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/saraswathi.wav",
+    "phonetic": "suh-rus-wuh-TEE",
+    "syllables": "Sa-ra-swa-tī",
+    "tip": "Soft dental t; lengthen final ee"
+  },
+  "sarvantaryami": {
+    "phonetic": "sur-vaan-tur-YAA-mee",
+    "syllables": "Sar-vān-tar-yā-mī",
+    "tip": "Soft dental t; linger on long a"
+  },
+  "sarveshwara": {
+    "phonetic": "sur-VAYSH-wuh-ruh",
+    "syllables": "Sar-vēsh-wa-ra",
+    "tip": "Pure long e; clear sh sound"
+  },
+  "sarveshwari": {
+    "phonetic": "sur-VAYSH-wuh-ree",
+    "syllables": "Sar-vesh-wa-rī",
+    "tip": "Crisp 'sh'; sustain final 'ī'."
+  },
+  "sasagemasu": {
+    "phonetic": "sah-sah-GEH-mah-soo",
+    "syllables": "Sa-sa-ge-ma-su",
+    "tip": "Japanese loan; hard 'g', whisper final 'u'."
+  },
+  "satchidananda": {
+    "phonetic": "sut-chi-dah-NUN-duh",
+    "syllables": "Sat-chi-dā-nan-da",
+    "tip": "Sharp 'ch'; open wide on nān."
+  },
+  "sayeesha": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/sayeesha.wav",
+    "phonetic": "saa-YEE-shuh",
+    "syllables": "Sā-yī-śa",
+    "tip": "Hold long ā and ī; soft sh"
+  },
+  "sayeeshwara": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/sayeeshwara.wav",
+    "phonetic": "saa-YEESH-wuh-ruh",
+    "syllables": "Sā-yīś-wa-ra",
+    "tip": "Elongate sā and yee; soft sh"
+  },
+  "sayeeshwaram": {
+    "phonetic": "saa-yeesh-WUH-rum",
+    "syllables": "Sā-yīsh-wa-ram",
+    "tip": "Glide smoothly across 'ā-yī'; clear 'sh'."
+  },
+  "sayeeshwaraya": {
+    "phonetic": "saa-yee-shwuh-RAA-yuh",
+    "syllables": "Sā-yī-shwa-rā-ya",
+    "tip": "Glide smoothly across vowels; soft 'sh'."
+  },
+  "sayeeshwari": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/sayeeshwari.wav",
+    "phonetic": "saa-YEESH-wuh-ree",
+    "syllables": "Sā-yīś-wa-rī",
+    "tip": "Hold sā and yee; soft sh"
+  },
+  "shaileshwara": {
+    "phonetic": "shy-LESH-wuh-ruh",
+    "syllables": "Shai-lesh-wa-ra",
+    "tip": "'Shai' rhymes with sky; clear 'sh'."
+  },
+  "shaktheeshwari": {
+    "phonetic": "shuk-TEESH-wuh-ree",
+    "syllables": "Shak-tēsh-wa-rī",
+    "tip": "Soft dental t; sustain long ee"
+  },
+  "shankara": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/shankara.wav",
+    "phonetic": "SHUNG-kuh-ruh",
+    "syllables": "Śaṅ-ka-ra",
+    "tip": "Soft palatal sh; nasalized ng sound"
+  },
+  "shankari": {
+    "phonetic": "SHUN-kuh-ree",
+    "syllables": "Shan-ka-rī",
+    "tip": "Crisp nasal; bright ringing final ī."
+  },
+  "shanmukha": {
+    "phonetic": "SHUN-moo-khuh",
+    "syllables": "Ṣaṇ-mu-kha",
+    "tip": "Retroflex ṣ and ṇ; aspirated kha"
+  },
+  "shanthakara": {
+    "phonetic": "shaan-tuh-KAA-ruh",
+    "syllables": "Shān-ta-kā-ra",
+    "tip": "Soft dental t; hold both long aa"
+  },
+  "sharadey": {
+    "phonetic": "SHAH-ruh-day",
+    "syllables": "Sha-ra-dē",
+    "tip": "Soft dental d; clean pure ey"
+  },
+  "sharanagatha": {
+    "phonetic": "shuh-ruh-NAA-guh-thuh",
+    "syllables": "Sha-ra-nā-ga-ta",
+    "tip": "Retroflex 'n'; dental 'th' at end."
+  },
+  "sharanam": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/sharanam.wav",
+    "phonetic": "SHUH-ruh-num",
+    "syllables": "Śa-ra-ṇam",
+    "tip": "Soft palatal sh; retroflex final m"
+  },
+  "sharavana": {
+    "phonetic": "shuh-RUH-vuh-nuh",
+    "syllables": "Sha-ra-va-na",
+    "tip": "Soft palatal 'sh'; retroflex 'na'."
+  },
+  "shashankha": {
+    "phonetic": "shuh-SHAANG-khuh",
+    "syllables": "Sha-shān-kha",
+    "tip": "Soft sh; aspirate final kh clearly."
+  },
+  "shirdeesha": {
+    "phonetic": "sheer-DEE-shuh",
+    "syllables": "Shir-dī-sha",
+    "tip": "Hold long 'ī'; soft palatal 'sh'."
+  },
+  "shirdeeshwara": {
+    "phonetic": "shir-DEE-shwuh-ruh",
+    "syllables": "Shir-dī-shwa-ra",
+    "tip": "Hold long dī; soft dental d"
+  },
+  "shivaarpanam": {
+    "phonetic": "shi-VAAR-puh-nuhm",
+    "syllables": "Shi-vār-pa-nam",
+    "tip": "Hold long vār; close lips on final m"
+  },
+  "shooladhari": {
+    "phonetic": "shoo-luh-DHAA-ree",
+    "syllables": "Shū-la-dhā-rī",
+    "tip": "Long oo, aa, and ee; aspirated dh"
+  },
+  "shritha": {
+    "phonetic": "SHREE-thuh",
+    "syllables": "Shri-ta",
+    "tip": "Soft palatal 'sh'; dental 'th'."
+  },
+  "shubhanana": {
+    "phonetic": "shoo-BHAA-nuh-nuh",
+    "syllables": "Shu-bhā-na-na",
+    "tip": "Aspirated bh; hold long ā."
+  },
+  "shyamala": {
+    "phonetic": "SHYAA-muh-luh",
+    "syllables": "Shyā-ma-la",
+    "tip": "Soft palatal 'sh'; elongate 'shyā'."
+  },
+  "sindhura": {
+    "phonetic": "sin-DHOO-ruh",
+    "syllables": "Sin-dhū-ra",
+    "tip": "Aspirated soft dh; hold long oo"
+  },
+  "smaranam": {
+    "phonetic": "SMUH-ruh-num",
+    "syllables": "Sma-ra-nam",
+    "tip": "Do not prefix with 'i'; retroflex 'n'."
+  },
+  "sridhara": {
+    "phonetic": "shree-DHUH-ruh",
+    "syllables": "Śrī-dha-ra",
+    "tip": "Long 'ī'; breathy dental 'dh'."
+  },
+  "srinivasa": {
+    "phonetic": "shree-nih-VAA-suh",
+    "syllables": "Śrī-ni-vā-sa",
+    "tip": "Long 'ī' and 'vā'; dental 's'."
+  },
+  "sthithi": {
+    "phonetic": "STHEE-thee",
+    "syllables": "Sthi-thi",
+    "tip": "Soft dental th pair; avoid 's-titti'"
+  },
+  "subrahmanya": {
+    "phonetic": "soob-ruh-MUN-yuh",
+    "syllables": "Sub-rah-man-ya",
+    "tip": "Subtle 'h'; crisp conjunct 'nya'."
+  },
+  "subrahmanyam": {
+    "phonetic": "soob-ruh-MUN-yum",
+    "syllables": "Sub-rah-maṇ-yam",
+    "tip": "Retroflex ṇ; crisp m sound"
+  },
+  "sugunabhi": {
+    "phonetic": "soo-goo-NAA-bhi",
+    "syllables": "Su-gu-ṇā-bhi",
+    "tip": "Retroflex n; long aa; breathy bh"
+  },
+  "sundaram": {
+    "phonetic": "SOON-duh-rum",
+    "syllables": "Sun-da-ram",
+    "tip": "Soft dental 'd'; humming 'm'."
+  },
+  "suprabhatham": {
+    "phonetic": "soo-pruh-BHAA-thum",
+    "syllables": "Su-pra-bhā-tam",
+    "tip": "Aspirated 'bhā'; soft dental 'tam'."
+  },
+  "suramuni": {
+    "phonetic": "soo-ruh-MOO-nee",
+    "syllables": "Su-ra-mu-ni",
+    "tip": "Keep all vowels short and crisp."
+  },
+  "sutradhari": {
+    "phonetic": "soo-truh-dhuh-REE",
+    "syllables": "Sū-tra-dha-rī",
+    "tip": "Long sū; aspirate dh; soft dental tr."
+  },
+  "swagatham": {
+    "phonetic": "SWAA-guh-tuhm",
+    "syllables": "Swā-ga-tham",
+    "tip": "Hold long swā; soft dental th"
+  },
+  "swamiyey": {
+    "phonetic": "swaa-mee-YAY",
+    "syllables": "Swā-mi-yē",
+    "tip": "Elongate swaa; bright pure final yey"
+  },
+  "swaroopa": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/swaroopa.wav",
+    "phonetic": "swuh-ROO-puh",
+    "syllables": "Swa-rū-pa",
+    "tip": "Hold long ū; crisp p sound"
+  },
+  "swaroopam": {
+    "phonetic": "swuh-ROO-puhm",
+    "syllables": "Swa-rū-pam",
+    "tip": "Hold long ū; close lips on final m"
+  },
+  "swaroopini": {
+    "phonetic": "swuh-ROO-pi-nee",
+    "syllables": "Swa-rū-pi-ṇī",
+    "tip": "Hold rū; curl tongue on ṇī"
+  },
+  "tatpranamaami": {
+    "phonetic": "tut-pruh-nuh-MAA-mi",
+    "syllables": "Tat-pra-ṇa-mā-mi",
+    "tip": "Soft dental t; long aa; short i"
+  },
+  "thaandava": {
+    "phonetic": "TAAN-duh-vuh",
+    "syllables": "Thāṇ-ḍa-va",
+    "tip": "Long aa; retroflex nd; soft v"
+  },
+  "tribhuvana": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/tribhuvana.wav",
+    "phonetic": "tri-BHOO-vuh-nuh",
+    "syllables": "Tri-bhu-va-na",
+    "tip": "Aspirate bh; crisp dental t"
+  },
+  "trinetra": {
+    "phonetic": "tri-NAY-truh",
+    "syllables": "Tri-ne-tra",
+    "tip": "Dental tr cluster; tongue touches upper teeth"
+  },
+  "tripurari": {
+    "phonetic": "tri-poo-RAA-ree",
+    "syllables": "Tri-pu-rā-rī",
+    "tip": "Dental 't'; lengthen the 'rā'."
+  },
+  "trishoola": {
+    "phonetic": "tree-SHOO-luh",
+    "syllables": "Tri-shū-la",
+    "tip": "Crisp tr; long round shū."
+  },
+  "uchinaru": {
+    "phonetic": "oo-chi-NAH-roo",
+    "syllables": "U-chi-na-ru",
+    "tip": "Japanese; short clean u and i vowels"
+  },
+  "utsukushiki": {
+    "phonetic": "oot-soo-koo-SHEE-kee",
+    "syllables": "U-tsu-ku-shi-ki",
+    "tip": "Japanese origin; keep vowels short and neat"
+  },
+  "vaaraanasee": {
+    "phonetic": "vaa-RAA-nuh-see",
+    "syllables": "Vā-rā-na-sī",
+    "tip": "Sustain 'vā', 'rā', and 'sī'."
+  },
+  "vadivela": {
+    "phonetic": "vuh-dee-VAY-luh",
+    "syllables": "Va-di-vē-la",
+    "tip": "Soft dental d; prolonged pure vey"
+  },
+  "vaikunta": {
+    "phonetic": "vy-KOON-thuh",
+    "syllables": "Vai-kun-ṭha",
+    "tip": "Aspirate retroflex 'ṭha'; 'vai' rhymes with sky."
+  },
+  "vaikuntapathey": {
+    "phonetic": "vy-koon-thuh-puh-TAY",
+    "syllables": "Vai-kun-ṭha-pa-thē",
+    "tip": "Retroflex th; soft dental final the"
+  },
+  "vaishnavi": {
+    "phonetic": "VYSH-nuh-vee",
+    "syllables": "Vaish-ṇa-vī",
+    "tip": "Diphthong ai; retroflex n; long ee"
+  },
+  "vakratunda": {
+    "phonetic": "vuh-kruh-TOON-duh",
+    "syllables": "Va-kra-tuṇ-ḍa",
+    "tip": "Crisp kr; retroflex nd; soft v"
+  },
+  "vallabha": {
+    "phonetic": "VUL-luh-bhuh",
+    "syllables": "Val-la-bha",
+    "tip": "Double 'l'; breathy aspirated 'bha'."
+  },
+  "vanamali": {
+    "phonetic": "vuh-nuh-MAA-lee",
+    "syllables": "Va-na-mā-lī",
+    "tip": "Long aa and long ending ee"
+  },
+  "vanditha": {
+    "phonetic": "VUN-dee-tuh",
+    "syllables": "Van-di-tha",
+    "tip": "Soft dental d and soft th."
+  },
+  "vasudeva": {
+    "phonetic": "vaa-soo-DAY-vuh",
+    "syllables": "Vā-su-de-va",
+    "tip": "Pure 'ay' sound; soft dental 'd'."
+  },
+  "vasudevaya": {
+    "phonetic": "vaa-soo-day-VAA-yuh",
+    "syllables": "Vā-su-dē-vā-ya",
+    "tip": "Elongate both long a vowels gracefully"
+  },
+  "venkatesha": {
+    "phonetic": "ven-kuh-TAY-shuh",
+    "syllables": "Ven-ka-ṭe-sha",
+    "tip": "Retroflex 'ṭ'; clear palatal 'sh'."
+  },
+  "vibhushitha": {
+    "phonetic": "vih-BHOO-shih-tuh",
+    "syllables": "Vi-bhū-shi-tha",
+    "tip": "Deep 'bh'; hold 'ū'; soft 'tha'."
+  },
+  "vighneshwara": {
+    "phonetic": "vigh-NAY-shwuh-ruh",
+    "syllables": "Vigh-ne-shwa-ra",
+    "tip": "Aspirated 'gh'; pure 'ay' vowel."
+  },
+  "vighneshwaram": {
+    "phonetic": "vigh-NESH-wuh-rum",
+    "syllables": "Vigh-nesh-wa-ram",
+    "tip": "Voiced guttural 'gh'; crisp 'sh'."
+  },
+  "vimochana": {
+    "phonetic": "vi-MOH-chuh-nuh",
+    "syllables": "Vi-mo-ca-na",
+    "tip": "Pure long o; soft ch sound"
+  },
+  "vinashaka": {
+    "phonetic": "vee-NAA-shuh-kuh",
+    "syllables": "Vi-nā-sha-ka",
+    "tip": "Hold long nā; clear sh sound."
+  },
+  "vinashini": {
+    "phonetic": "vih-NAA-shih-nee",
+    "syllables": "Vi-nā-śi-nī",
+    "tip": "Lengthen 'nā' and final 'nī'."
+  },
+  "vinayaka": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/vinayaka.wav",
+    "phonetic": "vi-NAA-yuh-kuh",
+    "syllables": "Vi-nā-ya-ka",
+    "tip": "Lengthen nā; crisp k ending"
+  },
+  "vinodini": {
+    "phonetic": "vi-NOH-di-nee",
+    "syllables": "Vi-no-di-nī",
+    "tip": "Long o; hold final ī; soft d"
+  },
+  "vishwadhara": {
+    "phonetic": "vish-wuh-DHAA-ruh",
+    "syllables": "Vish-wa-dhā-ra",
+    "tip": "Soft sh; breathy dental dh; long aa"
+  },
+  "vishwanaatham": {
+    "phonetic": "vish-wuh-NAA-thum",
+    "syllables": "Viś-wa-nā-tham",
+    "tip": "Hold 'nā'; soft dental 'th'."
+  },
+  "vishweshwara": {
+    "phonetic": "vish-WAYSH-wuh-ruh",
+    "syllables": "Vish-wēsh-wa-ra",
+    "tip": "Soft palatal sh; long pure ey"
+  },
+  "vishweshwari": {
+    "phonetic": "vish-WAYSH-wuh-ree",
+    "syllables": "Vish-wēsh-wa-rī",
+    "tip": "Pronounce distinct sh; sustain final ee"
+  },
+  "vittaley": {
+    "phonetic": "VIT-tuh-lay",
+    "syllables": "Vit-tha-ley",
+    "tip": "Retroflex double t; curl tongue back firmly"
+  },
+  "vitthala": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/vitthala.wav",
+    "phonetic": "VIT-t-huh-luh",
+    "syllables": "Viṭ-ṭha-la",
+    "tip": "Curl tongue back for retroflex ṭṭh"
+  },
+  "vyagrambaradhara": {
+    "phonetic": "vyaagh-rum-buh-ruh-DHUH-ruh",
+    "syllables": "Vyāgh-ram-ba-ra-dha-ra",
+    "tip": "Aspirate 'gh' and 'dh'; soft 'd'."
+  },
+  "yasashii": {
+    "phonetic": "yah-sah-SHEE",
+    "syllables": "Ya-sa-shī",
+    "tip": "Prolong final ee; soft sh sound"
+  },
+  "yogeshwara": {
+    "phonetic": "yoh-GAYSH-wuh-ruh",
+    "syllables": "Yō-gēsh-wa-ra",
+    "tip": "Pure long o and e vowels"
+  },
+  "yorokobi": {
+    "phonetic": "yoh-roh-KOH-bee",
+    "syllables": "Yo-ro-ko-bi",
+    "tip": "Japanese; clean round o vowels"
+  },
+  "zohrashtra": {
+    "audioUrl": "https://storage.googleapis.com/saibhajanverse.firebasestorage.app/pronounce-audio/zohrashtra.wav",
+    "phonetic": "zoh-RAASH-truh",
+    "syllables": "Zo-hrāsh-ṭra",
+    "tip": "Retroflex shtra combo; pure vowel o"
+  }
+}

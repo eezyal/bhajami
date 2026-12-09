@@ -200,6 +200,16 @@ export function projectBhajanForShard(bhajan: Bhajan): BhajanIndexEntry {
     metadataSource: bhajan.metadataSource ?? 'community_contributed',
   };
 
+  if (bhajan.practiceAudioUrl?.trim()) entry.hasPracticeAudio = true;
+  if (bhajan.hasLyricSync || bhajan.lyricSyncUrl?.trim()) entry.hasLyricSync = true;
+  if (Array.isArray(bhajan.moodTags) && bhajan.moodTags.length > 0) {
+    entry.moodTags = bhajan.moodTags.slice(0, 3);
+  }
+  if (bhajan.timeOfDay) entry.timeOfDay = bhajan.timeOfDay;
+  if (bhajan.difficultyLevel) entry.difficultyLevel = bhajan.difficultyLevel;
+  if (typeof bhajan.difficultyScore === 'number' && Number.isFinite(bhajan.difficultyScore)) {
+    entry.difficultyScore = Math.round(bhajan.difficultyScore * 100) / 100;
+  }
   if (bhajan.trackType && bhajan.trackType !== 'bhajan') entry.trackType = bhajan.trackType;
   if (deityStr.trim()) entry.deity = deityStr.trim();
   if (bhajan.language?.trim()) entry.language = bhajan.language.trim();

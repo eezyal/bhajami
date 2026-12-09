@@ -5,10 +5,13 @@ import {
   BUILTIN_DEVOTIONAL_SKETCHES,
   CHROMATIC_PITCHES,
   DEFAULT_LIGHT_THEME_ID,
+  DEITY_MEDALLION_ASSETS,
   DEVOTIONAL_THEMES,
   formatDualPitchLabel,
+  getSlideTemplateById,
   reorderSetlistItems,
   searchBhajanIndexEntries,
+  SLIDE_TEMPLATES,
   suggestDevotionalOrder,
   type Bhajan,
   type BhajanIndexEntry,
@@ -18,6 +21,7 @@ import {
   type PreferredScriptPreference,
   type ProjectorAspectRatio,
   type SetlistItem,
+  type SlideTemplateDefinition,
 } from '@bhajami/shared';
 import {
   buildMakeSlidesDeckJson,
@@ -49,6 +53,7 @@ interface MakeSlidesModalProps {
     items: SetlistItem[],
     options: {
       themeId: DevotionalThemeId;
+      templateId?: string | null;
       dualScript: boolean;
       aspectRatio: ProjectorAspectRatio;
       showMeaning: boolean;
@@ -111,6 +116,7 @@ function sanitizeStoredDecks(
       id: typeof d.id === 'string' && d.id ? d.id : `deck_restored_${i}`,
       title: typeof d.title === 'string' && d.title.trim() ? d.title : `Sai Bhajan Slides ${i + 1}`,
       themeId,
+      templateId: typeof d.templateId === 'string' && getSlideTemplateById(d.templateId) ? d.templateId : null,
       preferredScript:
         typeof d.preferredScript === 'string' && d.preferredScript
           ? d.preferredScript
@@ -500,12 +506,23 @@ export function MakeSlidesModal({
     () => ({
       title: activeDeck?.title ?? 'Sai Bhajan Session Slides',
       themeId: activeDeck?.themeId ?? DEFAULT_LIGHT_THEME_ID,
+      templateId: activeDeck?.templateId ?? null,
       preferredScript: activeDeck?.preferredScript ?? 'roman',
       dualScript: Boolean(activeDeck?.dualScript),
       showMeaning: Boolean(activeDeck?.showMeaning),
       aspectRatio: activeDeck?.aspectRatio ?? '16:9',
     }),
     [activeDeck],
+  );
+  const [templateCategory, setTemplateCategory] = useState<'All' | SlideTemplateDefinition['category']>('All');
+  const [templateGalleryOpen, setTemplateGalleryOpen] = useState(false);
+  const activeTemplate = useMemo(() => getSlideTemplateById(config.templateId), [config.templateId]);
+  const visibleTemplates = useMemo(
+    () =>
+      templateCategory === 'All'
+        ? SLIDE_TEMPLATES
+        : SLIDE_TEMPLATES.filter((t) => t.category === templateCategory),
+    [templateCategory],
   );
 
   const preloadDeckDetails = useCallback(async (): Promise<MakeSlidesExportItem[]> => {
@@ -531,6 +548,7 @@ export function MakeSlidesModal({
       await preloadDeckDetails();
       onLaunchSlideshow(config.title.trim() || 'Sai Bhajan Session Slides', deckItems, {
         themeId: config.themeId,
+        templateId: config.templateId ?? null,
         dualScript: config.dualScript,
         aspectRatio: config.aspectRatio,
         showMeaning: config.showMeaning,
@@ -842,12 +860,12 @@ export function MakeSlidesModal({
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }} role="group" aria-label="Slide theme">
               {DEVOTIONAL_THEMES.map((t) => {
-                const selected = t.id === config.themeId;
+                const selected = t.id === config.themeId && !config.templateId;
                 return (
                   <button
                     key={t.id}
                     type="button"
-                    onClick={() => updateActiveDeck((d) => ({ ...d, themeId: t.id }))}
+                    onClick={() => updateActiveDeck((d) => ({ ...d, themeId: t.id, templateId: null }))}
                     aria-pressed={selected}
                     title={`${t.name} (${t.scheme})`}
                     style={{
@@ -878,6 +896,86 @@ export function MakeSlidesModal({
                   </button>
                 );
               })}
+            </div>
+
+            <div className="make-slides-template-bar">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem' }}>
+                <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
+                  Slide Template ({SLIDE_TEMPLATES.length}):{' '}
+                  <span style={{ color: 'var(--accent)' }}>
+                    {activeTemplate ? activeTemplate.name : 'Plain Theme Color (None)'}
+                  </span>
+                </span>
+                <div style={{ display: 'flex', gap: '0.35rem' }}>
+                  {activeTemplate && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => updateActiveDeck((d) => ({ ...d, templateId: null }))}
+                    >
+                      Clear Template
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`btn btn-sm${templateGalleryOpen ? ' btn-primary' : ''}`}
+                    aria-expanded={templateGalleryOpen}
+                    onClick={() => setTemplateGalleryOpen((v) => !v)}
+                  >
+                    {templateGalleryOpen ? 'Hide Templates' : `🎨 Browse ${SLIDE_TEMPLATES.length} Templates`}
+                  </button>
+                </div>
+              </div>
+
+              {templateGalleryOpen && (
+                <div className="make-slides-template-gallery-wrap">
+                  <div className="make-slides-template-cats" role="group" aria-label="Filter slide templates">
+                    {(['All', 'Classic', 'Sanctuary', 'Festival', 'Dark Mandir', 'Dual-Script', 'Minimal'] as const).map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        className={`btn btn-sm${templateCategory === cat ? ' btn-primary' : ''}`}
+                        onClick={() => setTemplateCategory(cat)}
+                      >
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="make-slides-template-grid">
+                    {visibleTemplates.map((tpl) => {
+                      const isPicked = config.templateId === tpl.id;
+                      return (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          className={`make-slides-template-card${isPicked ? ' is-selected' : ''}`}
+                          aria-pressed={isPicked}
+                          onClick={() =>
+                            updateActiveDeck((d) => ({
+                              ...d,
+                              templateId: tpl.id,
+                              themeId: tpl.themeId,
+                            }))
+                          }
+                          title={tpl.name}
+                        >
+                          <span
+                            className="make-slides-template-thumb"
+                            style={{ backgroundImage: `url("${tpl.backgroundUrl}")` }}
+                          >
+                            <span
+                              className="make-slides-template-swatch"
+                              style={{ background: tpl.accentHex }}
+                            />
+                            <span className="make-slides-template-arch">{tpl.category}</span>
+                          </span>
+                          <span className="make-slides-template-name">{tpl.shortName}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </section>
@@ -1152,15 +1250,25 @@ export function MakeSlidesModal({
                           style={{ flex: 1 }}
                         >
                           <option value="auto">Picture: Auto Sketch</option>
+                          <option value="auto-deity">Medallion: Auto by Deity</option>
                           <option value="none">No Picture</option>
                           {item.customImageDataUrl && (
                             <option value="custom">Uploaded Photo</option>
                           )}
-                          {resolvedSketches.map((sk) => (
-                            <option key={sk.id} value={sk.id}>
-                              {sk.label}
-                            </option>
-                          ))}
+                          <optgroup label="Deity & Sacred Medallions">
+                            {DEITY_MEDALLION_ASSETS.map((med) => (
+                              <option key={med.id} value={med.id}>
+                                {med.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="Swami Sketches">
+                            {resolvedSketches.map((sk) => (
+                              <option key={sk.id} value={sk.id}>
+                                {sk.label}
+                              </option>
+                            ))}
+                          </optgroup>
                         </select>
 
                         <label

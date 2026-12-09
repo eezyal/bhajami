@@ -6,6 +6,7 @@ import {
   formatDualPitchLabel,
   formatLyricsSetLabel,
   formatSlideshowNextCueText,
+  getSlideTemplateById,
   isSafeSketchMaskUrl,
   isValidCustomSketchId,
   isValidDevotionalSketchId,
@@ -17,6 +18,7 @@ import {
   type SlideshowBroadcastMessage,
   type SlideshowBroadcastPayload,
 } from '@bhajami/shared';
+import { SlideOrnamentSvg } from '@/components/SlideOrnamentSvg';
 
 export default function ProjectorPage() {
   const [state, setState] = useState<SlideshowBroadcastPayload | null>(null);
@@ -234,24 +236,49 @@ export default function ProjectorPage() {
     : `/images/sketch/mask-dark-${sketchId}.png`;
 
   const customImageUrl =
-    typeof state.customImageUrl === 'string' && state.customImageUrl.startsWith('data:image/')
+    typeof state.customImageUrl === 'string' &&
+    (state.customImageUrl.startsWith('data:image/') ||
+      state.customImageUrl.startsWith('/images/templates/'))
       ? state.customImageUrl
       : null;
   const hideSketch = Boolean(state.hideSketch) && !customImageUrl;
+  const activeTemplate = getSlideTemplateById(state.templateId);
+  const activeSyncIdx =
+    !state.slidesOnly && typeof state.activeSyncLineIndex === 'number'
+      ? state.activeSyncLineIndex
+      : -1;
 
   return (
     <main className="projector-viewport">
       <div
-        className={`slideshow-box slideshow-box-projector${aspectRatio !== 'auto' ? ' slideshow-box-framed' : ''}`}
-        style={
-          aspectRatio !== 'auto'
+        className={[
+          'slideshow-box',
+          'slideshow-box-projector',
+          aspectRatio !== 'auto' ? 'slideshow-box-framed' : '',
+          activeTemplate ? `slideshow-archetype-${activeTemplate.archetype}` : '',
+          activeTemplate ? 'slideshow-box-templated' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        style={{
+          ...(aspectRatio !== 'auto'
             ? {
                 width: `${stageDims.frameWidthPx}px`,
                 height: `${stageDims.frameHeightPx}px`,
               }
-            : undefined
-        }
+            : {}),
+          ...(activeTemplate
+            ? {
+                backgroundImage: `url("${activeTemplate.backgroundUrl}")`,
+                backgroundSize: 'cover',
+                backgroundPosition: 'center',
+              }
+            : {}),
+        }}
       >
+        {activeTemplate && (
+          <SlideOrnamentSvg kind={activeTemplate.ornamentSvgId} color={activeTemplate.accentHex} />
+        )}
         <div className="slideshow-head">
           <h1 className="slideshow-title">{slide.title}</h1>
           <div className="slideshow-meta-row">
@@ -364,7 +391,10 @@ export default function ProjectorPage() {
                           line.trim().length === 0 ? (
                             <div key={`p-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
                           ) : (
-                            <div key={`p-${i}-${line}`} className="slideshow-lyric-line">
+                            <div
+                              key={`p-${i}-${line}`}
+                              className={`slideshow-lyric-line${activeSyncIdx === i ? ' slideshow-lyric-line-synced' : ''}`}
+                            >
                               {line}
                             </div>
                           ),

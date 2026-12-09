@@ -4,11 +4,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildSlideshowSlide,
   BUILTIN_DEVOTIONAL_SKETCHES,
+  DEITY_MEDALLION_ASSETS,
+  findActiveSyncLineIndex,
   formatDualPitchLabel,
   formatLyricsSetLabel,
   formatSlideshowNextCueText,
   getPreferredScriptFallbackNotice,
+  getSlideTemplateById,
   hasDistinctSecondaryScript,
+  pickDefaultDeityMedallion,
   pickPreferredLyricsSetIndex,
   pickRandomSketchAsset,
   pickStreamRecording,
@@ -16,6 +20,7 @@ import {
   resolveProjectorLyricsPlan,
   resolveProjectorStageDimensions,
   resolveSecondaryScriptIndex,
+  resolveSlidePartForLine,
   searchBhajanIndexEntries,
   SLIDESHOW_BROADCAST_CHANNEL,
   truncateProjectorMeaning,
@@ -23,6 +28,7 @@ import {
   type BhajanIndexEntry,
   type DevotionalSketchAsset,
   type DevotionalThemeId,
+  type LyricSyncTimeline,
   type PreferredScriptPreference,
   type ProjectorAspectRatio,
   type SetlistItem,
@@ -33,7 +39,10 @@ import {
   type UserPitchVoicePreference,
 } from '@bhajami/shared';
 import { RecordingVersionsModal } from './RecordingVersionsModal';
+import { SlideOrnamentSvg } from './SlideOrnamentSvg';
 import type { StreamPlaybackProgress } from './StreamRadioView';
+
+const lyricSyncCache = new Map<string, LyricSyncTimeline | null>();
 
 function formatProjectorClockSec(rawSec: number): string {
   if (!Number.isFinite(rawSec) || rawSec <= 0) return '0:00';
@@ -92,6 +101,7 @@ interface SlideshowOverlayProps {
   initialAspectRatio?: ProjectorAspectRatio;
   initialShowMeaning?: boolean;
   initialThemeId?: DevotionalThemeId | null;
+  initialTemplateId?: string | null;
   activeStreamEntry?: BhajanIndexEntry | null;
   upcomingStreamEntries?: readonly BhajanIndexEntry[];
   streamPositionLabel?: string | null;
@@ -155,6 +165,7 @@ export function SlideshowOverlay({
   initialAspectRatio,
   initialShowMeaning,
   initialThemeId = null,
+  initialTemplateId = null,
 }: SlideshowOverlayProps) {
   const effectiveTogglePlay = slidesOnly ? undefined : onTogglePlayPause;
   const effectiveSeek = slidesOnly ? undefined : onSeek;
@@ -656,12 +667,71 @@ export function SlideshowOverlay({
   );
 
   const resolvedDeckTitle = streamPositionLabel || deckTitle;
+  const activeTemplate = useMemo(() => getSlideTemplateById(initialTemplateId), [initialTemplateId]);
 
-  const slideCustomImageUrl =
-    typeof slide?.customImageDataUrl === 'string' &&
-    slide.customImageDataUrl.startsWith('data:image/')
-      ? slide.customImageDataUrl
-      : null;
+  const [syncTimeline, setSyncTimeline] = useState<LyricSyncTimeline | null>(null);
+  useEffect(() => {
+    if (!open || slidesOnly || !liveBhajanId || playbackProgress?.mediaKind !== 'audio') {
+      setSyncTimeline(null);
+      return;
+    }
+    const syncUrl =
+      liveDetail?.lyricSyncUrl?.trim() ||
+      (liveDetail?.hasLyricSync ? `https://cdn.bhajamisai.app/sync/${encodeURIComponent(liveBhajanId)}.json` : '');
+    if (!syncUrl) {
+      setSyncTimeline(null);
+      return;
+    }
+    if (lyricSyncCache.has(liveBhajanId)) {
+      setSyncTimeline(lyricSyncCache.get(liveBhajanId) ?? null);
+      return;
+    }
+    let cancelled = false;
+    void fetch(syncUrl)
+      .then((res) => (res.ok ? (res.json() as Promise<LyricSyncTimeline>) : null))
+      .then((data) => {
+        const valid = data && Array.isArray(data.lines) && data.lines.length > 0 ? data : null;
+        lyricSyncCache.set(liveBhajanId, valid);
+        if (!cancelled) setSyncTimeline(valid);
+      })
+      .catch(() => {
+        lyricSyncCache.set(liveBhajanId, null);
+        if (!cancelled) setSyncTimeline(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [liveBhajanId, liveDetail?.hasLyricSync, liveDetail?.lyricSyncUrl, open, playbackProgress?.mediaKind, slidesOnly]);
+
+  const activeSyncLineIndex = useMemo(() => {
+    if (slidesOnly || !syncTimeline || playbackProgress?.mediaKind !== 'audio') return -1;
+    return findActiveSyncLineIndex(syncTimeline, playbackProgress.currentSec);
+  }, [playbackProgress?.currentSec, playbackProgress?.mediaKind, slidesOnly, syncTimeline]);
+
+  useEffect(() => {
+    if (slidesOnly || activeSyncLineIndex < 0 || totalParts <= 1 || !primarySet?.lines) return;
+    const nonEmptyCount = primarySet.lines.filter((l) => l.trim().length > 0).length;
+    const targetPart = resolveSlidePartForLine(nonEmptyCount, activeSyncLineIndex, 12);
+    if (targetPart !== safePartIdx && targetPart >= 0 && targetPart < totalParts) {
+      setSlidePartIdx(targetPart);
+    }
+  }, [activeSyncLineIndex, primarySet?.lines, safePartIdx, slidesOnly, totalParts]);
+
+  const slideCustomImageUrl = useMemo(() => {
+    if (
+      typeof slide?.customImageDataUrl === 'string' &&
+      slide.customImageDataUrl.startsWith('data:image/')
+    ) {
+      return slide.customImageDataUrl;
+    }
+    if (slide?.sketchId === 'auto-deity') {
+      return pickDefaultDeityMedallion(slide.deity, slide.title).imageUrl;
+    }
+    if (slide?.sketchId && slide.sketchId.startsWith('medallion-')) {
+      return DEITY_MEDALLION_ASSETS.find((m) => m.id === slide.sketchId)?.imageUrl ?? null;
+    }
+    return null;
+  }, [slide?.customImageDataUrl, slide?.deity, slide?.sketchId, slide?.title]);
 
   const slideHideSketch = Boolean(slideCustomImageUrl) || slide?.sketchId === 'none';
 
@@ -742,6 +812,7 @@ export function SlideshowOverlay({
       isPlaying: effectiveIsPlaying,
       preferredPitchVoice,
       themeId,
+      templateId: initialTemplateId ?? null,
       sketchId: activeSlideSketch.id,
       sketchLightUrl: activeSlideSketch.lightUrl,
       sketchDarkUrl: activeSlideSketch.darkUrl,
@@ -751,6 +822,7 @@ export function SlideshowOverlay({
       aspectRatio,
       slidePartIndex: safePartIdx,
       meaningExpanded: meaningModalOpen,
+      activeSyncLineIndex: activeSyncLineIndex >= 0 ? activeSyncLineIndex : null,
     } satisfies SlideshowBroadcastPayload;
     lastBroadcastPayloadRef.current = payload;
     try {
@@ -760,6 +832,7 @@ export function SlideshowOverlay({
     }
   }, [
     activeSlideSketch,
+    activeSyncLineIndex,
     aspectRatio,
     blackout,
     broadcastNextCue,
@@ -770,6 +843,7 @@ export function SlideshowOverlay({
     followStream,
     fontSizePx,
     hasExplicitNext,
+    initialTemplateId,
     meaningModalOpen,
     open,
     overrideThemeId,
@@ -1137,16 +1211,24 @@ export function SlideshowOverlay({
     );
   };
 
-  const renderLyricLines = (lines: readonly string[], keyPrefix: string) =>
-    lines.map((line, i) =>
-      line.trim().length === 0 ? (
-        <div key={`${keyPrefix}-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
-      ) : (
-        <div key={`${keyPrefix}-${i}-${line}`} className="slideshow-lyric-line">
+  const renderLyricLines = (lines: readonly string[], keyPrefix: string, baseLineOffset = 0) => {
+    let nonEmptyCursor = baseLineOffset;
+    return lines.map((line, i) => {
+      if (line.trim().length === 0) {
+        return <div key={`${keyPrefix}-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />;
+      }
+      const lineGlobalIdx = nonEmptyCursor++;
+      const isSyncedActive = !slidesOnly && activeSyncLineIndex >= 0 && activeSyncLineIndex === lineGlobalIdx;
+      return (
+        <div
+          key={`${keyPrefix}-${i}-${line}`}
+          className={`slideshow-lyric-line${isSyncedActive ? ' slideshow-lyric-line-synced' : ''}`}
+        >
           {line}
         </div>
-      ),
-    );
+      );
+    });
+  };
 
   const renderLyricsBody = () => {
     if (!primarySet || primarySet.lines.length === 0 || !activePage) {
@@ -2077,16 +2159,33 @@ export function SlideshowOverlay({
           </div>
         ) : (
           <div
-            className={`slideshow-box${aspectRatio !== 'auto' ? ' slideshow-box-framed' : ''}`}
-            style={
-              aspectRatio !== 'auto'
+            className={[
+              'slideshow-box',
+              aspectRatio !== 'auto' ? 'slideshow-box-framed' : '',
+              activeTemplate ? `slideshow-archetype-${activeTemplate.archetype}` : '',
+              activeTemplate ? 'slideshow-box-templated' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            style={{
+              ...(aspectRatio !== 'auto'
                 ? {
                     width: `${stageDims.frameWidthPx}px`,
                     height: `${stageDims.frameHeightPx}px`,
                   }
-                : undefined
-            }
+                : {}),
+              ...(activeTemplate
+                ? {
+                    backgroundImage: `url("${activeTemplate.backgroundUrl}")`,
+                    backgroundSize: 'cover',
+                    backgroundPosition: 'center',
+                  }
+                : {}),
+            }}
           >
+            {activeTemplate && (
+              <SlideOrnamentSvg kind={activeTemplate.ornamentSvgId} color={activeTemplate.accentHex} />
+            )}
             {effectiveAutoplayBlocked && !effectiveIsPlaying && !sessionMode && effectiveTogglePlay && (
               <button
                 type="button"

@@ -452,6 +452,7 @@ export function JamStudioClient({
     initialAspectRatio?: 'auto' | '16:9' | '6:4';
     initialShowMeaning?: boolean;
     initialThemeId?: DevotionalThemeId | null;
+    initialTemplateId?: string | null;
     initialPreferredScript?: PreferredScriptPreference;
     slidesOnly?: boolean;
   } | null>(null);
@@ -5624,6 +5625,7 @@ export function JamStudioClient({
         initialAspectRatio={slideshowState?.initialAspectRatio}
         initialShowMeaning={slideshowState?.initialShowMeaning}
         initialThemeId={slideshowState?.initialThemeId ?? null}
+        initialTemplateId={slideshowState?.initialTemplateId ?? null}
         onSelectRecording={
           slideshowState?.slidesOnly
             ? undefined
@@ -5668,6 +5670,7 @@ export function JamStudioClient({
             items: deckItems,
             initialIndex: 0,
             initialThemeId: opts.themeId,
+            initialTemplateId: opts.templateId ?? null,
             initialDualScript: opts.dualScript,
             initialAspectRatio: opts.aspectRatio,
             initialShowMeaning: opts.showMeaning,

@@ -1,9 +1,12 @@
 import {
   BUILTIN_DEVOTIONAL_SKETCHES,
   DEFAULT_LIGHT_THEME_ID,
+  DEITY_MEDALLION_ASSETS,
   DEVOTIONAL_THEMES,
   formatDualPitchLabel,
   formatLyricsSetLabel,
+  getSlideTemplateById,
+  pickDefaultDeityMedallion,
   pickPreferredLyricsSetIndex,
   resolveBhajanLyricsSets,
   resolveSecondaryScriptIndex,
@@ -22,6 +25,7 @@ export const SIGNED_IN_MAX_SLIDESHOWS = 5;
 export interface MakeSlidesDeckConfig {
   title: string;
   themeId: DevotionalThemeId;
+  templateId?: string | null;
   preferredScript: PreferredScriptPreference;
   dualScript: boolean;
   showMeaning: boolean;
@@ -96,6 +100,7 @@ export function createEmptySlideDeck(
     id: `deck_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     title: index <= 1 ? 'Sai Bhajan Session Slides' : `Sai Bhajan Slides ${index}`,
     themeId: defaults?.themeId ?? DEFAULT_LIGHT_THEME_ID,
+    templateId: defaults?.templateId ?? null,
     preferredScript: defaults?.preferredScript ?? 'roman',
     dualScript: defaults?.dualScript ?? false,
     showMeaning: defaults?.showMeaning ?? false,
@@ -431,12 +436,16 @@ export async function exportDeckToPptx(
 
   const slideW = isWide ? 13.333 : 10;
   const slideH = isWide ? 7.5 : 6.667;
-  const bgHex = hex6(plan.theme.bg);
-  const surfaceHex = hex6(plan.theme.surface);
-  const inkHex = hex6(plan.theme.text);
-  const mutedHex = hex6(plan.theme.textMuted);
-  const accentHex = hex6(plan.theme.accent);
+  const activeTemplate = getSlideTemplateById(config.templateId);
+  const bgHex = hex6(activeTemplate?.cardBgHex ?? plan.theme.bg);
+  const surfaceHex = hex6(activeTemplate?.cardBgHex ?? plan.theme.surface);
+  const inkHex = hex6(activeTemplate?.textHex ?? plan.theme.text);
+  const mutedHex = hex6(activeTemplate?.mutedHex ?? plan.theme.textMuted);
+  const accentHex = hex6(activeTemplate?.accentHex ?? plan.theme.accent);
   const borderHex = hex6(plan.theme.border);
+  const templateBgDataUrl = activeTemplate?.backgroundUrl
+    ? await fetchImageAsDataUrl(activeTemplate.backgroundUrl)
+    : null;
 
   pptx.title = plan.cover.title;
   pptx.author = 'bhaJamISai';
@@ -444,7 +453,7 @@ export async function exportDeckToPptx(
 
   // Cover / Lineup slide
   const cover = pptx.addSlide();
-  cover.background = { color: bgHex };
+  cover.background = templateBgDataUrl ? { data: templateBgDataUrl } : { color: bgHex };
   cover.addShape('rect', {
     x: 0,
     y: 0,
@@ -521,7 +530,7 @@ export async function exportDeckToPptx(
 
   for (const s of plan.slides) {
     const slide = pptx.addSlide();
-    slide.background = { color: bgHex };
+    slide.background = templateBgDataUrl ? { data: templateBgDataUrl } : { color: bgHex };
     slide.addShape('rect', {
       x: 0,
       y: 0,
@@ -586,14 +595,20 @@ export async function exportDeckToPptx(
     if (isCustomPhoto && s.customImageDataUrl) {
       artDataUrl = s.customImageDataUrl;
     } else if (s.sketchId !== 'none') {
-      const targetSketch =
-        s.sketchId && s.sketchId !== 'auto'
-          ? resolvedPool.find((k) => k.id === s.sketchId) ||
-            BUILTIN_DEVOTIONAL_SKETCHES.find((k) => k.id === s.sketchId) ||
-            fallbackSketch
-          : fallbackSketch;
-      const artUrl =
-        plan.theme.scheme === 'dark' ? targetSketch?.darkUrl : targetSketch?.lightUrl;
+      let artUrl: string | undefined;
+      if (s.sketchId === 'auto-deity') {
+        artUrl = pickDefaultDeityMedallion(s.subtitle, s.title).imageUrl;
+      } else if (s.sketchId && s.sketchId.startsWith('medallion-')) {
+        artUrl = DEITY_MEDALLION_ASSETS.find((m) => m.id === s.sketchId)?.imageUrl;
+      } else {
+        const targetSketch =
+          s.sketchId && s.sketchId !== 'auto'
+            ? resolvedPool.find((k) => k.id === s.sketchId) ||
+              BUILTIN_DEVOTIONAL_SKETCHES.find((k) => k.id === s.sketchId) ||
+              fallbackSketch
+            : fallbackSketch;
+        artUrl = plan.theme.scheme === 'dark' ? targetSketch?.darkUrl : targetSketch?.lightUrl;
+      }
       if (artUrl) {
         if (!sketchImageCache.has(artUrl)) {
           sketchImageCache.set(artUrl, await fetchImageAsDataUrl(artUrl));

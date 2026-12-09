@@ -8004,3 +8004,242 @@ dialog.picture-delete-dialog {
     height: 56px;
   }
 }
+
+/* ============================================================================
+   Vibe Badges, Pronunciation Guide, Live Projector Sync & 40 Slide Templates
+   ============================================================================ */
+
+.badge-vibe {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+}
+
+.pronounce-line-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.08rem;
+}
+
+.pronounce-word-btn {
+  display: inline;
+  padding: 0 0.08rem;
+  margin: 0;
+  background: none;
+  border: none;
+  border-bottom: 1.5px dotted color-mix(in srgb, var(--accent) 65%, transparent);
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  cursor: pointer;
+  border-radius: 3px;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.pronounce-word-btn:hover,
+.pronounce-word-btn.is-selected {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  border-bottom-color: var(--accent);
+}
+
+.pronounce-interlinear {
+  display: block;
+  font-size: 0.62em;
+  line-height: 1.3;
+  color: var(--text-muted);
+  opacity: 0.84;
+  letter-spacing: 0.015em;
+  margin-bottom: 0.18rem;
+}
+
+.pronounce-popover-card {
+  position: sticky;
+  top: 0.35rem;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0.78rem;
+  margin-top: 0.45rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: color-mix(in srgb, var(--surface-raised) 96%, var(--bg));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+}
+
+.pronounce-popover-main {
+  display: grid;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.pronounce-popover-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+
+.pronounce-popover-word {
+  font-size: 0.92rem;
+  color: var(--text);
+}
+
+.pronounce-popover-syllables {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.pronounce-popover-phonetic {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.pronounce-popover-tip {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  opacity: 0.9;
+}
+
+.pronounce-popover-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.slideshow-box-templated {
+  position: relative;
+  overflow: hidden;
+}
+
+.slide-ornament-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.slideshow-box-templated > :not(.slide-ornament-svg) {
+  position: relative;
+  z-index: 1;
+}
+
+.slideshow-archetype-centered-sanctuary .slideshow-head,
+.slideshow-archetype-centered-sanctuary .slideshow-lyrics-col {
+  text-align: center;
+}
+
+.slideshow-archetype-centered-sanctuary .slideshow-meta-row {
+  justify-content: center;
+}
+
+.slideshow-archetype-minimal-zen .slideshow-lyrics-col {
+  letter-spacing: 0.015em;
+}
+
+.slideshow-lyric-line-synced {
+  color: var(--accent);
+  font-weight: 700;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-radius: 8px;
+  padding: 0.06em 0.32em;
+  margin-inline: -0.32em;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.make-slides-template-bar {
+  display: grid;
+  gap: 0.45rem;
+  padding-top: 0.45rem;
+  border-top: 1px dashed var(--border);
+}
+
+.make-slides-template-gallery-wrap {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.make-slides-template-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.32rem;
+}
+
+.make-slides-template-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
+  gap: 0.45rem;
+  max-height: 215px;
+  overflow-y: auto;
+  padding: 0.15rem 0.15rem 0.25rem;
+}
+
+.make-slides-template-card {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.28rem;
+  border-radius: 10px;
+  border: 2px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.make-slides-template-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+}
+
+.make-slides-template-card.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.make-slides-template-thumb {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  background-size: cover;
+  background-position: center;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+}
+
+.make-slides-template-swatch {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+}
+
+.make-slides-template-arch {
+  position: absolute;
+  bottom: 3px;
+  right: 4px;
+  font-size: 0.58rem;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+}
+
+.make-slides-template-name {
+  font-size: 0.7rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

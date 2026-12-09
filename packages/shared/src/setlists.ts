@@ -103,6 +103,7 @@ export interface SlideshowBroadcastPayload {
   isPlaying: boolean;
   preferredPitchVoice: UserPitchVoicePreference;
   themeId?: string;
+  templateId?: string | null;
   sketchId?: string;
   sketchLightUrl?: string;
   sketchDarkUrl?: string;
@@ -111,6 +112,7 @@ export interface SlideshowBroadcastPayload {
   aspectRatio?: ProjectorAspectRatio;
   slidePartIndex?: number;
   meaningExpanded?: boolean;
+  activeSyncLineIndex?: number | null;
   /** When false, `/slideshow/projector` hides the bottom-right `Next:` bar (e.g., unplanned live sessions before a next bhajan is queued). */
   showNextCue?: boolean;
   /** When true, Make Slides mode runs strictly without audio and shows Beat/Lead/Key metadata only. */
@@ -1614,4 +1616,49 @@ export function buildCenterDeepLinkUrl(
   if (params.sessionId) sp.set('session', params.sessionId);
   if (params.teamInviteCode) sp.set('teamInvite', params.teamInviteCode);
   return `${normalizeShareBaseUrl(baseUrl)}/?${sp.toString()}`;
+}
+
+/**
+ * Given a forced-alignment `LyricSyncTimeline` and current audio playback time in seconds,
+ * returns the active 0-based non-empty lyric line index, or `-1` when outside timed spans.
+ */
+export function findActiveSyncLineIndex(
+  timeline: { lines?: ReadonlyArray<{ lineIdx: number; startSec: number; endSec: number }> } | null | undefined,
+  currentSec: number,
+): number {
+  const lines = timeline?.lines;
+  if (!lines || lines.length === 0 || !Number.isFinite(currentSec) || currentSec < 0) {
+    return -1;
+  }
+  // Exact hit inside [startSec - 0.15, endSec + 0.35]
+  for (let i = 0; i < lines.length; i++) {
+    const row = lines[i];
+    if (currentSec >= Math.max(0, row.startSec - 0.15) && currentSec <= row.endSec + 0.35) {
+      return row.lineIdx;
+    }
+  }
+  // Between two lines: keep highlight gently on the most recently started line if within 4s gap
+  let latestIdx = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const row = lines[i];
+    if (currentSec >= row.startSec && currentSec - row.endSec <= 4.0) {
+      latestIdx = row.lineIdx;
+    }
+  }
+  return latestIdx;
+}
+
+/**
+ * Maps a global 0-based non-empty lyric line index to the corresponding 0-based slide part index
+ * (`Part 1`, `Part 2`, ...) when a long bhajan is split across multiple projector slides.
+ */
+export function resolveSlidePartForLine(
+  totalNonEmptyLines: number,
+  activeLineIdx: number,
+  maxLinesPerPart = 12,
+): number {
+  if (activeLineIdx < 0 || totalNonEmptyLines <= maxLinesPerPart) return 0;
+  const partCount = Math.ceil(totalNonEmptyLines / maxLinesPerPart);
+  const perPart = Math.ceil(totalNonEmptyLines / partCount);
+  return Math.min(partCount - 1, Math.floor(activeLineIdx / Math.max(1, perPart)));
 }

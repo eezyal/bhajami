@@ -108,6 +108,48 @@ export interface RelatedLanguageVersion {
   language: string;
 }
 
+export type BhajanMoodTag =
+  | 'peaceful'
+  | 'soul-stirring'
+  | 'devotional'
+  | 'joyful'
+  | 'energetic'
+  | 'meditative'
+  | 'majestic'
+  | 'auspicious';
+
+export type BhajanTimeOfDay =
+  | 'dawn'
+  | 'morning'
+  | 'afternoon'
+  | 'evening'
+  | 'night'
+  | 'anytime';
+
+export type BhajanDifficultyLevel = 'Beginner' | 'Intermediate' | 'Advanced';
+
+export interface LyricSyncLine {
+  lineIdx: number;
+  startSec: number;
+  endSec: number;
+}
+
+export interface LyricSyncTimeline {
+  version: number;
+  bhajanId: string;
+  durationSec: number;
+  lines: LyricSyncLine[];
+}
+
+export interface AcousticProfile {
+  pitchRangeSemitones?: number;
+  pitchAgility?: number;
+  tempoEarlyBpm?: number;
+  tempoLateBpm?: number;
+  hasSpeedShift?: boolean;
+  acousticDifficulty?: number;
+}
+
 export interface Bhajan {
   id: string;
   slug: string;
@@ -147,6 +189,16 @@ export interface Bhajan {
   relatedLanguageVersions?: RelatedLanguageVersion[];
   bhajamiOverride?: boolean;
   bhajamiNewBhajan?: boolean;
+  practiceAudioUrl?: string | null;
+  practiceAudioR2Key?: string | null;
+  practiceAudioSource?: string | null;
+  hasLyricSync?: boolean;
+  lyricSyncUrl?: string | null;
+  moodTags?: BhajanMoodTag[];
+  timeOfDay?: BhajanTimeOfDay | null;
+  difficultyLevel?: BhajanDifficultyLevel | null;
+  difficultyScore?: number | null;
+  acousticProfile?: AcousticProfile | null;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -211,6 +263,12 @@ export interface BhajanIndexEntry {
   missingFields: MissingFieldKey[];
   recordingCount: number;
   hasDirectAudio?: boolean;
+  hasPracticeAudio?: boolean;
+  hasLyricSync?: boolean;
+  moodTags?: BhajanMoodTag[];
+  timeOfDay?: BhajanTimeOfDay;
+  difficultyLevel?: BhajanDifficultyLevel;
+  difficultyScore?: number;
   metadataSource: BhajanMetadataSource;
   trackType?: TrackType;
   slugAliases?: string[];

@@ -5,6 +5,8 @@ import {
   clampLyricsFontSize,
   DEFAULT_WEB_LYRICS_FONT_SIZE,
   formatLyricsSetLabel,
+  formatMoodTagLabel,
+  formatTimeOfDayLabel,
   getPreferredScriptFallbackNotice,
   MAX_LYRICS_FONT_SIZE,
   MIN_LYRICS_FONT_SIZE,
@@ -24,6 +26,12 @@ import {
   type StreamModeKind,
   type UserPitchVoicePreference,
 } from '@bhajami/shared';
+import {
+  PronounceLyricsLine,
+  PronounceWordCard,
+  usePronunciationDict,
+  type PronunciationEntry,
+} from './PronounceLyricsLine';
 import { RecordingVersionsModal } from './RecordingVersionsModal';
 import { YouTubeSegmentPlayer, type YouTubeSegmentPlayerHandle } from './YouTubeSegmentPlayer';
 
@@ -284,6 +292,35 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     const [internalSelectedRecId, setInternalSelectedRecId] = useState<string | null>(null);
     const [versionsModalOpen, setVersionsModalOpen] = useState(false);
     const [practiceMoreOpen, setPracticeMoreOpen] = useState(false);
+    const [practiceTrackOn, setPracticeTrackOn] = useState(false);
+    const [pronounceEnabled, setPronounceEnabled] = useState(false);
+    const [pronounceInterlinear, setPronounceInterlinear] = useState(false);
+    const [selectedPronounceWord, setSelectedPronounceWord] = useState<{
+      key: string;
+      word: string;
+      entry: PronunciationEntry;
+    } | null>(null);
+    const pronounceDict = usePronunciationDict(pronounceEnabled);
+
+    useEffect(() => {
+      try {
+        if (localStorage.getItem('bhajami_pronounce_guide') === '1') {
+          setPronounceEnabled(true);
+        }
+        if (localStorage.getItem('bhajami_pronounce_interlinear') === '1') {
+          setPronounceInterlinear(true);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }, []);
+
+    useEffect(() => {
+      setSelectedPronounceWord(null);
+      if (!currentBhajan?.practiceAudioUrl) {
+        setPracticeTrackOn(false);
+      }
+    }, [currentBhajan?.id, currentBhajan?.practiceAudioUrl]);
     const selectedRecordingId =
       controlledRecordingId !== undefined ? controlledRecordingId : internalSelectedRecId;
     const setSelectedRecordingId = useCallback(
@@ -362,12 +399,16 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
     0,
     availableRecordings.findIndex((r) => r.id === activeRec?.id),
   );
-  const isDirectAudio = Boolean(activeRec && !activeRec.youtubeVideoId);
-  const audioUrl = isDirectAudio && activeRec
-    ? activeRec.localPath
-      ? `/api/local-audio?id=${encodeURIComponent(activeRec.id)}&bhajanId=${encodeURIComponent(currentBhajan?.id || '')}`
-      : activeRec.externalUrl || ''
-    : '';
+  const hasPracticeAudio = Boolean(currentBhajan?.practiceAudioUrl?.trim());
+  const activePracticeAudioUrl = practiceTrackOn && hasPracticeAudio ? currentBhajan!.practiceAudioUrl!.trim() : '';
+  const isDirectAudio = Boolean(activePracticeAudioUrl || (activeRec && !activeRec.youtubeVideoId));
+  const audioUrl = activePracticeAudioUrl
+    ? activePracticeAudioUrl
+    : isDirectAudio && activeRec
+      ? activeRec.localPath
+        ? `/api/local-audio?id=${encodeURIComponent(activeRec.id)}&bhajanId=${encodeURIComponent(currentBhajan?.id || '')}`
+        : activeRec.externalUrl || ''
+      : '';
   const isYouTubeOnly = Boolean(activeRec?.youtubeVideoId && !hasAudioOption);
   const isActiveYouTube = Boolean(!audioUrl && activeRec?.youtubeVideoId && activeRec.embeddable !== false);
   const hasMinimizedYt = Boolean(minimized && !audioUrl && activeRec?.youtubeVideoId);
@@ -1519,6 +1560,22 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                   {(currentEntry.language || currentBhajan?.language) && (
                     <span className="badge">{currentEntry.language || currentBhajan?.language}</span>
                   )}
+                  {(currentBhajan?.timeOfDay || currentEntry.timeOfDay) &&
+                    (currentBhajan?.timeOfDay || currentEntry.timeOfDay) !== 'anytime' && (
+                      <span className="badge badge-vibe">
+                        {formatTimeOfDayLabel((currentBhajan?.timeOfDay || currentEntry.timeOfDay)!)}
+                      </span>
+                    )}
+                  {(currentBhajan?.difficultyLevel || currentEntry.difficultyLevel) && (
+                    <span className="badge badge-vibe">
+                      {currentBhajan?.difficultyLevel || currentEntry.difficultyLevel}
+                    </span>
+                  )}
+                  {(currentBhajan?.moodTags || currentEntry.moodTags)?.slice(0, 2).map((mood) => (
+                    <span key={mood} className="badge badge-vibe">
+                      {formatMoodTagLabel(mood)}
+                    </span>
+                  ))}
                 </div>
 
                 {/* Single Unified Mobile Practice Action Bar */}
@@ -1572,6 +1629,22 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                         Video
                       </button>
                     </div>
+                  )}
+
+                  {hasPracticeAudio && (
+                    <button
+                      type="button"
+                      className={`btn btn-sm${practiceTrackOn ? ' btn-primary' : ''}`}
+                      aria-pressed={practiceTrackOn}
+                      onClick={() => setPracticeTrackOn((v) => !v)}
+                      title={
+                        practiceTrackOn
+                          ? 'Playing vocal-removed Practice track (click for original vocals)'
+                          : 'Switch to vocal-removed Practice backing track'
+                      }
+                    >
+                      🎹 {practiceTrackOn ? 'Practice On' : 'Practice'}
+                    </button>
                   )}
 
                   {hasMultipleVersions && (
@@ -1802,6 +1875,22 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                     Video{hasVideoOption ? '' : ' ·'}
                   </button>
                 </div>
+
+                {hasPracticeAudio && (
+                  <button
+                    type="button"
+                    className={`btn btn-sm${practiceTrackOn ? ' btn-primary' : ''}`}
+                    aria-pressed={practiceTrackOn}
+                    onClick={() => setPracticeTrackOn((v) => !v)}
+                    title={
+                      practiceTrackOn
+                        ? 'Playing vocal-removed Practice track (click for original vocals)'
+                        : 'Switch to vocal-removed Practice backing track'
+                    }
+                  >
+                    🎹 {practiceTrackOn ? 'Practice (No Vocals)' : 'Practice Track'}
+                  </button>
+                )}
 
                 {hasMultipleVersions && (
                   <button
@@ -2404,6 +2493,49 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                             A+
                           </button>
                         </div>
+                        {activeLyricsSet.script === 'roman' && (
+                          <button
+                            type="button"
+                            className={`btn btn-sm${pronounceEnabled ? ' btn-primary' : ''}`}
+                            aria-pressed={pronounceEnabled}
+                            onClick={() => {
+                              setPronounceEnabled((prev) => {
+                                const next = !prev;
+                                try {
+                                  localStorage.setItem('bhajami_pronounce_guide', next ? '1' : '0');
+                                } catch {
+                                  // ignore
+                                }
+                                if (!next) setSelectedPronounceWord(null);
+                                return next;
+                              });
+                            }}
+                            title="Toggle unobtrusive Sanskrit/Indic pronunciation hints on tricky words"
+                          >
+                            🗣️ Pronounce
+                          </button>
+                        )}
+                        {activeLyricsSet.script === 'roman' && pronounceEnabled && (
+                          <button
+                            type="button"
+                            className={`btn btn-sm${pronounceInterlinear ? ' btn-primary' : ''}`}
+                            aria-pressed={pronounceInterlinear}
+                            onClick={() => {
+                              setPronounceInterlinear((prev) => {
+                                const next = !prev;
+                                try {
+                                  localStorage.setItem('bhajami_pronounce_interlinear', next ? '1' : '0');
+                                } catch {
+                                  // ignore
+                                }
+                                return next;
+                              });
+                            }}
+                            title="Show faint phonetic cues beneath each line (great for Bal Vikas / SSE learners)"
+                          >
+                            Under-line
+                          </button>
+                        )}
                         {onOpenProjector && (
                           <button
                             type="button"
@@ -2448,6 +2580,13 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                           </button>
                         )}
                       </div>
+                      {pronounceEnabled && selectedPronounceWord && (
+                        <PronounceWordCard
+                          word={selectedPronounceWord.word}
+                          entry={selectedPronounceWord.entry}
+                          onClose={() => setSelectedPronounceWord(null)}
+                        />
+                      )}
                       <div
                         className="np-lyrics-body"
                         style={{
@@ -2459,7 +2598,21 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
                       >
                         {activeLyricsSet.lines.map((line, i) => (
                           <div key={`${i}-${line}`} style={{ fontSize: `${lyricsFontSize}px` }}>
-                            {line}
+                            {pronounceEnabled && activeLyricsSet.script === 'roman' ? (
+                              <PronounceLyricsLine
+                                line={line}
+                                dict={pronounceDict}
+                                showInterlinear={pronounceInterlinear}
+                                selectedWordKey={selectedPronounceWord?.key ?? null}
+                                onSelectWord={(key, word, entry) =>
+                                  setSelectedPronounceWord((cur) =>
+                                    cur?.key === key ? null : { key, word, entry },
+                                  )
+                                }
+                              />
+                            ) : (
+                              line
+                            )}
                           </div>
                         ))}
                         {scriptFallbackNotice && (
