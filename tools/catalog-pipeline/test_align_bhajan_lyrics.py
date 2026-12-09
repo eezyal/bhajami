@@ -72,6 +72,36 @@ class TestAlignBhajanLyrics(unittest.TestCase):
         self.assertEqual([r["lineIdx"] for r in cleaned], [0, 1, 2, 3, 0, 4])
         self.assertTrue(cleaned[4].get("isRefrainReturn"))
 
+    def test_select_batch_candidates_prioritizes_practice_then_sssmc_and_skips_existing(self):
+        bhajans = [
+            {
+                "id": "already-done",
+                "recordings": [{"id": "r1", "collection": "sssmediacentre_bhajan_a_day", "externalUrl": "https://x/1.mp3"}],
+                "lyricsSets": [{"script": "roman", "lines": ["L1", "L2"]}],
+            },
+            {
+                "id": "sr-only",
+                "recordings": [{"id": "r2", "collection": "sairhythms_ref", "externalUrl": "https://x/2.mp3"}],
+                "lyricsSets": [{"script": "roman", "lines": ["L1", "L2"]}],
+            },
+            {
+                "id": "sssmc-track",
+                "recordings": [{"id": "r3", "collection": "sssmediacentre_bhajan_a_day", "externalUrl": "https://x/3.mp3"}],
+                "lyricsSets": [{"script": "roman", "lines": ["L1", "L2"]}],
+            },
+            {
+                "id": "practice-track",
+                "practiceAudioUrl": "https://cdn.bhajamisai.app/practice-audio/practice-track.mp3",
+                "recordings": [{"id": "r4", "collection": "sairhythms_ref", "externalUrl": "https://x/4.mp3"}],
+                "lyricsSets": [{"script": "roman", "lines": ["L1", "L2"]}],
+            },
+        ]
+        sssmc = abl.select_batch_candidates(bhajans, existing_sync_ids={"already-done"}, scope="sssmc", limit=10)
+        self.assertEqual([b["id"] for b, _, _ in sssmc], ["practice-track", "sssmc-track"])
+
+        sr = abl.select_batch_candidates(bhajans, existing_sync_ids={"already-done"}, scope="sairhythms", limit=10)
+        self.assertEqual([b["id"] for b, _, _ in sr], ["practice-track", "sr-only"])
+
 
 if __name__ == "__main__":
     unittest.main()

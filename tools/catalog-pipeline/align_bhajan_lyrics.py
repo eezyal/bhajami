@@ -321,6 +321,7 @@ def align_audio_bytes(
     actual_duration_sec: float,
     api_key: str,
     model: str = "gemini-3.8-flash",
+    service_tier: str | None = None,
 ) -> dict[str, Any]:
     from google import genai
 
@@ -335,14 +336,17 @@ def align_audio_bytes(
     last_errors: list[str] = []
     for attempt in range(3):
         prompt = build_alignment_prompt(title, prepared, actual_duration_sec, retry_feedback=feedback)
-        res = client.interactions.create(
-            model=model,
-            input=[
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "input": [
                 {"type": "text", "text": prompt},
                 {"type": "audio", "data": audio_b64, "mime_type": "audio/mpeg"},
             ],
-            generation_config={"thinking_level": "medium"},
-        )
+            "generation_config": {"thinking_level": "medium" if attempt > 0 else "low"},
+        }
+        if service_tier in ("flex", "priority"):
+            kwargs["service_tier"] = service_tier
+        res = client.interactions.create(**kwargs)
         txt = str(getattr(res, "output_text", "") or "")
         if not txt:
             for step in getattr(res, "steps", None) or []:
@@ -374,9 +378,217 @@ def align_audio_bytes(
     raise RuntimeError(f"Alignment failed validation for {bhajan_id}: {last_errors[:5]}")
 
 
+def pick_default_direct_recording(bhajan: dict[str, Any]) -> dict[str, Any] | None:
+    recs = list(bhajan.get("recordings") or []) + list(bhajan.get("addedRecordings") or [])
+    direct = [
+        rec
+        for rec in recs
+        if not rec.get("youtubeVideoId")
+        and rec.get("externalUrl")
+        and "youtube.com" not in str(rec.get("externalUrl"))
+        and "youtu.be" not in str(rec.get("externalUrl"))
+    ]
+    if not direct:
+        return None
+    return (
+        next((rec for rec in direct if rec.get("collection") == "sssmediacentre_bhajan_a_day"), None)
+        or next((rec for rec in direct if rec.get("id") == bhajan.get("defaultRecordingId")), direct[0])
+    )
+
+
+def select_batch_candidates(
+    bhajans: list[dict[str, Any]],
+    *,
+    existing_sync_ids: set[str],
+    scope: str = "sssmc",
+    limit: int = 400,
+) -> list[tuple[dict[str, Any], dict[str, Any], list[str]]]:
+    """Select and prioritize eligible direct-audio bhajans for resumable batch alignment."""
+    candidates: list[tuple[tuple[int, int, int, str], dict[str, Any], dict[str, Any], list[str]]] = []
+    for b in bhajans:
+        bid = str(b.get("id") or "").strip()
+        if not bid or bid in existing_sync_ids:
+            continue
+        target_rec = pick_default_direct_recording(b)
+        if not target_rec:
+            continue
+        coll = str(target_rec.get("collection") or "")
+        has_practice = bool(str(b.get("practiceAudioUrl") or "").strip())
+        if scope == "sssmc":
+            if coll not in ("sssmediacentre_bhajan_a_day", "community_upload") and not has_practice:
+                continue
+        elif scope == "sairhythms":
+            if coll != "sairhythms_ref":
+                continue
+
+        roman_lines = next(
+            (
+                [str(ln).strip() for ln in (ls.get("lines") or []) if str(ln).strip()]
+                for ls in (b.get("lyricsSets") or [])
+                if isinstance(ls, dict) and ls.get("script") == "roman"
+            ),
+            [],
+        )
+        if len(roman_lines) < 2:
+            continue
+
+        tier_rank = 0 if has_practice else (1 if coll in ("sssmediacentre_bhajan_a_day", "community_upload") else 2)
+        rec_count = len(b.get("recordings") or []) + len(b.get("addedRecordings") or [])
+        sort_key = (tier_rank, -rec_count, -len(roman_lines), bid)
+        candidates.append((sort_key, b, target_rec, roman_lines))
+
+    candidates.sort(key=lambda x: x[0])
+    if limit > 0:
+        candidates = candidates[:limit]
+    return [(b, rec, lines) for _, b, rec, lines in candidates]
+
+
+def _init_firebase():
+    import firebase_admin
+    from firebase_admin import credentials, firestore, storage
+
+    if not firebase_admin._apps:
+        sa_json = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON", "").strip()
+        sa_path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+        if sa_json:
+            cred = credentials.Certificate(json.loads(sa_json))
+        elif sa_path:
+            cred = credentials.Certificate(sa_path)
+        else:
+            cred = credentials.ApplicationDefault()
+        firebase_admin.initialize_app(cred, {"storageBucket": "saibhajanverse.firebasestorage.app"})
+    return firestore.client(), storage.bucket()
+
+
+def _is_quota_or_spend_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return any(tok in msg for tok in ("429", "too_many_requests", "spending cap", "spend cap", "quota", "402", "payment_required"))
+
+
+def run_batch(args: argparse.Namespace, api_key: str) -> int:
+    import concurrent.futures
+    import threading
+    import requests
+
+    db, bucket = _init_firebase()
+    existing_sync_ids: set[str] = set()
+    if not args.force:
+        for blob in bucket.list_blobs(prefix="sync/"):
+            if blob.name.endswith(".json"):
+                existing_sync_ids.add(Path(blob.name).stem)
+    print(f"[align-batch] Existing sync JSONs in GCS: {len(existing_sync_ids)}", flush=True)
+
+    bhajans: list[dict[str, Any]] = []
+    for snap in db.collection("bhajans").stream():
+        d = snap.to_dict() or {}
+        d.setdefault("id", snap.id)
+        bhajans.append(d)
+
+    todo = select_batch_candidates(
+        bhajans,
+        existing_sync_ids=existing_sync_ids,
+        scope=args.scope,
+        limit=args.limit,
+    )
+    print(
+        f"[align-batch] Scope={args.scope} | Eligible remaining={len(todo)} "
+        f"| workers={args.workers} | tier={args.service_tier or 'standard'}",
+        flush=True,
+    )
+    if not todo:
+        return 0
+
+    stop_event = threading.Event()
+    quota_hits = 0
+    quota_lock = threading.Lock()
+    stats = {"ok": 0, "failed": 0, "quota_stopped": 0}
+
+    def process_one(item: tuple[dict[str, Any], dict[str, Any], list[str]]) -> tuple[str, str]:
+        nonlocal quota_hits
+        if stop_event.is_set():
+            return ("skipped", item[0]["id"])
+        b, target_rec, roman_lines = item
+        bid = b["id"]
+        audio_url = target_rec["externalUrl"]
+        tmp_mp3: Path | None = None
+        try:
+            resp = requests.get(audio_url, timeout=45, headers={"User-Agent": "bhaJamISai-Aligner/2.0"})
+            resp.raise_for_status()
+            mp3_bytes = resp.content
+            with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
+                tf.write(mp3_bytes)
+                tmp_mp3 = Path(tf.name)
+            actual_duration = measure_audio_duration_sec(tmp_mp3)
+            payload = align_audio_bytes(
+                bhajan_id=bid,
+                title=b.get("title") or bid,
+                recording_id=target_rec["id"],
+                raw_lines=roman_lines,
+                mp3_bytes=mp3_bytes,
+                actual_duration_sec=actual_duration,
+                api_key=api_key,
+                service_tier=args.service_tier or None,
+            )
+            key = f"sync/{bid}.json"
+            blob = bucket.blob(key)
+            blob.cache_control = "public, max-age=3600, s-maxage=86400"
+            blob.upload_from_string(
+                json.dumps(payload, separators=(",", ":")),
+                content_type="application/json; charset=utf-8",
+            )
+            blob.make_public()
+            db.collection("bhajans").document(bid).set(
+                {
+                    "hasLyricSync": True,
+                    "lyricSyncUrl": f"https://cdn.bhajamisai.app/{key}",
+                },
+                merge=True,
+            )
+            with quota_lock:
+                quota_hits = 0
+            return ("ok", f"{bid} ({len(payload['lines'])} spans, {actual_duration:.1f}s)")
+        except Exception as exc:
+            if _is_quota_or_spend_error(exc):
+                with quota_lock:
+                    quota_hits += 1
+                    if quota_hits >= 3:
+                        stop_event.set()
+                return ("quota", f"{bid}: {str(exc)[:180]}")
+            return ("failed", f"{bid}: {str(exc)[:180]}")
+        finally:
+            if tmp_mp3 is not None:
+                tmp_mp3.unlink(missing_ok=True)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+        futs = [pool.submit(process_one, it) for it in todo]
+        for idx, fut in enumerate(concurrent.futures.as_completed(futs), 1):
+            status, detail = fut.result()
+            if status == "ok":
+                stats["ok"] += 1
+                print(f"[align-batch] [{stats['ok']}/{len(todo)}] OK {detail}", flush=True)
+            elif status == "quota":
+                stats["quota_stopped"] += 1
+                print(f"[align-batch] QUOTA {detail}", file=sys.stderr, flush=True)
+            elif status == "failed":
+                stats["failed"] += 1
+                print(f"[align-batch] FAIL {detail}", file=sys.stderr, flush=True)
+            if idx % 20 == 0 or idx == len(todo):
+                print(f"[align-batch] Summary @ {idx}/{len(todo)}: {stats}", flush=True)
+
+    print(f"[align-batch] Finished! {stats}", flush=True)
+    # Exit 0 if we made progress (so CI still mirrors uploaded sync JSONs to R2)
+    return 0 if (stats["ok"] > 0 or len(todo) == 0) else 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Refrain-aware, MM:SS-safe Sai bhajan lyric aligner")
-    parser.add_argument("--bhajan-id", required=True)
+    parser.add_argument("--bhajan-id", default="", help="Single bhajan ID to align")
+    parser.add_argument("--batch", action="store_true", help="Run resumable batch alignment from Firestore")
+    parser.add_argument("--scope", choices=("sssmc", "sairhythms", "all"), default="sssmc")
+    parser.add_argument("--limit", type=int, default=400)
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--service-tier", choices=("", "flex", "priority"), default="flex")
+    parser.add_argument("--force", action="store_true", help="Re-align even if sync/{id}.json already exists")
     parser.add_argument("--out", default="")
     parser.add_argument("--upload", action="store_true", help="Upload sync/{id}.json to GCS & update Firestore")
     args = parser.parse_args()
@@ -387,6 +599,12 @@ def main() -> int:
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY missing")
 
+    if args.batch:
+        return run_batch(args, api_key)
+
+    if not args.bhajan_id:
+        raise RuntimeError("Pass --bhajan-id <id> or --batch")
+
     import requests
 
     meta = requests.get("https://cdn.bhajamisai.app/meta.json", timeout=15).json()
@@ -394,17 +612,9 @@ def main() -> int:
     raw = requests.get(f"https://cdn.bhajamisai.app/bhajans/{args.bhajan_id}.v{ver}.json", timeout=15).json()
     b = raw.get("bhajan", raw)
 
-    direct_recs = [
-        rec
-        for rec in (b.get("recordings") or [])
-        if not rec.get("youtubeVideoId") and rec.get("externalUrl")
-    ]
-    if not direct_recs:
+    target_rec = pick_default_direct_recording(b)
+    if not target_rec:
         raise RuntimeError(f"No direct MP3 recording found for {args.bhajan_id}")
-    target_rec = (
-        next((rec for rec in direct_recs if rec.get("collection") == "sssmediacentre_bhajan_a_day"), None)
-        or next((rec for rec in direct_recs if rec.get("id") == b.get("defaultRecordingId")), direct_recs[0])
-    )
     audio_url = target_rec["externalUrl"]
     print(f"[align] Downloading {target_rec['id']} from {audio_url}", flush=True)
     mp3_resp = requests.get(audio_url, timeout=45, headers={"User-Agent": "bhaJamISai-Aligner/2.0"})
@@ -436,6 +646,7 @@ def main() -> int:
         mp3_bytes=mp3_bytes,
         actual_duration_sec=actual_duration,
         api_key=api_key,
+        service_tier=args.service_tier or None,
     )
     print(f"[align] Validated {len(payload['lines'])} chronological spans across {payload['durationSec']}s!", flush=True)
     for idx, row in enumerate(payload["lines"]):
@@ -450,22 +661,13 @@ def main() -> int:
     out_path.write_text(json.dumps(payload, separators=(",", ":")))
 
     if args.upload:
-        import firebase_admin
-        from firebase_admin import credentials, firestore, storage
-
-        if not firebase_admin._apps:
-            firebase_admin.initialize_app(
-                credentials.Certificate(os.environ["GOOGLE_APPLICATION_CREDENTIALS"]),
-                {"storageBucket": "saibhajanverse.firebasestorage.app"},
-            )
-        bucket = storage.bucket()
+        db, bucket = _init_firebase()
         key = f"sync/{args.bhajan_id}.json"
         blob = bucket.blob(key)
         blob.cache_control = "public, max-age=3600, s-maxage=86400"
         blob.upload_from_filename(str(out_path), content_type="application/json; charset=utf-8")
         blob.make_public()
 
-        db = firestore.client()
         db.collection("bhajans").document(args.bhajan_id).set(
             {
                 "hasLyricSync": True,
