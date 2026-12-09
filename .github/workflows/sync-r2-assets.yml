@@ -52,5 +52,12 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET_NAME: bhajami-cdn
           NEXT_PUBLIC_CDN_BASE_URL: https://cdn.bhajamisai.app
+          R2_PUBLIC_BASE_URL: https://cdn.bhajamisai.app
         run: |
-          python tools/catalog-pipeline/index_builder.py --publish-r2
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" > "${{ runner.temp }}/firebase-sa.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="${{ runner.temp }}/firebase-sa.json"
+          python3 tools/catalog-pipeline/index_builder.py \
+            --source firestore \
+            --publish-firestore \
+            --max-firestore-writes 4000
+          rm -f "${{ runner.temp }}/firebase-sa.json"
