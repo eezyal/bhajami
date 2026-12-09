@@ -52,6 +52,60 @@ export default function AboutPage() {
           to give any suggestions or feedback ! &nbsp;Sairam !!
         </p>
 
+        <section style={{ margin: '0 0 24px' }}>
+          <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>Sources &amp; Acknowledgements</h2>
+          <p style={{ margin: '0 0 10px' }}>
+            With deep gratitude, bhaJamISai draws on the work of many devotees and official Sai
+            media. All recordings, lyrics, translations and related material remain the property of
+            their respective owners and creators. We are thankful to:
+          </p>
+          <ul style={{ margin: '0 0 10px', paddingLeft: '20px' }}>
+            <li>
+              <strong>Sri Sathya Sai Media Centre / Radio Sai</strong> (
+              <a
+                href="https://www.sssmediacentre.org"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: 'var(--accent)' }}
+              >
+                sssmediacentre.org
+              </a>
+              ) &mdash; for the &ldquo;A Bhajan a Day&rdquo; audio and Prasanthi Mandir bhajans.
+            </li>
+            <li>
+              <strong>Sai Rhythms</strong> (
+              <a
+                href="https://sairhythms.sathyasai.org"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: 'var(--accent)' }}
+              >
+                sairhythms.sathyasai.org
+              </a>
+              ) &mdash; for bhajan audio, lyrics and learning resources.
+            </li>
+            <li>
+              <strong>Public YouTube channels</strong> such as Prasanthi Mandir Live, Sri Sathya Sai
+              Media Centre, Connecting Lives and other devotee uploaders &mdash; their videos play
+              through YouTube&apos;s official embedded player and stay on YouTube.
+            </li>
+            <li>
+              <strong>Sai devotees, singers and centers</strong> whose recordings and corrections
+              enrich this catalog.
+            </li>
+          </ul>
+          <p style={{ margin: '0 0 10px' }}>
+            bhaJamISai is an independent, free, non-commercial offering and is{' '}
+            <strong>not an official app</strong> of the Sri Sathya Sai Central Trust or any Sai
+            organization. If you are a rights holder and would like any item credited differently,
+            corrected or removed, please write to{' '}
+            <a href="mailto:admin@bhajamisai.app" style={{ color: 'var(--accent)', fontWeight: 600 }}>
+              admin@bhajamisai.app
+            </a>{' '}
+            and we will respond promptly.
+          </p>
+        </section>
+
         <div
           style={{
             paddingTop: '16px',
@@ -69,6 +123,10 @@ export default function AboutPage() {
           <span aria-hidden="true" style={{ color: 'var(--muted)' }}>|</span>
           <Link href="/privacy" style={{ color: 'var(--accent)', fontWeight: 600 }}>
             Privacy Policy
+          </Link>
+          <span aria-hidden="true" style={{ color: 'var(--muted)' }}>|</span>
+          <Link href="/terms" style={{ color: 'var(--accent)', fontWeight: 600 }}>
+            Terms
           </Link>
         </div>
       </div>
