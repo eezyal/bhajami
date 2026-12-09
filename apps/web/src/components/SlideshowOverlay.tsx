@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildSlideshowSlide,
   BUILTIN_DEVOTIONAL_SKETCHES,
+  computeProjectorPageLineOffsets,
   DEITY_MEDALLION_ASSETS,
   findActiveSyncLineIndex,
   formatDualPitchLabel,
@@ -18,9 +19,9 @@ import {
   pickStreamRecording,
   resolveMobileProjectorViewport,
   resolveProjectorLyricsPlan,
+  resolveProjectorPartForSyncLine,
   resolveProjectorStageDimensions,
   resolveSecondaryScriptIndex,
-  resolveSlidePartForLine,
   searchBhajanIndexEntries,
   SLIDESHOW_BROADCAST_CHANNEL,
   truncateProjectorMeaning,
@@ -709,13 +710,12 @@ export function SlideshowOverlay({
   }, [playbackProgress?.currentSec, playbackProgress?.mediaKind, slidesOnly, syncTimeline]);
 
   useEffect(() => {
-    if (slidesOnly || activeSyncLineIndex < 0 || totalParts <= 1 || !primarySet?.lines) return;
-    const nonEmptyCount = primarySet.lines.filter((l) => l.trim().length > 0).length;
-    const targetPart = resolveSlidePartForLine(nonEmptyCount, activeSyncLineIndex, 12);
+    if (slidesOnly || activeSyncLineIndex < 0 || totalParts <= 1) return;
+    const targetPart = resolveProjectorPartForSyncLine(lyricsPlan.pages, activeSyncLineIndex);
     if (targetPart !== safePartIdx && targetPart >= 0 && targetPart < totalParts) {
       setSlidePartIdx(targetPart);
     }
-  }, [activeSyncLineIndex, primarySet?.lines, safePartIdx, slidesOnly, totalParts]);
+  }, [activeSyncLineIndex, lyricsPlan.pages, safePartIdx, slidesOnly, totalParts]);
 
   const slideCustomImageUrl = useMemo(() => {
     if (
@@ -1241,6 +1241,13 @@ export function SlideshowOverlay({
 
     const isDualLang = Boolean(dualScript && secondarySet && activePage.secondaryLines);
     const isAutoDualCol = !isDualLang && lyricsPlan.isAutoDualColumn && activePage.primaryColumns.length > 1;
+    const pageOffsets = computeProjectorPageLineOffsets(lyricsPlan.pages);
+    const activeOffsets = pageOffsets[safePartIdx] ?? {
+      pageStartLineIdx: 0,
+      columnStartLineIndices: [0],
+      secondaryStartLineIdx: 0,
+      pageNonEmptyCount: 0,
+    };
     const gridClassName = [
       'slideshow-lyrics-grid',
       isDualLang ? 'slideshow-lyrics-dual' : '',
@@ -1256,13 +1263,21 @@ export function SlideshowOverlay({
             <>
               <div className="slideshow-lyrics-col" style={{ fontSize: `${fontSizePx}px` }}>
                 <div className="slideshow-col-label">{formatLyricsSetLabel(primarySet, 'full')}</div>
-                {renderLyricLines(activePage.primaryColumns[0] ?? [], `p-${safePartIdx}`)}
+                {renderLyricLines(
+                  activePage.primaryColumns[0] ?? [],
+                  `p-${safePartIdx}`,
+                  activeOffsets.pageStartLineIdx,
+                )}
               </div>
               <div className="slideshow-lyrics-col" style={{ fontSize: `${fontSizePx}px` }}>
                 <div className="slideshow-col-label">
                   {secondarySet ? formatLyricsSetLabel(secondarySet, 'full') : ''}
                 </div>
-                {renderLyricLines(activePage.secondaryLines ?? [], `s-${safePartIdx}`)}
+                {renderLyricLines(
+                  activePage.secondaryLines ?? [],
+                  `s-${safePartIdx}`,
+                  activeOffsets.secondaryStartLineIdx,
+                )}
               </div>
             </>
           ) : (
@@ -1272,7 +1287,11 @@ export function SlideshowOverlay({
                 className={`slideshow-lyrics-col${colIdx > 0 ? ' slideshow-lyrics-col-continued' : ''}`}
                 style={{ fontSize: `${fontSizePx}px` }}
               >
-                {renderLyricLines(colLines, `c${colIdx}-${safePartIdx}`)}
+                {renderLyricLines(
+                  colLines,
+                  `c${colIdx}-${safePartIdx}`,
+                  activeOffsets.columnStartLineIndices[colIdx] ?? activeOffsets.pageStartLineIdx,
+                )}
               </div>
             ))
           )}

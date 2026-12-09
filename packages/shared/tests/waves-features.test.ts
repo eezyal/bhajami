@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeProjectorPageLineOffsets,
   DEITY_MEDALLION_ASSETS,
   findActiveSyncLineIndex,
   getSlideTemplateById,
   hasVibeIntent,
   parseVibeQueryIntent,
   pickDefaultDeityMedallion,
+  resolveProjectorPartForSyncLine,
   resolveSlidePartForLine,
   searchBhajanIndexEntries,
   SLIDE_TEMPLATES,
@@ -101,4 +103,56 @@ test('findActiveSyncLineIndex and resolveSlidePartForLine track Projector audio 
   assert.equal(resolveSlidePartForLine(10, 5, 12), 0);
   assert.equal(resolveSlidePartForLine(18, 2, 12), 0);
   assert.equal(resolveSlidePartForLine(18, 13, 12), 1);
+});
+
+test('computeProjectorPageLineOffsets and resolveProjectorPartForSyncLine isolate highlights per column and page', () => {
+  // Single-page 2-column split (like Govinda Bolo Gopala Bolo, with blank gap inside col 0)
+  const twoColPages = [
+    {
+      primaryColumns: [
+        ['Govinda Bolo Gopala Bolo', 'Ram Ram Bolo Hari Naam Bolo', '', 'Allah Sai Yesu Nanak', 'Zohrashtra Mahavira Buddha Naam Bolo'],
+        ['Yeh Naam Saarey Hai Jeevan Saharey', 'Paramananda Ke Yeh Kholtey Hai Dwarey', 'Jo Naam Chaho Woh Naam Bolo', 'Prem Se Bolo Bhaav Se Bolo'],
+      ],
+      secondaryLines: null,
+    },
+  ];
+  const twoColOffsets = computeProjectorPageLineOffsets(twoColPages);
+  assert.deepEqual(twoColOffsets, [
+    {
+      pageStartLineIdx: 0,
+      columnStartLineIndices: [0, 4],
+      secondaryStartLineIdx: 0,
+      pageNonEmptyCount: 8,
+    },
+  ]);
+
+  // Multi-page dual-column & dual-script pages
+  const multiPages = [
+    {
+      primaryColumns: [['L0', 'L1', 'L2'], ['L3', 'L4', 'L5']],
+      secondaryLines: ['S0', '', 'S1', 'S2', 'S3', 'S4', 'S5'],
+    },
+    {
+      primaryColumns: [['L6', 'L7', 'L8'], ['L9', 'L10', 'L11']],
+      secondaryLines: ['S6', 'S7', 'S8', 'S9', 'S10', 'S11'],
+    },
+  ];
+  const multiOffsets = computeProjectorPageLineOffsets(multiPages);
+  assert.deepEqual(multiOffsets, [
+    {
+      pageStartLineIdx: 0,
+      columnStartLineIndices: [0, 3],
+      secondaryStartLineIdx: 0,
+      pageNonEmptyCount: 6,
+    },
+    {
+      pageStartLineIdx: 6,
+      columnStartLineIndices: [6, 9],
+      secondaryStartLineIdx: 6,
+      pageNonEmptyCount: 6,
+    },
+  ]);
+  assert.equal(resolveProjectorPartForSyncLine(multiPages, 1), 0);
+  assert.equal(resolveProjectorPartForSyncLine(multiPages, 5), 0);
+  assert.equal(resolveProjectorPartForSyncLine(multiPages, 8), 1);
 });

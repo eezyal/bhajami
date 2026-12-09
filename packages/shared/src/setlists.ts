@@ -1662,3 +1662,75 @@ export function resolveSlidePartForLine(
   const perPart = Math.ceil(totalNonEmptyLines / partCount);
   return Math.min(partCount - 1, Math.floor(activeLineIdx / Math.max(1, perPart)));
 }
+
+export interface ProjectorPageLineOffsets {
+  pageStartLineIdx: number;
+  columnStartLineIndices: number[];
+  secondaryStartLineIdx: number;
+  pageNonEmptyCount: number;
+}
+
+/**
+ * Computes global 0-based non-empty line index offsets for every page and column
+ * in a `resolveProjectorLyricsPlan` result so multi-column and paginated slides
+ * highlight only the matching line.
+ */
+export function computeProjectorPageLineOffsets(
+  pages: ReadonlyArray<{
+    primaryColumns: ReadonlyArray<readonly string[]>;
+    secondaryLines?: readonly string[] | null;
+  }>,
+): ProjectorPageLineOffsets[] {
+  let primaryCursor = 0;
+  let secondaryCursor = 0;
+  return pages.map((page) => {
+    const pageStartLineIdx = primaryCursor;
+    const columnStartLineIndices: number[] = [];
+    for (const col of page.primaryColumns) {
+      columnStartLineIndices.push(primaryCursor);
+      for (const line of col) {
+        if (line.trim().length > 0) {
+          primaryCursor += 1;
+        }
+      }
+    }
+    const pageNonEmptyCount = primaryCursor - pageStartLineIdx;
+    const secondaryStartLineIdx = secondaryCursor;
+    for (const line of page.secondaryLines ?? []) {
+      if (line.trim().length > 0) {
+        secondaryCursor += 1;
+      }
+    }
+    return {
+      pageStartLineIdx,
+      columnStartLineIndices,
+      secondaryStartLineIdx,
+      pageNonEmptyCount,
+    };
+  });
+}
+
+/**
+ * Maps a global 0-based non-empty lyric line index to the exact 0-based page index
+ * inside a `resolveProjectorLyricsPlan` result.
+ */
+export function resolveProjectorPartForSyncLine(
+  pages: ReadonlyArray<{
+    primaryColumns: ReadonlyArray<readonly string[]>;
+    secondaryLines?: readonly string[] | null;
+  }>,
+  activeLineIdx: number,
+): number {
+  if (activeLineIdx < 0 || pages.length <= 1) return 0;
+  const offsets = computeProjectorPageLineOffsets(pages);
+  for (let i = 0; i < offsets.length; i += 1) {
+    const { pageStartLineIdx, pageNonEmptyCount } = offsets[i];
+    if (
+      activeLineIdx >= pageStartLineIdx &&
+      activeLineIdx < pageStartLineIdx + pageNonEmptyCount
+    ) {
+      return i;
+    }
+  }
+  return 0;
+}

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import {
+  computeProjectorPageLineOffsets,
   DEFAULT_SKETCH_ID,
   formatDualPitchLabel,
   formatLyricsSetLabel,
@@ -247,6 +248,31 @@ export default function ProjectorPage() {
     !state.slidesOnly && typeof state.activeSyncLineIndex === 'number'
       ? state.activeSyncLineIndex
       : -1;
+  const pageOffsets = computeProjectorPageLineOffsets(lyricsPlan.pages);
+  const activeOffsets = pageOffsets[safePartIdx] ?? {
+    pageStartLineIdx: 0,
+    columnStartLineIndices: [0],
+    secondaryStartLineIdx: 0,
+    pageNonEmptyCount: 0,
+  };
+  const renderSyncedLines = (lines: readonly string[], keyPrefix: string, baseOffset: number) => {
+    let cursor = baseOffset;
+    return lines.map((line, i) => {
+      if (line.trim().length === 0) {
+        return <div key={`${keyPrefix}-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />;
+      }
+      const lineGlobalIdx = cursor++;
+      const isSyncedActive = activeSyncIdx >= 0 && activeSyncIdx === lineGlobalIdx;
+      return (
+        <div
+          key={`${keyPrefix}-${i}-${line}`}
+          className={`slideshow-lyric-line${isSyncedActive ? ' slideshow-lyric-line-synced' : ''}`}
+        >
+          {line}
+        </div>
+      );
+    });
+  };
 
   return (
     <main className="projector-viewport">
@@ -387,29 +413,18 @@ export default function ProjectorPage() {
                     <>
                       <div className="slideshow-lyrics-col" style={{ fontSize: `${effectiveFontSizePx}px` }}>
                         <div className="slideshow-col-label">{formatLyricsSetLabel(primary, 'full')}</div>
-                        {(activePage.primaryColumns[0] ?? []).map((line, i) =>
-                          line.trim().length === 0 ? (
-                            <div key={`p-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
-                          ) : (
-                            <div
-                              key={`p-${i}-${line}`}
-                              className={`slideshow-lyric-line${activeSyncIdx === i ? ' slideshow-lyric-line-synced' : ''}`}
-                            >
-                              {line}
-                            </div>
-                          ),
+                        {renderSyncedLines(
+                          activePage.primaryColumns[0] ?? [],
+                          'p',
+                          activeOffsets.pageStartLineIdx,
                         )}
                       </div>
                       <div className="slideshow-lyrics-col" style={{ fontSize: `${effectiveFontSizePx}px` }}>
                         <div className="slideshow-col-label">{formatLyricsSetLabel(secondary, 'full')}</div>
-                        {activePage.secondaryLines.map((line, i) =>
-                          line.trim().length === 0 ? (
-                            <div key={`s-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
-                          ) : (
-                            <div key={`s-${i}-${line}`} className="slideshow-lyric-line">
-                              {line}
-                            </div>
-                          ),
+                        {renderSyncedLines(
+                          activePage.secondaryLines,
+                          's',
+                          activeOffsets.secondaryStartLineIdx,
                         )}
                       </div>
                     </>
@@ -420,14 +435,10 @@ export default function ProjectorPage() {
                         className={`slideshow-lyrics-col${colIdx > 0 ? ' slideshow-lyrics-col-continued' : ''}`}
                         style={{ fontSize: `${effectiveFontSizePx}px` }}
                       >
-                        {colLines.map((line, i) =>
-                          line.trim().length === 0 ? (
-                            <div key={`p-gap-${colIdx}-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
-                          ) : (
-                            <div key={`p-${colIdx}-${i}-${line}`} className="slideshow-lyric-line">
-                              {line}
-                            </div>
-                          ),
+                        {renderSyncedLines(
+                          colLines,
+                          `p-${colIdx}`,
+                          activeOffsets.columnStartLineIndices[colIdx] ?? activeOffsets.pageStartLineIdx,
                         )}
                       </div>
                     ))
