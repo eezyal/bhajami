@@ -706,8 +706,18 @@ export function SlideshowOverlay({
 
   const activeSyncLineIndex = useMemo(() => {
     if (slidesOnly || !syncTimeline || playbackProgress?.mediaKind !== 'audio') return -1;
-    return findActiveSyncLineIndex(syncTimeline, playbackProgress.currentSec);
-  }, [playbackProgress?.currentSec, playbackProgress?.mediaKind, slidesOnly, syncTimeline]);
+    return findActiveSyncLineIndex(
+      syncTimeline,
+      playbackProgress.currentSec,
+      playbackProgress.durationSec > 0 ? playbackProgress.durationSec : undefined,
+    );
+  }, [
+    playbackProgress?.currentSec,
+    playbackProgress?.durationSec,
+    playbackProgress?.mediaKind,
+    slidesOnly,
+    syncTimeline,
+  ]);
 
   useEffect(() => {
     if (slidesOnly || activeSyncLineIndex < 0 || totalParts <= 1) return;

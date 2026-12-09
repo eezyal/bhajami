@@ -1618,30 +1618,139 @@ export function buildCenterDeepLinkUrl(
   return `${normalizeShareBaseUrl(baseUrl)}/?${sp.toString()}`;
 }
 
+export interface ParsedBhajanLineRefrain {
+  /** Lyric line with trailing `[ First Line ... ]` / `(2)` annotations removed. */
+  coreLine: string;
+  /** Extracted refrain cue text inside `[ ... ]` or `( ... )` when present (e.g. `"Govinda Bolo"`). */
+  refrainCue: string | null;
+  /** Explicit repeat count when `(2)` / `(3)` / `(2x)` is present, else `1`. */
+  repeatMultiplier: number;
+}
+
+const BRACKET_REFRAIN_RE = /\s*[\[(]\s*([^\]\)]+?)\s*(?:\.{2,3}|…)\s*[\])]\s*$/;
+const REPEAT_MULTIPLIER_RE = /\s*[\[(]\s*(\d)\s*[x×]?\s*[\])]\s*$/i;
+
 /**
- * Given a forced-alignment `LyricSyncTimeline` and current audio playback time in seconds,
- * returns the active 0-based non-empty lyric line index, or `-1` when outside timed spans.
+ * Separates a bhajan lyric line from common Sai catalog performance cues:
+ * - Bracketed/parenthesized refrain returns: `"Zohrashtra ... Naam Bolo [ Govinda Bolo ... ]"`
+ * - Explicit repeat multipliers: `"Namah Shivaya Namah Shivaya (2)"`
  */
-export function findActiveSyncLineIndex(
-  timeline: { lines?: ReadonlyArray<{ lineIdx: number; startSec: number; endSec: number }> } | null | undefined,
-  currentSec: number,
-): number {
-  const lines = timeline?.lines;
-  if (!lines || lines.length === 0 || !Number.isFinite(currentSec) || currentSec < 0) {
-    return -1;
+export function parseBhajanLineRefrain(rawLine: string): ParsedBhajanLineRefrain {
+  let working = String(rawLine || '').trim();
+  let refrainCue: string | null = null;
+  let repeatMultiplier = 1;
+
+  const refrainMatch = working.match(BRACKET_REFRAIN_RE);
+  if (refrainMatch) {
+    refrainCue = refrainMatch[1].trim() || null;
+    working = working.slice(0, refrainMatch.index).trim();
   }
-  // Exact hit inside [startSec - 0.15, endSec + 0.35]
-  for (let i = 0; i < lines.length; i++) {
-    const row = lines[i];
-    if (currentSec >= Math.max(0, row.startSec - 0.15) && currentSec <= row.endSec + 0.35) {
-      return row.lineIdx;
+
+  const repeatMatch = working.match(REPEAT_MULTIPLIER_RE);
+  if (repeatMatch) {
+    const parsed = Number.parseInt(repeatMatch[1], 10);
+    if (Number.isFinite(parsed) && parsed >= 2 && parsed <= 8) {
+      repeatMultiplier = parsed;
+    }
+    working = working.slice(0, repeatMatch.index).trim();
+  }
+
+  return {
+    coreLine: working,
+    refrainCue,
+    repeatMultiplier,
+  };
+}
+
+/** Parses `"MM:SS.xx"`, `"H:MM:SS.xx"`, or numeric seconds cleanly into float seconds. */
+export function parseSyncTimestampToSec(raw: string | number): number {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw >= 0 ? raw : Number.NaN;
+  }
+  const s = String(raw || '').trim();
+  if (!s) return Number.NaN;
+  if (s.includes(':')) {
+    const parts = s.split(':').map((p) => Number.parseFloat(p.trim()));
+    if (parts.some((n) => !Number.isFinite(n) || n < 0)) return Number.NaN;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return Number.NaN;
+  }
+  const num = Number.parseFloat(s);
+  return Number.isFinite(num) && num >= 0 ? num : Number.NaN;
+}
+
+/**
+ * Guards against highlighting with a mismatched recording version or a corrupted timeline
+ * (e.g. `MM:SS` mistakenly serialized as decimal seconds).
+ */
+export function isSyncTimelineCompatibleWithAudio(
+  timeline: { durationSec?: number; lines?: ReadonlyArray<{ startSec: number; endSec: number }> } | null | undefined,
+  audioDurationSec?: number,
+): boolean {
+  if (!timeline?.lines || timeline.lines.length === 0) return false;
+  if (
+    typeof audioDurationSec === 'number' &&
+    Number.isFinite(audioDurationSec) &&
+    audioDurationSec > 10 &&
+    typeof timeline.durationSec === 'number' &&
+    Number.isFinite(timeline.durationSec) &&
+    timeline.durationSec > 10
+  ) {
+    if (Math.abs(timeline.durationSec - audioDurationSec) > Math.max(10, audioDurationSec * 0.08)) {
+      return false;
     }
   }
-  // Between two lines: keep highlight gently on the most recently started line if within 4s gap
-  let latestIdx = -1;
-  for (let i = 0; i < lines.length; i++) {
+  // Sanity-check that no individual sung span is an impossible minute-jump blob (> 35s)
+  for (const row of timeline.lines) {
+    if (!Number.isFinite(row.startSec) || !Number.isFinite(row.endSec) || row.endSec < row.startSec) {
+      return false;
+    }
+    if (row.endSec - row.startSec > 35) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Given a forced-alignment `LyricSyncTimeline` and current audio playback time in seconds,
+ * returns the active 0-based non-empty lyric line index, or `-1` when outside timed spans
+ * or when the timeline does not match the active audio duration.
+ */
+export function findActiveSyncLineIndex(
+  timeline:
+    | { durationSec?: number; lines?: ReadonlyArray<{ lineIdx: number; startSec: number; endSec: number }> }
+    | null
+    | undefined,
+  currentSec: number,
+  audioDurationSec?: number,
+): number {
+  if (!isSyncTimelineCompatibleWithAudio(timeline, audioDurationSec)) {
+    return -1;
+  }
+  const lines = timeline!.lines!;
+  if (!Number.isFinite(currentSec) || currentSec < 0) {
+    return -1;
+  }
+
+  // Exact chronological containment: prefer the LATEST span whose startSec <= currentSec + 0.08
+  // so touching boundaries (prev.endSec === next.startSec) transition cleanly to the next line.
+  let matchedIdx = -1;
+  for (let i = 0; i < lines.length; i += 1) {
     const row = lines[i];
-    if (currentSec >= row.startSec && currentSec - row.endSec <= 4.0) {
+    if (currentSec + 0.08 >= row.startSec && currentSec < row.endSec) {
+      matchedIdx = row.lineIdx;
+    }
+  }
+  if (matchedIdx >= 0) return matchedIdx;
+
+  // Brief inter-phrase gap (e.g. instrumental breath between chorus and next line):
+  // hold the most recently completed line for up to 2.5s.
+  let latestIdx = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    const row = lines[i];
+    if (currentSec >= row.startSec && currentSec - row.endSec <= 2.5) {
       latestIdx = row.lineIdx;
     }
   }

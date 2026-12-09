@@ -132,11 +132,14 @@ export interface LyricSyncLine {
   lineIdx: number;
   startSec: number;
   endSec: number;
+  /** True when this span is a return to the refrain (e.g. Line 0 after a `[ First Line ... ]` cue). */
+  isRefrainReturn?: boolean;
 }
 
 export interface LyricSyncTimeline {
   version: number;
   bhajanId: string;
+  recordingId?: string;
   durationSec: number;
   lines: LyricSyncLine[];
 }

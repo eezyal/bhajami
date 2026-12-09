@@ -6,6 +6,9 @@ import {
   findActiveSyncLineIndex,
   getSlideTemplateById,
   hasVibeIntent,
+  isSyncTimelineCompatibleWithAudio,
+  parseBhajanLineRefrain,
+  parseSyncTimestampToSec,
   parseVibeQueryIntent,
   pickDefaultDeityMedallion,
   resolveProjectorPartForSyncLine,
@@ -155,4 +158,45 @@ test('computeProjectorPageLineOffsets and resolveProjectorPartForSyncLine isolat
   assert.equal(resolveProjectorPartForSyncLine(multiPages, 1), 0);
   assert.equal(resolveProjectorPartForSyncLine(multiPages, 5), 0);
   assert.equal(resolveProjectorPartForSyncLine(multiPages, 8), 1);
+});
+
+test('parseBhajanLineRefrain, MM:SS parser, and timeline guard handle bracketed refrains and reject drifted timelines', () => {
+  const r1 = parseBhajanLineRefrain('Zohrashtra Mahavira Buddha Naam Bolo [ Govinda Bolo ... ]');
+  assert.equal(r1.coreLine, 'Zohrashtra Mahavira Buddha Naam Bolo');
+  assert.equal(r1.refrainCue, 'Govinda Bolo');
+  assert.equal(r1.repeatMultiplier, 1);
+
+  const r2 = parseBhajanLineRefrain('Namah Shivaya Namah Shivaya (2)');
+  assert.equal(r2.coreLine, 'Namah Shivaya Namah Shivaya');
+  assert.equal(r2.refrainCue, null);
+  assert.equal(r2.repeatMultiplier, 2);
+
+  assert.equal(parseSyncTimestampToSec('01:04.75'), 64.75);
+  assert.equal(parseSyncTimestampToSec('04:18.00'), 258);
+
+  // Corrupted MM:SS-as-seconds timeline (418s vs 258s actual audio, 50s stuck span) must be rejected cleanly
+  const drifted = {
+    durationSec: 418.14,
+    lines: [
+      { lineIdx: 3, startSec: 54.74, endSec: 104.75 },
+    ],
+  };
+  assert.equal(isSyncTimelineCompatibleWithAudio(drifted, 257.78), false);
+  assert.equal(findActiveSyncLineIndex(drifted, 80, 257.78), -1);
+
+  // Clean refrain-return timeline transitions immediately at touching boundaries (3 -> 0 -> 4)
+  const clean = {
+    durationSec: 257.78,
+    lines: [
+      { lineIdx: 3, startSec: 54.74, endSec: 64.75 },
+      { lineIdx: 0, startSec: 64.75, endSec: 75.1, isRefrainReturn: true },
+      { lineIdx: 4, startSec: 75.1, endSec: 85.4 },
+    ],
+  };
+  assert.equal(isSyncTimelineCompatibleWithAudio(clean, 257.78), true);
+  assert.equal(findActiveSyncLineIndex(clean, 60.0, 257.78), 3);
+  assert.equal(findActiveSyncLineIndex(clean, 64.75, 257.78), 0);
+  assert.equal(findActiveSyncLineIndex(clean, 75.1, 257.78), 4);
+  // Mismatched recording version (e.g. 160s recording) disables highlighting rather than drifting
+  assert.equal(findActiveSyncLineIndex(clean, 60.0, 160.0), -1);
 });
