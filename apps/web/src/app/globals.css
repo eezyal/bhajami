@@ -5972,18 +5972,62 @@ input.header-search-input::-webkit-search-cancel-button {
 
 .projector-next-footer {
   position: fixed;
-  right: 1.5rem;
-  bottom: 0.95rem;
+  right: 1.35rem;
+  bottom: 0.9rem;
   z-index: 5;
-  max-width: min(92vw, 760px);
-  padding: 0.32rem 0.78rem;
-  border-radius: 999px;
+  max-width: min(92vw, 440px);
+  padding: 0.5rem 0.9rem;
+  border-radius: 14px;
   border: 1px solid var(--border);
-  background: color-mix(in oklab, var(--surface) 86%, transparent);
-  font-size: 0.96rem;
-  font-weight: 600;
+  border-left: 4px solid var(--accent);
+  background: color-mix(in oklab, var(--surface) 90%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
   color: var(--ink);
-  text-align: right;
+  text-align: left;
+  display: grid;
+  gap: 0.16rem;
+}
+
+.projector-next-card {
+  align-self: flex-end;
+  max-width: min(100%, 440px);
+  padding: 0.48rem 0.85rem;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  background: color-mix(in oklab, var(--surface) 92%, transparent);
+  color: var(--ink);
+  display: grid;
+  gap: 0.14rem;
+  margin-top: 0.35rem;
+}
+
+.projector-next-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.projector-next-eyebrow {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.projector-next-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.projector-next-meta {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted);
 }
 
 .setlist-grid {

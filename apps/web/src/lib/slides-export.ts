@@ -16,6 +16,9 @@ import {
   type SetlistItem,
 } from '@bhajami/shared';
 
+export const GUEST_MAX_SLIDESHOWS = 3;
+export const SIGNED_IN_MAX_SLIDESHOWS = 5;
+
 export interface MakeSlidesDeckConfig {
   title: string;
   themeId: DevotionalThemeId;
@@ -25,16 +28,31 @@ export interface MakeSlidesDeckConfig {
   aspectRatio: '16:9' | '6:4';
 }
 
+export interface SavedSlideDeck extends MakeSlidesDeckConfig {
+  id: string;
+  items: SetlistItem[];
+  updatedAt: string;
+}
+
 export interface MakeSlidesExportItem {
   item: SetlistItem;
   bhajan: Bhajan | null;
   entry?: BhajanIndexEntry | null;
 }
 
+export interface PlannedNextCue {
+  title: string;
+  singerLabel?: string;
+  keyLabel?: string;
+}
+
 export interface PlannedExportSlide {
   bhajanId: string;
   title: string;
   subtitle: string;
+  beatLabel?: string;
+  singerLabel?: string;
+  keyLabel?: string;
   singerKeyLabel: string;
   primaryScriptLabel: string;
   primaryLines: string[];
@@ -44,6 +62,7 @@ export interface PlannedExportSlide {
   partLabel?: string;
   sketchId?: string | null;
   customImageDataUrl?: string | null;
+  nextCue: PlannedNextCue | null;
 }
 
 export interface MakeSlidesExportPlan {
@@ -57,6 +76,34 @@ export interface MakeSlidesExportPlan {
 }
 
 const MAX_NON_EMPTY_LINES_PER_SLIDE = 12;
+
+/** Returns the maximum number of Make Slides decks allowed for guest vs signed-in users. */
+export function getSlideshowLimit(isSignedIn: boolean): number {
+  return isSignedIn ? SIGNED_IN_MAX_SLIDESHOWS : GUEST_MAX_SLIDESHOWS;
+}
+
+/** Returns true when another slideshow deck can be created under the user's quota. */
+export function canCreateSlideshow(currentCount: number, isSignedIn: boolean): boolean {
+  return currentCount < getSlideshowLimit(isSignedIn);
+}
+
+/** Creates a fresh `SavedSlideDeck` entry with safe devotional defaults. */
+export function createEmptySlideDeck(
+  index: number,
+  defaults?: Partial<MakeSlidesDeckConfig>,
+): SavedSlideDeck {
+  return {
+    id: `deck_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    title: index <= 1 ? 'Sai Bhajan Session Slides' : `Sai Bhajan Slides ${index}`,
+    themeId: defaults?.themeId ?? DEFAULT_LIGHT_THEME_ID,
+    preferredScript: defaults?.preferredScript ?? 'roman',
+    dualScript: defaults?.dualScript ?? false,
+    showMeaning: defaults?.showMeaning ?? false,
+    aspectRatio: defaults?.aspectRatio ?? '16:9',
+    items: [],
+    updatedAt: new Date().toISOString(),
+  };
+}
 
 function hex6(color: string): string {
   const clean = (color || '').replace(/^#/, '').trim();
@@ -80,24 +127,38 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function formatSingerAndKey(item: SetlistItem, bhajan: Bhajan | null): string {
-  const parts: string[] = [];
-  if (item.singerLabel?.trim()) {
-    parts.push(`Lead: ${item.singerLabel.trim()}`);
-  }
+function resolveBeatLabel(
+  item: SetlistItem,
+  bhajan: Bhajan | null,
+  entry?: BhajanIndexEntry | null,
+): string | undefined {
+  const raw = (bhajan?.beat ?? entry?.beat ?? bhajan?.tala ?? item.beat ?? '').trim();
+  return raw ? `Beat: ${raw}` : undefined;
+}
+
+function resolveSingerLabel(item: SetlistItem): string | undefined {
+  const raw = item.singerLabel?.trim();
+  return raw ? `Lead: ${raw}` : undefined;
+}
+
+function resolveKeyLabel(item: SetlistItem, bhajan: Bhajan | null): string | undefined {
   const pitchRaw =
     item.customPitch?.trim() ||
     (item.voice === 'ladies'
       ? bhajan?.ladiesPitch?.raw
       : item.voice === 'gents'
         ? bhajan?.gentsPitch?.raw
-        : bhajan?.gentsPitch?.raw || bhajan?.ladiesPitch?.raw) ||
+        : '') ||
     '';
-  if (pitchRaw) {
-    const formatted = formatDualPitchLabel(pitchRaw) || pitchRaw;
-    parts.push(`Key: ${formatted}`);
-  }
-  return parts.join('  ·  ');
+  if (!pitchRaw) return undefined;
+  const formatted = formatDualPitchLabel(pitchRaw) || pitchRaw;
+  return `Key: ${formatted}`;
+}
+
+function formatSingerAndKey(item: SetlistItem, bhajan: Bhajan | null): string {
+  return [resolveSingerLabel(item), resolveKeyLabel(item, bhajan)]
+    .filter((v): v is string => Boolean(v))
+    .join('  ·  ');
 }
 
 function splitLinesForSlides(lines: readonly string[]): string[][] {
@@ -144,40 +205,100 @@ function resolveThemeDefinition(themeId: DevotionalThemeId): DevotionalThemeDefi
   );
 }
 
+function normalizeMatchText(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+function isRefrainLine(line: string, bhajanTitle: string): boolean {
+  const cleanLine = normalizeMatchText(line);
+  const cleanTitle = normalizeMatchText(bhajanTitle);
+  if (!cleanLine || !cleanTitle || cleanTitle.length < 6) return false;
+  return cleanLine === cleanTitle || cleanLine.startsWith(cleanTitle) || cleanTitle.startsWith(cleanLine);
+}
+
 /**
- * Builds a deterministic, split-aware slide deck plan for live presentation,
- * PowerPoint/Google Slides/Canva `.pptx` export, and printable Center handouts.
+ * Computes an auto-fitted `.pptx` lyrics font size (`13`–`22` pt) based on non-empty
+ * line count, longest line length, artwork column, meaning box, and aspect ratio.
+ */
+export function computePptxLyricsFontSize(params: {
+  lines: readonly string[];
+  dualScript: boolean;
+  hasArtwork: boolean;
+  hasMeaning: boolean;
+  isWide: boolean;
+}): number {
+  const nonEmpty = params.lines.map((l) => l.trim()).filter(Boolean);
+  const lineCount = nonEmpty.length;
+  const maxLen = nonEmpty.reduce((acc, line) => Math.max(acc, line.length), 0);
+
+  let pt = 21;
+  if (lineCount >= 11) pt = 14.5;
+  else if (lineCount >= 9) pt = 16;
+  else if (lineCount >= 7) pt = 18;
+  else if (lineCount >= 5) pt = 19.5;
+
+  if (maxLen > 58) pt -= 3;
+  else if (maxLen > 46) pt -= 2;
+  else if (maxLen > 38) pt -= 1;
+
+  if (params.dualScript) pt -= 2;
+  if (params.hasMeaning) pt -= 1;
+  if (!params.isWide) pt -= 1;
+  if (params.hasArtwork && params.dualScript) pt -= 1;
+
+  return Math.max(13, Math.min(22, Math.round(pt)));
+}
+
+/**
+ * Builds a deterministic, split-aware slide deck plan with beat-only metadata,
+ * structured next-bhajan cues, and optional dual-script + custom artwork overrides.
  */
 export function buildMakeSlidesExportPlan(
   config: MakeSlidesDeckConfig,
   entries: readonly MakeSlidesExportItem[],
 ): MakeSlidesExportPlan {
   const theme = resolveThemeDefinition(config.themeId);
-  const deckTitle = config.title.trim() || 'Sai Center Bhajan Slides';
+  const deckTitle = config.title.trim() || 'Sai Bhajan Session Slides';
 
   const lineupLines = entries.map(({ item, bhajan, entry }, idx) => {
     const title = bhajan?.title || entry?.title || item.titleFallback || item.bhajanId;
-    const singerKey = formatSingerAndKey(item, bhajan);
-    return singerKey ? `${idx + 1}. ${title} — ${singerKey}` : `${idx + 1}. ${title}`;
+    const beatLabel = resolveBeatLabel(item, bhajan, entry);
+    const singerLabel = resolveSingerLabel(item);
+    const keyLabel = resolveKeyLabel(item, bhajan);
+    const meta = [beatLabel, singerLabel, keyLabel].filter(Boolean).join(' · ');
+    return meta ? `${idx + 1}. ${title} — ${meta}` : `${idx + 1}. ${title}`;
   });
 
   const slides: PlannedExportSlide[] = [];
 
-  for (const { item, bhajan, entry } of entries) {
+  for (let entryIdx = 0; entryIdx < entries.length; entryIdx++) {
+    const { item, bhajan, entry } = entries[entryIdx];
     const title = bhajan?.title || entry?.title || item.titleFallback || item.bhajanId;
-    const subtitleParts = [
-      bhajan?.deity ?? entry?.deity ?? item.deity,
-      bhajan?.raga?.name && bhajan.raga.name.toLowerCase() !== 'unspecified'
-        ? `Raga: ${bhajan.raga.name}`
-        : entry?.ragaName && entry.ragaName.toLowerCase() !== 'unspecified'
-          ? `Raga: ${entry.ragaName}`
-          : '',
-      bhajan?.beat ?? entry?.beat ?? item.beat ? `Beat: ${bhajan?.beat ?? entry?.beat ?? item.beat}` : '',
-      bhajan?.tempo ?? entry?.tempo ?? item.tempo,
-    ].filter((v): v is string => Boolean(v && v.trim()));
-
-    const subtitle = subtitleParts.join(' · ') || 'Sathya Sai Bhajan';
+    const beatLabel = resolveBeatLabel(item, bhajan, entry);
+    const singerLabel = resolveSingerLabel(item);
+    const keyLabel = resolveKeyLabel(item, bhajan);
+    const subtitle = [beatLabel, singerLabel, keyLabel].filter(Boolean).join(' · ');
     const singerKeyLabel = formatSingerAndKey(item, bhajan);
+
+    const nextEntryItem = entryIdx + 1 < entries.length ? entries[entryIdx + 1] : null;
+    const nextCue: PlannedNextCue | null = nextEntryItem
+      ? {
+          title:
+            nextEntryItem.bhajan?.title ||
+            nextEntryItem.entry?.title ||
+            nextEntryItem.item.titleFallback ||
+            nextEntryItem.item.bhajanId,
+          ...(resolveSingerLabel(nextEntryItem.item)
+            ? { singerLabel: resolveSingerLabel(nextEntryItem.item) }
+            : {}),
+          ...(resolveKeyLabel(nextEntryItem.item, nextEntryItem.bhajan)
+            ? { keyLabel: resolveKeyLabel(nextEntryItem.item, nextEntryItem.bhajan) }
+            : {}),
+        }
+      : null;
 
     const customLines = Array.isArray(item.customLyrics)
       ? item.customLyrics.filter((l) => typeof l === 'string')
@@ -231,6 +352,9 @@ export function buildMakeSlidesExportPlan(
         bhajanId: item.bhajanId,
         title,
         subtitle,
+        ...(beatLabel ? { beatLabel } : {}),
+        ...(singerLabel ? { singerLabel } : {}),
+        ...(keyLabel ? { keyLabel } : {}),
         singerKeyLabel,
         primaryScriptLabel: primarySet ? formatLyricsSetLabel(primarySet, 'full') : 'Lyrics',
         primaryLines:
@@ -249,6 +373,7 @@ export function buildMakeSlidesExportPlan(
         ...(totalParts > 1 ? { partLabel: `Part ${partIdx + 1} of ${totalParts}` } : {}),
         ...(item.sketchId !== undefined ? { sketchId: item.sketchId } : {}),
         ...(item.customImageDataUrl ? { customImageDataUrl: item.customImageDataUrl } : {}),
+        nextCue,
       });
     }
   }
@@ -284,8 +409,8 @@ async function fetchImageAsDataUrl(url: string): Promise<string | null> {
 }
 
 /**
- * Generates and downloads a themed `.pptx` deck compatible with Google Slides,
- * Canva import, PowerPoint, and Apple Keynote.
+ * Generates and downloads an editorial-styled `.pptx` deck compatible with
+ * Google Slides, Canva import, PowerPoint, and Apple Keynote.
  */
 export async function exportDeckToPptx(
   config: MakeSlidesDeckConfig,
@@ -324,52 +449,65 @@ export async function exportDeckToPptx(
     x: 0,
     y: 0,
     w: slideW,
-    h: 0.16,
+    h: 0.08,
     fill: { color: accentHex },
     line: { type: 'none' },
   });
   cover.addText('ॐ  Sai Bhajan Session', {
     x: 0.75,
-    y: 0.6,
+    y: 0.52,
     w: slideW - 1.5,
-    h: 0.4,
-    fontSize: 14,
+    h: 0.36,
+    fontSize: 13,
     bold: true,
+    fontFace: 'Calibri',
     color: accentHex,
   });
   cover.addText(plan.cover.title, {
     x: 0.75,
-    y: 1.05,
+    y: 0.94,
     w: slideW - 1.5,
-    h: 0.85,
-    fontSize: 32,
+    h: 0.8,
+    fontSize: 30,
     bold: true,
+    fontFace: 'Georgia',
     color: inkHex,
   });
   cover.addText(plan.cover.subtitle, {
     x: 0.75,
-    y: 1.9,
+    y: 1.76,
     w: slideW - 1.5,
-    h: 0.4,
-    fontSize: 13,
+    h: 0.36,
+    fontSize: 12.5,
+    fontFace: 'Calibri',
     color: mutedHex,
   });
   if (plan.cover.lineupLines.length > 0) {
     cover.addShape('roundRect', {
       x: 0.75,
-      y: 2.5,
+      y: 2.3,
       w: slideW - 1.5,
-      h: slideH - 3.1,
+      h: slideH - 2.85,
       fill: { color: surfaceHex },
-      line: { color: borderHex, pt: 1 },
-      rectRadius: 0.08,
+      line: { color: borderHex, pt: 0.9 },
+      rectRadius: 0.06,
+    });
+    cover.addShape('roundRect', {
+      x: 0.9,
+      y: 2.5,
+      w: 0.06,
+      h: slideH - 3.25,
+      fill: { color: accentHex },
+      line: { type: 'none' },
+      rectRadius: 0.03,
     });
     cover.addText(plan.cover.lineupLines.slice(0, 14).join('\n'), {
-      x: 1.0,
-      y: 2.7,
-      w: slideW - 2.0,
-      h: slideH - 3.5,
-      fontSize: plan.cover.lineupLines.length > 8 ? 13 : 16,
+      x: 1.12,
+      y: 2.48,
+      w: slideW - 2.1,
+      h: slideH - 3.2,
+      fontSize: plan.cover.lineupLines.length > 8 ? 13 : 15.5,
+      fontFace: 'Calibri',
       color: inkHex,
       valign: 'top',
       paraSpaceAfter: 6,
@@ -388,35 +526,64 @@ export async function exportDeckToPptx(
       x: 0,
       y: 0,
       w: slideW,
-      h: 0.12,
+      h: 0.06,
       fill: { color: accentHex },
       line: { type: 'none' },
     });
 
-    slide.addText(s.partLabel ? `${s.title}  (${s.partLabel})` : s.title, {
+    const fullTitle = s.partLabel ? `${s.title} (${s.partLabel})` : s.title;
+    const titleFontSize =
+      fullTitle.length > 54 ? 19 : fullTitle.length > 36 ? 22 : isWide ? 26 : 24;
+    slide.addText(fullTitle, {
       x: 0.65,
-      y: 0.3,
+      y: 0.28,
       w: slideW - 1.3,
-      h: 0.6,
-      fontSize: 24,
+      h: 0.56,
+      fontSize: titleFontSize,
       bold: true,
+      fontFace: 'Georgia',
       color: inkHex,
+      valign: 'middle',
     });
 
-    const subText = [s.subtitle, s.singerKeyLabel].filter(Boolean).join('   |   ');
-    slide.addText(subText, {
-      x: 0.65,
-      y: 0.9,
-      w: slideW - 1.3,
-      h: 0.38,
-      fontSize: 12,
-      bold: Boolean(s.singerKeyLabel),
-      color: accentHex,
-    });
+    // Pill metadata row: Beat, Lead, Key ONLY
+    const pills = [s.beatLabel, s.singerLabel, s.keyLabel].filter(
+      (v): v is string => Boolean(v),
+    );
+    let pillX = 0.65;
+    for (const pillText of pills) {
+      const pillW = Math.min(3.55, Math.max(1.25, pillText.length * 0.095 + 0.42));
+      if (pillX + pillW > slideW - 0.65) break;
+      slide.addShape('roundRect', {
+        x: pillX,
+        y: 0.92,
+        w: pillW,
+        h: 0.34,
+        fill: { color: surfaceHex },
+        line: { color: borderHex, pt: 0.75 },
+        rectRadius: 0.45,
+      });
+      slide.addText(pillText, {
+        x: pillX + 0.08,
+        y: 0.92,
+        w: pillW - 0.16,
+        h: 0.34,
+        fontSize: 10.5,
+        bold: true,
+        fontFace: 'Calibri',
+        color: accentHex,
+        align: 'center',
+        valign: 'middle',
+      });
+      pillX += pillW + 0.14;
+    }
 
     // Resolve artwork image
     let artDataUrl: string | null = null;
-    if (s.customImageDataUrl && s.customImageDataUrl.startsWith('data:image/')) {
+    const isCustomPhoto = Boolean(
+      s.customImageDataUrl && s.customImageDataUrl.startsWith('data:image/'),
+    );
+    if (isCustomPhoto && s.customImageDataUrl) {
       artDataUrl = s.customImageDataUrl;
     } else if (s.sketchId !== 'none') {
       const targetSketch =
@@ -437,65 +604,128 @@ export async function exportDeckToPptx(
 
     const hasArtwork = Boolean(artDataUrl);
     const hasMeaning = Boolean(s.meaning);
-    const bodyTop = 1.4;
-    const bodyHeight = slideH - bodyTop - (hasMeaning ? 1.15 : 0.55);
-    const lyricsAreaWidth = hasArtwork ? slideW - 4.0 : slideW - 1.3;
+    const hasNextCue = Boolean(s.nextCue);
+    const cardTop = pills.length > 0 ? 1.42 : 1.05;
+    const bottomReserved = hasMeaning ? 1.14 : hasNextCue && !hasArtwork ? 1.06 : 0.42;
+    const cardH = Math.max(2.8, slideH - cardTop - bottomReserved);
+    const rightColW = isWide ? 3.85 : 3.05;
+    const cardW = hasArtwork ? slideW - 0.65 - rightColW - 0.35 : slideW - 1.3;
 
-    const nonEmptyCount = s.primaryLines.filter((l) => l.trim().length > 0).length;
-    const fontSize = nonEmptyCount <= 6 ? 24 : nonEmptyCount <= 9 ? 20 : 17;
+    // Elevated rounded lyrics card with left vertical accent bar
+    slide.addShape('roundRect', {
+      x: 0.65,
+      y: cardTop,
+      w: cardW,
+      h: cardH,
+      fill: { color: surfaceHex },
+      line: { color: borderHex, pt: 0.85 },
+      rectRadius: 0.06,
+    });
+    slide.addShape('roundRect', {
+      x: 0.82,
+      y: cardTop + 0.2,
+      w: 0.06,
+      h: cardH - 0.4,
+      fill: { color: accentHex },
+      line: { type: 'none' },
+      rectRadius: 0.03,
+    });
+
+    const fontSize = computePptxLyricsFontSize({
+      lines: s.primaryLines,
+      dualScript: Boolean(s.secondaryLines && s.secondaryLines.length > 0),
+      hasArtwork,
+      hasMeaning,
+      isWide,
+    });
+
+    const toStyledRuns = (lines: readonly string[], colorDefault: string) =>
+      lines.map((line) => ({
+        text: line.trim().length > 0 ? line : ' ',
+        options: {
+          breakLine: true,
+          bold: isRefrainLine(line, s.title),
+          color: isRefrainLine(line, s.title) ? accentHex : colorDefault,
+        },
+      }));
 
     if (s.secondaryLines && s.secondaryLines.length > 0) {
-      const colW = (lyricsAreaWidth - 0.3) / 2;
-      slide.addText(s.primaryLines.join('\n'), {
-        x: 0.65,
-        y: bodyTop,
+      const innerX = 1.04;
+      const innerW = cardW - 0.56;
+      const colW = (innerW - 0.28) / 2;
+      slide.addText(toStyledRuns(s.primaryLines, inkHex), {
+        x: innerX,
+        y: cardTop + 0.18,
         w: colW,
-        h: bodyHeight,
-        fontSize: Math.max(15, fontSize - 2),
-        color: inkHex,
+        h: cardH - 0.36,
+        fontSize,
+        fontFace: 'Calibri',
         valign: 'top',
         paraSpaceAfter: 4,
       });
-      slide.addText(s.secondaryLines.join('\n'), {
-        x: 0.65 + colW + 0.3,
-        y: bodyTop,
+      slide.addText(toStyledRuns(s.secondaryLines, mutedHex), {
+        x: innerX + colW + 0.28,
+        y: cardTop + 0.18,
         w: colW,
-        h: bodyHeight,
-        fontSize: Math.max(15, fontSize - 2),
-        color: mutedHex,
+        h: cardH - 0.36,
+        fontSize,
+        fontFace: 'Calibri',
         valign: 'top',
         paraSpaceAfter: 4,
       });
     } else {
-      slide.addText(s.primaryLines.join('\n'), {
-        x: 0.65,
-        y: bodyTop,
-        w: lyricsAreaWidth,
-        h: bodyHeight,
+      slide.addText(toStyledRuns(s.primaryLines, inkHex), {
+        x: 1.05,
+        y: cardTop + 0.2,
+        w: cardW - 0.58,
+        h: cardH - 0.4,
         fontSize,
-        color: inkHex,
+        fontFace: 'Calibri',
         valign: 'top',
-        paraSpaceAfter: 5,
+        paraSpaceAfter: fontSize >= 18 ? 6 : 4,
       });
     }
 
+    // Circular artwork medallion in right column
     if (artDataUrl) {
-      const artSize = isWide ? 2.75 : 2.35;
+      const rightColLeft = 0.65 + cardW + 0.32;
+      const maxAvailW = slideW - rightColLeft - 0.48;
+      const availArtTop = cardTop;
+      const availArtBottom = hasNextCue ? slideH - 1.15 : slideH - 0.42;
+      const availArtH = Math.max(1.8, availArtBottom - availArtTop);
+      const diam = Math.min(maxAvailW, availArtH, isWide ? 3.25 : 2.55);
+      const circleX = rightColLeft + (maxAvailW - diam) / 2;
+      const circleY = availArtTop + (availArtH - diam) / 2;
+
+      slide.addShape('ellipse', {
+        x: circleX,
+        y: circleY,
+        w: diam,
+        h: diam,
+        fill: { color: surfaceHex },
+        line: { color: borderHex, pt: 1.2 },
+      });
+
+      const pad = 0.18;
+      const imgSize = Math.max(1.0, diam - pad * 2);
       slide.addImage({
         data: artDataUrl,
-        x: slideW - artSize - 0.55,
-        y: bodyTop + 0.1,
-        w: artSize,
-        h: artSize,
-        sizing: { type: 'contain', w: artSize, h: artSize },
+        x: circleX + pad,
+        y: circleY + pad,
+        w: imgSize,
+        h: imgSize,
+        sizing: { type: 'contain', w: imgSize, h: imgSize },
+        ...(isCustomPhoto ? { rounding: true } : {}),
       });
     }
 
+    // Optional Meaning bar (left-aligned when Next Up is shown, full width otherwise)
     if (s.meaning) {
+      const meaningW = hasNextCue ? slideW - 1.3 - 3.75 : slideW - 1.3;
       slide.addShape('roundRect', {
         x: 0.65,
-        y: slideH - 0.98,
-        w: slideW - 1.3,
+        y: slideH - 0.96,
+        w: meaningW,
         h: 0.72,
         fill: { color: surfaceHex },
         line: { color: borderHex, pt: 0.75 },
@@ -503,13 +733,76 @@ export async function exportDeckToPptx(
       });
       slide.addText(`Meaning: ${s.meaning}`, {
         x: 0.8,
-        y: slideH - 0.92,
-        w: slideW - 1.6,
-        h: 0.6,
-        fontSize: 11,
+        y: slideH - 0.91,
+        w: meaningW - 0.3,
+        h: 0.62,
+        fontSize: 10.5,
+        fontFace: 'Calibri',
         color: mutedHex,
         valign: 'middle',
       });
+    }
+
+    // Bottom-right NEXT UP card (Next Bhajan, Next Singer, Key)
+    if (s.nextCue) {
+      const cueW = isWide ? 3.65 : 3.25;
+      const cueH = 0.78;
+      const cueX = slideW - cueW - 0.55;
+      const cueY = slideH - cueH - 0.2;
+      const trimmedNextTitle =
+        s.nextCue.title.length > 34
+          ? `${s.nextCue.title.slice(0, 31).trimEnd()}…`
+          : s.nextCue.title;
+      const nextSub = [s.nextCue.singerLabel, s.nextCue.keyLabel]
+        .filter(Boolean)
+        .join('  ·  ');
+
+      slide.addShape('roundRect', {
+        x: cueX,
+        y: cueY,
+        w: cueW,
+        h: cueH,
+        fill: { color: surfaceHex },
+        line: { color: borderHex, pt: 0.85 },
+        rectRadius: 0.08,
+      });
+      slide.addShape('roundRect', {
+        x: cueX + 0.1,
+        y: cueY + 0.13,
+        w: 0.055,
+        h: cueH - 0.26,
+        fill: { color: accentHex },
+        line: { type: 'none' },
+        rectRadius: 0.03,
+      });
+      slide.addText(
+        [
+          {
+            text: 'NEXT UP  ',
+            options: { bold: true, fontSize: 8.5, color: accentHex },
+          },
+          {
+            text: trimmedNextTitle,
+            options: { bold: true, fontSize: 10.5, color: inkHex, breakLine: Boolean(nextSub) },
+          },
+          ...(nextSub
+            ? [
+                {
+                  text: nextSub,
+                  options: { bold: false, fontSize: 9, color: mutedHex },
+                },
+              ]
+            : []),
+        ],
+        {
+          x: cueX + 0.23,
+          y: cueY + 0.07,
+          w: cueW - 0.34,
+          h: cueH - 0.14,
+          fontFace: 'Calibri',
+          valign: 'middle',
+        },
+      );
     }
   }
 
@@ -533,7 +826,7 @@ export function buildMakeSlidesDeckJson(
   entries: readonly MakeSlidesExportItem[],
 ): string {
   const payload = {
-    deckTitle: config.title.trim() || 'Sai Center Bhajan Slides',
+    deckTitle: config.title.trim() || 'Sai Bhajan Session Slides',
     themeId: config.themeId,
     preferredScript: config.preferredScript,
     dualScript: config.dualScript,
@@ -542,6 +835,7 @@ export function buildMakeSlidesDeckJson(
     items: entries.map(({ item, bhajan, entry }) => ({
       bhajanId: item.bhajanId,
       title: bhajan?.title || entry?.title || item.titleFallback || item.bhajanId,
+      beat: bhajan?.beat ?? entry?.beat ?? item.beat ?? null,
       singerLabel: item.singerLabel || null,
       customPitch: item.customPitch || null,
       voice: item.voice || null,
@@ -556,7 +850,7 @@ export function buildMakeSlidesDeckJson(
 }
 
 /**
- * Generates an HTML-escaped printable lineup & singer/key reference sheet.
+ * Generates an HTML-escaped printable lineup & singer/key reference sheet (beat-only metadata).
  */
 export function buildPrintableLineupHtml(
   config: MakeSlidesDeckConfig,
@@ -567,21 +861,20 @@ export function buildPrintableLineupHtml(
     .map(({ item, bhajan, entry }, idx) => {
       const title = bhajan?.title || entry?.title || item.titleFallback || item.bhajanId;
       const singer = item.singerLabel?.trim() || '—';
+      const beat = (bhajan?.beat ?? entry?.beat ?? item.beat ?? '').trim();
       const pitch =
         formatDualPitchLabel(
           item.customPitch?.trim() ||
             (item.voice === 'ladies'
               ? bhajan?.ladiesPitch?.raw
-              : bhajan?.gentsPitch?.raw || bhajan?.ladiesPitch?.raw) ||
+              : item.voice === 'gents'
+                ? bhajan?.gentsPitch?.raw
+                : '') ||
             '',
         ) || '—';
-      const meta =
-        [bhajan?.deity ?? entry?.deity, bhajan?.raga?.name ?? entry?.ragaName, bhajan?.beat ?? entry?.beat]
-          .filter(Boolean)
-          .join(' · ') || 'Sathya Sai Bhajan';
       return `<tr>
         <td>${idx + 1}</td>
-        <td><strong>${escapeHtml(title)}</strong><div class="meta">${escapeHtml(meta)}</div></td>
+        <td><strong>${escapeHtml(title)}</strong>${beat ? `<div class="meta">Beat: ${escapeHtml(beat)}</div>` : ''}</td>
         <td>${escapeHtml(singer)}</td>
         <td>${escapeHtml(pitch)}</td>
       </tr>`;

@@ -113,6 +113,8 @@ export interface SlideshowBroadcastPayload {
   meaningExpanded?: boolean;
   /** When false, `/slideshow/projector` hides the bottom-right `Next:` bar (e.g., unplanned live sessions before a next bhajan is queued). */
   showNextCue?: boolean;
+  /** When true, Make Slides mode runs strictly without audio and shows Beat/Lead/Key metadata only. */
+  slidesOnly?: boolean;
 }
 
 export type SlideshowBroadcastMessage =

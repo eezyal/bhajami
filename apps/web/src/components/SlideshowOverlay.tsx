@@ -79,6 +79,7 @@ interface SlideshowOverlayProps {
   followStream?: boolean;
   sessionMode?: boolean;
   impromptuMode?: boolean;
+  slidesOnly?: boolean;
   alternates?: readonly SetlistItem[];
   onActiveSlotChange?: (slotId: string | null) => void;
   onShareDeck?: (context: {
@@ -130,6 +131,7 @@ export function SlideshowOverlay({
   followStream = false,
   sessionMode = false,
   impromptuMode = false,
+  slidesOnly = false,
   alternates = [],
   onActiveSlotChange,
   onShareDeck,
@@ -154,6 +156,14 @@ export function SlideshowOverlay({
   initialShowMeaning,
   initialThemeId = null,
 }: SlideshowOverlayProps) {
+  const effectiveTogglePlay = slidesOnly ? undefined : onTogglePlayPause;
+  const effectiveSeek = slidesOnly ? undefined : onSeek;
+  const effectiveToggleMute = slidesOnly ? undefined : onToggleMute;
+  const effectivePlaySlideEntry = slidesOnly ? undefined : onPlaySlideEntry;
+  const effectiveSelectRecording = slidesOnly ? undefined : onSelectRecording;
+  const effectiveIsPlaying = slidesOnly ? false : isPlaying;
+  const effectiveAutoplayBlocked = slidesOnly ? false : autoplayBlocked;
+
   const containerRef = useRef<HTMLDivElement>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const lastBroadcastPayloadRef = useRef<SlideshowBroadcastPayload | null>(null);
@@ -499,7 +509,7 @@ export function SlideshowOverlay({
     !followStream && nextDeckKey && explicitDeckNextIds.includes(nextDeckKey);
   const hasExplicitNext = followStream
     ? Boolean(explicitNextEntry)
-    : Boolean(nextCue && (sessionMode || explicitNextDeckKey));
+    : Boolean(nextCue && (sessionMode || explicitNextDeckKey || slidesOnly));
   const broadcastNextCue: SlideshowNextCue | null = followStream
     ? explicitNextEntry
       ? { title: explicitNextEntry.title }
@@ -729,7 +739,7 @@ export function SlideshowOverlay({
       showMeaning,
       fontSizePx,
       blackout: blackout || !slide,
-      isPlaying,
+      isPlaying: effectiveIsPlaying,
       preferredPitchVoice,
       themeId,
       sketchId: activeSlideSketch.id,
@@ -737,6 +747,7 @@ export function SlideshowOverlay({
       sketchDarkUrl: activeSlideSketch.darkUrl,
       hideSketch: slideHideSketch,
       customImageUrl: slideCustomImageUrl,
+      slidesOnly,
       aspectRatio,
       slidePartIndex: safePartIdx,
       meaningExpanded: meaningModalOpen,
@@ -755,10 +766,10 @@ export function SlideshowOverlay({
     broadcastNextTitle,
     deckItems.length,
     dualScript,
+    effectiveIsPlaying,
     followStream,
     fontSizePx,
     hasExplicitNext,
-    isPlaying,
     meaningModalOpen,
     open,
     overrideThemeId,
@@ -772,6 +783,7 @@ export function SlideshowOverlay({
     slide,
     slideCustomImageUrl,
     slideHideSketch,
+    slidesOnly,
   ]);
 
   useEffect(() => {
@@ -948,14 +960,18 @@ export function SlideshowOverlay({
         if (canStepSlides) {
           handleStep(1);
         } else {
-          onTogglePlayPause?.();
+          effectiveTogglePlay?.();
         }
       } else if (lower === 'p') {
-        event.preventDefault();
-        onTogglePlayPause?.();
+        if (!slidesOnly) {
+          event.preventDefault();
+          effectiveTogglePlay?.();
+        }
       } else if (lower === 'm') {
-        event.preventDefault();
-        onToggleMute?.();
+        if (!slidesOnly) {
+          event.preventDefault();
+          effectiveToggleMute?.();
+        }
       } else if (lower === 'b') {
         event.preventDefault();
         setBlackout((v) => !v);
@@ -985,14 +1001,15 @@ export function SlideshowOverlay({
   }, [
     canStepSlides,
     canDualScript,
+    effectiveToggleMute,
+    effectiveTogglePlay,
     handleStep,
     lineupDrawerOpen,
     lyricsSets.length,
     meaningModalOpen,
-    onToggleMute,
-    onTogglePlayPause,
     open,
     renderCloseHandler,
+    slidesOnly,
     toggleFullscreen,
   ]);
 
@@ -1013,6 +1030,21 @@ export function SlideshowOverlay({
 
   const renderMetaPills = () => {
     if (!slide) return null;
+    if (slidesOnly) {
+      return (
+        <div className="slideshow-meta-row">
+          {slide.beat && <span className="badge">Beat: {slide.beat}</span>}
+          {slide.singerLabel && (
+            <span className="badge badge-verified">Lead: {slide.singerLabel}</span>
+          )}
+          {slide.customPitch && (
+            <span className="badge badge-verified">
+              Key: {formatDualPitchLabel(slide.customPitch) || slide.customPitch}
+            </span>
+          )}
+        </div>
+      );
+    }
     return (
     <div className="slideshow-meta-row">
       {slide.singerLabel && (
@@ -1430,7 +1462,7 @@ export function SlideshowOverlay({
 
   const activeMediaKind = playbackProgress?.mediaKind ?? 'none';
   const showProjectorSeekBar = Boolean(
-    onSeek &&
+    effectiveSeek &&
       (activeMediaKind === 'audio' || activeMediaKind === 'youtube') &&
       (!sessionMode || isLiveStreamSlide),
   );
@@ -1441,8 +1473,8 @@ export function SlideshowOverlay({
     seekDurationSec > 0 ? Math.min(Math.max(0, seekCurrentSec), seekDurationSec) : 0;
 
   const commitSeekValue = (nextSec: number) => {
-    if (!onSeek) return;
-    onSeek(nextSec);
+    if (!effectiveSeek) return;
+    effectiveSeek(nextSec);
   };
 
   const renderProjectorSeekBar = (compact: boolean) => {
@@ -1568,28 +1600,28 @@ export function SlideshowOverlay({
                 ◀
               </button>
             )}
-            {sessionMode && liveEntry && onPlaySlideEntry ? (
+            {sessionMode && liveEntry && effectivePlaySlideEntry ? (
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
                 onClick={() => {
-                  if (isLiveStreamSlide && onTogglePlayPause) onTogglePlayPause();
-                  else onPlaySlideEntry(liveEntry);
+                  if (isLiveStreamSlide && effectiveTogglePlay) effectiveTogglePlay();
+                  else effectivePlaySlideEntry(liveEntry);
                 }}
-                aria-label={isLiveStreamSlide && isPlaying ? 'Pause practice audio' : 'Play practice audio'}
+                aria-label={isLiveStreamSlide && effectiveIsPlaying ? 'Pause practice audio' : 'Play practice audio'}
               >
-                {isLiveStreamSlide && isPlaying ? '⏸' : '▶'}
+                {isLiveStreamSlide && effectiveIsPlaying ? '⏸' : '▶'}
               </button>
             ) : (
-              onTogglePlayPause && (
+              effectiveTogglePlay && (
                 <button
                   type="button"
                   data-play-toggle="true"
                   className="btn btn-sm btn-primary"
-                  onClick={onTogglePlayPause}
-                  aria-label={isPlaying ? 'Pause' : 'Play'}
+                  onClick={effectiveTogglePlay}
+                  aria-label={effectiveIsPlaying ? 'Pause' : 'Play'}
                 >
-                  {isPlaying ? '⏸' : '▶'}
+                  {effectiveIsPlaying ? '⏸' : '▶'}
                 </button>
               )
             )}
@@ -1952,7 +1984,7 @@ export function SlideshowOverlay({
             ✕ Close
           </button>
 
-          {slideRecordings.length > 1 && onSelectRecording && (
+          {slideRecordings.length > 1 && effectiveSelectRecording && (
             <button
               type="button"
               className="btn btn-sm versions-trigger-btn"
@@ -2055,12 +2087,12 @@ export function SlideshowOverlay({
                 : undefined
             }
           >
-            {autoplayBlocked && !isPlaying && !sessionMode && onTogglePlayPause && (
+            {effectiveAutoplayBlocked && !effectiveIsPlaying && !sessionMode && effectiveTogglePlay && (
               <button
                 type="button"
                 data-play-toggle="true"
                 className="slideshow-autoplay-pill"
-                onClick={onTogglePlayPause}
+                onClick={effectiveTogglePlay}
               >
                 ▶ Tap anywhere to play
               </button>
@@ -2147,6 +2179,33 @@ export function SlideshowOverlay({
                 </div>
               </div>
             )}
+            {hasExplicitNext && (broadcastNextCue || broadcastNextTitle) && !isCompactMobile && (
+              <div className="projector-next-card" aria-label="Up next">
+                <div className="projector-next-card-head">
+                  <span className="projector-next-eyebrow">Next Up</span>
+                  <strong className="projector-next-title">
+                    {broadcastNextCue?.title || broadcastNextTitle}
+                  </strong>
+                </div>
+                {(broadcastNextCue?.singerLabel || broadcastNextCue?.customPitch) && (
+                  <div className="projector-next-meta">
+                    {broadcastNextCue.singerLabel && (
+                      <span>Lead: {broadcastNextCue.singerLabel}</span>
+                    )}
+                    {broadcastNextCue.singerLabel && broadcastNextCue.customPitch && (
+                      <span aria-hidden="true"> · </span>
+                    )}
+                    {broadcastNextCue.customPitch && (
+                      <span>
+                        Key:{' '}
+                        {formatDualPitchLabel(broadcastNextCue.customPitch) ||
+                          broadcastNextCue.customPitch}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </main>
@@ -2164,26 +2223,26 @@ export function SlideshowOverlay({
                 {safePartIdx > 0 ? `◀ Part ${safePartIdx}` : '◀ Prev Bhajan'}
               </button>
             )}
-            {sessionMode && liveEntry && onPlaySlideEntry ? (
+            {sessionMode && liveEntry && effectivePlaySlideEntry ? (
               <button
                 type="button"
                 className="btn btn-sm"
                 onClick={() => {
-                  if (isLiveStreamSlide && onTogglePlayPause) onTogglePlayPause();
-                  else onPlaySlideEntry(liveEntry);
+                  if (isLiveStreamSlide && effectiveTogglePlay) effectiveTogglePlay();
+                  else effectivePlaySlideEntry(liveEntry);
                 }}
               >
-                {isLiveStreamSlide && isPlaying ? '⏸ Practice Audio' : '▶ Practice Audio'}
+                {isLiveStreamSlide && effectiveIsPlaying ? '⏸ Practice Audio' : '▶ Practice Audio'}
               </button>
             ) : (
-              onTogglePlayPause && (
+              effectiveTogglePlay && (
                 <button
                   type="button"
                   data-play-toggle="true"
                   className="btn btn-sm btn-primary"
-                  onClick={onTogglePlayPause}
+                  onClick={effectiveTogglePlay}
                 >
-                  {isPlaying ? '⏸ Pause' : '▶ Play'}
+                  {effectiveIsPlaying ? '⏸ Pause' : '▶ Play'}
                 </button>
               )
             )}

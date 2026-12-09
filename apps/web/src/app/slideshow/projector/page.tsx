@@ -255,32 +255,48 @@ export default function ProjectorPage() {
         <div className="slideshow-head">
           <h1 className="slideshow-title">{slide.title}</h1>
           <div className="slideshow-meta-row">
-            {slide.singerLabel && (
-              <span className="badge badge-verified">Lead: {slide.singerLabel}</span>
-            )}
-            {slide.deity && <span className="badge">{slide.deity}</span>}
-            {slide.ragaName && <span className="badge">Raga: {slide.ragaName}</span>}
-            {slide.beat && <span className="badge">Beat: {slide.beat}</span>}
-            {slide.tempo && <span className="badge">{slide.tempo}</span>}
-            {slide.hasThirdSpeed && <span className="badge badge-pending">3rd Speed</span>}
-            {slide.customPitch && (
-              <span className="badge badge-verified">
-                Pitch: {formatDualPitchLabel(slide.customPitch) || slide.customPitch}
-              </span>
-            )}
-            {!slide.customPitch && slide.gentsPitchRaw && (
-              <span
-                className={`badge${state.preferredPitchVoice === 'gents' ? ' badge-verified' : ''}`}
-              >
-                Gents: {slide.gentsPitchRaw}
-              </span>
-            )}
-            {!slide.customPitch && slide.ladiesPitchRaw && (
-              <span
-                className={`badge${state.preferredPitchVoice === 'ladies' ? ' badge-verified' : ''}`}
-              >
-                Ladies: {slide.ladiesPitchRaw}
-              </span>
+            {state.slidesOnly ? (
+              <>
+                {slide.beat && <span className="badge">Beat: {slide.beat}</span>}
+                {slide.singerLabel && (
+                  <span className="badge badge-verified">Lead: {slide.singerLabel}</span>
+                )}
+                {slide.customPitch && (
+                  <span className="badge badge-verified">
+                    Key: {formatDualPitchLabel(slide.customPitch) || slide.customPitch}
+                  </span>
+                )}
+              </>
+            ) : (
+              <>
+                {slide.singerLabel && (
+                  <span className="badge badge-verified">Lead: {slide.singerLabel}</span>
+                )}
+                {slide.deity && <span className="badge">{slide.deity}</span>}
+                {slide.ragaName && <span className="badge">Raga: {slide.ragaName}</span>}
+                {slide.beat && <span className="badge">Beat: {slide.beat}</span>}
+                {slide.tempo && <span className="badge">{slide.tempo}</span>}
+                {slide.hasThirdSpeed && <span className="badge badge-pending">3rd Speed</span>}
+                {slide.customPitch && (
+                  <span className="badge badge-verified">
+                    Pitch: {formatDualPitchLabel(slide.customPitch) || slide.customPitch}
+                  </span>
+                )}
+                {!slide.customPitch && slide.gentsPitchRaw && (
+                  <span
+                    className={`badge${state.preferredPitchVoice === 'gents' ? ' badge-verified' : ''}`}
+                  >
+                    Gents: {slide.gentsPitchRaw}
+                  </span>
+                )}
+                {!slide.customPitch && slide.ladiesPitchRaw && (
+                  <span
+                    className={`badge${state.preferredPitchVoice === 'ladies' ? ' badge-verified' : ''}`}
+                  >
+                    Ladies: {slide.ladiesPitchRaw}
+                  </span>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -422,8 +438,26 @@ export default function ProjectorPage() {
       </div>
 
       {state.showNextCue && (state.nextCue || state.nextTitle) && (
-        <footer className="projector-next-footer">
-          {formatSlideshowNextCueText(state.nextCue, state.nextTitle)}
+        <footer className="projector-next-footer" aria-label="Up next">
+          <div className="projector-next-card-head">
+            <span className="projector-next-eyebrow">Next Up</span>
+            <strong className="projector-next-title">
+              {state.nextCue?.title || state.nextTitle}
+            </strong>
+          </div>
+          {(state.nextCue?.singerLabel || state.nextCue?.customPitch) && (
+            <div className="projector-next-meta">
+              {state.nextCue.singerLabel && <span>Lead: {state.nextCue.singerLabel}</span>}
+              {state.nextCue.singerLabel && state.nextCue.customPitch && (
+                <span aria-hidden="true"> · </span>
+              )}
+              {state.nextCue.customPitch && (
+                <span>
+                  Key: {formatDualPitchLabel(state.nextCue.customPitch) || state.nextCue.customPitch}
+                </span>
+              )}
+            </div>
+          )}
         </footer>
       )}
     </main>

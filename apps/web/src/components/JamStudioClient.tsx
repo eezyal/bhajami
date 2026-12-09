@@ -453,6 +453,7 @@ export function JamStudioClient({
     initialShowMeaning?: boolean;
     initialThemeId?: DevotionalThemeId | null;
     initialPreferredScript?: PreferredScriptPreference;
+    slidesOnly?: boolean;
   } | null>(null);
   const [shareStartPosition, setShareStartPosition] = useState<{
     bhajanId: string;
@@ -5516,22 +5517,29 @@ export function JamStudioClient({
         }
         showMeaningDefault={practicePrefs.showMeaning ?? true}
         preferredPitchVoice={practicePrefs.preferredPitchVoice ?? 'both'}
-        isPlaying={streamEffectivePlaying}
-        playbackProgress={streamPlaybackProgress}
-        autoplayBlocked={streamAutoplayBlocked}
-        onTogglePlayPause={() => {
-          if (!streamSessionActiveRef.current) {
-            setStreamSessionActive(true);
-          }
-          streamViewRef.current?.togglePlayPause();
-        }}
-        onSeek={(nextSec) => streamViewRef.current?.seekTo(nextSec)}
-        onToggleMute={() => streamViewRef.current?.toggleMute()}
-        onPlaySlideEntry={(entry) =>
-          playEntryInStream(entry, {
-            openPlayer: false,
-            silent: projectorWindowActiveRef.current,
-          })
+        isPlaying={slideshowState?.slidesOnly ? false : streamEffectivePlaying}
+        playbackProgress={slideshowState?.slidesOnly ? undefined : streamPlaybackProgress}
+        autoplayBlocked={slideshowState?.slidesOnly ? false : streamAutoplayBlocked}
+        onTogglePlayPause={
+          slideshowState?.slidesOnly
+            ? undefined
+            : () => {
+                if (!streamSessionActiveRef.current) {
+                  setStreamSessionActive(true);
+                }
+                streamViewRef.current?.togglePlayPause();
+              }
+        }
+        onSeek={slideshowState?.slidesOnly ? undefined : (nextSec) => streamViewRef.current?.seekTo(nextSec)}
+        onToggleMute={slideshowState?.slidesOnly ? undefined : () => streamViewRef.current?.toggleMute()}
+        onPlaySlideEntry={
+          slideshowState?.slidesOnly
+            ? undefined
+            : (entry) =>
+                playEntryInStream(entry, {
+                  openPlayer: false,
+                  silent: projectorWindowActiveRef.current,
+                })
         }
         projectorWindowActive={projectorWindowActive}
         onOpenProjectorWindow={handleOpenProjectorWindow}
@@ -5551,6 +5559,7 @@ export function JamStudioClient({
         followStream={Boolean(slideshowState?.followStream)}
         sessionMode={Boolean(slideshowState?.sessionMode)}
         impromptuMode={Boolean(slideshowState?.impromptuMode)}
+        slidesOnly={Boolean(slideshowState?.slidesOnly)}
         alternates={slideshowState?.alternates}
         onActiveSlotChange={(slotId) => {
           if (slideshowState?.isLiveSession && slideshowState.centerId && slideshowState.sessionId) {
@@ -5615,13 +5624,17 @@ export function JamStudioClient({
         initialAspectRatio={slideshowState?.initialAspectRatio}
         initialShowMeaning={slideshowState?.initialShowMeaning}
         initialThemeId={slideshowState?.initialThemeId ?? null}
-        onSelectRecording={(bhajanId, recordingId) => {
-          setSelectedStreamRecording({ bhajanId, recordingId });
-          if (bhajanId !== activeStreamEntry?.id) {
-            const target = catalogIndex.entries.find((e) => e.id === bhajanId);
-            if (target) playEntryInStream(target, { openPlayer: false });
-          }
-        }}
+        onSelectRecording={
+          slideshowState?.slidesOnly
+            ? undefined
+            : (bhajanId, recordingId) => {
+                setSelectedStreamRecording({ bhajanId, recordingId });
+                if (bhajanId !== activeStreamEntry?.id) {
+                  const target = catalogIndex.entries.find((e) => e.id === bhajanId);
+                  if (target) playEntryInStream(target, { openPlayer: false });
+                }
+              }
+        }
       />
 
       <MakeSlidesModal
@@ -5629,6 +5642,11 @@ export function JamStudioClient({
         onClose={() => {
           setMakeSlidesOpen(false);
           setMakeSlidesInitialBhajanId(null);
+        }}
+        user={user}
+        onRequestAuth={() => {
+          setMakeSlidesOpen(false);
+          setAuthOpen(true);
         }}
         catalogEntries={catalogIndex.entries}
         bhajanCache={bhajanCache}
@@ -5642,6 +5660,7 @@ export function JamStudioClient({
         }
         defaultScript={practicePrefs.preferredScript ?? 'roman'}
         onLaunchSlideshow={(deckTitle, deckItems, opts) => {
+          streamViewRef.current?.pause();
           setMakeSlidesOpen(false);
           setSlideshowState({
             open: true,
@@ -5653,6 +5672,7 @@ export function JamStudioClient({
             initialAspectRatio: opts.aspectRatio,
             initialShowMeaning: opts.showMeaning,
             initialPreferredScript: opts.preferredScript,
+            slidesOnly: true,
           });
         }}
       />
