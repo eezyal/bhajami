@@ -1,5 +1,12 @@
+import type { Metadata } from 'next';
 import { hasCloudConfig } from '@/lib/firestore-rest';
 import { JamStudioClient } from '@/components/JamStudioClient';
+
+export const metadata: Metadata = {
+  alternates: {
+    canonical: '/',
+  },
+};
 
 /**
  * Phase 2/3 Static / ISR App Shell (~10 KB HTML, 0 SSR catalog JSON bloat).

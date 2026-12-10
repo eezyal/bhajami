@@ -739,6 +739,7 @@ export function BhajansDirectoryClient({
                             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
                               <Link
                                 href={`/?bhajan=${encodeURIComponent(entry.id)}&play=1`}
+                                rel="nofollow"
                                 title={`Play ${entry.title} in Studio`}
                                 style={{
                                   padding: '4px 9px',
@@ -755,6 +756,7 @@ export function BhajansDirectoryClient({
                               </Link>
                               <Link
                                 href={`/?view=centers&makeSlides=${encodeURIComponent(entry.id)}`}
+                                rel="nofollow"
                                 title={`Add ${entry.title} to Make Slides`}
                                 style={{
                                   padding: '4px 9px',
@@ -771,6 +773,7 @@ export function BhajansDirectoryClient({
                               </Link>
                               <Link
                                 href={`/?bhajan=${encodeURIComponent(entry.id)}&edit=1`}
+                                rel="nofollow"
                                 title={`Edit ${entry.title}`}
                                 style={{
                                   padding: '4px 9px',
@@ -828,6 +831,7 @@ export function BhajansDirectoryClient({
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginTop: '2px' }}>
                             <Link
                               href={`/?bhajan=${encodeURIComponent(entry.id)}&play=1`}
+                              rel="nofollow"
                               style={{
                                 padding: '3px 8px',
                                 borderRadius: '7px',
@@ -843,6 +847,7 @@ export function BhajansDirectoryClient({
                             </Link>
                             <Link
                               href={`/?view=centers&makeSlides=${encodeURIComponent(entry.id)}`}
+                              rel="nofollow"
                               style={{
                                 padding: '3px 8px',
                                 borderRadius: '7px',
@@ -858,6 +863,7 @@ export function BhajansDirectoryClient({
                             </Link>
                             <Link
                               href={`/?bhajan=${encodeURIComponent(entry.id)}&edit=1`}
+                              rel="nofollow"
                               style={{
                                 padding: '3px 8px',
                                 borderRadius: '7px',

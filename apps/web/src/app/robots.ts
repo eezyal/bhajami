@@ -6,7 +6,18 @@ export default function robots(): MetadataRoute.Robots {
     rules: {
       userAgent: '*',
       allow: '/',
-      disallow: ['/admin/', '/api/', '/__/auth/', '/__/firebase/'],
+      disallow: [
+        '/admin/',
+        '/api/',
+        '/__/auth/',
+        '/__/firebase/',
+        '/*?bhajan=',
+        '/*?*bhajan=',
+        '/*?*mode=projector',
+        '/*?*play=',
+        '/*?*edit=',
+        '/*?*makeSlides=',
+      ],
     },
     sitemap: `${SITE_ORIGIN}/sitemap.xml`,
   };

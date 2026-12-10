@@ -101,6 +101,9 @@ test('robots.ts and sitemap.ts expose crawlable SEO routes and disallow admin/ap
   assert.ok(Array.isArray(rule.disallow));
   assert.ok(rule.disallow.includes('/admin/'));
   assert.ok(rule.disallow.includes('/api/'));
+  assert.ok(rule.disallow.includes('/*?bhajan='));
+  assert.ok(rule.disallow.includes('/*?*mode=projector'));
+  assert.ok(rule.disallow.includes('/*?*play='));
 
   const entries = await sitemap();
   const urls = entries.map((e) => e.url);

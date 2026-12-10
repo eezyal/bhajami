@@ -233,6 +233,7 @@ export default async function BhajanSeoPage({
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginTop: '4px' }}>
               <Link
                 href={studioUrl}
+                rel="nofollow"
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -250,6 +251,7 @@ export default async function BhajanSeoPage({
               </Link>
               <Link
                 href={projectorUrl}
+                rel="nofollow"
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -268,6 +270,7 @@ export default async function BhajanSeoPage({
               </Link>
               <Link
                 href={editUrl}
+                rel="nofollow"
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',

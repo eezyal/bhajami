@@ -1161,14 +1161,39 @@ export async function getBhajanDetail(id: string): Promise<Bhajan | null> {
           if (directSnap.exists) {
             cloudBhajan = parseBhajanRecord(directSnap.id, directSnap.data() ?? {});
           } else {
-            const aliasSnap = await db
+            const slugSnap = await db
               .collection('bhajans')
-              .where('slugAliases', 'array-contains', cleanId)
+              .where('slug', '==', cleanId)
               .limit(1)
               .get();
-            if (!aliasSnap.empty) {
-              const doc = aliasSnap.docs[0];
+            if (!slugSnap.empty) {
+              const doc = slugSnap.docs[0];
               cloudBhajan = parseBhajanRecord(doc.id, doc.data());
+            } else {
+              const aliasSnap = await db
+                .collection('bhajans')
+                .where('slugAliases', 'array-contains', cleanId)
+                .limit(1)
+                .get();
+              if (!aliasSnap.empty) {
+                const doc = aliasSnap.docs[0];
+                cloudBhajan = parseBhajanRecord(doc.id, doc.data());
+              } else {
+                // Handle slug-to-docId normalization (e.g. yt-e5taizo8nj4 -> yt_E5TaIzo8NJ4)
+                const lowerKey = cleanId.toLowerCase();
+                const idx = await getCatalogIndex();
+                const matchedEntry = idx.entries.find(
+                  (entry) =>
+                    entry.slug?.toLowerCase() === lowerKey ||
+                    entry.id.toLowerCase() === lowerKey,
+                );
+                if (matchedEntry && matchedEntry.id !== cleanId) {
+                  const mappedSnap = await db.collection('bhajans').doc(matchedEntry.id).get();
+                  if (mappedSnap.exists) {
+                    cloudBhajan = parseBhajanRecord(mappedSnap.id, mappedSnap.data() ?? {});
+                  }
+                }
+              }
             }
           }
         } catch (err) {
@@ -1181,6 +1206,17 @@ export async function getBhajanDetail(id: string): Promise<Bhajan | null> {
         }
       } else {
         cloudBhajan = await fetchBhajanById(cleanId);
+        if (!cloudBhajan) {
+          const lowerKey = cleanId.toLowerCase();
+          const idx = await getCatalogIndex();
+          const matchedEntry = idx.entries.find(
+            (entry) =>
+              entry.slug?.toLowerCase() === lowerKey || entry.id.toLowerCase() === lowerKey,
+          );
+          if (matchedEntry && matchedEntry.id !== cleanId) {
+            cloudBhajan = await fetchBhajanById(matchedEntry.id);
+          }
+        }
       }
 
       if (cloudBhajan && baseMatch) {
