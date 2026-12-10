@@ -99,6 +99,10 @@ env:
     secret: GEMINI_API_KEY
     availability:
       - RUNTIME
+  - variable: GEMINI_VOICE_API_KEY
+    secret: GEMINI_VOICE_API_KEY
+    availability:
+      - RUNTIME
   - variable: CLOUDFLARE_VOICE_WORKER_URL
     value: https://voice-asr.bhajamisai.app
     availability:
