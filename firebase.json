@@ -16,6 +16,7 @@
       "firebase-debug.*.log",
       "apps/mobile",
       "tools",
+      "workers",
       "apps/web/.env",
       "apps/web/.env.local",
       "apps/web/data/uploads",
