@@ -138,10 +138,28 @@ export interface LyricSyncLine {
 
 export interface LyricSyncTimeline {
   version: number;
+  schema?: string;
   bhajanId: string;
   recordingId?: string;
+  recordingKey?: string;
+  lyricsHash?: string;
+  lineCount?: number;
+  alignerVersion?: number;
+  model?: string;
+  confidence?: number;
   durationSec: number;
   lines: LyricSyncLine[];
+}
+
+export interface LyricSyncManifestEntry {
+  h: string;
+  d: number;
+}
+
+export interface LyricSyncManifest {
+  version: number;
+  updatedAt: string;
+  entries: Record<string, Record<string, LyricSyncManifestEntry>>;
 }
 
 export interface AcousticProfile {
@@ -195,6 +213,7 @@ export interface Bhajan {
   practiceAudioUrl?: string | null;
   practiceAudioR2Key?: string | null;
   practiceAudioSource?: string | null;
+  practiceAudioRecordingId?: string | null;
   hasLyricSync?: boolean;
   lyricSyncUrl?: string | null;
   moodTags?: BhajanMoodTag[];

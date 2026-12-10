@@ -2,10 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  buildLyricSyncV3Url,
   buildSlideshowSlide,
   BUILTIN_DEVOTIONAL_SKETCHES,
+  canHighlightColumnForTimeline,
+  computeLyricsSyncHash,
   computeProjectorPageLineOffsets,
   DEITY_MEDALLION_ASSETS,
+  deriveRecordingKey,
+  extractSyncRomanLines,
   findActiveSyncLineIndex,
   formatDualPitchLabel,
   formatLyricsSetLabel,
@@ -13,6 +18,7 @@ import {
   getPreferredScriptFallbackNotice,
   getSlideTemplateById,
   hasDistinctSecondaryScript,
+  isSyncTimelineCompatibleWithAudio,
   pickDefaultDeityMedallion,
   pickPreferredLyricsSetIndex,
   pickRandomSketchAsset,
@@ -29,6 +35,7 @@ import {
   type BhajanIndexEntry,
   type DevotionalSketchAsset,
   type DevotionalThemeId,
+  type LyricSyncManifest,
   type LyricSyncTimeline,
   type PreferredScriptPreference,
   type ProjectorAspectRatio,
@@ -43,7 +50,56 @@ import { RecordingVersionsModal } from './RecordingVersionsModal';
 import { SlideOrnamentSvg } from './SlideOrnamentSvg';
 import type { StreamPlaybackProgress } from './StreamRadioView';
 
-const lyricSyncCache = new Map<string, LyricSyncTimeline | null>();
+const CDN_BASE = (process.env.NEXT_PUBLIC_CDN_BASE_URL || 'https://cdn.bhajamisai.app').replace(
+  /\/+$/,
+  '',
+);
+const MAX_SYNC_CACHE_ENTRIES = 64;
+const SYNC_MANIFEST_TTL_MS = 10 * 60 * 1000;
+const SYNC_FAILURE_RETRY_MS = 30 * 1000;
+
+const lyricSyncCache = new Map<string, { timeline: LyricSyncTimeline | null; failedAt?: number }>();
+let cachedSyncManifest: { manifest: LyricSyncManifest; fetchedAt: number } | null = null;
+let inflightSyncManifestPromise: Promise<LyricSyncManifest | null> | null = null;
+
+function setBoundedSyncCache(
+  key: string,
+  entry: { timeline: LyricSyncTimeline | null; failedAt?: number },
+): void {
+  if (lyricSyncCache.has(key)) {
+    lyricSyncCache.delete(key);
+  }
+  lyricSyncCache.set(key, entry);
+  while (lyricSyncCache.size > MAX_SYNC_CACHE_ENTRIES) {
+    const oldestKey = lyricSyncCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    lyricSyncCache.delete(oldestKey);
+  }
+}
+
+async function loadSyncV3Manifest(): Promise<LyricSyncManifest | null> {
+  if (cachedSyncManifest && Date.now() - cachedSyncManifest.fetchedAt < SYNC_MANIFEST_TTL_MS) {
+    return cachedSyncManifest.manifest;
+  }
+  if (inflightSyncManifestPromise) {
+    return inflightSyncManifestPromise;
+  }
+  inflightSyncManifestPromise = fetch(`${CDN_BASE}/sync/v3/manifest.json`)
+    .then(async (res) => {
+      if (!res.ok) return null;
+      const raw = (await res.json()) as LyricSyncManifest | null;
+      if (raw && raw.entries && typeof raw.entries === 'object') {
+        cachedSyncManifest = { manifest: raw, fetchedAt: Date.now() };
+        return raw;
+      }
+      return null;
+    })
+    .catch(() => null)
+    .finally(() => {
+      inflightSyncManifestPromise = null;
+    });
+  return inflightSyncManifestPromise;
+}
 
 function formatProjectorClockSec(rawSec: number): string {
   if (!Number.isFinite(rawSec) || rawSec <= 0) return '0:00';
@@ -670,62 +726,190 @@ export function SlideshowOverlay({
   const resolvedDeckTitle = streamPositionLabel || deckTitle;
   const activeTemplate = useMemo(() => getSlideTemplateById(initialTemplateId), [initialTemplateId]);
 
+  const primaryRomanLines = useMemo(
+    () => extractSyncRomanLines(slide?.lyricsSets),
+    [slide?.lyricsSets],
+  );
+  const currentLyricsHash = useMemo(
+    () => (primaryRomanLines.length > 0 ? computeLyricsSyncHash(primaryRomanLines) : ''),
+    [primaryRomanLines],
+  );
+  const activeSyncRecKey =
+    playbackProgress?.recordingKey ??
+    deriveRecordingKey(slideMediaPick.recording, {
+      isPracticeTrack: Boolean(playbackProgress?.isPracticeTrack),
+      practiceAudioRecordingId: liveDetail?.practiceAudioRecordingId,
+    });
+  const syncEligiblePlayback = Boolean(
+    open &&
+      !slidesOnly &&
+      isLiveStreamSlide &&
+      liveBhajanId &&
+      playbackProgress &&
+      (!playbackProgress.bhajanId || playbackProgress.bhajanId === liveBhajanId) &&
+      (playbackProgress.mediaKind === 'audio' || playbackProgress.mediaKind === 'youtube') &&
+      !activeItem?.customLyrics?.length,
+  );
+
   const [syncTimeline, setSyncTimeline] = useState<LyricSyncTimeline | null>(null);
   useEffect(() => {
-    if (!open || slidesOnly || !liveBhajanId || playbackProgress?.mediaKind !== 'audio') {
+    if (!syncEligiblePlayback || !liveBhajanId || !activeSyncRecKey || !currentLyricsHash) {
       setSyncTimeline(null);
       return;
     }
-    const syncUrl =
-      liveDetail?.lyricSyncUrl?.trim() ||
-      (liveDetail?.hasLyricSync ? `https://cdn.bhajamisai.app/sync/${encodeURIComponent(liveBhajanId)}.json` : '');
-    if (!syncUrl) {
-      setSyncTimeline(null);
-      return;
+    const cacheKey = `${liveBhajanId}:${activeSyncRecKey}:${currentLyricsHash}`;
+    const cached = lyricSyncCache.get(cacheKey);
+    if (cached) {
+      if (cached.timeline !== null || (cached.failedAt && Date.now() - cached.failedAt < SYNC_FAILURE_RETRY_MS)) {
+        setSyncTimeline(cached.timeline);
+        return;
+      }
     }
-    if (lyricSyncCache.has(liveBhajanId)) {
-      setSyncTimeline(lyricSyncCache.get(liveBhajanId) ?? null);
-      return;
-    }
+
     let cancelled = false;
-    void fetch(syncUrl)
-      .then((res) => (res.ok ? (res.json() as Promise<LyricSyncTimeline>) : null))
-      .then((data) => {
-        const valid = data && Array.isArray(data.lines) && data.lines.length > 0 ? data : null;
-        lyricSyncCache.set(liveBhajanId, valid);
-        if (!cancelled) setSyncTimeline(valid);
-      })
-      .catch(() => {
-        lyricSyncCache.set(liveBhajanId, null);
-        if (!cancelled) setSyncTimeline(null);
-      });
+    const legacyUrl =
+      liveDetail?.lyricSyncUrl?.trim() ||
+      (liveDetail?.hasLyricSync ? `${CDN_BASE}/sync/${encodeURIComponent(liveBhajanId)}.json` : '');
+
+    void (async () => {
+      // 1. Prefer v3 content-addressed immutable bundle from R2 manifest
+      const manifest = await loadSyncV3Manifest();
+      const v3Entry = manifest?.entries?.[liveBhajanId]?.[activeSyncRecKey];
+      if (v3Entry && v3Entry.h === currentLyricsHash) {
+        try {
+          const res = await fetch(
+            buildLyricSyncV3Url(CDN_BASE, liveBhajanId, activeSyncRecKey, v3Entry.h),
+          );
+          if (res.ok) {
+            const data = (await res.json()) as LyricSyncTimeline | null;
+            const valid = data && Array.isArray(data.lines) && data.lines.length > 0 ? data : null;
+            setBoundedSyncCache(cacheKey, { timeline: valid });
+            if (!cancelled) setSyncTimeline(valid);
+            return;
+          }
+          if (res.status >= 500) {
+            setBoundedSyncCache(cacheKey, { timeline: null, failedAt: Date.now() });
+            if (!cancelled) setSyncTimeline(null);
+            return;
+          }
+        } catch {
+          setBoundedSyncCache(cacheKey, { timeline: null, failedAt: Date.now() });
+          if (!cancelled) setSyncTimeline(null);
+          return;
+        }
+      }
+
+      // 2. Rollout bridge: legacy single-recording `sync/{bhajanId}.json` for direct non-practice audio
+      if (
+        legacyUrl &&
+        playbackProgress?.mediaKind === 'audio' &&
+        !playbackProgress.isPracticeTrack
+      ) {
+        try {
+          const res = await fetch(legacyUrl);
+          if (res.ok) {
+            const legacy = (await res.json()) as LyricSyncTimeline | null;
+            const recMatch =
+              !legacy?.recordingId ||
+              deriveRecordingKey({ id: legacy.recordingId }) === activeSyncRecKey;
+            const durMatch = isSyncTimelineCompatibleWithAudio(
+              legacy,
+              playbackProgress.durationSec > 0 ? playbackProgress.durationSec : undefined,
+            );
+            const valid =
+              legacy && recMatch && durMatch && Array.isArray(legacy.lines) && legacy.lines.length > 0
+                ? { ...legacy, lineCount: legacy.lineCount ?? primaryRomanLines.length }
+                : null;
+            setBoundedSyncCache(cacheKey, { timeline: valid });
+            if (!cancelled) setSyncTimeline(valid);
+            return;
+          }
+        } catch {
+          setBoundedSyncCache(cacheKey, { timeline: null, failedAt: Date.now() });
+          if (!cancelled) setSyncTimeline(null);
+          return;
+        }
+      }
+
+      setBoundedSyncCache(cacheKey, { timeline: null });
+      if (!cancelled) setSyncTimeline(null);
+    })();
+
     return () => {
       cancelled = true;
     };
-  }, [liveBhajanId, liveDetail?.hasLyricSync, liveDetail?.lyricSyncUrl, open, playbackProgress?.mediaKind, slidesOnly]);
+  }, [
+    activeSyncRecKey,
+    currentLyricsHash,
+    liveBhajanId,
+    liveDetail?.hasLyricSync,
+    liveDetail?.lyricSyncUrl,
+    playbackProgress?.durationSec,
+    playbackProgress?.isPracticeTrack,
+    playbackProgress?.mediaKind,
+    primaryRomanLines.length,
+    syncEligiblePlayback,
+  ]);
 
-  const activeSyncLineIndex = useMemo(() => {
-    if (slidesOnly || !syncTimeline || playbackProgress?.mediaKind !== 'audio') return -1;
-    return findActiveSyncLineIndex(
+  const activeSyncLineMatch = useMemo(() => {
+    if (!syncEligiblePlayback || !syncTimeline || !playbackProgress) {
+      return { lineIdx: -1, isRefrainReturn: false };
+    }
+    const lineIdx = findActiveSyncLineIndex(
       syncTimeline,
       playbackProgress.currentSec,
       playbackProgress.durationSec > 0 ? playbackProgress.durationSec : undefined,
     );
-  }, [
-    playbackProgress?.currentSec,
-    playbackProgress?.durationSec,
-    playbackProgress?.mediaKind,
-    slidesOnly,
-    syncTimeline,
-  ]);
-
-  useEffect(() => {
-    if (slidesOnly || activeSyncLineIndex < 0 || totalParts <= 1) return;
-    const targetPart = resolveProjectorPartForSyncLine(lyricsPlan.pages, activeSyncLineIndex);
-    if (targetPart !== safePartIdx && targetPart >= 0 && targetPart < totalParts) {
-      setSlidePartIdx(targetPart);
+    if (lineIdx < 0) {
+      return { lineIdx: -1, isRefrainReturn: false };
     }
-  }, [activeSyncLineIndex, lyricsPlan.pages, safePartIdx, slidesOnly, totalParts]);
+    const sec = playbackProgress.currentSec;
+    const span = syncTimeline.lines.find(
+      (row) => row.lineIdx === lineIdx && sec + 0.08 >= row.startSec && sec < row.endSec,
+    );
+    return { lineIdx, isRefrainReturn: Boolean(span?.isRefrainReturn) };
+  }, [playbackProgress, syncEligiblePlayback, syncTimeline]);
+  const activeSyncLineIndex = activeSyncLineMatch.lineIdx;
+
+  const syncHighlightPrimary = useMemo(
+    () =>
+      Boolean(
+        primarySet &&
+          canHighlightColumnForTimeline(
+            primarySet.lines,
+            primarySet.script,
+            primaryRomanLines,
+            syncTimeline,
+          ),
+      ),
+    [primaryRomanLines, primarySet, syncTimeline],
+  );
+  const syncHighlightSecondary = useMemo(
+    () =>
+      Boolean(
+        secondarySet &&
+          canHighlightColumnForTimeline(
+            secondarySet.lines,
+            secondarySet.script,
+            primaryRomanLines,
+            syncTimeline,
+          ),
+      ),
+    [primaryRomanLines, secondarySet, syncTimeline],
+  );
+
+  const prevSyncLineIdxRef = useRef(-1);
+  useEffect(() => {
+    const prev = prevSyncLineIdxRef.current;
+    prevSyncLineIdxRef.current = activeSyncLineIndex;
+    if (slidesOnly || activeSyncLineIndex < 0 || totalParts <= 1) return;
+    if (activeSyncLineIndex === prev) return;
+    const targetPart = resolveProjectorPartForSyncLine(lyricsPlan.pages, activeSyncLineIndex);
+    if (targetPart < 0 || targetPart >= totalParts) return;
+    // Skip whipping back to Part 1 for short refrain-return cues when user is reading Part 2+
+    if (activeSyncLineMatch.isRefrainReturn && prev > 0) return;
+    setSlidePartIdx(targetPart);
+  }, [activeSyncLineIndex, activeSyncLineMatch.isRefrainReturn, lyricsPlan.pages, slidesOnly, totalParts]);
 
   const slideCustomImageUrl = useMemo(() => {
     if (
@@ -833,6 +1017,8 @@ export function SlideshowOverlay({
       slidePartIndex: safePartIdx,
       meaningExpanded: meaningModalOpen,
       activeSyncLineIndex: activeSyncLineIndex >= 0 ? activeSyncLineIndex : null,
+      syncHighlightPrimary,
+      syncHighlightSecondary,
     } satisfies SlideshowBroadcastPayload;
     lastBroadcastPayloadRef.current = payload;
     try {
@@ -868,6 +1054,8 @@ export function SlideshowOverlay({
     slideCustomImageUrl,
     slideHideSketch,
     slidesOnly,
+    syncHighlightPrimary,
+    syncHighlightSecondary,
   ]);
 
   useEffect(() => {
@@ -1221,14 +1409,20 @@ export function SlideshowOverlay({
     );
   };
 
-  const renderLyricLines = (lines: readonly string[], keyPrefix: string, baseLineOffset = 0) => {
+  const renderLyricLines = (
+    lines: readonly string[],
+    keyPrefix: string,
+    baseLineOffset = 0,
+    columnEnabled = true,
+  ) => {
     let nonEmptyCursor = baseLineOffset;
     return lines.map((line, i) => {
       if (line.trim().length === 0) {
         return <div key={`${keyPrefix}-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />;
       }
       const lineGlobalIdx = nonEmptyCursor++;
-      const isSyncedActive = !slidesOnly && activeSyncLineIndex >= 0 && activeSyncLineIndex === lineGlobalIdx;
+      const isSyncedActive =
+        !slidesOnly && columnEnabled && activeSyncLineIndex >= 0 && activeSyncLineIndex === lineGlobalIdx;
       return (
         <div
           key={`${keyPrefix}-${i}-${line}`}
@@ -1277,6 +1471,7 @@ export function SlideshowOverlay({
                   activePage.primaryColumns[0] ?? [],
                   `p-${safePartIdx}`,
                   activeOffsets.pageStartLineIdx,
+                  syncHighlightPrimary,
                 )}
               </div>
               <div className="slideshow-lyrics-col" style={{ fontSize: `${fontSizePx}px` }}>
@@ -1287,6 +1482,7 @@ export function SlideshowOverlay({
                   activePage.secondaryLines ?? [],
                   `s-${safePartIdx}`,
                   activeOffsets.secondaryStartLineIdx,
+                  syncHighlightSecondary,
                 )}
               </div>
             </>
@@ -1301,6 +1497,7 @@ export function SlideshowOverlay({
                   colLines,
                   `c${colIdx}-${safePartIdx}`,
                   activeOffsets.columnStartLineIndices[colIdx] ?? activeOffsets.pageStartLineIdx,
+                  syncHighlightPrimary,
                 )}
               </div>
             ))

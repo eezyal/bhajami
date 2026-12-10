@@ -4,6 +4,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRe
 import {
   clampLyricsFontSize,
   DEFAULT_WEB_LYRICS_FONT_SIZE,
+  deriveRecordingKey,
   formatLyricsSetLabel,
   formatMoodTagLabel,
   formatTimeOfDayLabel,
@@ -40,6 +41,9 @@ export interface StreamPlaybackProgress {
   durationSec: number;
   mediaKind: 'audio' | 'youtube' | 'none';
   buffering?: boolean;
+  bhajanId?: string | null;
+  recordingKey?: string | null;
+  isPracticeTrack?: boolean;
 }
 
 export interface StreamShareSnapshot {
@@ -459,17 +463,43 @@ export const StreamRadioView = forwardRef<StreamRadioViewHandle, StreamRadioView
         : mediaKind === 'youtube'
           ? effectiveYtDurationSec
           : 0;
-    const currentSec = Number.isFinite(rawCur) && rawCur > 0 ? Math.round(rawCur * 2) / 2 : 0;
+    const currentSec =
+      Number.isFinite(rawCur) && rawCur > 0
+        ? mediaKind === 'audio'
+          ? Math.round(rawCur * 5) / 5
+          : Math.round(rawCur * 2) / 2
+        : 0;
     const durationSec = Number.isFinite(rawDur) && rawDur > 0 ? Math.round(rawDur) : 0;
     const buffering = mediaKind === 'audio' ? audioBuffering : false;
-    const sig = `${mediaKind}|${currentSec}|${durationSec}|${buffering ? 1 : 0}`;
+    const bhajanId = currentEntry?.id ?? null;
+    const isPracticeTrack = Boolean(activePracticeAudioUrl);
+    const recordingKey =
+      mediaKind === 'none'
+        ? null
+        : deriveRecordingKey(activeRec, {
+            isPracticeTrack,
+            practiceAudioRecordingId: currentBhajan?.practiceAudioRecordingId,
+          });
+    const sig = `${bhajanId ?? ''}|${recordingKey ?? ''}|${isPracticeTrack ? 1 : 0}|${mediaKind}|${currentSec}|${durationSec}|${buffering ? 1 : 0}`;
     if (lastEmittedProgressRef.current === sig) return;
     lastEmittedProgressRef.current = sig;
-    onPlaybackProgressChange({ currentSec, durationSec, mediaKind, buffering });
+    onPlaybackProgressChange({
+      currentSec,
+      durationSec,
+      mediaKind,
+      buffering,
+      bhajanId,
+      recordingKey,
+      isPracticeTrack,
+    });
   }, [
+    activePracticeAudioUrl,
+    activeRec,
     audioBuffering,
     audioCurrentSec,
     audioUrl,
+    currentBhajan?.practiceAudioRecordingId,
+    currentEntry?.id,
     effectiveAudioDurationSec,
     effectiveYtDurationSec,
     isActiveYouTube,

@@ -629,3 +629,268 @@ def compute_indic_title_similarity(title_a: str, title_b: str) -> float:
     edit_prox = max(0.0, 1.0 - dist / max(len(flat_a), len(flat_b), 1))
     tok_jaccard = _jaccard_similarity(set(toks_a), set(toks_b))
     return max(edit_prox, 0.55 * edit_prox + 0.45 * tok_jaccard)
+
+
+# ---------------------------------------------------------------------------
+# Full-parity ISCII-aligned Indic -> Roman transliterator & Sync v3 hashing
+# (Must stay bit-for-bit aligned with `packages/shared/src/indic-translit.ts`
+# and `packages/shared/src/lyric-sync.ts`)
+# ---------------------------------------------------------------------------
+
+_INDIC_BLOCK_RE = re.compile(r"[\u0900-\u0D7F]")
+_LATIN_ALPHA_RE = re.compile(r"[A-Za-z]")
+_PLACEHOLDER_PATTERNS = (
+    "coming soon",
+    "lyrics not available",
+    "to be added",
+    "not available",
+    "under construction",
+)
+
+_INDIC_INDEP_VOWELS = {
+    0x05: "a", 0x06: "aa", 0x07: "i", 0x08: "ii", 0x09: "u", 0x0A: "uu",
+    0x0B: "ri", 0x0C: "l", 0x0D: "e", 0x0E: "e", 0x0F: "e", 0x10: "ai",
+    0x11: "o", 0x12: "o", 0x13: "o", 0x14: "au",
+}
+
+_INDIC_CONSONANTS = {
+    0x15: "k", 0x16: "kh", 0x17: "g", 0x18: "gh", 0x19: "ng",
+    0x1A: "ch", 0x1B: "chh", 0x1C: "j", 0x1D: "jh", 0x1E: "ny",
+    0x1F: "t", 0x20: "th", 0x21: "d", 0x22: "dh", 0x23: "n",
+    0x24: "t", 0x25: "th", 0x26: "d", 0x27: "dh", 0x28: "n", 0x29: "n",
+    0x2A: "p", 0x2B: "ph", 0x2C: "b", 0x2D: "bh", 0x2E: "m",
+    0x2F: "y", 0x30: "r", 0x31: "r", 0x32: "l", 0x33: "l", 0x34: "l",
+    0x35: "v", 0x36: "sh", 0x37: "sh", 0x38: "s", 0x39: "h",
+    0x58: "k", 0x59: "kh", 0x5A: "g", 0x5B: "j", 0x5C: "r", 0x5D: "r",
+    0x5E: "f", 0x5F: "y",
+}
+
+_INDIC_MATRAS = {
+    0x3E: "aa", 0x3F: "i", 0x40: "ii", 0x41: "u", 0x42: "uu",
+    0x43: "ri", 0x44: "ri", 0x45: "e", 0x46: "e", 0x47: "e",
+    0x48: "ai", 0x49: "o", 0x4A: "o", 0x4B: "o", 0x4C: "au",
+}
+
+
+def transliterate_indic_to_roman(text: str) -> str:
+    """Transliterate Unicode Indic scripts (U+0900..U+0D7F) to Roman matching TypeScript."""
+    if not text or not _INDIC_BLOCK_RE.search(text):
+        return text
+
+    out: list[str] = []
+    n = len(text)
+    i = 0
+    while i < n:
+        code = ord(text[i])
+        if code < 0x0900 or code > 0x0D7F:
+            out.append(text[i])
+            i += 1
+            continue
+
+        block = code & 0xFF80
+        offset = code - block
+
+        if offset == 0x50:
+            out.append(" om ")
+            i += 1
+            continue
+        if offset in (0x64, 0x65):
+            out.append(" ")
+            i += 1
+            continue
+        if 0x66 <= offset <= 0x6F:
+            out.append(str(offset - 0x66))
+            i += 1
+            continue
+        if offset == 0x01:
+            out.append("n")
+            i += 1
+            continue
+        if offset == 0x02 or (block == 0x0A00 and offset == 0x70):
+            next_labial = False
+            for j in range(i + 1, n):
+                nc = ord(text[j])
+                if nc < 0x0900 or nc > 0x0D7F:
+                    break
+                no = nc - (nc & 0xFF80)
+                if no == 0x3C:
+                    continue
+                next_labial = 0x2A <= no <= 0x2E
+                break
+            out.append("m" if next_labial else "n")
+            i += 1
+            continue
+        if offset == 0x03:
+            out.append("h")
+            i += 1
+            continue
+        if offset == 0x3D:
+            out.append("a")
+            i += 1
+            continue
+        if offset in (0x3C, 0x4D) or (block == 0x0A00 and offset == 0x71):
+            i += 1
+            continue
+        if offset in _INDIC_INDEP_VOWELS:
+            out.append(_INDIC_INDEP_VOWELS[offset])
+            i += 1
+            continue
+
+        if block == 0x0D00 and 0x7A <= offset <= 0x7E:
+            out.append("n" if offset in (0x7A, 0x7B) else ("r" if offset == 0x7C else "l"))
+            i += 1
+            continue
+
+        if block == 0x0B80 and offset == 0x1A:
+            cons = "s"
+        elif block == 0x0980 and offset == 0x70:
+            cons = "r"
+        elif block == 0x0980 and offset == 0x71:
+            cons = "v"
+        else:
+            cons = _INDIC_CONSONANTS.get(offset)
+
+        if cons is not None:
+            out.append(cons)
+            look = i + 1
+            if look < n:
+                nc = ord(text[look])
+                if 0x0900 <= nc <= 0x0D7F and (nc - (nc & 0xFF80)) == 0x3C:
+                    i = look
+                    look += 1
+            if look < n:
+                nc = ord(text[look])
+                if 0x0900 <= nc <= 0x0D7F:
+                    no = nc - (nc & 0xFF80)
+                    if no == 0x4D:
+                        i = look + 1
+                        continue
+                    if no in (0x46, 0x47) and look + 1 < n:
+                        ac = ord(text[look + 1])
+                        if 0x0900 <= ac <= 0x0D7F:
+                            ao = ac - (ac & 0xFF80)
+                            if ao == 0x57:
+                                out.append("au")
+                                i = look + 2
+                                continue
+                            if ao == 0x3E:
+                                out.append("o")
+                                i = look + 2
+                                continue
+                    if no in _INDIC_MATRAS:
+                        out.append(_INDIC_MATRAS[no])
+                        i = look + 1
+                        continue
+            out.append("a")
+            i += 1
+            continue
+
+        if offset == 0x57:
+            out.append("au")
+            i += 1
+            continue
+        if offset in _INDIC_MATRAS:
+            out.append(_INDIC_MATRAS[offset])
+            i += 1
+            continue
+        i += 1
+
+    return "".join(out)
+
+
+def _sync_sha256_hex12(text: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def compute_lyrics_sync_hash(roman_lines: Sequence[str]) -> str:
+    """Bit-for-bit mirror of `computeLyricsSyncHash` in `packages/shared/src/lyric-sync.ts`."""
+    import unicodedata
+
+    normalized: list[str] = []
+    for raw in roman_lines:
+        clean = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(raw or ""))).strip().lower()
+        if clean:
+            normalized.append(clean)
+    payload = "sync-v3\n" + "\n".join(normalized)
+    return _sync_sha256_hex12(payload)
+
+
+def _is_placeholder_lyrics_set(lset: Mapping[str, Any]) -> bool:
+    lines = [str(l or "").strip() for l in (lset.get("lines") or []) if str(l or "").strip()]
+    if not lines:
+        return True
+    joined = " ".join(lines).lower()
+    return len(lines) <= 2 and any(p in joined for p in _PLACEHOLDER_PATTERNS)
+
+
+def _is_secondary_roman_label(language: str | None) -> bool:
+    lang = str(language or "").strip().lower()
+    if not lang:
+        return False
+    return any(tok in lang for tok in ("variation", "japanese", "english", "alternate"))
+
+
+def extract_sync_roman_lines(lyrics_sets: Sequence[Mapping[str, Any]] | None) -> list[str]:
+    """Mirror `extractSyncRomanLines` in `packages/shared/src/lyric-sync.ts`."""
+    if not lyrics_sets:
+        return []
+    fallback: list[str] | None = None
+    for lset in lyrics_sets:
+        if not isinstance(lset, Mapping):
+            continue
+        if _is_placeholder_lyrics_set(lset):
+            continue
+        raw_lines = [str(l or "") for l in (lset.get("lines") or [])]
+        joined = "\n".join(raw_lines)
+        script = str(lset.get("script") or "").strip().lower()
+        if _INDIC_BLOCK_RE.search(joined):
+            continue
+        if not _LATIN_ALPHA_RE.search(joined) and script != "roman":
+            continue
+        clean = [l.strip() for l in raw_lines if l.strip()][:120]
+        if not clean:
+            continue
+        if not _is_secondary_roman_label(lset.get("language")):
+            return clean
+        if fallback is None:
+            fallback = clean
+    return fallback or []
+
+
+def _sanitize_direct_recording_id(raw_id: str) -> str:
+    s = re.sub(r"[^a-z0-9_-]+", "_", str(raw_id or "").strip().lower())
+    return s.strip("_")[:64]
+
+
+def derive_recording_key(
+    rec: Mapping[str, Any] | None,
+    *,
+    is_practice_track: bool = False,
+    practice_audio_recording_id: str | None = None,
+) -> str | None:
+    """Bit-for-bit mirror of `deriveRecordingKey` in `packages/shared/src/lyric-sync.ts`."""
+    if is_practice_track:
+        src_id = _sanitize_direct_recording_id(practice_audio_recording_id or "")
+        return src_id if len(src_id) >= 3 else "practice"
+    if not rec:
+        return None
+    vid = str(rec.get("youtubeVideoId") or "").strip()
+    if vid:
+        clean_vid = re.sub(r"[^A-Za-z0-9_-]+", "", vid)[:24]
+        if not clean_vid:
+            return None
+        start_raw = rec.get("startSec")
+        end_raw = rec.get("endSec")
+        start_sec = int(start_raw) if isinstance(start_raw, (int, float)) and start_raw > 0 else 0
+        end_sec = int(end_raw) if isinstance(end_raw, (int, float)) and end_raw > 0 else 0
+        if start_sec > 0 or end_sec > 0:
+            return f"yt_{clean_vid}_{start_sec}_{end_sec}"
+        return f"yt_{clean_vid}"
+
+    slug = _sanitize_direct_recording_id(str(rec.get("id") or ""))
+    if len(slug) >= 3:
+        return slug
+    canonical_url = str(rec.get("externalUrl") or "").strip().split("#")[0]
+    return f"url_{_sync_sha256_hex12(canonical_url)}" if canonical_url else None

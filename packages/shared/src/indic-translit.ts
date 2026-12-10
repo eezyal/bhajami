@@ -196,6 +196,12 @@ export function transliterateIndicScriptToRoman(text: string): string {
     }
 
     // Consonants with inherent 'a' unless followed by a matra or virama
+    // In Malayalam (U+0D00), Chillu consonants ൺ ൻ ർ ൽ ൾ (0x7A..0x7E) are pure final consonants without inherent 'a'
+    if (block === 0x0d00 && offset >= 0x7a && offset <= 0x7e) {
+      out += offset === 0x7a || offset === 0x7b ? 'n' : offset === 0x7c ? 'r' : 'l';
+      continue;
+    }
+
     // In Tamil (U+0B80), ச (0x1A) is pronounced 's'/'sh' in devotional words (சிவ=Siva, சாய்=Sai, கணேச=Ganesa)
     // In Bengali/Assamese (U+0980), ৰ (0x70) = 'r' and ৱ (0x71) = 'v'
     const cons =

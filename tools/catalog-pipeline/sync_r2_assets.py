@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import r2_publisher  # noqa: E402
 
 
-DEFAULT_PREFIXES = ("practice-audio", "pronounce-audio", "sync", "slide-templates")
+DEFAULT_PREFIXES = ("practice-audio", "pronounce-audio", "slide-templates")
 DEFAULT_GCS_BUCKET = "saibhajanverse.firebasestorage.app"
 
 

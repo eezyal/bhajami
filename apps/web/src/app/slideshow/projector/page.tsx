@@ -12,6 +12,7 @@ import {
   isValidCustomSketchId,
   isValidDevotionalSketchId,
   resolveProjectorLyricsPlan,
+  resolveProjectorPartForSyncLine,
   resolveProjectorStageDimensions,
   SLIDESHOW_BROADCAST_CHANNEL,
   truncateProjectorMeaning,
@@ -181,7 +182,15 @@ export default function ProjectorPage() {
   );
 
   const totalParts = Math.max(1, lyricsPlan.pages.length);
-  const safePartIdx = Math.max(0, Math.min(totalParts - 1, state?.slidePartIndex ?? 0));
+  const broadcastSyncIdx =
+    !state?.slidesOnly && typeof state?.activeSyncLineIndex === 'number'
+      ? state.activeSyncLineIndex
+      : -1;
+  const resolvedPartIdx =
+    broadcastSyncIdx >= 0 && totalParts > 1
+      ? resolveProjectorPartForSyncLine(lyricsPlan.pages, broadcastSyncIdx)
+      : state?.slidePartIndex ?? 0;
+  const safePartIdx = Math.max(0, Math.min(totalParts - 1, resolvedPartIdx));
   const activePage = lyricsPlan.pages[safePartIdx] ?? lyricsPlan.pages[0] ?? null;
 
   const effectiveFontSizePx = useMemo(() => {
@@ -248,6 +257,8 @@ export default function ProjectorPage() {
     !state.slidesOnly && typeof state.activeSyncLineIndex === 'number'
       ? state.activeSyncLineIndex
       : -1;
+  const syncPrimaryEnabled = state.syncHighlightPrimary !== false;
+  const syncSecondaryEnabled = state.syncHighlightSecondary !== false;
   const pageOffsets = computeProjectorPageLineOffsets(lyricsPlan.pages);
   const activeOffsets = pageOffsets[safePartIdx] ?? {
     pageStartLineIdx: 0,
@@ -255,14 +266,19 @@ export default function ProjectorPage() {
     secondaryStartLineIdx: 0,
     pageNonEmptyCount: 0,
   };
-  const renderSyncedLines = (lines: readonly string[], keyPrefix: string, baseOffset: number) => {
+  const renderSyncedLines = (
+    lines: readonly string[],
+    keyPrefix: string,
+    baseOffset: number,
+    columnEnabled = true,
+  ) => {
     let cursor = baseOffset;
     return lines.map((line, i) => {
       if (line.trim().length === 0) {
         return <div key={`${keyPrefix}-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />;
       }
       const lineGlobalIdx = cursor++;
-      const isSyncedActive = activeSyncIdx >= 0 && activeSyncIdx === lineGlobalIdx;
+      const isSyncedActive = columnEnabled && activeSyncIdx >= 0 && activeSyncIdx === lineGlobalIdx;
       return (
         <div
           key={`${keyPrefix}-${i}-${line}`}
@@ -417,6 +433,7 @@ export default function ProjectorPage() {
                           activePage.primaryColumns[0] ?? [],
                           'p',
                           activeOffsets.pageStartLineIdx,
+                          syncPrimaryEnabled,
                         )}
                       </div>
                       <div className="slideshow-lyrics-col" style={{ fontSize: `${effectiveFontSizePx}px` }}>
@@ -425,6 +442,7 @@ export default function ProjectorPage() {
                           activePage.secondaryLines,
                           's',
                           activeOffsets.secondaryStartLineIdx,
+                          syncSecondaryEnabled,
                         )}
                       </div>
                     </>
@@ -439,6 +457,7 @@ export default function ProjectorPage() {
                           colLines,
                           `p-${colIdx}`,
                           activeOffsets.columnStartLineIndices[colIdx] ?? activeOffsets.pageStartLineIdx,
+                          syncPrimaryEnabled,
                         )}
                       </div>
                     ))

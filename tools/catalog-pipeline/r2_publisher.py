@@ -226,6 +226,68 @@ def _send_r2_request(
     return 500
 
 
+def put_r2_object(
+    key: str,
+    body: bytes,
+    content_type: str,
+    cache_control: str,
+    config: R2Config,
+    timeout: float = 30.0,
+) -> int:
+    return _send_r2_request(
+        method="PUT",
+        key=key,
+        config=config,
+        body=body,
+        content_type=content_type,
+        cache_control=cache_control,
+        timeout=timeout,
+    )
+
+
+def head_r2_object(key: str, config: R2Config, timeout: float = 15.0) -> int:
+    return _send_r2_request(method="HEAD", key=key, config=config, timeout=timeout)
+
+
+def delete_r2_object(key: str, config: R2Config, timeout: float = 20.0) -> int:
+    return _send_r2_request(method="DELETE", key=key, config=config, timeout=timeout)
+
+
+def get_r2_object(
+    key: str,
+    config: R2Config,
+    timeout: float = 25.0,
+    max_attempts: int = 4,
+) -> tuple[int, bytes]:
+    last_exc: Exception | None = None
+    for attempt in range(max(1, max_attempts)):
+        url, headers = sign_r2_request(method="GET", key=key, config=config)
+        req = urllib.request.Request(url, headers=headers, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                status = int(resp.status)
+                data = resp.read()
+                if status in (429, 500, 502, 503, 504) and attempt + 1 < max_attempts:
+                    time.sleep(0.5 * (2**attempt))
+                    continue
+                return status, data
+        except urllib.error.HTTPError as exc:
+            status = int(exc.code)
+            if status in (429, 500, 502, 503, 504) and attempt + 1 < max_attempts:
+                time.sleep(0.5 * (2**attempt))
+                continue
+            return status, b""
+        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+            last_exc = exc
+            if attempt + 1 < max_attempts:
+                time.sleep(0.5 * (2**attempt))
+                continue
+            raise
+    if last_exc is not None:
+        raise last_exc
+    return 500, b""
+
+
 def extract_devanagari_pack_from_bhajans(
     bhajans: Sequence[Mapping[str, Any]],
 ) -> dict[str, list[str]]:

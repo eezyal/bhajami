@@ -165,7 +165,7 @@ export async function setCachedCatalogIndex(
   if (typeof prevVersion === 'number' && prevVersion > 0 && prevVersion !== payload.version) {
     if (changedBhajanIds && changedBhajanIds.length > 0 && changedBhajanIds.length <= 200) {
       await evictCachedBhajans(changedBhajanIds);
-    } else if (changedBhajanIds === undefined) {
+    } else {
       await clearCachedBhajans();
     }
   }

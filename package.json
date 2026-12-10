@@ -22,6 +22,7 @@
     "test:phase3": "tsx --tsconfig apps/web/tsconfig.json --test apps/web/tests/centers-and-signups.test.ts",
     "test:queue": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/queue.test.ts",
     "test:phonetics": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/phonetics.test.ts && python3 -m unittest discover -s tools/catalog-pipeline -p 'test_phonetics.py'",
+    "test:lyric-sync": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/lyric-sync.test.ts && python3 -m unittest tools/catalog-pipeline/test_lyric_sync.py",
     "test:search": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/search.test.ts apps/web/tests/catalog-index-sync.test.ts",
     "test:recommendations": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/recommendations.test.ts",
     "test:voice": "tsx --tsconfig apps/web/tsconfig.json --test packages/shared/tests/voice-commands.test.ts",

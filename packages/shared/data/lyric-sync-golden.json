@@ -1,0 +1,80 @@
+{
+  "hashCases": [
+    {
+      "name": "basic_ascii",
+      "lines": ["Govinda Bolo Gopala Bolo", "Ram Ram Bolo Hari Naam Bolo"],
+      "expectedHash": "71a8dc7c0bda"
+    },
+    {
+      "name": "whitespace_nbsp_curly_quotes_refrain_cues",
+      "lines": ["Govinda  Bolo\u00a0Gopala\tBolo ", "", "Sathya Sai’s’ Name (2) [ Govinda Bolo ... ]"],
+      "expectedHash": "3a3bcca91d4f"
+    },
+    {
+      "name": "unicode_diacritics_utf8",
+      "lines": ["Ākhilāṇḍa Koṭi Brahmāṇḍa Śāi", "Mānasa Bhajare Guru Charaṇam"],
+      "expectedHash": "fc0aeb77ec2b"
+    },
+    {
+      "name": "devanagari_utf8_fallback",
+      "lines": ["गोविन्द बोलो गोपाल बोलो", "श्री सद्गुरु साई राम"],
+      "expectedHash": "c4ddf768f3fe"
+    }
+  ],
+  "recordingKeyCases": [
+    {
+      "name": "standard_sairhythms",
+      "rec": { "id": "sair_f4e3cdf99fcf", "externalUrl": "https://sairhythms.sathyasai.org/audio/govinda.mp3" },
+      "isPracticeTrack": false,
+      "practiceAudioRecordingId": null,
+      "expected": "sair_f4e3cdf99fcf"
+    },
+    {
+      "name": "messy_id_sanitization",
+      "rec": { "id": "SSSM:Track/01.mp3", "externalUrl": "https://cdn.bhajamisai.app/audio/1.mp3" },
+      "isPracticeTrack": false,
+      "practiceAudioRecordingId": null,
+      "expected": "sssm_track_01_mp3"
+    },
+    {
+      "name": "short_id_url_fallback",
+      "rec": { "id": "a", "externalUrl": "https://sairhythms.sathyasai.org/audio/test.mp3#frag" },
+      "isPracticeTrack": false,
+      "practiceAudioRecordingId": null,
+      "expected": "url_2ea8a20f2f4a"
+    },
+    {
+      "name": "practice_without_source_id",
+      "rec": { "id": "sair_f4e3cdf99fcf" },
+      "isPracticeTrack": true,
+      "practiceAudioRecordingId": null,
+      "expected": "practice"
+    },
+    {
+      "name": "practice_with_source_id",
+      "rec": { "id": "sair_f4e3cdf99fcf" },
+      "isPracticeTrack": true,
+      "practiceAudioRecordingId": "sssm_123456abcdef",
+      "expected": "sssm_123456abcdef"
+    },
+    {
+      "name": "youtube_segmented",
+      "rec": { "id": "yt_abc123_seg1", "youtubeVideoId": "dQw4w9WgXcQ", "startSec": 125.8, "endSec": 340.2 },
+      "isPracticeTrack": false,
+      "practiceAudioRecordingId": null,
+      "expected": "yt_dQw4w9WgXcQ_125_340"
+    },
+    {
+      "name": "youtube_unsegmented",
+      "rec": { "id": "yt_abc123", "youtubeVideoId": "dQw4w9WgXcQ" },
+      "isPracticeTrack": false,
+      "practiceAudioRecordingId": null,
+      "expected": "yt_dQw4w9WgXcQ"
+    }
+  ],
+  "indicTranslitCases": [
+    { "input": "गोविंद बोलो गोपाल बोलो", "expectedContains": "govinda bolo gopaala bolo" },
+    { "input": "சிவ சாய்", "expectedContains": "siva saay" },
+    { "input": "ഞാൻ നിന്നെ", "expectedContains": "nyaan ninne" }
+  ]
+}

@@ -113,6 +113,8 @@ export interface SlideshowBroadcastPayload {
   slidePartIndex?: number;
   meaningExpanded?: boolean;
   activeSyncLineIndex?: number | null;
+  syncHighlightPrimary?: boolean;
+  syncHighlightSecondary?: boolean;
   /** When false, `/slideshow/projector` hides the bottom-right `Next:` bar (e.g., unplanned live sessions before a next bhajan is queued). */
   showNextCue?: boolean;
   /** When true, Make Slides mode runs strictly without audio and shows Beat/Lead/Key metadata only. */
@@ -1069,6 +1071,44 @@ function paginateDualLanguageLines(
         secondary: joinStanzas(sStanzas.slice(prev, end)),
       });
       prev = end;
+    }
+    return out;
+  }
+
+  const pNonEmptyCount = primaryLines.filter((l) => l.trim().length > 0).length;
+  const sNonEmptyCount = secondaryLines.filter((l) => l.trim().length > 0).length;
+  if (pNonEmptyCount > 0 && pNonEmptyCount === sNonEmptyCount) {
+    const pParts = splitLinesBalanced(primaryLines, numParts);
+    const cleanedSecondary = trimEdgeBlankLines(secondaryLines);
+    const sNonEmptyIndices: number[] = [];
+    cleanedSecondary.forEach((line, idx) => {
+      if (line.trim().length > 0) {
+        sNonEmptyIndices.push(idx);
+      }
+    });
+    const out: Array<{ primary: string[]; secondary: string[] }> = [];
+    let sCursor = 0;
+    for (let i = 0; i < pParts.length; i += 1) {
+      const pPart = pParts[i] ?? [];
+      const partCount = pPart.filter((l) => l.trim().length > 0).length;
+      if (i === pParts.length - 1 || sCursor + partCount >= sNonEmptyIndices.length) {
+        const startIdx = sCursor < sNonEmptyIndices.length ? sNonEmptyIndices[sCursor] : cleanedSecondary.length;
+        out.push({
+          primary: pPart,
+          secondary: sCursor < sNonEmptyIndices.length ? trimEdgeBlankLines(cleanedSecondary.slice(startIdx)) : [],
+        });
+        sCursor = sNonEmptyIndices.length;
+      } else if (partCount === 0) {
+        out.push({ primary: pPart, secondary: [] });
+      } else {
+        const startIdx = sNonEmptyIndices[sCursor];
+        const endIdx = sNonEmptyIndices[sCursor + partCount - 1];
+        out.push({
+          primary: pPart,
+          secondary: trimEdgeBlankLines(cleanedSecondary.slice(startIdx, endIdx + 1)),
+        });
+        sCursor += partCount;
+      }
     }
     return out;
   }

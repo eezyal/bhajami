@@ -421,6 +421,9 @@ export function JamStudioClient({
     currentSec: 0,
     durationSec: 0,
     mediaKind: 'none',
+    bhajanId: null,
+    recordingKey: null,
+    isPracticeTrack: false,
   });
   const [sketchPool, setSketchPool] = useState<DevotionalSketchAsset[]>(() =>
     Array.isArray(BUILTIN_DEVOTIONAL_SKETCHES) ? [...BUILTIN_DEVOTIONAL_SKETCHES] : [],
@@ -1645,7 +1648,14 @@ export function JamStudioClient({
 
   useEffect(() => {
     if (!streamViewMounted) {
-      setStreamPlaybackProgress({ currentSec: 0, durationSec: 0, mediaKind: 'none' });
+      setStreamPlaybackProgress({
+        currentSec: 0,
+        durationSec: 0,
+        mediaKind: 'none',
+        bhajanId: null,
+        recordingKey: null,
+        isPracticeTrack: false,
+      });
     }
   }, [streamViewMounted]);
 

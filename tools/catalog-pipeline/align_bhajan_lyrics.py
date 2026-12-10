@@ -26,8 +26,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
+
+_THIS_DIR = str(Path(__file__).resolve().parent)
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
 
 
 BRACKET_REFRAIN_RE = re.compile(r"\s*[\[(]\s*([^\]\)]+?)\s*(?:\.{2,3}|…)\s*[\])]\s*$")
@@ -580,26 +585,507 @@ def run_batch(args: argparse.Namespace, api_key: str) -> int:
     return 0 if (stats["ok"] > 0 or len(todo) == 0) else 1
 
 
+def run_v3_batch(args: argparse.Namespace, api_key: str) -> int:
+    import concurrent.futures
+    import signal
+    import threading
+    from datetime import datetime, timezone
+
+    import lyric_sync_v3
+    import r2_publisher
+    from phonetics import (
+        compute_lyrics_sync_hash,
+        derive_recording_key,
+        extract_sync_roman_lines,
+    )
+
+    r2_cfg = r2_publisher.load_r2_config_from_env()
+    if r2_cfg is None:
+        raise RuntimeError(
+            "R2 credentials (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY) are required for v3."
+        )
+
+    db, bucket = _init_firebase()
+    manifest_key = "sync/v3/manifest.json"
+    state_blob_path = "sync-asr/_state.json"
+
+    def _load_r2_manifest() -> dict[str, Any]:
+        status, data = r2_publisher.get_r2_object(manifest_key, r2_cfg)
+        if status == 200 and data:
+            parsed = json.loads(data.decode("utf-8"))
+            if isinstance(parsed, dict) and isinstance(parsed.get("entries"), dict):
+                return parsed
+        return {"version": 3, "updatedAt": "", "entries": {}}
+
+    def _load_gcs_state() -> tuple[dict[str, Any], int | None]:
+        blob = bucket.blob(state_blob_path)
+        if not blob.exists():
+            return {"version": 3, "rejected": {}}, 0
+        blob.reload()
+        gen = int(blob.generation) if blob.generation is not None else None
+        raw = json.loads(blob.download_as_text())
+        if not isinstance(raw, dict):
+            return {"version": 3, "rejected": {}}, gen
+        raw.setdefault("rejected", {})
+        return raw, gen
+
+    manifest = _load_r2_manifest()
+    state_doc, _ = _load_gcs_state()
+    manifest_entries: dict[str, dict[str, dict[str, Any]]] = manifest["entries"]
+    rejected_map: dict[str, dict[str, Any]] = state_doc["rejected"]
+
+    print(
+        f"[v3-sync] Loaded manifest ({len(manifest_entries)} bhajans) & GCS quarantine ({len(rejected_map)} entries).",
+        flush=True,
+    )
+
+    bhajans_by_id: dict[str, dict[str, Any]] = {}
+    for snap in db.collection("bhajans").stream():
+        d = snap.to_dict() or {}
+        d.setdefault("id", snap.id)
+        bhajans_by_id[snap.id] = d
+
+    # 1. Compute desired (bhajanId, recordingKey, lyricsHash) & prune deleted bhajans/recordings ($0 cost)
+    desired_keys_by_bhajan: dict[str, set[str]] = {}
+    pruned_count = 0
+    work_items: list[tuple[tuple[int, int, str, str], dict[str, Any], dict[str, Any], str, list[str], str]] = []
+    target_ids = {s.strip() for s in str(getattr(args, "bhajan_ids", "") or "").split(",") if s.strip()}
+
+    for bid, b in bhajans_by_id.items():
+        if target_ids and bid not in target_ids:
+            continue
+        roman_lines = extract_sync_roman_lines(b.get("lyricsSets"))
+        if len(roman_lines) < 2:
+            continue
+        lyrics_hash = compute_lyrics_sync_hash(roman_lines)
+        eligible_recs = lyric_sync_v3.extract_eligible_direct_recordings(
+            b,
+            include_all_recordings=bool(args.all_recordings),
+            scope="all" if target_ids else args.scope,
+        )
+        # Keep existing recordingKeys from OTHER scopes untouched when pruning unless full scope/all_recordings
+        for rec in eligible_recs:
+            rkey = derive_recording_key(rec)
+            if not rkey:
+                continue
+            desired_keys_by_bhajan.setdefault(bid, set()).add(rkey)
+            existing_entry = (manifest_entries.get(bid) or {}).get(rkey)
+            if (
+                not args.force
+                and isinstance(existing_entry, dict)
+                and existing_entry.get("h") == lyrics_hash
+            ):
+                continue
+
+            rej_key = f"{bid}:{rkey}"
+            rej = rejected_map.get(rej_key)
+            if (
+                not args.force
+                and isinstance(rej, dict)
+                and rej.get("lyricsHash") == lyrics_hash
+                and int(rej.get("alignerVersion") or 0) == lyric_sync_v3.ALIGNER_VERSION
+                and (
+                    rej.get("permanent") is True
+                    or int(rej.get("attempts") or 0) >= 2
+                )
+            ):
+                continue
+
+            coll = str(rec.get("collection") or "")
+            has_practice = bool(str(b.get("practiceAudioUrl") or "").strip())
+            tier_rank = 0 if has_practice else (1 if coll in ("sssmediacentre_bhajan_a_day", "community_upload") else 2)
+            # Prioritize local $0 re-alignment if already in manifest with old hash, then new tracks
+            realign_prio = 0 if existing_entry else 1
+            work_items.append(((tier_rank, realign_prio, bid, rkey), b, rec, rkey, roman_lines, lyrics_hash))
+
+    # Prune deleted bhajans OR obsolete recording keys ONLY when running full `--scope all --all-recordings`
+    if not target_ids and not args.dry_run:
+        removed_bhajan_ids = [bid for bid in list(manifest_entries.keys()) if bid not in bhajans_by_id]
+        for bid in removed_bhajan_ids:
+            old_recs = manifest_entries.pop(bid, {})
+            for rkey, meta_entry in old_recs.items():
+                old_h = meta_entry.get("h") if isinstance(meta_entry, dict) else None
+                if old_h:
+                    r2_publisher.delete_r2_object(f"sync/v3/{bid}/{rkey}.{old_h}.json", r2_cfg)
+                    pruned_count += 1
+
+        if args.scope == "all" and args.all_recordings:
+            for bid, rec_map in list(manifest_entries.items()):
+                desired_set = desired_keys_by_bhajan.get(bid, set())
+                for rkey in list(rec_map.keys()):
+                    if rkey not in desired_set:
+                        old_entry = rec_map.pop(rkey, {})
+                        old_h = old_entry.get("h") if isinstance(old_entry, dict) else None
+                        if old_h:
+                            r2_publisher.delete_r2_object(f"sync/v3/{bid}/{rkey}.{old_h}.json", r2_cfg)
+                            pruned_count += 1
+                if not rec_map:
+                    manifest_entries.pop(bid, None)
+
+    work_items.sort(key=lambda x: x[0])
+    if args.limit > 0:
+        work_items = work_items[: args.limit]
+
+    print(
+        f"[v3-sync] Scope={args.scope} | all_recordings={bool(args.all_recordings)} "
+        f"| Delta todo={len(work_items)} | Pruned={pruned_count} "
+        f"| Budget cap=${args.max_budget_cad:.2f} CAD | Audio cap={args.max_audio_minutes:.1f}m",
+        flush=True,
+    )
+
+    if args.dry_run:
+        for _, b, rec, rkey, roman_lines, lhash in work_items[:25]:
+            print(f"  [DRY-RUN] {b['id']} | {rkey} | lines={len(roman_lines)} | h={lhash} | url={rec.get('externalUrl')}")
+        return 0
+
+    if not work_items and pruned_count == 0:
+        print("[v3-sync] Zero deltas — nothing to align or prune.", flush=True)
+        return 0
+
+    stop_event = threading.Event()
+    state_lock = threading.Lock()
+    dirty_manifest = pruned_count > 0
+    dirty_state = False
+    started_monotonic = time.monotonic()
+    budget_state = {
+        "reserved_cad": 0.0,
+        "spent_cad": 0.0,
+        "audio_minutes": 0.0,
+        "quota_hits": 0,
+    }
+    stats = {"ok": 0, "asr_cached_ok": 0, "quarantined": 0, "failed": 0, "quota_stopped": 0, "budget_stopped": 0}
+
+    def _flush_checkpoint(force_flush: bool = False) -> None:
+        nonlocal dirty_manifest, dirty_state
+        with state_lock:
+            do_manifest = dirty_manifest
+            do_state = dirty_state
+            if not do_manifest and not do_state:
+                return
+            manifest_snapshot = json.dumps(
+                {
+                    "version": 3,
+                    "updatedAt": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+                    "entries": manifest_entries,
+                },
+                separators=(",", ":"),
+            ).encode("utf-8")
+            state_snapshot = json.dumps(
+                {"version": 3, "rejected": rejected_map},
+                separators=(",", ":"),
+            )
+            dirty_manifest = False
+            dirty_state = False
+
+        if do_manifest:
+            status = r2_publisher.put_r2_object(
+                key=manifest_key,
+                body=manifest_snapshot,
+                content_type="application/json; charset=utf-8",
+                cache_control="public, max-age=60, s-maxage=60, stale-while-revalidate=120",
+                config=r2_cfg,
+            )
+            if status not in (200, 201):
+                print(f"[v3-sync] WARN: failed flushing manifest to R2 (status={status})", file=sys.stderr, flush=True)
+
+        if do_state:
+            for retry in range(3):
+                try:
+                    blob = bucket.blob(state_blob_path)
+                    if blob.exists():
+                        blob.reload()
+                        existing = json.loads(blob.download_as_text())
+                        if isinstance(existing, dict) and isinstance(existing.get("rejected"), dict):
+                            merged_rej = dict(existing["rejected"])
+                            merged_rej.update(rejected_map)
+                            payload_str = json.dumps({"version": 3, "rejected": merged_rej}, separators=(",", ":"))
+                        else:
+                            payload_str = state_snapshot
+                        blob.upload_from_string(
+                            payload_str,
+                            content_type="application/json; charset=utf-8",
+                            if_generation_match=blob.generation,
+                        )
+                    else:
+                        blob.upload_from_string(
+                            state_snapshot,
+                            content_type="application/json; charset=utf-8",
+                            if_generation_match=0,
+                        )
+                    break
+                except Exception as exc:
+                    if retry == 2:
+                        print(f"[v3-sync] WARN: GCS _state flush failed: {exc}", file=sys.stderr, flush=True)
+                    else:
+                        time.sleep(0.5)
+
+    def _on_signal(signum: int, _frame: Any) -> None:
+        print(f"[v3-sync] Received signal {signum} — stopping gracefully and flushing state...", flush=True)
+        stop_event.set()
+
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, _on_signal)
+        signal.signal(signal.SIGINT, _on_signal)
+
+    def _process_item(
+        item: tuple[tuple[int, int, str, str], dict[str, Any], dict[str, Any], str, list[str], str],
+    ) -> tuple[str, str]:
+        nonlocal dirty_manifest, dirty_state
+        if stop_event.is_set():
+            return ("skipped", item[1]["id"])
+        if args.max_runtime_sec > 0 and (time.monotonic() - started_monotonic) >= args.max_runtime_sec:
+            stop_event.set()
+            return ("budget_stopped", f"{item[1]['id']}: runtime cap reached")
+
+        _, b, rec, rkey, roman_lines, lyrics_hash = item
+        bid = b["id"]
+        audio_url = str(rec.get("externalUrl") or "").strip()
+        asr_blob_path = f"sync-asr/{rkey}.json"
+        tmp_audio: Path | None = None
+        used_asr_cache = False
+
+        try:
+            words: list[dict[str, Any]] | None = None
+            actual_duration = 0.0
+            asr_blob = bucket.blob(asr_blob_path)
+            if not args.force_asr and asr_blob.exists():
+                try:
+                    cached_asr = json.loads(asr_blob.download_as_text())
+                    if isinstance(cached_asr, dict) and isinstance(cached_asr.get("words"), list):
+                        words = cached_asr["words"]
+                        actual_duration = float(cached_asr.get("durationSec") or 0.0)
+                        used_asr_cache = True
+                except Exception:
+                    words = None
+
+            reserved_here = 0.0
+            if words is None:
+                audio_bytes, mime_type, ext = lyric_sync_v3.download_validated_audio(audio_url)
+                with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tf:
+                    tf.write(audio_bytes)
+                    tmp_audio = Path(tf.name)
+                actual_duration = measure_audio_duration_sec(tmp_audio)
+                if (
+                    actual_duration < lyric_sync_v3.MIN_AUDIO_DURATION_SEC
+                    or actual_duration > lyric_sync_v3.MAX_AUDIO_DURATION_SEC
+                ):
+                    with state_lock:
+                        rejected_map[f"{bid}:{rkey}"] = {
+                            "lyricsHash": lyrics_hash,
+                            "alignerVersion": lyric_sync_v3.ALIGNER_VERSION,
+                            "reason": f"duration_out_of_bounds_{actual_duration:.1f}s",
+                            "permanent": True,
+                            "attempts": 1,
+                            "lastAt": datetime.now(timezone.utc).isoformat(),
+                        }
+                        dirty_state = True
+                    return ("quarantined", f"{bid}:{rkey} duration={actual_duration:.1f}s")
+
+                est_cad = lyric_sync_v3.compute_transcribe_cost_cad(
+                    None,
+                    duration_sec=actual_duration,
+                    usd_to_cad=args.usd_to_cad,
+                )
+                est_mins = actual_duration / 60.0
+                with state_lock:
+                    if (
+                        args.max_budget_cad > 0
+                        and budget_state["spent_cad"] + budget_state["reserved_cad"] + est_cad > args.max_budget_cad
+                    ):
+                        stop_event.set()
+                        return ("budget_stopped", f"{bid}:{rkey} budget cap (${args.max_budget_cad:.2f} CAD)")
+                    if (
+                        args.max_audio_minutes > 0
+                        and budget_state["audio_minutes"] + est_mins > args.max_audio_minutes
+                    ):
+                        stop_event.set()
+                        return ("budget_stopped", f"{bid}:{rkey} audio-minutes cap ({args.max_audio_minutes:.1f}m)")
+                    budget_state["reserved_cad"] += est_cad
+                    budget_state["audio_minutes"] += est_mins
+                    reserved_here = est_cad
+
+                words, usage, full_text = lyric_sync_v3.call_gemini_transcribe_words(
+                    audio_bytes=audio_bytes,
+                    mime_type=mime_type,
+                    api_key=api_key,
+                )
+                actual_cad = lyric_sync_v3.compute_transcribe_cost_cad(
+                    usage,
+                    duration_sec=actual_duration,
+                    usd_to_cad=args.usd_to_cad,
+                )
+                with state_lock:
+                    budget_state["reserved_cad"] = max(0.0, budget_state["reserved_cad"] - reserved_here)
+                    budget_state["spent_cad"] += actual_cad
+                    budget_state["quota_hits"] = 0
+
+                # Save raw ASR words to private GCS so future lyric edits re-align at $0.00 AI cost
+                try:
+                    asr_blob.upload_from_string(
+                        json.dumps(
+                            {
+                                "recordingKey": rkey,
+                                "durationSec": round(actual_duration, 2),
+                                "model": lyric_sync_v3.GEMINI_TRANSCRIBE_MODEL,
+                                "usage": usage,
+                                "fullText": full_text,
+                                "words": words,
+                                "createdAt": datetime.now(timezone.utc).isoformat(),
+                            },
+                            separators=(",", ":"),
+                            ensure_ascii=False,
+                        ),
+                        content_type="application/json; charset=utf-8",
+                    )
+                except Exception as cache_exc:
+                    print(f"[v3-sync] WARN: failed caching ASR {rkey}: {cache_exc}", file=sys.stderr, flush=True)
+
+            spans, diag = lyric_sync_v3.align_words_to_bhajan_lines(
+                words or [],
+                roman_lines,
+                actual_duration,
+            )
+            if not spans:
+                with state_lock:
+                    prev_rej = rejected_map.get(f"{bid}:{rkey}") or {}
+                    attempts = int(prev_rej.get("attempts") or 0) + 1
+                    rejected_map[f"{bid}:{rkey}"] = {
+                        "lyricsHash": lyrics_hash,
+                        "alignerVersion": lyric_sync_v3.ALIGNER_VERSION,
+                        "reason": str(diag.get("reason") or "alignment_failed"),
+                        "coverage": diag.get("coverage"),
+                        "meanScore": diag.get("meanScore"),
+                        "permanent": attempts >= 2,
+                        "attempts": attempts,
+                        "lastAt": datetime.now(timezone.utc).isoformat(),
+                    }
+                    dirty_state = True
+                return ("quarantined", f"{bid}:{rkey} ({diag.get('reason')})")
+
+            timeline = lyric_sync_v3.build_v3_timeline_payload(
+                bhajan_id=bid,
+                recording_id=str(rec.get("id") or rkey),
+                recording_key=rkey,
+                lyrics_hash=lyrics_hash,
+                line_count=len(roman_lines),
+                duration_sec=actual_duration,
+                spans=spans,
+                confidence=float(diag.get("meanScore") or 0.0),
+            )
+            obj_key = f"sync/v3/{bid}/{rkey}.{lyrics_hash}.json"
+            put_status = r2_publisher.put_r2_object(
+                key=obj_key,
+                body=json.dumps(timeline, separators=(",", ":")).encode("utf-8"),
+                content_type="application/json; charset=utf-8",
+                cache_control=r2_publisher.IMMUTABLE_CC,
+                config=r2_cfg,
+            )
+            if put_status not in (200, 201):
+                raise RuntimeError(f"R2 PUT failed with HTTP {put_status} for {obj_key}")
+
+            old_hash_to_delete: str | None = None
+            with state_lock:
+                bhajan_map = manifest_entries.setdefault(bid, {})
+                prev_entry = bhajan_map.get(rkey)
+                if isinstance(prev_entry, dict) and prev_entry.get("h") and prev_entry.get("h") != lyrics_hash:
+                    old_hash_to_delete = str(prev_entry["h"])
+                bhajan_map[rkey] = {"h": lyrics_hash, "d": round(actual_duration, 2)}
+                rejected_map.pop(f"{bid}:{rkey}", None)
+                dirty_manifest = True
+                dirty_state = True
+
+            if old_hash_to_delete:
+                r2_publisher.delete_r2_object(f"sync/v3/{bid}/{rkey}.{old_hash_to_delete}.json", r2_cfg)
+
+            tag = "CACHE" if used_asr_cache else "ASR"
+            return (
+                "asr_cached_ok" if used_asr_cache else "ok",
+                f"[{tag}] {bid}:{rkey} ({len(spans)} spans, cov={diag['coverage']}, score={diag['meanScore']}, dur={actual_duration:.1f}s)",
+            )
+        except Exception as exc:
+            if not used_asr_cache and reserved_here > 0:
+                with state_lock:
+                    budget_state["reserved_cad"] = max(0.0, budget_state["reserved_cad"] - reserved_here)
+            if _is_quota_or_spend_error(exc):
+                with state_lock:
+                    budget_state["quota_hits"] += 1
+                    if budget_state["quota_hits"] >= 3 or "spending cap" in str(exc).lower():
+                        stop_event.set()
+                return ("quota", f"{bid}:{rkey}: {str(exc)[:180]}")
+            return ("failed", f"{bid}:{rkey}: {str(exc)[:180]}")
+        finally:
+            if tmp_audio is not None:
+                tmp_audio.unlink(missing_ok=True)
+
+    try:
+        if work_items:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+                futs = [pool.submit(_process_item, it) for it in work_items]
+                for idx, fut in enumerate(concurrent.futures.as_completed(futs), 1):
+                    status, detail = fut.result()
+                    if status in stats:
+                        stats[status] += 1
+                    elif status == "quota":
+                        stats["quota_stopped"] += 1
+                    if status in ("ok", "asr_cached_ok"):
+                        print(f"[v3-sync] {detail}", flush=True)
+                    elif status in ("quota", "failed", "quarantined", "budget_stopped"):
+                        print(f"[v3-sync] {status.upper()} {detail}", file=sys.stderr, flush=True)
+                    if idx % 10 == 0 or idx == len(work_items):
+                        _flush_checkpoint()
+                        print(
+                            f"[v3-sync] Progress {idx}/{len(work_items)} | stats={stats} | "
+                            f"spent=${budget_state['spent_cad']:.4f} CAD | audio={budget_state['audio_minutes']:.1f}m",
+                            flush=True,
+                        )
+        else:
+            _flush_checkpoint(force_flush=True)
+    finally:
+        _flush_checkpoint(force_flush=True)
+
+    print(
+        f"[v3-sync] Done! stats={stats} | spent=${budget_state['spent_cad']:.4f} CAD | audio={budget_state['audio_minutes']:.1f}m",
+        flush=True,
+    )
+    if (stats["ok"] + stats["asr_cached_ok"] + pruned_count) > 0 or len(work_items) == 0:
+        return 0
+    if stats["budget_stopped"] > 0 or stats["quota_stopped"] > 0:
+        return 0
+    return 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Refrain-aware, MM:SS-safe Sai bhajan lyric aligner")
     parser.add_argument("--bhajan-id", default="", help="Single bhajan ID to align")
     parser.add_argument("--batch", action="store_true", help="Run resumable batch alignment from Firestore")
-    parser.add_argument("--scope", choices=("sssmc", "sairhythms", "all"), default="sssmc")
+    parser.add_argument("--v3", action="store_true", help="Use Lyric Sync v3 (gemini-transcribe-1 + R2 manifest + GCS ASR cache)")
+    parser.add_argument("--scope", choices=("sssmc", "sairhythms", "all"), default="all")
+    parser.add_argument("--bhajan-ids", default="", help="Optional comma-separated bhajan IDs for targeted pilot runs")
+    parser.add_argument("--all-recordings", action="store_true", help="Align all direct recordings per bhajan instead of only default")
     parser.add_argument("--limit", type=int, default=400)
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--max-budget-cad", type=float, default=10.0, help="Hard CAD spend cap per run (0 disables)")
+    parser.add_argument("--max-audio-minutes", type=float, default=0.0, help="Hard audio minutes cap per run (0 disables)")
+    parser.add_argument("--max-runtime-sec", type=int, default=6300, help="Soft wall-clock deadline in seconds")
+    parser.add_argument("--usd-to-cad", type=float, default=1.40)
+    parser.add_argument("--api-key-env", default="GEMINI_API_KEY", help="Env var holding Gemini API key")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--force-asr", action="store_true", help="Bypass GCS raw ASR cache")
     parser.add_argument("--service-tier", choices=("", "flex", "priority"), default="flex")
-    parser.add_argument("--force", action="store_true", help="Re-align even if sync/{id}.json already exists")
+    parser.add_argument("--force", action="store_true", help="Re-align even if already in manifest")
     parser.add_argument("--out", default="")
-    parser.add_argument("--upload", action="store_true", help="Upload sync/{id}.json to GCS & update Firestore")
+    parser.add_argument("--upload", action="store_true", help="Upload sync JSON & update manifest/Firestore")
     args = parser.parse_args()
 
     repo = Path(__file__).resolve().parents[2]
     load_env_file(repo / "apps" / "web" / ".env.local")
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY missing")
+    api_key = os.environ.get(args.api_key_env, "").strip() or os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key and not args.dry_run:
+        raise RuntimeError(f"{args.api_key_env} / GEMINI_API_KEY missing")
 
     if args.batch:
+        if args.v3 or not args.out:
+            return run_v3_batch(args, api_key)
         return run_batch(args, api_key)
 
     if not args.bhajan_id:

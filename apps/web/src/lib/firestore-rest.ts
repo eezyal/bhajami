@@ -76,6 +76,16 @@ export interface CloudApprovedOverride {
   relatedLanguageVersions?: RelatedLanguageVersion[];
   metadataSource?: Bhajan['metadataSource'];
   trackType?: TrackType;
+  practiceAudioUrl?: string | null;
+  practiceAudioR2Key?: string | null;
+  practiceAudioSource?: string | null;
+  practiceAudioRecordingId?: string | null;
+  hasLyricSync?: boolean;
+  lyricSyncUrl?: string | null;
+  moodTags?: Bhajan['moodTags'];
+  timeOfDay?: Bhajan['timeOfDay'];
+  difficultyLevel?: Bhajan['difficultyLevel'];
+  difficultyScore?: Bhajan['difficultyScore'];
   bhajamiOverride?: boolean;
   bhajamiNewBhajan?: boolean;
   isNewBhajan?: boolean;
@@ -704,6 +714,28 @@ export function parseBhajanRecord(bhajanId: string, fields: Record<string, unkno
       ? (fields.slugAliases as string[])
       : undefined,
     relatedLanguageVersions: parseRelatedLanguageVersions(fields.relatedLanguageVersions),
+    practiceAudioUrl:
+      typeof fields.practiceAudioUrl === 'string' ? fields.practiceAudioUrl : undefined,
+    practiceAudioR2Key:
+      typeof fields.practiceAudioR2Key === 'string' ? fields.practiceAudioR2Key : undefined,
+    practiceAudioSource:
+      typeof fields.practiceAudioSource === 'string' ? fields.practiceAudioSource : undefined,
+    practiceAudioRecordingId:
+      typeof fields.practiceAudioRecordingId === 'string'
+        ? fields.practiceAudioRecordingId
+        : undefined,
+    hasLyricSync: fields.hasLyricSync === true ? true : undefined,
+    lyricSyncUrl: typeof fields.lyricSyncUrl === 'string' ? fields.lyricSyncUrl : undefined,
+    moodTags: Array.isArray(fields.moodTags) ? (fields.moodTags as Bhajan['moodTags']) : undefined,
+    timeOfDay: typeof fields.timeOfDay === 'string' ? (fields.timeOfDay as Bhajan['timeOfDay']) : undefined,
+    difficultyLevel:
+      typeof fields.difficultyLevel === 'string'
+        ? (fields.difficultyLevel as Bhajan['difficultyLevel'])
+        : undefined,
+    difficultyScore:
+      typeof fields.difficultyScore === 'number' && Number.isFinite(fields.difficultyScore)
+        ? fields.difficultyScore
+        : undefined,
     bhajamiOverride: fields.bhajamiOverride === true ? true : undefined,
     bhajamiNewBhajan: fields.bhajamiNewBhajan === true ? true : undefined,
     createdAt: typeof fields.createdAt === 'string' ? fields.createdAt : undefined,
@@ -803,6 +835,28 @@ function parseOverrideFromFields(
         ? (fields.metadataSource as Bhajan['metadataSource'])
         : undefined,
     trackType: parseTrackType(fields.trackType),
+    practiceAudioUrl:
+      typeof fields.practiceAudioUrl === 'string' ? fields.practiceAudioUrl : undefined,
+    practiceAudioR2Key:
+      typeof fields.practiceAudioR2Key === 'string' ? fields.practiceAudioR2Key : undefined,
+    practiceAudioSource:
+      typeof fields.practiceAudioSource === 'string' ? fields.practiceAudioSource : undefined,
+    practiceAudioRecordingId:
+      typeof fields.practiceAudioRecordingId === 'string'
+        ? fields.practiceAudioRecordingId
+        : undefined,
+    hasLyricSync: fields.hasLyricSync === true ? true : undefined,
+    lyricSyncUrl: typeof fields.lyricSyncUrl === 'string' ? fields.lyricSyncUrl : undefined,
+    moodTags: Array.isArray(fields.moodTags) ? (fields.moodTags as Bhajan['moodTags']) : undefined,
+    timeOfDay: typeof fields.timeOfDay === 'string' ? (fields.timeOfDay as Bhajan['timeOfDay']) : undefined,
+    difficultyLevel:
+      typeof fields.difficultyLevel === 'string'
+        ? (fields.difficultyLevel as Bhajan['difficultyLevel'])
+        : undefined,
+    difficultyScore:
+      typeof fields.difficultyScore === 'number' && Number.isFinite(fields.difficultyScore)
+        ? fields.difficultyScore
+        : undefined,
     bhajamiOverride: typeof fields.bhajamiOverride === 'boolean' ? fields.bhajamiOverride : undefined,
     isNewBhajan: fields.bhajamiNewBhajan === true ? true : undefined,
     bhajamiNewBhajan: fields.bhajamiNewBhajan === true ? true : undefined,
