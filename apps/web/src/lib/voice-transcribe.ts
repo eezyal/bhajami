@@ -2,14 +2,18 @@ import { getCatalogIndex } from './catalog-store';
 import { logEvent } from './logger';
 
 export const DEFAULT_VOICE_MODEL_CHAIN = [
+  'gemini-transcribe-1',
   'gemini-3.5-flash-lite',
   'gemini-4-hydrogen',
 ] as const;
 
+export const MAX_TRANSCRIBE_CUSTOM_VOCAB = 1_000;
 export const DEFAULT_VOICE_AI_DAILY_CAP = 5_000;
 export const MAX_VOICE_AUDIO_BYTES = 260 * 1024;
 export const MIN_VOICE_AUDIO_BYTES = 512;
 const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1/interactions';
+const GEMINI_TRANSCRIBE_INTERACTIONS_URL =
+  'https://generativelanguage.googleapis.com/v1beta/interactions';
 const GEMINI_API_REVISION = '2026-05-20';
 const CLOUDFLARE_WHISPER_MODEL = '@cf/openai/whisper-large-v3-turbo';
 const GROQ_TRANSCRIBE_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
@@ -71,9 +75,109 @@ const FALLBACK_DOMAIN_HINTS: { deities: string[]; ragas: string[] } = {
   ],
 };
 
+export interface VoiceDomainHints {
+  deities: string[];
+  ragas: string[];
+  customVocabulary?: string[];
+}
+
+const TRANSCRIBE_VOCAB_STOPWORDS = new Set([
+  'the',
+  'and',
+  'for',
+  'with',
+  'from',
+  'that',
+  'this',
+  'into',
+  'your',
+  'must',
+  'listen',
+  'popular',
+  'melodious',
+  'radio',
+  'songs',
+  'song',
+  'volume',
+  'part',
+  'best',
+  'most',
+  'more',
+  'very',
+  'have',
+  'been',
+  'will',
+  'about',
+  'there',
+  'their',
+  'what',
+  'when',
+  'where',
+  'which',
+  'while',
+  'within',
+  'without',
+  'every',
+  'always',
+  'never',
+  'forever',
+  'upon',
+  'through',
+  'under',
+  'over',
+  'here',
+  'come',
+  'follow',
+  'call',
+  'light',
+  'love',
+  'lord',
+  'mother',
+  'father',
+  'sweet',
+  'divine',
+  'sacred',
+  'holy',
+  'sing',
+  'play',
+]);
+
+const CORE_DEVOTIONAL_VOCAB_ANCHORS = [
+  'Sai',
+  'Sathya',
+  'Bhajan',
+  'Bhajans',
+  'Raga',
+  'Aarti',
+  'Mangala',
+  'Manasa',
+  'Bhajare',
+  'Charanam',
+  'Akhilanda',
+  'Brahmanda',
+  'Govinda',
+  'Gopala',
+  'Vinayaka',
+  'Lambodhara',
+  'Vighneshwara',
+  'Nataraja',
+  'Narayana',
+  'Shambho',
+  'Vitthala',
+  'Panduranga',
+  'Jagadisha',
+  'Subrahmanya',
+  'Sairam',
+  'Parameshwara',
+  'Kasturi',
+  'Tilakam',
+  'Soham',
+  'Dhyan',
+];
+
 let cachedDomainHints: {
   expiresAt: number;
-  hints: { deities: string[]; ragas: string[] };
+  hints: VoiceDomainHints;
 } | null = null;
 
 type VoiceProviderId = 'gemini' | 'cloudflare' | 'groq' | 'sarvam';
@@ -338,7 +442,89 @@ export function resolveVoiceModelChain(override?: string): string[] {
   return out;
 }
 
-async function getVoiceDomainPromptHints(): Promise<{ deities: string[]; ragas: string[] }> {
+export function buildVoiceCustomVocabulary(
+  entries: ReadonlyArray<{ title?: string | null; deity?: string | null; ragaName?: string | null }>,
+  fallbackHints: { deities: readonly string[]; ragas: readonly string[] } = FALLBACK_DOMAIN_HINTS,
+  maxTerms = MAX_TRANSCRIBE_CUSTOM_VOCAB,
+): string[] {
+  const limit = Math.max(1, Math.min(MAX_TRANSCRIBE_CUSTOM_VOCAB, Math.floor(maxTerms)));
+  const seen = new Set<string>();
+  const vocab: string[] = [];
+
+  const pushTerm = (raw: string | null | undefined) => {
+    if (vocab.length >= limit) return;
+    const clean = String(raw || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!clean || clean.length < 2 || clean.length > 64) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    vocab.push(clean);
+  };
+
+  // 1. Deities & core devotional anchors first
+  const deityCounts = new Map<string, number>();
+  const ragaCounts = new Map<string, number>();
+  const titleWordCounts = new Map<string, { display: string; count: number }>();
+
+  for (const entry of entries) {
+    const deity = entry.deity?.trim();
+    if (deity) {
+      deityCounts.set(deity, (deityCounts.get(deity) ?? 0) + 1);
+    }
+    const raga = entry.ragaName?.trim();
+    if (raga && raga.toLowerCase() !== 'unspecified') {
+      ragaCounts.set(raga, (ragaCounts.get(raga) ?? 0) + 1);
+    }
+    const title = entry.title?.trim();
+    if (title) {
+      const tokens = title.split(/[^A-Za-z]+/).filter(Boolean);
+      for (const tok of tokens) {
+        if (tok.length < 4 || tok.length > 32) continue;
+        const lower = tok.toLowerCase();
+        if (TRANSCRIBE_VOCAB_STOPWORDS.has(lower)) continue;
+        const prev = titleWordCounts.get(lower);
+        if (prev) {
+          prev.count += 1;
+        } else {
+          titleWordCounts.set(lower, { display: tok, count: 1 });
+        }
+      }
+    }
+  }
+
+  for (const [deity] of Array.from(deityCounts.entries()).sort((a, b) => b[1] - a[1])) {
+    pushTerm(deity);
+  }
+  for (const deity of fallbackHints.deities) {
+    pushTerm(deity);
+  }
+  for (const anchor of CORE_DEVOTIONAL_VOCAB_ANCHORS) {
+    pushTerm(anchor);
+  }
+
+  // 2. All catalog ragas (typically ~250 unique ragas)
+  for (const [raga] of Array.from(ragaCounts.entries()).sort((a, b) => b[1] - a[1])) {
+    pushTerm(raga);
+  }
+  for (const raga of fallbackHints.ragas) {
+    pushTerm(raga);
+  }
+
+  // 3. Fill remaining budget up to 1,000 terms with top distinct Sanskrit/Indic bhajan words
+  const sortedWords = Array.from(titleWordCounts.values()).sort(
+    (a, b) => b.count - a.count || b.display.length - a.display.length,
+  );
+  for (const item of sortedWords) {
+    if (vocab.length >= limit) break;
+    pushTerm(item.display);
+  }
+
+  return vocab;
+}
+
+async function getVoiceDomainPromptHints(): Promise<VoiceDomainHints> {
   const now = Date.now();
   if (cachedDomainHints && cachedDomainHints.expiresAt > now) {
     return cachedDomainHints.hints;
@@ -368,15 +554,20 @@ async function getVoiceDomainPromptHints(): Promise<{ deities: string[]; ragas: 
       .sort((a, b) => b[1] - a[1])
       .slice(0, 80)
       .map(([name]) => name);
+    const customVocabulary = buildVoiceCustomVocabulary(catalog.entries, FALLBACK_DOMAIN_HINTS);
 
-    const hints = {
+    const hints: VoiceDomainHints = {
       deities: deities.length > 0 ? deities : FALLBACK_DOMAIN_HINTS.deities,
       ragas: ragas.length > 0 ? ragas : FALLBACK_DOMAIN_HINTS.ragas,
+      customVocabulary,
     };
     cachedDomainHints = { expiresAt: now + DOMAIN_HINTS_TTL_MS, hints };
     return hints;
   } catch {
-    return FALLBACK_DOMAIN_HINTS;
+    return {
+      ...FALLBACK_DOMAIN_HINTS,
+      customVocabulary: buildVoiceCustomVocabulary([], FALLBACK_DOMAIN_HINTS),
+    };
   }
 }
 
@@ -509,6 +700,85 @@ function resolveVoiceGenerationConfig(
     config.thinking_level = isFlashLite ? 'minimal' : 'low';
   }
   return config;
+}
+
+function isGeminiTranscribeModel(model: string): boolean {
+  return model.toLowerCase().includes('transcribe');
+}
+
+function normalizeGeminiTranscribeMimeType(mimeType: string): string {
+  // Gemini Transcribe 1 lists audio/m4a (not audio/mp4) for AAC/MP4 recordings from iOS Safari
+  if (mimeType === 'audio/mp4') return 'audio/m4a';
+  return mimeType;
+}
+
+async function callGeminiTranscribeInteraction(params: {
+  fetchFn: typeof fetch;
+  apiKey: string;
+  model: string;
+  audioBase64: string;
+  mimeType: string;
+  customVocabulary?: string[];
+  timeoutMs: number;
+}): Promise<{ ok: true; body: unknown } | { ok: false; status: number; detail?: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs);
+
+  const transcriptionConfig: Record<string, unknown> = {
+    language_codes: [],
+    mode: { type: 'verbatim' },
+  };
+  if (params.customVocabulary && params.customVocabulary.length > 0) {
+    transcriptionConfig.custom_vocabulary = params.customVocabulary.slice(
+      0,
+      MAX_TRANSCRIBE_CUSTOM_VOCAB,
+    );
+  }
+
+  try {
+    const res = await params.fetchFn(GEMINI_TRANSCRIBE_INTERACTIONS_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': params.apiKey,
+      },
+      body: JSON.stringify({
+        model: params.model,
+        store: false,
+        input: [
+          {
+            type: 'audio',
+            data: params.audioBase64,
+            mime_type: normalizeGeminiTranscribeMimeType(params.mimeType),
+          },
+        ],
+        generation_config: {
+          transcription_config: transcriptionConfig,
+        },
+      }),
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      let detail = '';
+      try {
+        detail = (await res.text()).replace(/\s+/g, ' ').trim().slice(0, 240);
+      } catch {
+        detail = '';
+      }
+      return { ok: false, status: res.status, detail };
+    }
+    const body = (await res.json()) as unknown;
+    return { ok: true, body };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      detail: err instanceof Error ? err.message.slice(0, 240) : '',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function callGeminiVoiceInteraction(params: {
@@ -860,7 +1130,7 @@ export async function transcribeVoiceAudio(params: {
   modelOverride?: string;
   dailyCap?: number;
   fetchImpl?: typeof fetch;
-  domainHints?: { deities: string[]; ragas: string[] };
+  domainHints?: VoiceDomainHints;
 }): Promise<VoiceTranscribeResult> {
   const cleanMime = normalizeAudioMimeType(params.mimeType);
   if (!cleanMime) {
@@ -946,31 +1216,56 @@ export async function transcribeVoiceAudio(params: {
   for (const provider of activeProviders) {
     if (provider === 'gemini') {
       const prompt = buildVoiceTranscribePrompt(hints, params.langHint);
+      const customVocabulary =
+        hints.customVocabulary && hints.customVocabulary.length > 0
+          ? hints.customVocabulary
+          : buildVoiceCustomVocabulary([], hints);
       const models = resolveVoiceModelChain(params.modelOverride);
 
       for (const model of models) {
-        let attempt = await callGeminiVoiceInteraction({
-          fetchFn,
-          apiKey: providers.geminiKey,
-          model,
-          audioBase64: base64Clean,
-          mimeType: cleanMime,
-          prompt,
-          includeThinkingLevel: true,
-          timeoutMs: REQUEST_TIMEOUT_MS,
-        });
+        const useTranscribeApi = isGeminiTranscribeModel(model);
+        let attempt = useTranscribeApi
+          ? await callGeminiTranscribeInteraction({
+              fetchFn,
+              apiKey: providers.geminiKey,
+              model,
+              audioBase64: base64Clean,
+              mimeType: cleanMime,
+              customVocabulary,
+              timeoutMs: REQUEST_TIMEOUT_MS,
+            })
+          : await callGeminiVoiceInteraction({
+              fetchFn,
+              apiKey: providers.geminiKey,
+              model,
+              audioBase64: base64Clean,
+              mimeType: cleanMime,
+              prompt,
+              includeThinkingLevel: true,
+              timeoutMs: REQUEST_TIMEOUT_MS,
+            });
 
         if (!attempt.ok && attempt.status === 400) {
-          attempt = await callGeminiVoiceInteraction({
-            fetchFn,
-            apiKey: providers.geminiKey,
-            model,
-            audioBase64: base64Clean,
-            mimeType: cleanMime,
-            prompt,
-            includeThinkingLevel: false,
-            timeoutMs: REQUEST_TIMEOUT_MS,
-          });
+          attempt = useTranscribeApi
+            ? await callGeminiTranscribeInteraction({
+                fetchFn,
+                apiKey: providers.geminiKey,
+                model,
+                audioBase64: base64Clean,
+                mimeType: cleanMime,
+                customVocabulary: undefined,
+                timeoutMs: REQUEST_TIMEOUT_MS,
+              })
+            : await callGeminiVoiceInteraction({
+                fetchFn,
+                apiKey: providers.geminiKey,
+                model,
+                audioBase64: base64Clean,
+                mimeType: cleanMime,
+                prompt,
+                includeThinkingLevel: false,
+                timeoutMs: REQUEST_TIMEOUT_MS,
+              });
         }
 
         if (!attempt.ok) {
@@ -996,6 +1291,15 @@ export async function transcribeVoiceAudio(params: {
 
         providerCooldowns.delete('gemini');
         const rawText = extractInteractionOutputText(attempt.body);
+        if (useTranscribeApi) {
+          const transcript = sanitizeWhisperTranscript(rawText);
+          return {
+            ok: true,
+            transcript,
+            alternates: [],
+            modelUsed: model,
+          };
+        }
         const parsed = parseVoiceTranscribeJson(rawText);
         return {
           ok: true,

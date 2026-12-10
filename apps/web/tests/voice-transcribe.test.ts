@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildVoiceCustomVocabulary,
   DEFAULT_VOICE_MODEL_CHAIN,
   getVoiceAiAvailability,
+  MAX_TRANSCRIBE_CUSTOM_VOCAB,
   normalizeAudioMimeType,
   parseVoiceTranscribeJson,
   resetVoiceDailyCapForTests,
@@ -47,33 +49,67 @@ test('parseVoiceTranscribeJson handles JSON, markdown fences, and short plain te
 test('resolveVoiceModelChain puts override first and deduplicates defaults', () => {
   assert.deepEqual(resolveVoiceModelChain('gemini-4-hydrogen'), [
     'gemini-4-hydrogen',
+    'gemini-transcribe-1',
     'gemini-3.5-flash-lite',
   ]);
   assert.deepEqual(resolveVoiceModelChain(''), [...DEFAULT_VOICE_MODEL_CHAIN]);
 });
 
-test('transcribeVoiceAudio succeeds on primary model and sends inline base64 audio', async () => {
+test('buildVoiceCustomVocabulary includes deities, ragas, and distinctive Sanskrit words up to 1000 terms', () => {
+  const vocab = buildVoiceCustomVocabulary(
+    [
+      {
+        title: 'Akhilanda Koti Brahmanda Sai',
+        deity: 'Sai',
+        ragaName: 'Charukesi',
+      },
+      {
+        title: '5 Must Listen Shankarabharanam Songs',
+        deity: 'Shiva',
+        ragaName: 'Shankarabharanam',
+      },
+    ],
+    { deities: ['Ganesha'], ragas: ['Mohanam'] },
+  );
+  assert.ok(vocab.length <= MAX_TRANSCRIBE_CUSTOM_VOCAB);
+  assert.ok(vocab.includes('Sai'));
+  assert.ok(vocab.includes('Charukesi'));
+  assert.ok(vocab.includes('Shankarabharanam'));
+  assert.ok(vocab.includes('Akhilanda'));
+  assert.ok(vocab.includes('Brahmanda'));
+  assert.equal(vocab.includes('Listen'), false);
+  assert.equal(vocab.includes('Songs'), false);
+});
+
+test('transcribeVoiceAudio succeeds on primary gemini-transcribe-1 with custom_vocabulary and verbatim mode', async () => {
   resetVoiceDailyCapForTests();
   let capturedUrl = '';
   let capturedModel = '';
   let capturedInputType = '';
   let capturedMime = '';
+  let capturedVocab: string[] = [];
+  let capturedModeType = '';
 
   const mockFetch: typeof fetch = async (input, init) => {
     capturedUrl = String(input);
     const body = JSON.parse(String(init?.body ?? '{}')) as {
       model?: string;
-      input?: Array<{
-        type?: string;
-        content?: Array<{ type?: string; mime_type?: string }>;
-      }>;
+      input?: Array<{ type?: string; mime_type?: string }>;
+      generation_config?: {
+        transcription_config?: {
+          custom_vocabulary?: string[];
+          mode?: { type?: string };
+        };
+      };
     };
     capturedModel = body.model ?? '';
     capturedInputType = body.input?.[0]?.type ?? '';
-    capturedMime = body.input?.[0]?.content?.[0]?.mime_type ?? '';
+    capturedMime = body.input?.[0]?.mime_type ?? '';
+    capturedVocab = body.generation_config?.transcription_config?.custom_vocabulary ?? [];
+    capturedModeType = body.generation_config?.transcription_config?.mode?.type ?? '';
     return new Response(
       JSON.stringify({
-        output_text: '{"transcript":"Play Nataraja","alternates":["Play Nataraja bhajan"]}',
+        output_text: 'Play Akhilanda Koti Brahmanda Sai.',
       }),
       { status: 200, headers: { 'Content-Type': 'application/json' } },
     );
@@ -81,25 +117,31 @@ test('transcribeVoiceAudio succeeds on primary model and sends inline base64 aud
 
   const res = await transcribeVoiceAudio({
     audioBase64: VALID_SAMPLE_BASE64,
-    mimeType: 'audio/webm;codecs=opus',
+    mimeType: 'audio/mp4;codecs=mp4a.40.2',
     apiKey: 'test-key',
-    domainHints: { deities: ['Shiva'], ragas: ['Charukesi'] },
+    domainHints: {
+      deities: ['Shiva'],
+      ragas: ['Charukesi'],
+      customVocabulary: ['Charukesi', 'Akhilanda', 'Brahmanda'],
+    },
     fetchImpl: mockFetch,
   });
 
-  assert.equal(capturedUrl, 'https://generativelanguage.googleapis.com/v1/interactions');
-  assert.equal(capturedModel, 'gemini-3.5-flash-lite');
-  assert.equal(capturedInputType, 'user_input');
-  assert.equal(capturedMime, 'audio/webm');
+  assert.equal(capturedUrl, 'https://generativelanguage.googleapis.com/v1beta/interactions');
+  assert.equal(capturedModel, 'gemini-transcribe-1');
+  assert.equal(capturedInputType, 'audio');
+  assert.equal(capturedMime, 'audio/m4a');
+  assert.equal(capturedModeType, 'verbatim');
+  assert.deepEqual(capturedVocab, ['Charukesi', 'Akhilanda', 'Brahmanda']);
   assert.deepEqual(res, {
     ok: true,
-    transcript: 'Play Nataraja',
-    alternates: ['Play Nataraja bhajan'],
-    modelUsed: 'gemini-3.5-flash-lite',
+    transcript: 'Play Akhilanda Koti Brahmanda Sai',
+    alternates: [],
+    modelUsed: 'gemini-transcribe-1',
   });
 });
 
-test('transcribeVoiceAudio fails over from retired 404 primary model to gemini-4-hydrogen', async () => {
+test('transcribeVoiceAudio fails over from 404 gemini-transcribe-1 and flash-lite to gemini-4-hydrogen', async () => {
   resetVoiceDailyCapForTests();
   const attemptedModels: string[] = [];
 
@@ -107,7 +149,7 @@ test('transcribeVoiceAudio fails over from retired 404 primary model to gemini-4
     const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
     const model = body.model ?? '';
     attemptedModels.push(model);
-    if (model === 'gemini-3.5-flash-lite') {
+    if (model === 'gemini-transcribe-1' || model === 'gemini-3.5-flash-lite') {
       return new Response('model not found', { status: 404 });
     }
     return new Response(
@@ -131,7 +173,11 @@ test('transcribeVoiceAudio fails over from retired 404 primary model to gemini-4
     fetchImpl: mockFetch,
   });
 
-  assert.deepEqual(attemptedModels, ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']);
+  assert.deepEqual(attemptedModels, [
+    'gemini-transcribe-1',
+    'gemini-3.5-flash-lite',
+    'gemini-4-hydrogen',
+  ]);
   assert.deepEqual(res, {
     ok: true,
     transcript: 'Charukesi',
