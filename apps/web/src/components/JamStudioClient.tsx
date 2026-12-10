@@ -542,6 +542,7 @@ export function JamStudioClient({
   const [voiceInterim, setVoiceInterim] = useState('');
   const [voiceLang, setVoiceLang] = useState(DEFAULT_VOICE_RECOGNITION_LANG);
   const voiceSessionRef = useRef<VoiceCaptureSession | null>(null);
+  const voiceSessionIdRef = useRef(0);
   const [userQueue, setUserQueue] = useState<BhajanIndexEntry[]>([]);
   const [activeUserEntry, setActiveUserEntry] = useState<BhajanIndexEntry | null>(null);
   const [recentlyPlayedIds, setRecentlyPlayedIds] = useState<string[]>([]);
@@ -2968,6 +2969,7 @@ export function JamStudioClient({
   }, []);
 
   const stopVoiceListening = useCallback(() => {
+    voiceSessionIdRef.current += 1;
     voiceSessionRef.current?.abort();
     voiceSessionRef.current = null;
     setVoiceListening(false);
@@ -3159,6 +3161,7 @@ export function JamStudioClient({
   const launchBrowserVoiceSession = useCallback(
     (langOverride?: string): boolean => {
       if (!isWebSpeechSupported()) return false;
+      const sessionId = ++voiceSessionIdRef.current;
       setActiveVoiceEngine('browser');
       setVoiceInterim('');
       setVoiceListening(true);
@@ -3166,9 +3169,11 @@ export function JamStudioClient({
       const session = startWebSpeechRecognition({
         lang: langOverride ?? voiceLang,
         onInterim: (text) => {
+          if (voiceSessionIdRef.current !== sessionId) return;
           setVoiceInterim(text);
         },
         onFinal: (text, alternatives) => {
+          if (voiceSessionIdRef.current !== sessionId) return;
           voiceSessionRef.current = null;
           setVoiceListening(false);
           setVoicePhase('idle');
@@ -3176,6 +3181,7 @@ export function JamStudioClient({
           executeVoiceCommand(text, alternatives);
         },
         onError: (friendlyMessage) => {
+          if (voiceSessionIdRef.current !== sessionId) return;
           voiceSessionRef.current = null;
           setVoiceListening(false);
           setVoicePhase('idle');
@@ -3183,14 +3189,17 @@ export function JamStudioClient({
           showQueueToast(friendlyMessage);
         },
         onEnd: () => {
+          if (voiceSessionIdRef.current !== sessionId) return;
           voiceSessionRef.current = null;
           setVoiceListening(false);
           setVoicePhase('idle');
         },
       });
       if (!session) {
-        setVoiceListening(false);
-        setVoicePhase('idle');
+        if (voiceSessionIdRef.current === sessionId) {
+          setVoiceListening(false);
+          setVoicePhase('idle');
+        }
         return false;
       }
       voiceSessionRef.current = session;
@@ -3201,6 +3210,7 @@ export function JamStudioClient({
 
   const launchAiVoiceSession = useCallback((): boolean => {
     if (!isIndicAiVoiceSupported()) return false;
+    const sessionId = ++voiceSessionIdRef.current;
     setActiveVoiceEngine('ai');
     setVoiceInterim('');
     setVoiceListening(true);
@@ -3208,12 +3218,15 @@ export function JamStudioClient({
     const session = startAiVoiceRecording({
       langHint: voiceLang,
       onListening: () => {
+        if (voiceSessionIdRef.current !== sessionId) return;
         setVoicePhase('listening');
       },
       onTranscribing: () => {
+        if (voiceSessionIdRef.current !== sessionId) return;
         setVoicePhase('transcribing');
       },
       onFinal: (text, alternatives) => {
+        if (voiceSessionIdRef.current !== sessionId) return;
         aiVoiceCooldownUntilRef.current = 0;
         setAiVoicePausedReason(null);
         try {
@@ -3228,6 +3241,7 @@ export function JamStudioClient({
         executeVoiceCommand(text, alternatives);
       },
       onFallbackToBrowser: (reason, meta) => {
+        if (voiceSessionIdRef.current !== sessionId) return;
         const retrySec = Math.max(
           45,
           Math.min(
@@ -3260,6 +3274,7 @@ export function JamStudioClient({
         showQueueToast(reason);
       },
       onError: (friendlyMessage) => {
+        if (voiceSessionIdRef.current !== sessionId) return;
         voiceSessionRef.current = null;
         setVoiceListening(false);
         setVoicePhase('idle');
@@ -3267,14 +3282,17 @@ export function JamStudioClient({
         showQueueToast(friendlyMessage);
       },
       onEnd: () => {
+        if (voiceSessionIdRef.current !== sessionId) return;
         voiceSessionRef.current = null;
         setVoiceListening(false);
         setVoicePhase('idle');
       },
     });
     if (!session) {
-      setVoiceListening(false);
-      setVoicePhase('idle');
+      if (voiceSessionIdRef.current === sessionId) {
+        setVoiceListening(false);
+        setVoicePhase('idle');
+      }
       return false;
     }
     voiceSessionRef.current = session;

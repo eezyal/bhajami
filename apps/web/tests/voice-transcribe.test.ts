@@ -251,3 +251,74 @@ test('transcribeVoiceAudio short-circuits Gemini 429 spend cap and activates coo
     }
   }
 });
+
+test('transcribeVoiceAudio fails over from Gemini 429 spend cap to Cloudflare Workers AI Whisper', async () => {
+  resetVoiceDailyCapForTests();
+  resetVoiceUpstreamCooldownForTests();
+  const prevGemini = process.env.GEMINI_API_KEY;
+  const prevCfUrl = process.env.CLOUDFLARE_VOICE_WORKER_URL;
+  const prevCfSecret = process.env.VOICE_WORKER_SECRET;
+  process.env.GEMINI_API_KEY = 'gemini-key';
+  process.env.CLOUDFLARE_VOICE_WORKER_URL = 'https://voice-asr.bhajamisai.app';
+  process.env.VOICE_WORKER_SECRET = 'worker-secret';
+
+  const urlsCalled: string[] = [];
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    urlsCalled.push(url);
+    if (url.includes('generativelanguage.googleapis.com')) {
+      return new Response(
+        JSON.stringify({
+          error: { message: 'Your project has exceeded its monthly spending cap.' },
+        }),
+        { status: 429, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        transcript: 'Play Manasa Bhajare Guru Charanam',
+        modelUsed: '@cf/openai/whisper-large-v3-turbo',
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
+
+  try {
+    const first = await transcribeVoiceAudio({
+      audioBase64: VALID_SAMPLE_BASE64,
+      mimeType: 'audio/webm',
+      domainHints: { deities: ['Sai', 'Ganesha'], ragas: ['Charukesi'] },
+      fetchImpl: mockFetch,
+    });
+
+    assert.equal(first.ok, true);
+    if (first.ok) {
+      assert.equal(first.transcript, 'Play Manasa Bhajare Guru Charanam');
+      assert.equal(first.modelUsed, '@cf/openai/whisper-large-v3-turbo');
+    }
+    assert.equal(urlsCalled.length, 2);
+
+    // Availability must remain TRUE because Cloudflare Worker is healthy
+    assert.equal(getVoiceAiAvailability().available, true);
+
+    // Second call skips cooled-down Gemini and goes straight to Cloudflare Worker
+    const second = await transcribeVoiceAudio({
+      audioBase64: VALID_SAMPLE_BASE64,
+      mimeType: 'audio/webm',
+      domainHints: { deities: ['Sai'], ragas: ['Charukesi'] },
+      fetchImpl: mockFetch,
+    });
+    assert.equal(second.ok, true);
+    assert.equal(urlsCalled.length, 3);
+    assert.equal(urlsCalled[2], 'https://voice-asr.bhajamisai.app/transcribe');
+  } finally {
+    resetVoiceUpstreamCooldownForTests();
+    if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevGemini;
+    if (prevCfUrl === undefined) delete process.env.CLOUDFLARE_VOICE_WORKER_URL;
+    else process.env.CLOUDFLARE_VOICE_WORKER_URL = prevCfUrl;
+    if (prevCfSecret === undefined) delete process.env.VOICE_WORKER_SECRET;
+    else process.env.VOICE_WORKER_SECRET = prevCfSecret;
+  }
+});

@@ -1,0 +1,14 @@
+{
+  "name": "bhajami-voice-asr",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "cf build",
+    "deploy": "cf deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "latest",
+    "vite": "^7.0.0"
+  }
+}

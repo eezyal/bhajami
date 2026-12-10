@@ -258,7 +258,10 @@ export function startWebSpeechRecognition(
 
   recognition.onend = () => {
     cleanup();
-    if (!finished && !abortedByCaller && lastTranscript.trim()) {
+    if (abortedByCaller) {
+      return;
+    }
+    if (!finished && lastTranscript.trim()) {
       finished = true;
       options.onFinal(lastTranscript.trim(), lastAlternatives);
     }

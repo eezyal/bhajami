@@ -6,11 +6,16 @@ export const DEFAULT_VOICE_MODEL_CHAIN = [
   'gemini-4-hydrogen',
 ] as const;
 
-export const DEFAULT_VOICE_AI_DAILY_CAP = 2_000;
+export const DEFAULT_VOICE_AI_DAILY_CAP = 5_000;
 export const MAX_VOICE_AUDIO_BYTES = 260 * 1024;
 export const MIN_VOICE_AUDIO_BYTES = 512;
 const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1/interactions';
 const GEMINI_API_REVISION = '2026-05-20';
+const CLOUDFLARE_WHISPER_MODEL = '@cf/openai/whisper-large-v3-turbo';
+const GROQ_TRANSCRIBE_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
+const GROQ_WHISPER_MODEL = 'whisper-large-v3-turbo';
+const SARVAM_STT_URL = 'https://api.sarvam.ai/speech-to-text';
+const SARVAM_STT_MODEL = 'saaras:v4';
 const REQUEST_TIMEOUT_MS = 10_000;
 const DOMAIN_HINTS_TTL_MS = 30 * 60 * 1000;
 const SPEND_CAP_COOLDOWN_MS = 5 * 60 * 1000;
@@ -71,20 +76,121 @@ let cachedDomainHints: {
   hints: { deities: string[]; ragas: string[] };
 } | null = null;
 
-let dailyCapState: { dayKey: string; count: number } | null = null;
-let upstreamCooldownState: {
+type VoiceProviderId = 'gemini' | 'cloudflare' | 'groq' | 'sarvam';
+
+interface ProviderCooldownEntry {
   untilMs: number;
   code: 'quota_exceeded' | 'upstream_unavailable';
   reason: string;
-} | null = null;
+}
+
+let dailyCapState: { dayKey: string; count: number } | null = null;
+const providerCooldowns = new Map<VoiceProviderId, ProviderCooldownEntry>();
 
 export function resetVoiceUpstreamCooldownForTests(): void {
-  upstreamCooldownState = null;
+  providerCooldowns.clear();
 }
 
 export function resetVoiceDailyCapForTests(): void {
   dailyCapState = null;
-  upstreamCooldownState = null;
+  providerCooldowns.clear();
+}
+
+function getProviderCooldown(provider: VoiceProviderId, nowMs = Date.now()): ProviderCooldownEntry | null {
+  const entry = providerCooldowns.get(provider);
+  if (!entry) return null;
+  if (entry.untilMs <= nowMs) {
+    providerCooldowns.delete(provider);
+    return null;
+  }
+  return entry;
+}
+
+function setProviderCooldown(
+  provider: VoiceProviderId,
+  cooldownMs: number,
+  code: 'quota_exceeded' | 'upstream_unavailable',
+  reason: string,
+): void {
+  providerCooldowns.set(provider, {
+    untilMs: Date.now() + cooldownMs,
+    code,
+    reason,
+  });
+}
+
+function resolveConfiguredProviders(overrides?: {
+  apiKey?: string;
+  cloudflareWorkerUrl?: string;
+  cloudflareWorkerSecret?: string;
+  cloudflareApiToken?: string;
+  cloudflareAccountId?: string;
+  groqApiKey?: string;
+  sarvamApiKey?: string;
+}): {
+  geminiKey: string;
+  cloudflareWorkerUrl: string;
+  cloudflareWorkerSecret: string;
+  cloudflareApiToken: string;
+  cloudflareAccountId: string;
+  groqApiKey: string;
+  sarvamApiKey: string;
+  configured: VoiceProviderId[];
+} {
+  const geminiKey = (
+    overrides?.apiKey !== undefined
+      ? overrides.apiKey
+      : process.env.GEMINI_VOICE_API_KEY || process.env.GEMINI_API_KEY || ''
+  ).trim();
+  const cloudflareWorkerUrl = (
+    overrides?.cloudflareWorkerUrl !== undefined
+      ? overrides.cloudflareWorkerUrl
+      : process.env.CLOUDFLARE_VOICE_WORKER_URL || ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const cloudflareWorkerSecret = (
+    overrides?.cloudflareWorkerSecret !== undefined
+      ? overrides.cloudflareWorkerSecret
+      : process.env.VOICE_WORKER_SECRET || ''
+  ).trim();
+  const cloudflareApiToken = (
+    overrides?.cloudflareApiToken !== undefined
+      ? overrides.cloudflareApiToken
+      : process.env.CLOUDFLARE_AI_API_TOKEN || ''
+  ).trim();
+  const cloudflareAccountId = (
+    overrides?.cloudflareAccountId !== undefined
+      ? overrides.cloudflareAccountId
+      : process.env.CLOUDFLARE_ACCOUNT_ID || process.env.R2_ACCOUNT_ID || ''
+  ).trim();
+  const groqApiKey = (
+    overrides?.groqApiKey !== undefined ? overrides.groqApiKey : process.env.GROQ_API_KEY || ''
+  ).trim();
+  const sarvamApiKey = (
+    overrides?.sarvamApiKey !== undefined
+      ? overrides.sarvamApiKey
+      : process.env.SARVAM_API_KEY || ''
+  ).trim();
+
+  const configured: VoiceProviderId[] = [];
+  if (geminiKey) configured.push('gemini');
+  if ((cloudflareWorkerUrl && cloudflareWorkerSecret) || (cloudflareApiToken && cloudflareAccountId)) {
+    configured.push('cloudflare');
+  }
+  if (groqApiKey) configured.push('groq');
+  if (sarvamApiKey) configured.push('sarvam');
+
+  return {
+    geminiKey,
+    cloudflareWorkerUrl,
+    cloudflareWorkerSecret,
+    cloudflareApiToken,
+    cloudflareAccountId,
+    groqApiKey,
+    sarvamApiKey,
+    configured,
+  };
 }
 
 function classifyUpstreamQuotaError(
@@ -97,7 +203,8 @@ function classifyUpstreamQuotaError(
     text.includes('spending cap') ||
     text.includes('spend cap') ||
     text.includes('billing') ||
-    text.includes('quota')
+    text.includes('quota') ||
+    text.includes('neuron')
   ) {
     return {
       isQuota: true,
@@ -118,8 +225,8 @@ export function getVoiceAiAvailability(nowMs = Date.now()): {
   retryAfterSec?: number;
   reason?: string;
 } {
-  const apiKey = (process.env.GEMINI_API_KEY ?? '').trim();
-  if (!apiKey) {
+  const providers = resolveConfiguredProviders();
+  if (providers.configured.length === 0) {
     return {
       available: false,
       code: 'missing_api_key',
@@ -141,12 +248,24 @@ export function getVoiceAiAvailability(nowMs = Date.now()): {
     };
   }
 
-  if (upstreamCooldownState && upstreamCooldownState.untilMs > nowMs) {
+  // Available if at least one configured provider is NOT currently in cooldown
+  let soonestCooldown: ProviderCooldownEntry | null = null;
+  for (const id of providers.configured) {
+    const cd = getProviderCooldown(id, nowMs);
+    if (!cd) {
+      return { available: true };
+    }
+    if (!soonestCooldown || cd.untilMs < soonestCooldown.untilMs) {
+      soonestCooldown = cd;
+    }
+  }
+
+  if (soonestCooldown) {
     return {
       available: false,
-      code: upstreamCooldownState.code,
-      retryAfterSec: Math.max(1, Math.ceil((upstreamCooldownState.untilMs - nowMs) / 1000)),
-      reason: upstreamCooldownState.reason,
+      code: soonestCooldown.code,
+      retryAfterSec: Math.max(1, Math.ceil((soonestCooldown.untilMs - nowMs) / 1000)),
+      reason: soonestCooldown.reason,
     };
   }
 
@@ -464,11 +583,280 @@ async function callGeminiVoiceInteraction(params: {
   }
 }
 
+function buildWhisperDomainPrompt(hints: { deities: string[]; ragas: string[] }): string {
+  const deities = hints.deities.slice(0, 12).join(', ');
+  const ragas = hints.ragas.slice(0, 24).join(', ');
+  return `Sai bhajan search and commands in Roman script. Deities: ${deities}. Ragas: ${ragas}. Examples: Play all Charukesi songs, Manasa Bhajare Guru Charanam, Govinda Bolo Gopala Bolo, Om Sai Ram.`;
+}
+
+function sanitizeWhisperTranscript(raw: string): string {
+  const cleaned = String(raw || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[.?!,\s]+|[.?!,\s]+$/g, '')
+    .trim();
+  if (!cleaned) return '';
+  const lower = cleaned.toLowerCase();
+  // Common Whisper silence-hallucination artifacts when a user taps mic without speaking
+  if (
+    lower === 'thank you' ||
+    lower === 'thanks for watching' ||
+    lower === 'thank you for watching' ||
+    lower === 'you' ||
+    lower.startsWith('subtitles by ') ||
+    lower.startsWith('amara.org')
+  ) {
+    return '';
+  }
+  return cleaned;
+}
+
+function extensionForAudioMime(mimeType: string): string {
+  switch (mimeType) {
+    case 'audio/mp4':
+    case 'audio/m4a':
+      return 'm4a';
+    case 'audio/ogg':
+      return 'ogg';
+    case 'audio/wav':
+      return 'wav';
+    case 'audio/mpeg':
+    case 'audio/mp3':
+      return 'mp3';
+    case 'audio/aac':
+      return 'aac';
+    case 'audio/flac':
+      return 'flac';
+    default:
+      return 'webm';
+  }
+}
+
+async function callCloudflareWhisper(params: {
+  fetchFn: typeof fetch;
+  workerUrl: string;
+  workerSecret: string;
+  apiToken: string;
+  accountId: string;
+  audioBase64: string;
+  initialPrompt: string;
+  timeoutMs: number;
+}): Promise<
+  | { ok: true; transcript: string; modelUsed: string }
+  | { ok: false; status: number; detail?: string }
+> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs);
+
+  try {
+    const useWorker = Boolean(params.workerUrl && params.workerSecret);
+    const url = useWorker
+      ? `${params.workerUrl}/transcribe`
+      : `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(
+          params.accountId,
+        )}/ai/run/${CLOUDFLARE_WHISPER_MODEL}`;
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${useWorker ? params.workerSecret : params.apiToken}`,
+      'User-Agent': 'bhajami-web/1.0',
+    };
+    const body = useWorker
+      ? JSON.stringify({
+          audioBase64: params.audioBase64,
+          initialPrompt: params.initialPrompt,
+        })
+      : JSON.stringify({
+          audio: params.audioBase64,
+          task: 'transcribe',
+          vad_filter: true,
+          condition_on_previous_text: false,
+          initial_prompt: params.initialPrompt,
+        });
+
+    const res = await params.fetchFn(url, {
+      method: 'POST',
+      headers,
+      body,
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      let detail = '';
+      try {
+        detail = (await res.text()).replace(/\s+/g, ' ').trim().slice(0, 240);
+      } catch {
+        detail = '';
+      }
+      return { ok: false, status: res.status, detail };
+    }
+
+    const payload = (await res.json()) as {
+      ok?: boolean;
+      transcript?: string;
+      modelUsed?: string;
+      result?: { text?: string };
+      text?: string;
+    };
+    const rawText =
+      typeof payload?.transcript === 'string'
+        ? payload.transcript
+        : typeof payload?.result?.text === 'string'
+          ? payload.result.text
+          : typeof payload?.text === 'string'
+            ? payload.text
+            : '';
+
+    return {
+      ok: true,
+      transcript: sanitizeWhisperTranscript(rawText),
+      modelUsed: payload?.modelUsed || CLOUDFLARE_WHISPER_MODEL,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      detail: err instanceof Error ? err.message.slice(0, 240) : '',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callGroqWhisper(params: {
+  fetchFn: typeof fetch;
+  apiKey: string;
+  audioBase64: string;
+  mimeType: string;
+  prompt: string;
+  timeoutMs: number;
+}): Promise<
+  | { ok: true; transcript: string; modelUsed: string }
+  | { ok: false; status: number; detail?: string }
+> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs);
+
+  try {
+    const bytes = Buffer.from(params.audioBase64, 'base64');
+    const ext = extensionForAudioMime(params.mimeType);
+    const form = new FormData();
+    form.append('file', new Blob([bytes], { type: params.mimeType }), `voice.${ext}`);
+    form.append('model', GROQ_WHISPER_MODEL);
+    form.append('response_format', 'json');
+    if (params.prompt) {
+      form.append('prompt', params.prompt);
+    }
+
+    const res = await params.fetchFn(GROQ_TRANSCRIBE_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.apiKey}`,
+      },
+      body: form,
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      let detail = '';
+      try {
+        detail = (await res.text()).replace(/\s+/g, ' ').trim().slice(0, 240);
+      } catch {
+        detail = '';
+      }
+      return { ok: false, status: res.status, detail };
+    }
+
+    const payload = (await res.json()) as { text?: string };
+    return {
+      ok: true,
+      transcript: sanitizeWhisperTranscript(payload?.text || ''),
+      modelUsed: `groq:${GROQ_WHISPER_MODEL}`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      detail: err instanceof Error ? err.message.slice(0, 240) : '',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callSarvamSaaras(params: {
+  fetchFn: typeof fetch;
+  apiKey: string;
+  audioBase64: string;
+  mimeType: string;
+  keyterms: string[];
+  timeoutMs: number;
+}): Promise<
+  | { ok: true; transcript: string; modelUsed: string }
+  | { ok: false; status: number; detail?: string }
+> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs);
+
+  try {
+    const bytes = Buffer.from(params.audioBase64, 'base64');
+    const ext = extensionForAudioMime(params.mimeType);
+    const form = new FormData();
+    form.append('file', new Blob([bytes], { type: params.mimeType }), `voice.${ext}`);
+    form.append('model', SARVAM_STT_MODEL);
+    form.append('mode', 'translit');
+    if (params.keyterms.length > 0) {
+      form.append('keyterms', JSON.stringify(params.keyterms.slice(0, 50)));
+    }
+
+    const res = await params.fetchFn(SARVAM_STT_URL, {
+      method: 'POST',
+      headers: {
+        'api-subscription-key': params.apiKey,
+      },
+      body: form,
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      let detail = '';
+      try {
+        detail = (await res.text()).replace(/\s+/g, ' ').trim().slice(0, 240);
+      } catch {
+        detail = '';
+      }
+      return { ok: false, status: res.status, detail };
+    }
+
+    const payload = (await res.json()) as { transcript?: string };
+    return {
+      ok: true,
+      transcript: String(payload?.transcript || '')
+        .replace(/\s+/g, ' ')
+        .trim(),
+      modelUsed: `sarvam:${SARVAM_STT_MODEL}`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      detail: err instanceof Error ? err.message.slice(0, 240) : '',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function transcribeVoiceAudio(params: {
   audioBase64: string;
   mimeType: string;
   langHint?: string;
   apiKey?: string;
+  cloudflareWorkerUrl?: string;
+  cloudflareWorkerSecret?: string;
+  cloudflareApiToken?: string;
+  cloudflareAccountId?: string;
+  groqApiKey?: string;
+  sarvamApiKey?: string;
   modelOverride?: string;
   dailyCap?: number;
   fetchImpl?: typeof fetch;
@@ -509,8 +897,8 @@ export async function transcribeVoiceAudio(params: {
     };
   }
 
-  const apiKey = (params.apiKey ?? process.env.GEMINI_API_KEY ?? '').trim();
-  if (!apiKey) {
+  const providers = resolveConfiguredProviders(params);
+  if (providers.configured.length === 0) {
     return {
       ok: false,
       fallbackToBrowser: true,
@@ -520,13 +908,23 @@ export async function transcribeVoiceAudio(params: {
   }
 
   const nowMs = Date.now();
-  if (upstreamCooldownState && upstreamCooldownState.untilMs > nowMs) {
+  const activeProviders = providers.configured.filter((id) => !getProviderCooldown(id, nowMs));
+  if (activeProviders.length === 0) {
+    let soonest: ProviderCooldownEntry | null = null;
+    for (const id of providers.configured) {
+      const cd = getProviderCooldown(id, nowMs);
+      if (cd && (!soonest || cd.untilMs < soonest.untilMs)) {
+        soonest = cd;
+      }
+    }
     return {
       ok: false,
       fallbackToBrowser: true,
-      code: upstreamCooldownState.code,
-      retryAfterSec: Math.max(1, Math.ceil((upstreamCooldownState.untilMs - nowMs) / 1000)),
-      error: upstreamCooldownState.reason,
+      code: soonest?.code ?? 'quota_exceeded',
+      retryAfterSec: soonest
+        ? Math.max(1, Math.ceil((soonest.untilMs - nowMs) / 1000))
+        : 120,
+      error: soonest?.reason ?? 'Indic AI voice is temporarily paused.',
     };
   }
 
@@ -542,71 +940,196 @@ export async function transcribeVoiceAudio(params: {
   }
 
   const hints = params.domainHints ?? (await getVoiceDomainPromptHints());
-  const prompt = buildVoiceTranscribePrompt(hints, params.langHint);
   const fetchFn = params.fetchImpl ?? fetch;
-  const models = resolveVoiceModelChain(params.modelOverride);
+  let lastQuotaFailure: { retryAfterSec: number; reason: string } | null = null;
 
-  for (const model of models) {
-    let attempt = await callGeminiVoiceInteraction({
-      fetchFn,
-      apiKey,
-      model,
-      audioBase64: base64Clean,
-      mimeType: cleanMime,
-      prompt,
-      includeThinkingLevel: true,
-      timeoutMs: REQUEST_TIMEOUT_MS,
-    });
+  for (const provider of activeProviders) {
+    if (provider === 'gemini') {
+      const prompt = buildVoiceTranscribePrompt(hints, params.langHint);
+      const models = resolveVoiceModelChain(params.modelOverride);
 
-    if (!attempt.ok && attempt.status === 400) {
-      attempt = await callGeminiVoiceInteraction({
-        fetchFn,
-        apiKey,
-        model,
-        audioBase64: base64Clean,
-        mimeType: cleanMime,
-        prompt,
-        includeThinkingLevel: false,
-        timeoutMs: REQUEST_TIMEOUT_MS,
-      });
-    }
+      for (const model of models) {
+        let attempt = await callGeminiVoiceInteraction({
+          fetchFn,
+          apiKey: providers.geminiKey,
+          model,
+          audioBase64: base64Clean,
+          mimeType: cleanMime,
+          prompt,
+          includeThinkingLevel: true,
+          timeoutMs: REQUEST_TIMEOUT_MS,
+        });
 
-    if (!attempt.ok) {
-      const quotaInfo = classifyUpstreamQuotaError(attempt.status, attempt.detail);
-      logEvent('warn', {
-        route: 'voice-transcribe',
-        errCode: quotaInfo ? 'gemini_quota_429' : `gemini_http_${attempt.status}`,
-        httpStatus: attempt.status,
-        message: `Voice transcription failed on model=${model} (status=${attempt.status})${
-          attempt.detail ? `: ${attempt.detail}` : ''
-        }`,
-      });
-      if (quotaInfo) {
-        const retryAfterSec = Math.ceil(quotaInfo.cooldownMs / 1000);
-        upstreamCooldownState = {
-          untilMs: Date.now() + quotaInfo.cooldownMs,
-          code: 'quota_exceeded',
-          reason: quotaInfo.reason,
-        };
+        if (!attempt.ok && attempt.status === 400) {
+          attempt = await callGeminiVoiceInteraction({
+            fetchFn,
+            apiKey: providers.geminiKey,
+            model,
+            audioBase64: base64Clean,
+            mimeType: cleanMime,
+            prompt,
+            includeThinkingLevel: false,
+            timeoutMs: REQUEST_TIMEOUT_MS,
+          });
+        }
+
+        if (!attempt.ok) {
+          const quotaInfo = classifyUpstreamQuotaError(attempt.status, attempt.detail);
+          logEvent('warn', {
+            route: 'voice-transcribe',
+            errCode: quotaInfo ? 'gemini_quota_429' : `gemini_http_${attempt.status}`,
+            httpStatus: attempt.status,
+            message: `Voice transcription failed on model=${model} (status=${attempt.status})${
+              attempt.detail ? `: ${attempt.detail}` : ''
+            }`,
+          });
+          if (quotaInfo) {
+            setProviderCooldown('gemini', quotaInfo.cooldownMs, 'quota_exceeded', quotaInfo.reason);
+            lastQuotaFailure = {
+              retryAfterSec: Math.ceil(quotaInfo.cooldownMs / 1000),
+              reason: quotaInfo.reason,
+            };
+            break;
+          }
+          continue;
+        }
+
+        providerCooldowns.delete('gemini');
+        const rawText = extractInteractionOutputText(attempt.body);
+        const parsed = parseVoiceTranscribeJson(rawText);
         return {
-          ok: false,
-          fallbackToBrowser: true,
-          code: 'quota_exceeded',
-          retryAfterSec,
-          error: quotaInfo.reason,
+          ok: true,
+          transcript: parsed.transcript,
+          alternates: parsed.alternates,
+          modelUsed: model,
         };
       }
       continue;
     }
 
-    upstreamCooldownState = null;
-    const rawText = extractInteractionOutputText(attempt.body);
-    const parsed = parseVoiceTranscribeJson(rawText);
+    if (provider === 'cloudflare') {
+      const whisperPrompt = buildWhisperDomainPrompt(hints);
+      const cfAttempt = await callCloudflareWhisper({
+        fetchFn,
+        workerUrl: providers.cloudflareWorkerUrl,
+        workerSecret: providers.cloudflareWorkerSecret,
+        apiToken: providers.cloudflareApiToken,
+        accountId: providers.cloudflareAccountId,
+        audioBase64: base64Clean,
+        initialPrompt: whisperPrompt,
+        timeoutMs: REQUEST_TIMEOUT_MS,
+      });
+      if (cfAttempt.ok) {
+        providerCooldowns.delete('cloudflare');
+        return {
+          ok: true,
+          transcript: cfAttempt.transcript,
+          alternates: [],
+          modelUsed: cfAttempt.modelUsed,
+        };
+      }
+      const quotaInfo = classifyUpstreamQuotaError(cfAttempt.status, cfAttempt.detail);
+      logEvent('warn', {
+        route: 'voice-transcribe',
+        errCode: quotaInfo ? 'cloudflare_quota_429' : `cloudflare_http_${cfAttempt.status}`,
+        httpStatus: cfAttempt.status,
+        message: `Cloudflare Whisper transcription failed (status=${cfAttempt.status})${
+          cfAttempt.detail ? `: ${cfAttempt.detail}` : ''
+        }`,
+      });
+      if (quotaInfo) {
+        setProviderCooldown('cloudflare', quotaInfo.cooldownMs, 'quota_exceeded', quotaInfo.reason);
+        lastQuotaFailure = {
+          retryAfterSec: Math.ceil(quotaInfo.cooldownMs / 1000),
+          reason: quotaInfo.reason,
+        };
+      }
+      continue;
+    }
+
+    if (provider === 'groq') {
+      const whisperPrompt = buildWhisperDomainPrompt(hints);
+      const groqAttempt = await callGroqWhisper({
+        fetchFn,
+        apiKey: providers.groqApiKey,
+        audioBase64: base64Clean,
+        mimeType: cleanMime,
+        prompt: whisperPrompt,
+        timeoutMs: REQUEST_TIMEOUT_MS,
+      });
+      if (groqAttempt.ok) {
+        providerCooldowns.delete('groq');
+        return {
+          ok: true,
+          transcript: groqAttempt.transcript,
+          alternates: [],
+          modelUsed: groqAttempt.modelUsed,
+        };
+      }
+      const quotaInfo = classifyUpstreamQuotaError(groqAttempt.status, groqAttempt.detail);
+      logEvent('warn', {
+        route: 'voice-transcribe',
+        errCode: quotaInfo ? 'groq_quota_429' : `groq_http_${groqAttempt.status}`,
+        httpStatus: groqAttempt.status,
+        message: `Groq Whisper transcription failed (status=${groqAttempt.status})${
+          groqAttempt.detail ? `: ${groqAttempt.detail}` : ''
+        }`,
+      });
+      if (quotaInfo) {
+        setProviderCooldown('groq', quotaInfo.cooldownMs, 'quota_exceeded', quotaInfo.reason);
+        lastQuotaFailure = {
+          retryAfterSec: Math.ceil(quotaInfo.cooldownMs / 1000),
+          reason: quotaInfo.reason,
+        };
+      }
+      continue;
+    }
+
+    if (provider === 'sarvam') {
+      const keyterms = [...hints.deities.slice(0, 15), ...hints.ragas.slice(0, 35)];
+      const sarvamAttempt = await callSarvamSaaras({
+        fetchFn,
+        apiKey: providers.sarvamApiKey,
+        audioBase64: base64Clean,
+        mimeType: cleanMime,
+        keyterms,
+        timeoutMs: REQUEST_TIMEOUT_MS,
+      });
+      if (sarvamAttempt.ok) {
+        providerCooldowns.delete('sarvam');
+        return {
+          ok: true,
+          transcript: sarvamAttempt.transcript,
+          alternates: [],
+          modelUsed: sarvamAttempt.modelUsed,
+        };
+      }
+      const quotaInfo = classifyUpstreamQuotaError(sarvamAttempt.status, sarvamAttempt.detail);
+      logEvent('warn', {
+        route: 'voice-transcribe',
+        errCode: quotaInfo ? 'sarvam_quota_429' : `sarvam_http_${sarvamAttempt.status}`,
+        httpStatus: sarvamAttempt.status,
+        message: `Sarvam STT transcription failed (status=${sarvamAttempt.status})${
+          sarvamAttempt.detail ? `: ${sarvamAttempt.detail}` : ''
+        }`,
+      });
+      if (quotaInfo) {
+        setProviderCooldown('sarvam', quotaInfo.cooldownMs, 'quota_exceeded', quotaInfo.reason);
+        lastQuotaFailure = {
+          retryAfterSec: Math.ceil(quotaInfo.cooldownMs / 1000),
+          reason: quotaInfo.reason,
+        };
+      }
+    }
+  }
+
+  if (lastQuotaFailure) {
     return {
-      ok: true,
-      transcript: parsed.transcript,
-      alternates: parsed.alternates,
-      modelUsed: model,
+      ok: false,
+      fallbackToBrowser: true,
+      code: 'quota_exceeded',
+      retryAfterSec: lastQuotaFailure.retryAfterSec,
+      error: lastQuotaFailure.reason,
     };
   }
 
