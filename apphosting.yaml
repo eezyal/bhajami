@@ -107,5 +107,3 @@ env:
     secret: VOICE_WORKER_SECRET
     availability:
       - RUNTIME
-  - variable: VOICE_WORKER_SECRET
-    secret: VOICE_WORKER_SECRET
