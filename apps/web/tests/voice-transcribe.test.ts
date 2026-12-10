@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   DEFAULT_VOICE_MODEL_CHAIN,
+  getVoiceAiAvailability,
   normalizeAudioMimeType,
   parseVoiceTranscribeJson,
   resetVoiceDailyCapForTests,
+  resetVoiceUpstreamCooldownForTests,
   resolveVoiceModelChain,
   transcribeVoiceAudio,
 } from '../src/lib/voice-transcribe';
@@ -179,5 +181,73 @@ test('transcribeVoiceAudio enforces daily cap and missing key with fallbackToBro
   if (!second.ok) {
     assert.equal(second.code, 'daily_cap_reached');
     assert.equal(second.fallbackToBrowser, true);
+  }
+});
+
+test('transcribeVoiceAudio short-circuits Gemini 429 spend cap and activates cooldown', async () => {
+  resetVoiceDailyCapForTests();
+  resetVoiceUpstreamCooldownForTests();
+  const prevKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'test-key';
+  let fetchCalls = 0;
+
+  try {
+    const capFetch: typeof fetch = async () => {
+      fetchCalls += 1;
+      return new Response(
+        JSON.stringify({
+          error: {
+            message: 'Your project has exceeded its monthly spending cap.',
+            code: 'too_many_requests',
+          },
+        }),
+        { status: 429, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    const first = await transcribeVoiceAudio({
+      audioBase64: VALID_SAMPLE_BASE64,
+      mimeType: 'audio/webm',
+      apiKey: 'test-key',
+      domainHints: { deities: ['Sai'], ragas: ['Charukesi'] },
+      fetchImpl: capFetch,
+    });
+
+    // Must short-circuit after the first model instead of retrying secondary model
+    assert.equal(fetchCalls, 1);
+    assert.equal(first.ok, false);
+    if (!first.ok) {
+      assert.equal(first.code, 'quota_exceeded');
+      assert.equal(first.fallbackToBrowser, true);
+      assert.ok((first.retryAfterSec ?? 0) >= 60);
+    }
+
+    // Availability endpoint should immediately reflect cooldown with zero API calls
+    const availability = getVoiceAiAvailability();
+    assert.equal(availability.available, false);
+    assert.equal(availability.code, 'quota_exceeded');
+    assert.ok((availability.retryAfterSec ?? 0) >= 60);
+
+    // Subsequent call during cooldown should not hit Gemini at all
+    const second = await transcribeVoiceAudio({
+      audioBase64: VALID_SAMPLE_BASE64,
+      mimeType: 'audio/webm',
+      apiKey: 'test-key',
+      domainHints: { deities: ['Sai'], ragas: ['Charukesi'] },
+      fetchImpl: capFetch,
+    });
+    assert.equal(fetchCalls, 1);
+    assert.equal(second.ok, false);
+    if (!second.ok) {
+      assert.equal(second.code, 'quota_exceeded');
+      assert.equal(second.fallbackToBrowser, true);
+    }
+  } finally {
+    resetVoiceUpstreamCooldownForTests();
+    if (prevKey === undefined) {
+      delete process.env.GEMINI_API_KEY;
+    } else {
+      process.env.GEMINI_API_KEY = prevKey;
+    }
   }
 });

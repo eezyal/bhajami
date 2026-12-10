@@ -13,6 +13,8 @@ const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1/in
 const GEMINI_API_REVISION = '2026-05-20';
 const REQUEST_TIMEOUT_MS = 10_000;
 const DOMAIN_HINTS_TTL_MS = 30 * 60 * 1000;
+const SPEND_CAP_COOLDOWN_MS = 5 * 60 * 1000;
+const RATE_LIMIT_COOLDOWN_MS = 45 * 1000;
 
 export const ALLOWED_AUDIO_MIME_TYPES = new Set([
   'audio/webm',
@@ -70,9 +72,85 @@ let cachedDomainHints: {
 } | null = null;
 
 let dailyCapState: { dayKey: string; count: number } | null = null;
+let upstreamCooldownState: {
+  untilMs: number;
+  code: 'quota_exceeded' | 'upstream_unavailable';
+  reason: string;
+} | null = null;
+
+export function resetVoiceUpstreamCooldownForTests(): void {
+  upstreamCooldownState = null;
+}
 
 export function resetVoiceDailyCapForTests(): void {
   dailyCapState = null;
+  upstreamCooldownState = null;
+}
+
+function classifyUpstreamQuotaError(
+  status: number,
+  detail?: string,
+): { isQuota: boolean; cooldownMs: number; reason: string } | null {
+  if (status !== 429) return null;
+  const text = (detail || '').toLowerCase();
+  if (
+    text.includes('spending cap') ||
+    text.includes('spend cap') ||
+    text.includes('billing') ||
+    text.includes('quota')
+  ) {
+    return {
+      isQuota: true,
+      cooldownMs: SPEND_CAP_COOLDOWN_MS,
+      reason: 'Indic AI voice is temporarily paused (API spend cap reached).',
+    };
+  }
+  return {
+    isQuota: true,
+    cooldownMs: RATE_LIMIT_COOLDOWN_MS,
+    reason: 'Indic AI voice is temporarily busy. Using Browser Voice.',
+  };
+}
+
+export function getVoiceAiAvailability(nowMs = Date.now()): {
+  available: boolean;
+  code?: 'missing_api_key' | 'daily_cap_reached' | 'quota_exceeded' | 'upstream_unavailable';
+  retryAfterSec?: number;
+  reason?: string;
+} {
+  const apiKey = (process.env.GEMINI_API_KEY ?? '').trim();
+  if (!apiKey) {
+    return {
+      available: false,
+      code: 'missing_api_key',
+      reason: 'Indic AI voice recognition is not configured on this server.',
+    };
+  }
+
+  const rawEnv = process.env.VOICE_AI_DAILY_CAP;
+  const parsedEnv =
+    rawEnv !== undefined && rawEnv.trim() !== '' ? Number.parseInt(rawEnv.trim(), 10) : NaN;
+  const cap = Number.isFinite(parsedEnv) ? Math.max(0, parsedEnv) : DEFAULT_VOICE_AI_DAILY_CAP;
+  const dayKey = new Date(nowMs).toISOString().slice(0, 10);
+  if (cap === 0 || (dailyCapState && dailyCapState.dayKey === dayKey && dailyCapState.count >= cap)) {
+    return {
+      available: false,
+      code: 'daily_cap_reached',
+      retryAfterSec: 300,
+      reason: 'Daily Indic AI voice limit reached. Using Browser Voice.',
+    };
+  }
+
+  if (upstreamCooldownState && upstreamCooldownState.untilMs > nowMs) {
+    return {
+      available: false,
+      code: upstreamCooldownState.code,
+      retryAfterSec: Math.max(1, Math.ceil((upstreamCooldownState.untilMs - nowMs) / 1000)),
+      reason: upstreamCooldownState.reason,
+    };
+  }
+
+  return { available: true };
 }
 
 export function checkAndIncrementVoiceDailyCap(
@@ -294,8 +372,10 @@ export type VoiceTranscribeResult =
         | 'invalid_audio'
         | 'missing_api_key'
         | 'daily_cap_reached'
+        | 'quota_exceeded'
         | 'upstream_unavailable';
       error: string;
+      retryAfterSec?: number;
     };
 
 function resolveVoiceGenerationConfig(
@@ -439,12 +519,24 @@ export async function transcribeVoiceAudio(params: {
     };
   }
 
+  const nowMs = Date.now();
+  if (upstreamCooldownState && upstreamCooldownState.untilMs > nowMs) {
+    return {
+      ok: false,
+      fallbackToBrowser: true,
+      code: upstreamCooldownState.code,
+      retryAfterSec: Math.max(1, Math.ceil((upstreamCooldownState.untilMs - nowMs) / 1000)),
+      error: upstreamCooldownState.reason,
+    };
+  }
+
   const capCheck = checkAndIncrementVoiceDailyCap(params.dailyCap);
   if (!capCheck.allowed) {
     return {
       ok: false,
       fallbackToBrowser: true,
       code: 'daily_cap_reached',
+      retryAfterSec: 300,
       error: 'Daily Indic AI voice limit reached. Switching to browser voice recognition.',
     };
   }
@@ -480,17 +572,34 @@ export async function transcribeVoiceAudio(params: {
     }
 
     if (!attempt.ok) {
+      const quotaInfo = classifyUpstreamQuotaError(attempt.status, attempt.detail);
       logEvent('warn', {
         route: 'voice-transcribe',
-        errCode: `gemini_http_${attempt.status}`,
+        errCode: quotaInfo ? 'gemini_quota_429' : `gemini_http_${attempt.status}`,
         httpStatus: attempt.status,
         message: `Voice transcription failed on model=${model} (status=${attempt.status})${
           attempt.detail ? `: ${attempt.detail}` : ''
         }`,
       });
+      if (quotaInfo) {
+        const retryAfterSec = Math.ceil(quotaInfo.cooldownMs / 1000);
+        upstreamCooldownState = {
+          untilMs: Date.now() + quotaInfo.cooldownMs,
+          code: 'quota_exceeded',
+          reason: quotaInfo.reason,
+        };
+        return {
+          ok: false,
+          fallbackToBrowser: true,
+          code: 'quota_exceeded',
+          retryAfterSec,
+          error: quotaInfo.reason,
+        };
+      }
       continue;
     }
 
+    upstreamCooldownState = null;
     const rawText = extractInteractionOutputText(attempt.body);
     const parsed = parseVoiceTranscribeJson(rawText);
     return {
@@ -505,6 +614,7 @@ export async function transcribeVoiceAudio(params: {
     ok: false,
     fallbackToBrowser: true,
     code: 'upstream_unavailable',
+    retryAfterSec: 60,
     error: 'Indic AI voice recognition is temporarily unavailable.',
   };
 }

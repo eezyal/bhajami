@@ -6,12 +6,25 @@ import {
   voiceTranscribeHourlyLimiter,
   voiceTranscribeMinuteLimiter,
 } from '@/lib/request-security';
-import { transcribeVoiceAudio } from '@/lib/voice-transcribe';
+import { getVoiceAiAvailability, transcribeVoiceAudio } from '@/lib/voice-transcribe';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const MAX_REQUEST_BODY_BYTES = 380 * 1024;
+
+export async function GET() {
+  const status = getVoiceAiAvailability();
+  return NextResponse.json(
+    { ok: true, ...status },
+    {
+      status: 200,
+      headers: {
+        'Cache-Control': 'no-store',
+      },
+    },
+  );
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -88,10 +101,14 @@ export async function POST(request: NextRequest) {
     const status =
       result.code === 'invalid_audio'
         ? 400
-        : result.code === 'daily_cap_reached'
+        : result.code === 'daily_cap_reached' || result.code === 'quota_exceeded'
           ? 429
           : 503;
-    return NextResponse.json(result, { status });
+    const headers: Record<string, string> = {};
+    if (result.retryAfterSec && result.retryAfterSec > 0) {
+      headers['Retry-After'] = String(result.retryAfterSec);
+    }
+    return NextResponse.json(result, { status, headers });
   } catch (err) {
     logEvent('error', {
       route: 'api/voice-transcribe',

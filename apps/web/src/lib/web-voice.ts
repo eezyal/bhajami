@@ -58,6 +58,12 @@ export interface StartWebSpeechOptions {
   onEnd: () => void;
 }
 
+export interface AiVoiceFallbackMeta {
+  code?: string;
+  retryAfterSec?: number;
+  httpStatus?: number;
+}
+
 export interface StartAiVoiceOptions {
   langHint?: string;
   maxDurationMs?: number;
@@ -66,9 +72,46 @@ export interface StartAiVoiceOptions {
   onListening?: () => void;
   onTranscribing: () => void;
   onFinal: (transcript: string, alternatives: string[]) => void;
-  onFallbackToBrowser: (reason: string) => void;
+  onFallbackToBrowser: (reason: string, meta?: AiVoiceFallbackMeta) => void;
   onError: (friendlyMessage: string) => void;
   onEnd: () => void;
+}
+
+export async function checkIndicAiVoiceAvailability(): Promise<{
+  available: boolean;
+  code?: string;
+  retryAfterSec?: number;
+  reason?: string;
+}> {
+  if (typeof window === 'undefined') {
+    return { available: true };
+  }
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 2500);
+  try {
+    const res = await fetch('/api/voice-transcribe', {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!res.ok) return { available: true };
+    const data = (await res.json()) as {
+      available?: boolean;
+      code?: string;
+      retryAfterSec?: number;
+      reason?: string;
+    };
+    return {
+      available: data.available !== false,
+      code: data.code,
+      retryAfterSec: typeof data.retryAfterSec === 'number' ? data.retryAfterSec : undefined,
+      reason: typeof data.reason === 'string' ? data.reason : undefined,
+    };
+  } catch {
+    return { available: true };
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 function getSpeechRecognitionCtor(): BrowserSpeechRecognitionCtor | null {
@@ -351,8 +394,9 @@ export function startAiVoiceRecording(
   };
 
   const maxDurationMs = Math.max(3000, Math.min(8000, options.maxDurationMs ?? 7500));
-  const silenceStopMs = Math.max(500, options.silenceStopMs ?? 1100);
-  const noSpeechTimeoutMs = Math.max(2500, options.noSpeechTimeoutMs ?? 5000);
+  const silenceStopMs = Math.max(600, options.silenceStopMs ?? 1500);
+  const noSpeechTimeoutMs = Math.max(3000, options.noSpeechTimeoutMs ?? 6000);
+  const minSpeechWindowMs = 550;
 
   void (async () => {
     try {
@@ -469,6 +513,8 @@ export function startAiVoiceRecording(
             transcript?: string;
             alternates?: unknown;
             fallbackToBrowser?: boolean;
+            code?: string;
+            retryAfterSec?: number;
             error?: string;
           }
           let data: VoiceTranscribeHttpPayload | null = null;
@@ -495,8 +541,20 @@ export function startAiVoiceRecording(
 
           finished = true;
           if (data?.fallbackToBrowser || res.status >= 500 || res.status === 429) {
+            const retryHeader = Number.parseInt(res.headers.get('Retry-After') || '', 10);
+            const retryAfterSec =
+              typeof data?.retryAfterSec === 'number' && data.retryAfterSec > 0
+                ? data.retryAfterSec
+                : Number.isFinite(retryHeader) && retryHeader > 0
+                  ? retryHeader
+                  : undefined;
             options.onFallbackToBrowser(
               data?.error || 'Indic AI voice recognition is unavailable right now.',
+              {
+                code: data?.code,
+                retryAfterSec,
+                httpStatus: res.status,
+              },
             );
           } else {
             options.onError(
@@ -507,7 +565,10 @@ export function startAiVoiceRecording(
         } catch {
           if (abortedByCaller || finished) return;
           finished = true;
-          options.onFallbackToBrowser('Network issue reaching Indic AI voice service.');
+          options.onFallbackToBrowser('Network issue reaching Indic AI voice service.', {
+            code: 'network_error',
+            retryAfterSec: 45,
+          });
           options.onEnd();
         }
       })();
@@ -520,6 +581,9 @@ export function startAiVoiceRecording(
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
         audioCtx = new AudioCtx();
+        if (audioCtx.state === 'suspended') {
+          void audioCtx.resume().catch(() => {});
+        }
         const source = audioCtx.createMediaStreamSource(stream);
         const analyser = audioCtx.createAnalyser();
         analyser.fftSize = 1024;
@@ -528,10 +592,16 @@ export function startAiVoiceRecording(
         const startedAt = Date.now();
         let voiceFrames = 0;
         let speechDetected = false;
+        let firstSpeechAt = 0;
         let lastSoundAt = startedAt;
 
         vadInterval = window.setInterval(() => {
           if (abortedByCaller || stopRequested) return;
+          // On mobile Safari/Chrome, a suspended AudioContext yields flat zeros;
+          // don't falsely discard speech — let Done or maxDurationMs submit instead.
+          if (audioCtx && audioCtx.state !== 'running') {
+            return;
+          }
           analyser.getFloatTimeDomainData(sampleBuf);
           let sumSq = 0;
           for (let i = 0; i < sampleBuf.length; i += 1) {
@@ -540,17 +610,22 @@ export function startAiVoiceRecording(
           }
           const rms = Math.sqrt(sumSq / sampleBuf.length);
           const now = Date.now();
-          if (rms > 0.018) {
+          if (rms > 0.014) {
             voiceFrames += 1;
             lastSoundAt = now;
-            if (voiceFrames >= 2) {
+            if (voiceFrames >= 2 && !speechDetected) {
               speechDetected = true;
+              firstSpeechAt = now;
             }
-          } else if (speechDetected && rms > 0.012) {
+          } else if (speechDetected && rms > 0.009) {
             lastSoundAt = now;
           }
 
-          if (speechDetected && now - lastSoundAt >= silenceStopMs) {
+          if (
+            speechDetected &&
+            now - firstSpeechAt >= minSpeechWindowMs &&
+            now - lastSoundAt >= silenceStopMs
+          ) {
             stopRecorderForSubmit();
           } else if (!speechDetected && now - startedAt >= noSpeechTimeoutMs) {
             abortedNoSpeech = true;
