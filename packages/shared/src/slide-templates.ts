@@ -624,7 +624,7 @@ export const OCCASION_THEME_PACKS: readonly OccasionThemePack[] = [
     chipBgHex: '#3C2061',
     chipTextHex: '#FFF9EA',
     ...makePackUrls('swami-birthday'),
-    safeInset: { topPct: 13.5, rightPct: 10.5, bottomPct: 9.5, leftPct: 10.5 },
+    safeInset: { topPct: 14.5, rightPct: 12, bottomPct: 10, leftPct: 12 },
     ornamentSvgId: 'temple-arch',
     keywords: ['birthday', 'nov 23', 'november 23', '99th', '100th', 'advent', 'avatar'],
   },

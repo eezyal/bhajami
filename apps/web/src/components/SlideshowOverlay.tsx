@@ -368,8 +368,14 @@ export function SlideshowOverlay({
     }
   }, [initialAspectRatio, initialDualScript, open]);
 
+  const stageRef = useRef<HTMLElement | null>(null);
+  const [stageBox, setStageBox] = useState<{ width: number; height: number } | null>(null);
+
   useEffect(() => {
-    if (!open || typeof window === 'undefined') return;
+    if (!open || typeof window === 'undefined') {
+      setStageBox(null);
+      return;
+    }
     const updateSize = () => {
       const w = Math.round(window.visualViewport?.width || window.innerWidth);
       const h = Math.round(window.visualViewport?.height || window.innerHeight);
@@ -672,6 +678,32 @@ export function SlideshowOverlay({
     [viewport.height, viewport.width],
   );
 
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return;
+    const el = stageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const cs = window.getComputedStyle(el);
+      const padL = parseFloat(cs.paddingLeft) || 0;
+      const padR = parseFloat(cs.paddingRight) || 0;
+      const padT = parseFloat(cs.paddingTop) || 0;
+      const padB = parseFloat(cs.paddingBottom) || 0;
+      const w = Math.round(el.clientWidth - padL - padR);
+      const h = Math.round(el.clientHeight - padT - padB);
+      if (w <= 0 || h <= 0) return;
+      setStageBox((prev) =>
+        prev && Math.abs(prev.width - w) < 2 && Math.abs(prev.height - h) < 2
+          ? prev
+          : { width: w, height: h },
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [open, isCompactMobile, dualScript, slideKey]);
+
   // Best-effort OS landscape orientation lock when fullscreened on mobile
   useEffect(() => {
     if (!open || !isCompactMobile || typeof screen === 'undefined') return;
@@ -775,49 +807,55 @@ export function SlideshowOverlay({
       typeof slide?.bhajanNumber === 'number',
   );
 
-  const stageDims = useMemo(
-    () =>
-      resolveProjectorStageDimensions({
-        viewportWidth: effectiveWidth,
-        viewportHeight: effectiveHeight,
-        aspectRatio,
-        chromeHeightPx: isCompactMobile ? 48 : 136,
-        hasMeaning: Boolean(showMeaning && slide?.meaning),
-        dualScript: Boolean(dualScript && secondarySet),
-        lines: primarySet?.lines,
-        safeInset: activePack || activeTemplate ? activeSafeInset : null,
-        hasNextChip: Boolean(
-          isSessionCanvaMode && hasExplicitNext && (broadcastNextCue || broadcastNextTitle),
-        ),
-        hasEtiquetteBanner: Boolean(slide?.etiquetteBannerText),
-        slideRole: resolvedSlideRole,
-        showOmCenterpiece: Boolean(slide?.showOmCenterpiece),
-        hasArtwork: Boolean(resolvedSwamiPortraitUrl || !slideHideSketch),
-      }),
-    [
-      activePack,
-      activeSafeInset,
-      activeTemplate,
+  const stageDims = useMemo(() => {
+    const useMeasuredStage =
+      !isCompactMobile && stageBox && stageBox.width >= 300 && stageBox.height >= 200;
+    const vwArg = useMeasuredStage
+      ? stageBox.width + (stageBox.width < 724 ? 16 : 36)
+      : effectiveWidth;
+    const vhArg = useMeasuredStage ? stageBox.height : effectiveHeight;
+    const chromeArg = useMeasuredStage ? 0 : isCompactMobile ? 48 : 210;
+    return resolveProjectorStageDimensions({
+      viewportWidth: vwArg,
+      viewportHeight: vhArg,
       aspectRatio,
-      broadcastNextCue,
-      broadcastNextTitle,
-      dualScript,
-      effectiveHeight,
-      effectiveWidth,
-      hasExplicitNext,
-      isCompactMobile,
-      isSessionCanvaMode,
-      primarySet?.lines,
-      resolvedSlideRole,
-      resolvedSwamiPortraitUrl,
-      secondarySet,
-      showMeaning,
-      slide?.etiquetteBannerText,
-      slide?.meaning,
-      slide?.showOmCenterpiece,
-      slideHideSketch,
-    ],
-  );
+      chromeHeightPx: chromeArg,
+      hasMeaning: Boolean(showMeaning && slide?.meaning),
+      dualScript: Boolean(dualScript && secondarySet),
+      lines: primarySet?.lines,
+      safeInset: activePack || activeTemplate ? activeSafeInset : null,
+      hasNextChip: Boolean(
+        isSessionCanvaMode && hasExplicitNext && (broadcastNextCue || broadcastNextTitle),
+      ),
+      hasEtiquetteBanner: Boolean(slide?.etiquetteBannerText),
+      slideRole: resolvedSlideRole,
+      showOmCenterpiece: Boolean(slide?.showOmCenterpiece),
+      hasArtwork: Boolean(resolvedSwamiPortraitUrl || !slideHideSketch),
+    });
+  }, [
+    activePack,
+    activeSafeInset,
+    activeTemplate,
+    aspectRatio,
+    broadcastNextCue,
+    broadcastNextTitle,
+    dualScript,
+    effectiveHeight,
+    effectiveWidth,
+    hasExplicitNext,
+    isCompactMobile,
+    isSessionCanvaMode,
+    primarySet?.lines,
+    resolvedSlideRole,
+    resolvedSwamiPortraitUrl,
+    secondarySet,
+    showMeaning,
+    slide?.etiquetteBannerText,
+    slide?.meaning,
+    slide?.showOmCenterpiece,
+    slideHideSketch,
+    stageBox,
+  ]);
 
   const lyricsPlan = useMemo(
     () =>
@@ -2547,6 +2585,7 @@ export function SlideshowOverlay({
       )}
 
       <main
+        ref={stageRef}
         className="slideshow-stage"
         onClick={() => {
           if (mobileControlsOpen) setMobileControlsOpen(false);

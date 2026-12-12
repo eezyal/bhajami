@@ -778,7 +778,7 @@ export function resolveProjectorStageDimensions(params: {
 
   const nextChipClearancePx = params.hasNextChip ? (innerHeightPx < 430 ? 44 : 58) : 0;
   const etiquetteReserve = params.hasEtiquetteBanner ? 38 : 0;
-  const meaningReserve = params.hasMeaning ? (innerHeightPx < 420 ? 46 : 74) : 0;
+  const meaningReserve = params.hasMeaning ? (innerHeightPx < 420 ? 52 : 96) : 0;
   const omReserve = params.showOmCenterpiece ? Math.round(Math.min(115, innerHeightPx * 0.22)) : 0;
   const headerReserve =
     params.slideRole === 'opening_prayer' || params.slideRole === 'closing_prayer'
@@ -806,10 +806,17 @@ export function resolveProjectorStageDimensions(params: {
     params.slideRole === 'opening_prayer' ||
     params.slideRole === 'closing_prayer';
   const swamiMaxHeightPx = isPrayerOrTitleRole
-    ? Math.max(160, Math.round((innerHeightPx - nextChipClearancePx - etiquetteReserve) * 0.88))
+    ? Math.max(150, Math.round((innerHeightPx - nextChipClearancePx - etiquetteReserve) * 0.88))
     : Math.max(
-        150,
-        Math.round((innerHeightPx - nextChipClearancePx - headerReserve - etiquetteReserve) * 0.9),
+        140,
+        Math.round(
+          (innerHeightPx -
+            nextChipClearancePx -
+            headerReserve -
+            meaningReserve -
+            etiquetteReserve) *
+            0.9,
+        ),
       );
 
   const hasArtwork = params.hasArtwork !== false;
