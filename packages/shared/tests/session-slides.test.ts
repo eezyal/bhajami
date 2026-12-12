@@ -13,7 +13,9 @@ import {
   pickSwamiPortraitForSlide,
   resolveBlueprintOccasionPack,
   resolveSessionSlideLayout,
+  resolveSwamiFrameShape,
   sanitizeSessionDeckBlueprint,
+  SWAMI_FRAME_SHAPES,
   SWAMI_PORTRAIT_CUTOUTS,
 } from '../src/index';
 
@@ -49,12 +51,13 @@ test('autoPickOccasionPack matches festival keywords first and falls back to loc
   assert.equal(getOccasionPackById('auto'), null);
 });
 
-test('SWAMI_PORTRAIT_CUTOUTS contains 24 curated cutouts and cycles cleanly', () => {
+test('SWAMI_PORTRAIT_CUTOUTS contains 24 curated framed portraits, cycles cleanly, and varies frame shapes', () => {
   assert.equal(SWAMI_PORTRAIT_CUTOUTS.length, 24);
   const urls = new Set(SWAMI_PORTRAIT_CUTOUTS.map((p) => p.imageUrl));
   assert.equal(urls.size, 24);
   for (const p of SWAMI_PORTRAIT_CUTOUTS) {
-    assert.ok(p.imageUrl.startsWith('https://cdn.bhajamisai.app/slide-templates/swami-portraits/swami-'));
+    assert.ok(p.imageUrl.startsWith('https://cdn.bhajamisai.app/slide-templates/swami-portraits/framed-'));
+    assert.ok(p.imageUrl.endsWith('.jpg'));
   }
 
   assert.equal(pickSwamiPortraitForSlide(0, 'none'), null);
@@ -64,6 +67,11 @@ test('SWAMI_PORTRAIT_CUTOUTS contains 24 curated cutouts and cycles cleanly', ()
   assert.ok(p0 && p1);
   assert.notEqual(p0.id, p1.id);
   assert.equal(getSwamiPortraitById('swami-12')?.robeColor, 'orange');
+
+  assert.equal(SWAMI_FRAME_SHAPES.length, 5);
+  assert.equal(resolveSwamiFrameShape(0, 'auto-variety'), 'arch');
+  assert.equal(resolveSwamiFrameShape(1, 'auto-variety'), 'oval');
+  assert.equal(resolveSwamiFrameShape(3, 'circle'), 'circle');
 });
 
 test('buildSessionSlideSequence compiles full blueprint with Opening Prayer N nextCue -> Bhajan #1 and alternating Swami side', () => {
@@ -130,6 +138,8 @@ test('buildSessionSlideSequence compiles full blueprint with Opening Prayer N ne
   // Bhajan #1 (right side, #1) cues Bhajan #2; Bhajan #2 (left side, #2) cues Mangala Arati
   assert.equal(seq[4].bhajanNumber, 1);
   assert.equal(seq[4].swamiSide, 'right');
+  assert.ok(SWAMI_FRAME_SHAPES.includes(seq[4].swamiFrameShape!));
+  assert.notEqual(seq[4].swamiFrameShape, seq[5].swamiFrameShape);
   assert.deepEqual(seq[4].nextCueOverride, {
     title: 'Allah Eshwar Tum Ho',
     singerLabel: 'Rohan',

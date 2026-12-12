@@ -14,6 +14,7 @@ import {
   resolveBhajanLyricsSets,
   resolveBlueprintOccasionPack,
   resolveSecondaryScriptIndex,
+  resolveSwamiFrameShape,
   type Bhajan,
   type BhajanIndexEntry,
   type DevotionalSketchAsset,
@@ -24,6 +25,7 @@ import {
   type SessionDeckBlueprint,
   type SessionSlideRole,
   type SetlistItem,
+  type SwamiPortraitFrameShape,
 } from '@bhajami/shared';
 
 export const GUEST_MAX_SLIDESHOWS = 3;
@@ -80,6 +82,7 @@ export interface PlannedExportSlide {
   showOmCenterpiece?: boolean;
   swamiPortraitUrl?: string | null;
   swamiSide?: 'left' | 'right';
+  swamiFrameShape?: SwamiPortraitFrameShape;
   etiquetteBannerText?: string | null;
   nextCue: PlannedNextCue | null;
 }
@@ -366,6 +369,9 @@ export function buildMakeSlidesExportPlan(
         showOmCenterpiece: item.showOmCenterpiece !== false,
         swamiPortraitUrl: item.swamiPortraitUrl ?? null,
         swamiSide: item.swamiSide ?? 'right',
+        swamiFrameShape:
+          item.swamiFrameShape ??
+          resolveSwamiFrameShape(idx, config.blueprint?.swamiFrameMode ?? 'auto-variety'),
         sketchId: item.sketchId,
         nextCue: item.nextCueOverride
           ? {
@@ -403,6 +409,9 @@ export function buildMakeSlidesExportPlan(
         showOmCenterpiece: Boolean(item.showOmCenterpiece),
         swamiPortraitUrl: item.swamiPortraitUrl ?? null,
         swamiSide: item.swamiSide ?? 'right',
+        swamiFrameShape:
+          item.swamiFrameShape ??
+          resolveSwamiFrameShape(idx, config.blueprint?.swamiFrameMode ?? 'auto-variety'),
         etiquetteBannerText: item.etiquetteBannerText ?? null,
         sketchId: item.sketchId,
         nextCue,
@@ -527,6 +536,9 @@ export function buildMakeSlidesExportPlan(
         ...(item.customImageDataUrl ? { customImageDataUrl: item.customImageDataUrl } : {}),
         swamiPortraitUrl: item.swamiPortraitUrl ?? null,
         swamiSide: item.swamiSide ?? 'right',
+        swamiFrameShape:
+          item.swamiFrameShape ??
+          resolveSwamiFrameShape(idx, config.blueprint?.swamiFrameMode ?? 'auto-variety'),
         etiquetteBannerText: item.etiquetteBannerText ?? null,
         nextCue,
       });
@@ -769,18 +781,46 @@ export async function exportDeckToPptx(
     const swamiDataUrl = s.swamiPortraitUrl ? await getCachedImage(s.swamiPortraitUrl) : null;
     const swamiSide: 'left' | 'right' = s.swamiSide === 'left' ? 'left' : 'right';
 
-    const drawBottomSwamiCutout = (dataUrl: string, side: 'left' | 'right') => {
-      const artW = isWide ? 3.25 : 2.6;
-      const artH = isWide ? 4.95 : 4.2;
-      const artX = side === 'left' ? 0.45 : slideW - artW - 0.45;
-      const artY = slideH - artH - (s.etiquetteBannerText ? 0.52 : 0.12);
+    const swamiFrameShape: SwamiPortraitFrameShape =
+      s.swamiFrameShape ?? resolveSwamiFrameShape(0, 'auto-variety');
+
+    const drawFramedSwamiPortrait = (
+      dataUrl: string,
+      side: 'left' | 'right',
+      shape: SwamiPortraitFrameShape = swamiFrameShape,
+    ) => {
+      const isRoundSquare = shape === 'circle' || shape === 'square';
+      const artW = isRoundSquare ? (isWide ? 3.0 : 2.45) : (isWide ? 3.1 : 2.5);
+      const artH = isRoundSquare ? artW : (isWide ? 3.65 : 2.94);
+      const artX = side === 'left' ? 0.55 : slideW - artW - 0.55;
+      const footerReserve = s.etiquetteBannerText ? 0.62 : 0.25;
+      const topReserve = s.nextCue && side === 'left' ? 1.05 : 0.68;
+      const availableH = Math.max(artH, slideH - topReserve - footerReserve);
+      const artY = topReserve + Math.max(0, (availableH - artH) / 2);
+
+      const isCircleOrOval = shape === 'circle' || shape === 'oval';
+      slide.addShape(isCircleOrOval ? 'ellipse' : 'roundRect', {
+        x: artX - 0.05,
+        y: artY - 0.05,
+        w: artW + 0.1,
+        h: artH + 0.1,
+        fill: { color: surfaceHex, transparency: 12 },
+        line: { color: accentHex, pt: 2.2 },
+        ...(isCircleOrOval
+          ? {}
+          : {
+              rectRadius:
+                shape === 'arch' ? 0.45 : shape === 'rounded-rect' ? 0.22 : 0.12,
+            }),
+      });
       slide.addImage({
         data: dataUrl,
         x: artX,
         y: artY,
         w: artW,
         h: artH,
-        sizing: { type: 'contain', w: artW, h: artH },
+        sizing: { type: 'cover', w: artW, h: artH },
+        rounding: isCircleOrOval,
       });
     };
 
@@ -861,7 +901,7 @@ export async function exportDeckToPptx(
           valign: 'top',
         });
       }
-      if (swamiDataUrl) drawBottomSwamiCutout(swamiDataUrl, 'right');
+      if (swamiDataUrl) drawFramedSwamiPortrait(swamiDataUrl, 'right', swamiFrameShape);
       if (s.nextCue) drawNextChipTopLeft(slide, s.nextCue);
       continue;
     }
@@ -909,7 +949,7 @@ export async function exportDeckToPptx(
         color: inkHex,
         valign: 'middle',
       });
-      if (swamiDataUrl) drawBottomSwamiCutout(swamiDataUrl, 'right');
+      if (swamiDataUrl) drawFramedSwamiPortrait(swamiDataUrl, 'right', swamiFrameShape);
       if (s.nextCue) drawNextChipTopLeft(slide, s.nextCue);
       continue;
     }
@@ -1018,7 +1058,7 @@ export async function exportDeckToPptx(
       }
 
       if (s.nextCue) drawNextChipTopLeft(slide, s.nextCue);
-      if (swamiDataUrl) drawBottomSwamiCutout(swamiDataUrl, swamiSide);
+      if (swamiDataUrl) drawFramedSwamiPortrait(swamiDataUrl, swamiSide, swamiFrameShape);
       drawEtiquetteFooter(s.etiquetteBannerText);
       continue;
     }
@@ -1197,7 +1237,7 @@ export async function exportDeckToPptx(
       }
 
       if (artDataUrl) {
-        drawBottomSwamiCutout(artDataUrl, swamiSide);
+        drawFramedSwamiPortrait(artDataUrl, swamiSide, swamiFrameShape);
       }
       drawEtiquetteFooter(s.etiquetteBannerText);
       continue;

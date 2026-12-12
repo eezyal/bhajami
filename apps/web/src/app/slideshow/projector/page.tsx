@@ -15,6 +15,7 @@ import {
   resolveProjectorPartForSyncLine,
   resolveProjectorStageDimensions,
   resolveSessionSlideLayout,
+  resolveSwamiFrameShape,
   SLIDESHOW_BROADCAST_CHANNEL,
   SLIDE_TEMPLATE_CDN_BASE,
   truncateProjectorMeaning,
@@ -23,6 +24,7 @@ import {
   type SessionSlideRole,
   type SlideshowBroadcastMessage,
   type SlideshowBroadcastPayload,
+  type SwamiPortraitFrameShape,
 } from '@bhajami/shared';
 import { SlideOrnamentSvg } from '@/components/SlideOrnamentSvg';
 
@@ -266,6 +268,10 @@ export default function ProjectorPage() {
   const activePack: OccasionThemePack | null = getOccasionPackById(state.occasionPackId);
   const slideRole: SessionSlideRole = state.slideRole ?? slide.slideRole ?? 'bhajan';
   const swamiSide: 'left' | 'right' = state.swamiSide ?? slide.swamiSide ?? 'right';
+  const swamiFrameShape: SwamiPortraitFrameShape =
+    state.swamiFrameShape ??
+    slide.swamiFrameShape ??
+    resolveSwamiFrameShape(state.slideIndex ?? 0, 'auto-variety');
   const bhajanNumber = state.bhajanNumber ?? slide.bhajanNumber ?? null;
   const etiquetteBannerText = state.etiquetteBannerText ?? slide.etiquetteBannerText ?? null;
   const hideSketch = Boolean(state.hideSketch) && !customImageUrl && !swamiPortraitUrl;
@@ -433,8 +439,10 @@ export default function ProjectorPage() {
             </div>
             {swamiPortraitUrl && (
               <div className="slideshow-swami-cutout-pane">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={swamiPortraitUrl} alt="Sri Sathya Sai Baba" className="slideshow-swami-cutout-img" />
+                <div className={`slideshow-swami-frame slideshow-swami-frame-${swamiFrameShape}`}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={swamiPortraitUrl} alt="Sri Sathya Sai Baba" className="slideshow-swami-cutout-img" />
+                </div>
               </div>
             )}
           </div>
@@ -453,8 +461,10 @@ export default function ProjectorPage() {
             </div>
             {swamiPortraitUrl && (
               <div className="slideshow-swami-cutout-pane">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={swamiPortraitUrl} alt="Sri Sathya Sai Baba" className="slideshow-swami-cutout-img" />
+                <div className={`slideshow-swami-frame slideshow-swami-frame-${swamiFrameShape}`}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={swamiPortraitUrl} alt="Sri Sathya Sai Baba" className="slideshow-swami-cutout-img" />
+                </div>
               </div>
             )}
           </div>
@@ -488,8 +498,10 @@ export default function ProjectorPage() {
             </div>
             {swamiPortraitUrl && (
               <div className="slideshow-swami-cutout-pane">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={swamiPortraitUrl} alt="Sri Sathya Sai Baba" className="slideshow-swami-cutout-img" />
+                <div className={`slideshow-swami-frame slideshow-swami-frame-${swamiFrameShape}`}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={swamiPortraitUrl} alt="Sri Sathya Sai Baba" className="slideshow-swami-cutout-img" />
+                </div>
               </div>
             )}
           </div>
@@ -577,12 +589,14 @@ export default function ProjectorPage() {
             >
               {swamiPortraitUrl ? (
                 <div className="slideshow-swami-cutout-pane">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={swamiPortraitUrl}
-                    alt="Sri Sathya Sai Baba"
-                    className="slideshow-swami-cutout-img"
-                  />
+                  <div className={`slideshow-swami-frame slideshow-swami-frame-${swamiFrameShape}`}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={swamiPortraitUrl}
+                      alt="Sri Sathya Sai Baba"
+                      className="slideshow-swami-cutout-img"
+                    />
+                  </div>
                 </div>
               ) : (
                 !hideSketch && (

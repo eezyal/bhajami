@@ -321,7 +321,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'white',
     mood: 'blessing',
     preferredSide: 'right',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-01.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-01.jpg`,
   },
   {
     id: 'swami-02',
@@ -329,7 +329,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'orange',
     mood: 'blessing',
     preferredSide: 'either',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-02.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-02.jpg`,
   },
   {
     id: 'swami-03',
@@ -337,7 +337,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'orange',
     mood: 'smiling',
     preferredSide: 'either',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-03.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-03.jpg`,
   },
   {
     id: 'swami-04',
@@ -345,7 +345,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'orange',
     mood: 'seated',
     preferredSide: 'either',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-04.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-04.jpg`,
   },
   {
     id: 'swami-05',
@@ -353,7 +353,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'orange',
     mood: 'serene',
     preferredSide: 'right',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-05.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-05.jpg`,
   },
   {
     id: 'swami-06',
@@ -361,7 +361,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'crimson',
     mood: 'smiling',
     preferredSide: 'either',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-06.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-06.jpg`,
   },
   {
     id: 'swami-07',
@@ -369,7 +369,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'orange',
     mood: 'blessing',
     preferredSide: 'either',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-07.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-07.jpg`,
   },
   {
     id: 'swami-08',
@@ -377,7 +377,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'gold',
     mood: 'blessing',
     preferredSide: 'either',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-08.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-08.jpg`,
   },
   {
     id: 'swami-09',
@@ -385,7 +385,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'orange',
     mood: 'blessing',
     preferredSide: 'left',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-09.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-09.jpg`,
   },
   {
     id: 'swami-10',
@@ -393,7 +393,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'orange',
     mood: 'serene',
     preferredSide: 'either',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-10.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-10.jpg`,
   },
   {
     id: 'swami-11',
@@ -401,7 +401,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'white',
     mood: 'blessing',
     preferredSide: 'either',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-11.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-11.jpg`,
   },
   {
     id: 'swami-12',
@@ -409,7 +409,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'orange',
     mood: 'smiling',
     preferredSide: 'left',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-12.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-12.jpg`,
   },
   {
     id: 'swami-13',
@@ -417,7 +417,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'orange',
     mood: 'smiling',
     preferredSide: 'right',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-13.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-13.jpg`,
   },
   {
     id: 'swami-14',
@@ -425,7 +425,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'orange',
     mood: 'seated',
     preferredSide: 'left',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-14.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-14.jpg`,
   },
   {
     id: 'swami-15',
@@ -433,7 +433,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'orange',
     mood: 'serene',
     preferredSide: 'either',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-15.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-15.jpg`,
   },
   {
     id: 'swami-16',
@@ -441,7 +441,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'orange',
     mood: 'serene',
     preferredSide: 'right',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-16.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-16.jpg`,
   },
   {
     id: 'swami-17',
@@ -449,7 +449,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'crimson',
     mood: 'blessing',
     preferredSide: 'either',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-17.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-17.jpg`,
   },
   {
     id: 'swami-18',
@@ -457,7 +457,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'orange',
     mood: 'serene',
     preferredSide: 'right',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-18.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-18.jpg`,
   },
   {
     id: 'swami-19',
@@ -465,7 +465,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'orange',
     mood: 'serene',
     preferredSide: 'either',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-19.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-19.jpg`,
   },
   {
     id: 'swami-20',
@@ -473,7 +473,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'orange',
     mood: 'seated',
     preferredSide: 'left',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-20.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-20.jpg`,
   },
   {
     id: 'swami-21',
@@ -481,7 +481,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'orange',
     mood: 'seated',
     preferredSide: 'left',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-21.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-21.jpg`,
   },
   {
     id: 'swami-22',
@@ -489,7 +489,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'orange',
     mood: 'serene',
     preferredSide: 'either',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-22.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-22.jpg`,
   },
   {
     id: 'swami-23',
@@ -497,7 +497,7 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'orange',
     mood: 'serene',
     preferredSide: 'either',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-23.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-23.jpg`,
   },
   {
     id: 'swami-24',
@@ -505,9 +505,31 @@ export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
     robeColor: 'orange',
     mood: 'seated',
     preferredSide: 'either',
-    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-24.png`,
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/framed-24.jpg`,
   },
 ];
+
+export type SwamiPortraitFrameShape = 'oval' | 'circle' | 'arch' | 'rounded-rect' | 'square';
+export type SwamiFrameMode = 'auto-variety' | SwamiPortraitFrameShape;
+
+export const SWAMI_FRAME_SHAPES: readonly SwamiPortraitFrameShape[] = [
+  'arch',
+  'oval',
+  'rounded-rect',
+  'circle',
+  'square',
+];
+
+export function resolveSwamiFrameShape(
+  index: number,
+  mode?: SwamiFrameMode | null,
+): SwamiPortraitFrameShape {
+  if (mode && mode !== 'auto-variety') {
+    return mode;
+  }
+  const safeIdx = ((index % SWAMI_FRAME_SHAPES.length) + SWAMI_FRAME_SHAPES.length) % SWAMI_FRAME_SHAPES.length;
+  return SWAMI_FRAME_SHAPES[safeIdx] ?? 'arch';
+}
 
 export interface OccasionThemePack {
   id: string;

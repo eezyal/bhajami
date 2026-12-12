@@ -33,6 +33,7 @@ import {
   resolveProjectorStageDimensions,
   resolveSecondaryScriptIndex,
   resolveSessionSlideLayout,
+  resolveSwamiFrameShape,
   searchBhajanIndexEntries,
   SLIDESHOW_BROADCAST_CHANNEL,
   truncateProjectorMeaning,
@@ -51,6 +52,7 @@ import {
   type SlideshowBroadcastPayload,
   type SlideshowNextCue,
   type StreamMediaMode,
+  type SwamiPortraitFrameShape,
   type UserPitchVoicePreference,
 } from '@bhajami/shared';
 import { RecordingVersionsModal } from './RecordingVersionsModal';
@@ -768,6 +770,8 @@ export function SlideshowOverlay({
   const resolvedSlideRole: SessionSlideRole = slide?.slideRole ?? 'bhajan';
   const resolvedSwamiSide: 'left' | 'right' =
     slide?.swamiSide ?? (impromptuMode && safeIdx % 2 === 1 ? 'left' : 'right');
+  const resolvedSwamiFrameShape: SwamiPortraitFrameShape =
+    slide?.swamiFrameShape ?? resolveSwamiFrameShape(safeIdx, 'auto-variety');
   const resolvedBhajanNumber: number | null =
     typeof slide?.bhajanNumber === 'number'
       ? slide.bhajanNumber
@@ -1143,6 +1147,7 @@ export function SlideshowOverlay({
       bhajanNumber: resolvedBhajanNumber,
       swamiPortraitUrl: resolvedSwamiPortraitUrl,
       swamiSide: resolvedSwamiSide,
+      swamiFrameShape: resolvedSwamiFrameShape,
       etiquetteBannerText: slide?.etiquetteBannerText ?? null,
     } satisfies SlideshowBroadcastPayload;
     lastBroadcastPayloadRef.current = payload;
@@ -1173,6 +1178,7 @@ export function SlideshowOverlay({
     resolvedBhajanNumber,
     resolvedDeckTitle,
     resolvedSlideRole,
+    resolvedSwamiFrameShape,
     resolvedSwamiPortraitUrl,
     resolvedSwamiSide,
     safeIdx,
@@ -1238,6 +1244,7 @@ export function SlideshowOverlay({
             ...newItem,
             bhajanNumber: newItem.bhajanNumber ?? 1,
             swamiSide: newItem.swamiSide ?? 'right',
+            swamiFrameShape: newItem.swamiFrameShape ?? resolveSwamiFrameShape(0, 'auto-variety'),
             swamiPortraitUrl:
               newItem.swamiPortraitUrl ??
               pickSwamiPortraitForSlide(0, 'auto-cycle', 'right')?.imageUrl ??
@@ -1256,6 +1263,8 @@ export function SlideshowOverlay({
           ...newItem,
           bhajanNumber: bhajanNum,
           swamiSide: newItem.swamiSide ?? side,
+          swamiFrameShape:
+            newItem.swamiFrameShape ?? resolveSwamiFrameShape(insertAt, 'auto-variety'),
           swamiPortraitUrl:
             newItem.swamiPortraitUrl ??
             pickSwamiPortraitForSlide(insertAt, 'auto-cycle', side)?.imageUrl ??
@@ -2719,12 +2728,14 @@ export function SlideshowOverlay({
                 </div>
                 {resolvedSwamiPortraitUrl && (
                   <div className="slideshow-swami-cutout-pane">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={resolvedSwamiPortraitUrl}
-                      alt="Sri Sathya Sai Baba"
-                      className="slideshow-swami-cutout-img"
-                    />
+                    <div className={`slideshow-swami-frame slideshow-swami-frame-${resolvedSwamiFrameShape}`}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={resolvedSwamiPortraitUrl}
+                        alt="Sri Sathya Sai Baba"
+                        className="slideshow-swami-cutout-img"
+                      />
+                    </div>
                   </div>
                 )}
               </div>
@@ -2743,12 +2754,14 @@ export function SlideshowOverlay({
                 </div>
                 {resolvedSwamiPortraitUrl && (
                   <div className="slideshow-swami-cutout-pane">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={resolvedSwamiPortraitUrl}
-                      alt="Sri Sathya Sai Baba"
-                      className="slideshow-swami-cutout-img"
-                    />
+                    <div className={`slideshow-swami-frame slideshow-swami-frame-${resolvedSwamiFrameShape}`}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={resolvedSwamiPortraitUrl}
+                        alt="Sri Sathya Sai Baba"
+                        className="slideshow-swami-cutout-img"
+                      />
+                    </div>
                   </div>
                 )}
               </div>
@@ -2786,12 +2799,14 @@ export function SlideshowOverlay({
                 </div>
                 {resolvedSwamiPortraitUrl && (
                   <div className="slideshow-swami-cutout-pane">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={resolvedSwamiPortraitUrl}
-                      alt="Sri Sathya Sai Baba"
-                      className="slideshow-swami-cutout-img"
-                    />
+                    <div className={`slideshow-swami-frame slideshow-swami-frame-${resolvedSwamiFrameShape}`}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={resolvedSwamiPortraitUrl}
+                        alt="Sri Sathya Sai Baba"
+                        className="slideshow-swami-cutout-img"
+                      />
+                    </div>
                   </div>
                 )}
               </div>
@@ -2849,12 +2864,14 @@ export function SlideshowOverlay({
                 >
                   {resolvedSwamiPortraitUrl ? (
                     <div className="slideshow-swami-cutout-pane">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={resolvedSwamiPortraitUrl}
-                        alt="Sri Sathya Sai Baba"
-                        className="slideshow-swami-cutout-img"
-                      />
+                      <div className={`slideshow-swami-frame slideshow-swami-frame-${resolvedSwamiFrameShape}`}>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={resolvedSwamiPortraitUrl}
+                          alt="Sri Sathya Sai Baba"
+                          className="slideshow-swami-cutout-img"
+                        />
+                      </div>
                     </div>
                   ) : (
                     renderArtworkMedallion()

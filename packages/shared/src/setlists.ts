@@ -1,5 +1,6 @@
 import { resolveBhajanLyricsSets } from './indic-script-convert';
 import type { SessionSlideRole } from './session-slides';
+import type { SwamiPortraitFrameShape } from './slide-templates';
 import { withHexAlpha } from './themes';
 import type { Bhajan, BhajanIndexEntry, LyricsSet } from './types';
 import {
@@ -38,6 +39,7 @@ export interface SetlistItem {
   showOmCenterpiece?: boolean;
   swamiPortraitUrl?: string | null;
   swamiSide?: 'left' | 'right';
+  swamiFrameShape?: SwamiPortraitFrameShape;
   etiquetteBannerText?: string | null;
   nextCueOverride?: SlideshowNextCue | null;
 }
@@ -98,6 +100,7 @@ export interface SlideshowSlide {
   showOmCenterpiece?: boolean;
   swamiPortraitUrl?: string | null;
   swamiSide?: 'left' | 'right';
+  swamiFrameShape?: SwamiPortraitFrameShape;
   etiquetteBannerText?: string | null;
   nextCueOverride?: SlideshowNextCue | null;
 }
@@ -142,6 +145,7 @@ export interface SlideshowBroadcastPayload {
   bhajanNumber?: number | null;
   swamiPortraitUrl?: string | null;
   swamiSide?: 'left' | 'right';
+  swamiFrameShape?: SwamiPortraitFrameShape;
   etiquetteBannerText?: string | null;
 }
 
@@ -1495,6 +1499,7 @@ export function buildSlideshowSlide(params: {
     ...(item?.showOmCenterpiece ? { showOmCenterpiece: true } : {}),
     ...(item?.swamiPortraitUrl !== undefined ? { swamiPortraitUrl: item.swamiPortraitUrl } : {}),
     ...(item?.swamiSide ? { swamiSide: item.swamiSide } : {}),
+    ...(item?.swamiFrameShape ? { swamiFrameShape: item.swamiFrameShape } : {}),
     ...(item?.etiquetteBannerText !== undefined
       ? { etiquetteBannerText: item.etiquetteBannerText }
       : {}),

@@ -32,6 +32,7 @@ import {
   type SessionPrayerSlide,
   type SetlistItem,
   type SlideTemplateDefinition,
+  type SwamiFrameMode,
 } from '@bhajami/shared';
 import {
   buildMakeSlidesDeckJson,
@@ -1406,9 +1407,10 @@ export function MakeSlidesModal({
                     />
                   </label>
                   <label style={{ display: 'grid', gap: '0.2rem', fontSize: '0.78rem' }}>
-                    <span>Swami Darshan Cutouts</span>
+                    <span>Swami Darshan Portraits</span>
                     <select
                       className="select-control"
+                      aria-label="Swami Darshan Portraits"
                       value={activeBlueprint.swamiPortraitMode}
                       onChange={(e) => updateBlueprint((bp) => ({ ...bp, swamiPortraitMode: e.target.value }))}
                     >
@@ -1419,6 +1421,27 @@ export function MakeSlidesModal({
                           Fixed: {p.label}
                         </option>
                       ))}
+                    </select>
+                  </label>
+                  <label style={{ display: 'grid', gap: '0.2rem', fontSize: '0.78rem' }}>
+                    <span>Portrait Frame Shape</span>
+                    <select
+                      className="select-control"
+                      aria-label="Portrait Frame Shape"
+                      value={activeBlueprint.swamiFrameMode ?? 'auto-variety'}
+                      onChange={(e) =>
+                        updateBlueprint((bp) => ({
+                          ...bp,
+                          swamiFrameMode: e.target.value as SwamiFrameMode,
+                        }))
+                      }
+                    >
+                      <option value="auto-variety">Auto-Cycle Shapes (Arch / Oval / Rect / Circle / Square)</option>
+                      <option value="arch">Arch (Temple Vault)</option>
+                      <option value="oval">Oval (Classic Portrait)</option>
+                      <option value="rounded-rect">Rounded Rectangle</option>
+                      <option value="circle">Circle Medallion</option>
+                      <option value="square">Soft Square</option>
                     </select>
                   </label>
                 </div>
@@ -1759,7 +1782,7 @@ export function MakeSlidesModal({
                           }}
                           style={{ flex: 1 }}
                         >
-                          <option value="auto">Picture: Auto Swami Cutout</option>
+                          <option value="auto">Picture: Auto Swami Portrait</option>
                           <option value="auto-deity">Medallion: Auto by Deity</option>
                           <option value="none">No Picture</option>
                           {item.customImageDataUrl && (

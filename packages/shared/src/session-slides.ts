@@ -5,7 +5,9 @@ import {
   getOccasionPackById,
   getSwamiPortraitById,
   pickSwamiPortraitForSlide,
+  resolveSwamiFrameShape,
   type OccasionThemePack,
+  type SwamiFrameMode,
 } from './slide-templates';
 
 export type SessionSlideRole =
@@ -38,6 +40,7 @@ export interface SessionDeckBlueprint {
   openingPrayers: SessionPrayerSlide[];
   closingPrayers: SessionPrayerSlide[];
   swamiPortraitMode: 'auto-cycle' | 'none' | string;
+  swamiFrameMode: SwamiFrameMode;
   alternateSwamiSide: boolean;
   showSlideNumberBadge: boolean;
   showNextChip: boolean;
@@ -231,6 +234,7 @@ export function createDefaultSessionBlueprint(
       ? overrides.closingPrayers.map(clonePrayer)
       : defaultClosing,
     swamiPortraitMode: overrides?.swamiPortraitMode ?? 'auto-cycle',
+    swamiFrameMode: overrides?.swamiFrameMode ?? 'auto-variety',
     alternateSwamiSide: overrides?.alternateSwamiSide ?? true,
     showSlideNumberBadge: overrides?.showSlideNumberBadge ?? true,
     showNextChip: overrides?.showNextChip ?? true,
@@ -303,6 +307,15 @@ export function sanitizeSessionDeckBlueprint(raw: unknown): SessionDeckBlueprint
       typeof s.swamiPortraitMode === 'string' && s.swamiPortraitMode.trim()
         ? s.swamiPortraitMode.trim()
         : base.swamiPortraitMode,
+    swamiFrameMode:
+      s.swamiFrameMode === 'auto-variety' ||
+      s.swamiFrameMode === 'oval' ||
+      s.swamiFrameMode === 'circle' ||
+      s.swamiFrameMode === 'arch' ||
+      s.swamiFrameMode === 'rounded-rect' ||
+      s.swamiFrameMode === 'square'
+        ? s.swamiFrameMode
+        : base.swamiFrameMode,
     alternateSwamiSide:
       typeof s.alternateSwamiSide === 'boolean' ? s.alternateSwamiSide : base.alternateSwamiSide,
     showSlideNumberBadge:
@@ -402,6 +415,7 @@ export function buildSessionSlideSequence(params: {
 
   if (blueprint.includeTitleSlide) {
     const side: 'left' | 'right' = 'right';
+    const frameShape = resolveSwamiFrameShape(portraitCursor, blueprint.swamiFrameMode);
     const swamiUrl = resolveSwamiCutoutForIndex(portraitCursor++, blueprint, side);
     const mainTitle = blueprint.occasionTitle.trim() || deckTitle.trim() || 'Sai Bhajan Session';
     const subParts = [blueprint.occasionSubtitle.trim(), blueprint.sessionDateLabel.trim()].filter(Boolean);
@@ -414,6 +428,7 @@ export function buildSessionSlideSequence(params: {
       showOmCenterpiece: true,
       swamiSide: side,
       swamiPortraitUrl: swamiUrl,
+      swamiFrameShape: frameShape,
       sketchId: swamiUrl ? 'none' : 'auto',
       etiquetteBannerText: null,
       nextCueOverride:
@@ -425,6 +440,7 @@ export function buildSessionSlideSequence(params: {
 
   if (blueprint.includeFirstNations) {
     const side: 'left' | 'right' = 'right';
+    const frameShape = resolveSwamiFrameShape(portraitCursor, blueprint.swamiFrameMode);
     const swamiUrl = resolveSwamiCutoutForIndex(portraitCursor++, blueprint, side);
     sequence.push({
       bhajanId: 'session:first-nations',
@@ -439,6 +455,7 @@ export function buildSessionSlideSequence(params: {
       customLyricsScript: 'roman',
       swamiSide: side,
       swamiPortraitUrl: swamiUrl,
+      swamiFrameShape: frameShape,
       sketchId: swamiUrl ? 'none' : 'auto',
       nextCueOverride:
         enabledOpenings.length === 0 && blueprint.showNextChip ? firstBhajanCue : null,
@@ -450,6 +467,7 @@ export function buildSessionSlideSequence(params: {
     const isLastOpening = i === enabledOpenings.length - 1;
     const side: 'left' | 'right' =
       blueprint.alternateSwamiSide && i % 2 === 1 ? 'left' : 'right';
+    const frameShape = resolveSwamiFrameShape(portraitCursor, blueprint.swamiFrameMode);
     const swamiUrl = resolveSwamiCutoutForIndex(
       portraitCursor++,
       blueprint,
@@ -468,6 +486,7 @@ export function buildSessionSlideSequence(params: {
       showOmCenterpiece: Boolean(prayer.showOmCenterpiece),
       swamiSide: side,
       swamiPortraitUrl: swamiUrl,
+      swamiFrameShape: frameShape,
       sketchId: swamiUrl ? 'none' : 'auto',
       etiquetteBannerText: etiquette,
       nextCueOverride: isLastOpening && blueprint.showNextChip ? firstBhajanCue : null,
@@ -483,6 +502,7 @@ export function buildSessionSlideSequence(params: {
       Boolean(item.customImageDataUrl) ||
       item.sketchId === 'auto-deity' ||
       Boolean(item.sketchId?.startsWith('medallion-'));
+    const frameShape = item.swamiFrameShape ?? resolveSwamiFrameShape(portraitCursor, blueprint.swamiFrameMode);
     const swamiUrl = wantsCustomOrMedallion
       ? null
       : resolveSwamiCutoutForIndex(portraitCursor++, blueprint, side, item.sketchId);
@@ -499,6 +519,7 @@ export function buildSessionSlideSequence(params: {
       ...(blueprint.showSlideNumberBadge ? { bhajanNumber: bIdx + 1 } : {}),
       swamiSide: side,
       swamiPortraitUrl: swamiUrl,
+      swamiFrameShape: frameShape,
       ...(swamiUrl && !item.sketchId ? { sketchId: 'none' } : {}),
       etiquetteBannerText: etiquette,
       nextCueOverride: nextCue,
@@ -509,6 +530,7 @@ export function buildSessionSlideSequence(params: {
     const prayer = enabledClosings[cIdx];
     const side: 'left' | 'right' =
       blueprint.alternateSwamiSide && cIdx % 2 === 1 ? 'left' : 'right';
+    const frameShape = resolveSwamiFrameShape(portraitCursor, blueprint.swamiFrameMode);
     const swamiUrl = resolveSwamiCutoutForIndex(
       portraitCursor++,
       blueprint,
@@ -527,6 +549,7 @@ export function buildSessionSlideSequence(params: {
       showOmCenterpiece: Boolean(prayer.showOmCenterpiece),
       swamiSide: side,
       swamiPortraitUrl: swamiUrl,
+      swamiFrameShape: frameShape,
       sketchId: swamiUrl ? 'none' : 'auto',
       etiquetteBannerText: null,
       nextCueOverride:
