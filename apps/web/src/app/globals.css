@@ -8125,7 +8125,7 @@ dialog.picture-delete-dialog {
   z-index: 0;
 }
 
-.slideshow-box-templated > :not(.slide-ornament-svg) {
+.slideshow-box-templated > :not(.slide-ornament-svg):not(.slideshow-session-next-chip):not(.slideshow-session-num-badge) {
   position: relative;
   z-index: 1;
 }
@@ -8268,20 +8268,26 @@ dialog.picture-delete-dialog {
   border-color: color-mix(in srgb, var(--session-accent, var(--accent)) 35%, transparent);
 }
 
+.slideshow-box-session-canva .slideshow-head {
+  border-bottom-color: color-mix(in srgb, var(--session-accent, var(--accent)) 28%, transparent);
+}
+
+.slideshow-box-session-canva > .slideshow-session-next-chip,
 .slideshow-session-next-chip {
   position: absolute;
-  top: clamp(0.65rem, 1.5vw, 1.15rem);
-  left: clamp(0.75rem, 1.8vw, 1.35rem);
-  z-index: 4;
-  max-width: min(46%, 440px);
-  padding: 0.42rem 0.78rem;
+  top: clamp(0.65rem, 1.4vw, 1.05rem);
+  left: clamp(0.75rem, 1.6vw, 1.25rem);
+  z-index: 6;
+  width: fit-content;
+  max-width: min(44%, 430px);
+  padding: 0.4rem 0.78rem;
   border-radius: 12px;
   border: 1px solid color-mix(in srgb, var(--session-accent, var(--accent)) 55%, transparent);
   border-left: 3.5px solid var(--session-accent, var(--accent));
-  background: color-mix(in srgb, var(--session-chip-bg, var(--surface)) 82%, transparent);
+  background: color-mix(in srgb, var(--session-chip-bg, var(--surface)) 86%, transparent);
   backdrop-filter: blur(10px);
   color: var(--session-chip-text, var(--ink));
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
   display: grid;
   gap: 0.12rem;
 }
@@ -8319,19 +8325,24 @@ dialog.picture-delete-dialog {
   color: var(--session-accent, var(--accent));
 }
 
+.slideshow-box-session-canva > .slideshow-session-num-badge,
 .slideshow-session-num-badge {
   position: absolute;
-  top: clamp(0.65rem, 1.5vw, 1.15rem);
-  right: clamp(0.75rem, 1.8vw, 1.35rem);
-  z-index: 4;
-  padding: 0.28rem 0.78rem;
+  top: clamp(0.65rem, 1.4vw, 1.05rem);
+  right: clamp(0.75rem, 1.6vw, 1.25rem);
+  z-index: 6;
+  width: fit-content;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.26rem 0.82rem;
   border-radius: 999px;
   font-size: clamp(0.95rem, 1.4vw, 1.15rem);
   font-weight: 800;
   letter-spacing: 0.02em;
   background: var(--session-badge-bg, var(--accent));
   color: var(--session-badge-text, #ffffff);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
 }
 
 .slideshow-split-swami-right {
@@ -8413,7 +8424,8 @@ dialog.picture-delete-dialog {
   grid-template-columns: minmax(0, 1.35fr) minmax(180px, 0.78fr);
   gap: clamp(0.9rem, 2.2vw, 1.8rem);
   align-items: center;
-  padding-top: 2.2rem;
+  padding-top: 2.75rem;
+  padding-bottom: 0.5rem;
 }
 
 .slideshow-session-prayer-grid.is-swami-left {
@@ -8426,8 +8438,9 @@ dialog.picture-delete-dialog {
 
 .slideshow-session-prayer-copy {
   display: grid;
-  gap: 0.55rem;
+  gap: 0.45rem;
   align-content: center;
+  min-height: 0;
 }
 
 .slideshow-session-kicker {
@@ -8439,18 +8452,18 @@ dialog.picture-delete-dialog {
 }
 
 .slideshow-session-om-hero {
-  font-size: clamp(4.2rem, 8.5vw, 6.8rem);
+  font-size: clamp(3.8rem, 7.5vw, 6rem);
   line-height: 1.02;
   text-align: center;
   color: var(--session-accent, var(--accent));
   text-shadow: 0 6px 32px color-mix(in srgb, var(--session-accent, var(--accent)) 55%, transparent);
-  margin: 0.25rem 0;
+  margin: 0.15rem 0;
 }
 
 .slideshow-session-prayer-lines {
   display: grid;
-  gap: 0.35rem;
-  line-height: 1.38;
+  gap: 0.2rem;
+  line-height: 1.28;
   font-family: var(--font-serif, Georgia, serif);
 }
 

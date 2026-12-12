@@ -2765,7 +2765,7 @@ export function SlideshowOverlay({
                   <div
                     className="slideshow-session-prayer-lines"
                     style={{
-                      fontSize: `${Math.min(38, Math.max(20, sessionLayout.recommendedFontSizePx))}px`,
+                      fontSize: `${Math.min(34, Math.max(18, sessionLayout.recommendedFontSizePx - 2))}px`,
                     }}
                   >
                     {(primarySet?.lines ?? []).map((line, i) =>
