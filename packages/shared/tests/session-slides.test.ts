@@ -8,6 +8,7 @@ import {
   BUILTIN_OPENING_PRAYER_PRESETS,
   createDefaultSessionBlueprint,
   getOccasionPackById,
+  getSlideSafeInset,
   getSwamiPortraitById,
   OCCASION_THEME_PACKS,
   pickSwamiPortraitForSlide,
@@ -35,6 +36,10 @@ test('OCCASION_THEME_PACKS contains 16 valid theme packs (10 festival + 6 regula
     assert.ok(pack.bhajanBgUrl.startsWith('https://cdn.bhajamisai.app/slide-templates/occasions/'));
     assert.match(pack.accentHex, /^#[0-9A-F]{6}$/i);
     assert.match(pack.textHex, /^#[0-9A-F]{6}$/i);
+    assert.ok(pack.safeInset.topPct >= 5 && pack.safeInset.topPct <= 22);
+    assert.ok(pack.safeInset.rightPct >= 5 && pack.safeInset.rightPct <= 22);
+    assert.ok(pack.safeInset.bottomPct >= 5 && pack.safeInset.bottomPct <= 22);
+    assert.ok(pack.safeInset.leftPct >= 5 && pack.safeInset.leftPct <= 22);
   }
 });
 
@@ -194,6 +199,27 @@ test('resolveSessionSlideLayout keeps Left/Right Swami cutout separated from lyr
 
   assert.ok(rightSwami.contentWidthPx + rightSwami.swamiWidthPx < 1280);
   assert.ok(leftSwami.contentLeftPx > leftSwami.swamiWidthPx);
-  assert.ok(rightSwami.headerTopPx >= 58);
+  assert.ok(rightSwami.headerTopPx >= 46);
   assert.ok(rightSwami.recommendedFontSizePx >= 18 && rightSwami.recommendedFontSizePx <= 48);
+
+  const navaratri = getOccasionPackById('navaratri-devi');
+  const ramaNavami = getOccasionPackById('rama-navami');
+  const ganesh = getOccasionPackById('ganesh-chaturthi');
+  assert.ok(navaratri && ramaNavami && ganesh);
+  assert.equal(getSlideSafeInset(navaratri).leftPct, 9.5);
+  const borderedLayout = resolveSessionSlideLayout({
+    stageWidthPx: 1358,
+    stageHeightPx: 764,
+    hasSwamiCutout: true,
+    swamiSide: 'right',
+    hasNextChip: true,
+    hasEtiquetteBanner: true,
+    hasMeaning: true,
+    dualScript: false,
+    lineCount: 8,
+    maxLineChars: 34,
+    safeInset: ramaNavami.safeInset,
+  });
+  assert.ok(borderedLayout.contentLeftPx >= Math.round(1358 * 0.11));
+  assert.ok(borderedLayout.swamiMaxHeightPx < Math.round(764 * 0.65));
 });

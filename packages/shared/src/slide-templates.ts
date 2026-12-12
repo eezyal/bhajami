@@ -15,6 +15,20 @@ export interface DeityMedallionAsset {
   imageUrl: string;
 }
 
+export interface SlideSafeInset {
+  topPct: number;
+  rightPct: number;
+  bottomPct: number;
+  leftPct: number;
+}
+
+export const DEFAULT_SLIDE_SAFE_INSET: SlideSafeInset = {
+  topPct: 5,
+  rightPct: 5,
+  bottomPct: 5,
+  leftPct: 5,
+};
+
 export interface SlideBackgroundAsset {
   id: string;
   label: string;
@@ -25,6 +39,7 @@ export interface SlideBackgroundAsset {
   cardBgHex: string;
   textHex: string;
   mutedHex: string;
+  safeInset?: SlideSafeInset;
 }
 
 export interface SlideTemplateDefinition {
@@ -43,6 +58,7 @@ export interface SlideTemplateDefinition {
   textHex: string;
   mutedHex: string;
   swatches: readonly [string, string, string];
+  safeInset?: SlideSafeInset;
 }
 
 export const DEITY_MEDALLION_ASSETS: readonly DeityMedallionAsset[] = [
@@ -119,6 +135,7 @@ export const SLIDE_BACKGROUND_PACKS: readonly SlideBackgroundAsset[] = [
     cardBgHex: '#F4EFE6',
     textHex: '#26201A',
     mutedHex: '#6A5E52',
+    safeInset: { topPct: 6, rightPct: 7, bottomPct: 6, leftPct: 7 },
   },
   {
     id: 'saffron-sunrise',
@@ -130,6 +147,7 @@ export const SLIDE_BACKGROUND_PACKS: readonly SlideBackgroundAsset[] = [
     cardBgHex: '#FBF5EA',
     textHex: '#2E231C',
     mutedHex: '#725C4B',
+    safeInset: { topPct: 10, rightPct: 9, bottomPct: 10, leftPct: 9 },
   },
   {
     id: 'lotus-rose',
@@ -141,6 +159,7 @@ export const SLIDE_BACKGROUND_PACKS: readonly SlideBackgroundAsset[] = [
     cardBgHex: '#FBF4F7',
     textHex: '#2D1E26',
     mutedHex: '#6F5462',
+    safeInset: { topPct: 7, rightPct: 9, bottomPct: 7, leftPct: 9 },
   },
   {
     id: 'temple-sandstone',
@@ -152,6 +171,7 @@ export const SLIDE_BACKGROUND_PACKS: readonly SlideBackgroundAsset[] = [
     cardBgHex: '#F6EFE3',
     textHex: '#2A1F18',
     mutedHex: '#6B5748',
+    safeInset: { topPct: 8, rightPct: 10, bottomPct: 10, leftPct: 10 },
   },
   {
     id: 'forest-sage',
@@ -163,6 +183,7 @@ export const SLIDE_BACKGROUND_PACKS: readonly SlideBackgroundAsset[] = [
     cardBgHex: '#F2F6F1',
     textHex: '#1D2B22',
     mutedHex: '#526859',
+    safeInset: { topPct: 10, rightPct: 10, bottomPct: 10, leftPct: 10 },
   },
   {
     id: 'twilight-indigo',
@@ -174,6 +195,7 @@ export const SLIDE_BACKGROUND_PACKS: readonly SlideBackgroundAsset[] = [
     cardBgHex: '#192133',
     textHex: '#F8F4EA',
     mutedHex: '#B6BDCF',
+    safeInset: { topPct: 6, rightPct: 6, bottomPct: 10, leftPct: 6 },
   },
   {
     id: 'shivaratri-slate',
@@ -185,6 +207,7 @@ export const SLIDE_BACKGROUND_PACKS: readonly SlideBackgroundAsset[] = [
     cardBgHex: '#18222F',
     textHex: '#F4F7FB',
     mutedHex: '#A6B6C9',
+    safeInset: { topPct: 10, rightPct: 10, bottomPct: 7, leftPct: 7 },
   },
   {
     id: 'navaratri-gold',
@@ -196,6 +219,7 @@ export const SLIDE_BACKGROUND_PACKS: readonly SlideBackgroundAsset[] = [
     cardBgHex: '#FAF3E4',
     textHex: '#2C181C',
     mutedHex: '#6E4C52',
+    safeInset: { topPct: 11, rightPct: 10, bottomPct: 11, leftPct: 9 },
   },
 ];
 
@@ -280,6 +304,7 @@ export const SLIDE_TEMPLATES: readonly SlideTemplateDefinition[] = (() => {
         textHex: bg.textHex,
         mutedHex: bg.mutedHex,
         swatches: [bg.cardBgHex, bg.accentHex, bg.textHex],
+        safeInset: bg.safeInset,
       });
     }
   }
@@ -549,6 +574,7 @@ export interface OccasionThemePack {
   coverBgUrl: string;
   prayerBgUrl: string;
   bhajanBgUrl: string;
+  safeInset: SlideSafeInset;
   ornamentSvgId: SlideTemplateDefinition['ornamentSvgId'];
   keywords: readonly string[];
 }
@@ -578,6 +604,7 @@ export const OCCASION_THEME_PACKS: readonly OccasionThemePack[] = [
     chipBgHex: '#1D2F5C',
     chipTextHex: '#FFF8E6',
     ...makePackUrls('akhanda-bhajan'),
+    safeInset: { topPct: 11.5, rightPct: 10, bottomPct: 12, leftPct: 10 },
     ornamentSvgId: 'diya-crest',
     keywords: ['akhanda', 'global', '24 hour', '24-hour', 'gab', 'vigil'],
   },
@@ -597,6 +624,7 @@ export const OCCASION_THEME_PACKS: readonly OccasionThemePack[] = [
     chipBgHex: '#3C2061',
     chipTextHex: '#FFF9EA',
     ...makePackUrls('swami-birthday'),
+    safeInset: { topPct: 13.5, rightPct: 10.5, bottomPct: 9.5, leftPct: 10.5 },
     ornamentSvgId: 'temple-arch',
     keywords: ['birthday', 'nov 23', 'november 23', '99th', '100th', 'advent', 'avatar'],
   },
@@ -616,6 +644,7 @@ export const OCCASION_THEME_PACKS: readonly OccasionThemePack[] = [
     chipBgHex: '#212E42',
     chipTextHex: '#F0F7FF',
     ...makePackUrls('maha-shivaratri'),
+    safeInset: { topPct: 9.5, rightPct: 9, bottomPct: 11, leftPct: 9 },
     ornamentSvgId: 'diya-crest',
     keywords: ['shivaratri', 'shivarathri', 'shiva', 'lingodbhava', 'rudram', 'overnight'],
   },
@@ -635,6 +664,7 @@ export const OCCASION_THEME_PACKS: readonly OccasionThemePack[] = [
     chipBgHex: '#222E56',
     chipTextHex: '#FFF7E4',
     ...makePackUrls('guru-poornima'),
+    safeInset: { topPct: 14, rightPct: 8, bottomPct: 12, leftPct: 8 },
     ornamentSvgId: 'lotus-corners',
     keywords: ['guru poornima', 'guru purnima', 'purnima', 'poornima', 'vyasa', 'guru'],
   },
@@ -654,6 +684,7 @@ export const OCCASION_THEME_PACKS: readonly OccasionThemePack[] = [
     chipBgHex: '#F6E8D1',
     chipTextHex: '#3A191F',
     ...makePackUrls('navaratri-devi'),
+    safeInset: { topPct: 14, rightPct: 9.5, bottomPct: 14, leftPct: 9.5 },
     ornamentSvgId: 'temple-arch',
     keywords: ['navaratri', 'dasara', 'dussehra', 'devi', 'durga', 'lalitha', 'shakti'],
   },
@@ -673,6 +704,7 @@ export const OCCASION_THEME_PACKS: readonly OccasionThemePack[] = [
     chipBgHex: '#F7E7C8',
     chipTextHex: '#3A2112',
     ...makePackUrls('ganesh-chaturthi'),
+    safeInset: { topPct: 12, rightPct: 11, bottomPct: 11.5, leftPct: 11 },
     ornamentSvgId: 'temple-arch',
     keywords: ['ganesh', 'ganesha', 'vinayaka', 'chaturthi', 'ganapathi'],
   },
@@ -692,6 +724,7 @@ export const OCCASION_THEME_PACKS: readonly OccasionThemePack[] = [
     chipBgHex: '#F2E3C6',
     chipTextHex: '#332215',
     ...makePackUrls('rama-navami'),
+    safeInset: { topPct: 15, rightPct: 11.5, bottomPct: 14, leftPct: 11.5 },
     ornamentSvgId: 'double-hairline',
     keywords: ['rama', 'ram navami', 'rama navami', 'ayodhya', 'sita'],
   },
@@ -711,6 +744,7 @@ export const OCCASION_THEME_PACKS: readonly OccasionThemePack[] = [
     chipBgHex: '#183C59',
     chipTextHex: '#FFF9E8',
     ...makePackUrls('krishna-janmashtami'),
+    safeInset: { topPct: 10.5, rightPct: 9.5, bottomPct: 10.5, leftPct: 9.5 },
     ornamentSvgId: 'lotus-corners',
     keywords: ['krishna', 'janmashtami', 'gokulashtami', 'gokul', 'gopala', 'radha'],
   },
@@ -730,6 +764,7 @@ export const OCCASION_THEME_PACKS: readonly OccasionThemePack[] = [
     chipBgHex: '#18392D',
     chipTextHex: '#FFF9EA',
     ...makePackUrls('christmas-sarva-dharma'),
+    safeInset: { topPct: 10, rightPct: 9.5, bottomPct: 10, leftPct: 9.5 },
     ornamentSvgId: 'diya-crest',
     keywords: ['christmas', 'xmas', 'sarva dharma', 'interfaith', 'peace', 'harmony', 'new year'],
   },
@@ -749,6 +784,7 @@ export const OCCASION_THEME_PACKS: readonly OccasionThemePack[] = [
     chipBgHex: '#F7E1E8',
     chipTextHex: '#3B1E2C',
     ...makePackUrls('easwaramma-day'),
+    safeInset: { topPct: 9.5, rightPct: 9.5, bottomPct: 10.5, leftPct: 9.5 },
     ornamentSvgId: 'lotus-corners',
     keywords: ['easwaramma', 'mother', 'may 6', 'womens', 'ladies day', 'bal vikas', 'sse'],
   },
@@ -768,6 +804,7 @@ export const OCCASION_THEME_PACKS: readonly OccasionThemePack[] = [
     chipBgHex: '#FBE8CA',
     chipTextHex: '#3B2212',
     ...makePackUrls('dawn-suprabhatham'),
+    safeInset: { topPct: 8.5, rightPct: 8.5, bottomPct: 15, leftPct: 8.5 },
     ornamentSvgId: 'clean-bar',
     keywords: ['suprabhatham', 'morning', 'dawn', 'omkar', 'nagarsankirtan', 'sunrise'],
   },
@@ -787,6 +824,7 @@ export const OCCASION_THEME_PACKS: readonly OccasionThemePack[] = [
     chipBgHex: '#E5E9F8',
     chipTextHex: '#1B2142',
     ...makePackUrls('periwinkle-blossom'),
+    safeInset: { topPct: 9, rightPct: 9, bottomPct: 9.5, leftPct: 9 },
     ornamentSvgId: 'lotus-corners',
     keywords: ['sunday', 'thursday', 'satsang', 'regular', 'center', 'blossom', 'spring'],
   },
@@ -806,6 +844,7 @@ export const OCCASION_THEME_PACKS: readonly OccasionThemePack[] = [
     chipBgHex: '#ECE1CF',
     chipTextHex: '#2C2117',
     ...makePackUrls('afternoon-sandalwood'),
+    safeInset: { topPct: 9.5, rightPct: 8.5, bottomPct: 9.5, leftPct: 8.5 },
     ornamentSvgId: 'double-hairline',
     keywords: ['afternoon', 'classic', 'sandalwood', 'minimal', 'practice'],
   },
@@ -825,6 +864,7 @@ export const OCCASION_THEME_PACKS: readonly OccasionThemePack[] = [
     chipBgHex: '#253252',
     chipTextHex: '#FFF8EA',
     ...makePackUrls('evening-satsang'),
+    safeInset: { topPct: 8.5, rightPct: 7.5, bottomPct: 9.5, leftPct: 7.5 },
     ornamentSvgId: 'diya-crest',
     keywords: ['evening', 'dusk', 'thursday evening', 'arati', 'twilight'],
   },
@@ -844,6 +884,7 @@ export const OCCASION_THEME_PACKS: readonly OccasionThemePack[] = [
     chipBgHex: '#41204A',
     chipTextHex: '#FFF6E8',
     ...makePackUrls('midnight-plum-silk'),
+    safeInset: { topPct: 8.5, rightPct: 8, bottomPct: 8.5, leftPct: 8 },
     ornamentSvgId: 'diya-crest',
     keywords: ['overnight', 'night', 'midnight', 'vigil', 'plum'],
   },
@@ -863,6 +904,7 @@ export const OCCASION_THEME_PACKS: readonly OccasionThemePack[] = [
     chipBgHex: '#E1ECE2',
     chipTextHex: '#1A2920',
     ...makePackUrls('emerald-sanctuary'),
+    safeInset: { topPct: 9.5, rightPct: 9.5, bottomPct: 9.5, leftPct: 9.5 },
     ornamentSvgId: 'tulsi-frame',
     keywords: ['green', 'tulsi', 'nature', 'earth', 'eco', 'youth'],
   },
@@ -871,6 +913,13 @@ export const OCCASION_THEME_PACKS: readonly OccasionThemePack[] = [
 export function getOccasionPackById(id?: string | null): OccasionThemePack | null {
   if (!id || id === 'auto') return null;
   return OCCASION_THEME_PACKS.find((p) => p.id === id) ?? null;
+}
+
+export function getSlideSafeInset(
+  pack?: OccasionThemePack | null,
+  template?: SlideTemplateDefinition | null,
+): SlideSafeInset {
+  return pack?.safeInset ?? template?.safeInset ?? DEFAULT_SLIDE_SAFE_INSET;
 }
 
 export function autoPickOccasionPack(opts?: {

@@ -18,6 +18,7 @@ import {
   formatSlideshowNextCueText,
   getOccasionPackById,
   getPreferredScriptFallbackNotice,
+  getSlideSafeInset,
   getSlideTemplateById,
   hasDistinctSecondaryScript,
   isSyncTimelineCompatibleWithAudio,
@@ -692,6 +693,88 @@ export function SlideshowOverlay({
     };
   }, [isCompactMobile, isFullscreen, open]);
 
+  const resolvedDeckTitle = streamPositionLabel || deckTitle;
+  const activePack: OccasionThemePack | null = useMemo(
+    () => getOccasionPackById(overrideOccasionPackId),
+    [overrideOccasionPackId],
+  );
+  const activeTemplate = useMemo(
+    () => (activePack ? null : getSlideTemplateById(initialTemplateId)),
+    [activePack, initialTemplateId],
+  );
+  const activeSafeInset = useMemo(
+    () => getSlideSafeInset(activePack, activeTemplate),
+    [activePack, activeTemplate],
+  );
+
+  const resolvedSlideRole: SessionSlideRole = slide?.slideRole ?? 'bhajan';
+  const resolvedSwamiSide: 'left' | 'right' =
+    slide?.swamiSide ?? (impromptuMode && safeIdx % 2 === 1 ? 'left' : 'right');
+  const resolvedSwamiFrameShape: SwamiPortraitFrameShape =
+    slide?.swamiFrameShape ?? resolveSwamiFrameShape(safeIdx, 'auto-variety');
+  const resolvedBhajanNumber: number | null =
+    typeof slide?.bhajanNumber === 'number'
+      ? slide.bhajanNumber
+      : resolvedSlideRole === 'bhajan' && (Boolean(activePack) || impromptuMode) && !followStream
+        ? safeIdx + 1
+        : null;
+  const resolvedPackBgUrl: string | null = useMemo(() => {
+    if (!activePack) return null;
+    if (resolvedSlideRole === 'title' || resolvedSlideRole === 'first_nations') {
+      return activePack.coverBgUrl;
+    }
+    if (resolvedSlideRole === 'opening_prayer' || resolvedSlideRole === 'closing_prayer') {
+      return activePack.prayerBgUrl;
+    }
+    return activePack.bhajanBgUrl;
+  }, [activePack, resolvedSlideRole]);
+
+  const slideCustomImageUrl = useMemo(() => {
+    if (
+      typeof slide?.customImageDataUrl === 'string' &&
+      slide.customImageDataUrl.startsWith('data:image/')
+    ) {
+      return slide.customImageDataUrl;
+    }
+    if (slide?.sketchId === 'auto-deity') {
+      return pickDefaultDeityMedallion(slide.deity, slide.title).imageUrl;
+    }
+    if (slide?.sketchId && slide.sketchId.startsWith('medallion-')) {
+      return DEITY_MEDALLION_ASSETS.find((m) => m.id === slide.sketchId)?.imageUrl ?? null;
+    }
+    return null;
+  }, [slide?.customImageDataUrl, slide?.deity, slide?.sketchId, slide?.title]);
+
+  const resolvedSwamiPortraitUrl = useMemo(() => {
+    if (slideCustomImageUrl) return null;
+    if (slide?.swamiPortraitUrl) return slide.swamiPortraitUrl;
+    if (slide?.swamiPortraitUrl === null || slide?.sketchId === 'none') return null;
+    if (activePack || impromptuMode) {
+      return (
+        pickSwamiPortraitForSlide(safeIdx, 'auto-cycle', resolvedSwamiSide)?.imageUrl ?? null
+      );
+    }
+    return null;
+  }, [
+    activePack,
+    impromptuMode,
+    resolvedSwamiSide,
+    safeIdx,
+    slide?.sketchId,
+    slide?.swamiPortraitUrl,
+    slideCustomImageUrl,
+  ]);
+
+  const slideHideSketch =
+    Boolean(slideCustomImageUrl) || Boolean(resolvedSwamiPortraitUrl) || slide?.sketchId === 'none';
+
+  const isSessionCanvaMode = Boolean(
+    activePack ||
+      resolvedSwamiPortraitUrl ||
+      (slide?.slideRole && slide.slideRole !== 'bhajan') ||
+      typeof slide?.bhajanNumber === 'number',
+  );
+
   const stageDims = useMemo(
     () =>
       resolveProjectorStageDimensions({
@@ -702,17 +785,37 @@ export function SlideshowOverlay({
         hasMeaning: Boolean(showMeaning && slide?.meaning),
         dualScript: Boolean(dualScript && secondarySet),
         lines: primarySet?.lines,
+        safeInset: activePack || activeTemplate ? activeSafeInset : null,
+        hasNextChip: Boolean(
+          isSessionCanvaMode && hasExplicitNext && (broadcastNextCue || broadcastNextTitle),
+        ),
+        hasEtiquetteBanner: Boolean(slide?.etiquetteBannerText),
+        slideRole: resolvedSlideRole,
+        showOmCenterpiece: Boolean(slide?.showOmCenterpiece),
+        hasArtwork: Boolean(resolvedSwamiPortraitUrl || !slideHideSketch),
       }),
     [
+      activePack,
+      activeSafeInset,
+      activeTemplate,
       aspectRatio,
+      broadcastNextCue,
+      broadcastNextTitle,
       dualScript,
       effectiveHeight,
       effectiveWidth,
+      hasExplicitNext,
       isCompactMobile,
+      isSessionCanvaMode,
       primarySet?.lines,
+      resolvedSlideRole,
+      resolvedSwamiPortraitUrl,
       secondarySet,
       showMeaning,
+      slide?.etiquetteBannerText,
       slide?.meaning,
+      slide?.showOmCenterpiece,
+      slideHideSketch,
     ],
   );
 
@@ -741,6 +844,11 @@ export function SlideshowOverlay({
   const safePartIdx = Math.max(0, Math.min(totalParts - 1, slidePartIdx));
   const activePage = lyricsPlan.pages[safePartIdx] ?? lyricsPlan.pages[0] ?? null;
   const fontSizePx = Math.max(16, Math.min(64, lyricsPlan.fontSizePx + fontOffset));
+  const nonEmptyPrayerCount = (primarySet?.lines ?? []).filter((l) => l.trim().length > 0).length;
+  const prayerFontSizePx =
+    slide?.showOmCenterpiece && nonEmptyPrayerCount <= 4
+      ? Math.max(28, Math.min(46, fontSizePx))
+      : Math.max(18, Math.min(46, fontSizePx));
 
   useEffect(() => {
     setSlidePartIdx(0);
@@ -756,38 +864,6 @@ export function SlideshowOverlay({
     () => truncateProjectorMeaning(slide?.meaning, isCompactMobile ? 95 : 150),
     [isCompactMobile, slide?.meaning],
   );
-
-  const resolvedDeckTitle = streamPositionLabel || deckTitle;
-  const activePack: OccasionThemePack | null = useMemo(
-    () => getOccasionPackById(overrideOccasionPackId),
-    [overrideOccasionPackId],
-  );
-  const activeTemplate = useMemo(
-    () => (activePack ? null : getSlideTemplateById(initialTemplateId)),
-    [activePack, initialTemplateId],
-  );
-
-  const resolvedSlideRole: SessionSlideRole = slide?.slideRole ?? 'bhajan';
-  const resolvedSwamiSide: 'left' | 'right' =
-    slide?.swamiSide ?? (impromptuMode && safeIdx % 2 === 1 ? 'left' : 'right');
-  const resolvedSwamiFrameShape: SwamiPortraitFrameShape =
-    slide?.swamiFrameShape ?? resolveSwamiFrameShape(safeIdx, 'auto-variety');
-  const resolvedBhajanNumber: number | null =
-    typeof slide?.bhajanNumber === 'number'
-      ? slide.bhajanNumber
-      : resolvedSlideRole === 'bhajan' && (Boolean(activePack) || impromptuMode) && !followStream
-        ? safeIdx + 1
-        : null;
-  const resolvedPackBgUrl: string | null = useMemo(() => {
-    if (!activePack) return null;
-    if (resolvedSlideRole === 'title' || resolvedSlideRole === 'first_nations') {
-      return activePack.coverBgUrl;
-    }
-    if (resolvedSlideRole === 'opening_prayer' || resolvedSlideRole === 'closing_prayer') {
-      return activePack.prayerBgUrl;
-    }
-    return activePack.bhajanBgUrl;
-  }, [activePack, resolvedSlideRole]);
 
   const primaryRomanLines = useMemo(
     () => extractSyncRomanLines(slide?.lyricsSets),
@@ -974,52 +1050,6 @@ export function SlideshowOverlay({
     setSlidePartIdx(targetPart);
   }, [activeSyncLineIndex, activeSyncLineMatch.isRefrainReturn, lyricsPlan.pages, slidesOnly, totalParts]);
 
-  const slideCustomImageUrl = useMemo(() => {
-    if (
-      typeof slide?.customImageDataUrl === 'string' &&
-      slide.customImageDataUrl.startsWith('data:image/')
-    ) {
-      return slide.customImageDataUrl;
-    }
-    if (slide?.sketchId === 'auto-deity') {
-      return pickDefaultDeityMedallion(slide.deity, slide.title).imageUrl;
-    }
-    if (slide?.sketchId && slide.sketchId.startsWith('medallion-')) {
-      return DEITY_MEDALLION_ASSETS.find((m) => m.id === slide.sketchId)?.imageUrl ?? null;
-    }
-    return null;
-  }, [slide?.customImageDataUrl, slide?.deity, slide?.sketchId, slide?.title]);
-
-  const resolvedSwamiPortraitUrl = useMemo(() => {
-    if (slideCustomImageUrl) return null;
-    if (slide?.swamiPortraitUrl) return slide.swamiPortraitUrl;
-    if (slide?.swamiPortraitUrl === null || slide?.sketchId === 'none') return null;
-    if (activePack || impromptuMode) {
-      return (
-        pickSwamiPortraitForSlide(safeIdx, 'auto-cycle', resolvedSwamiSide)?.imageUrl ?? null
-      );
-    }
-    return null;
-  }, [
-    activePack,
-    impromptuMode,
-    resolvedSwamiSide,
-    safeIdx,
-    slide?.sketchId,
-    slide?.swamiPortraitUrl,
-    slideCustomImageUrl,
-  ]);
-
-  const slideHideSketch =
-    Boolean(slideCustomImageUrl) || Boolean(resolvedSwamiPortraitUrl) || slide?.sketchId === 'none';
-
-  const isSessionCanvaMode = Boolean(
-    activePack ||
-      resolvedSwamiPortraitUrl ||
-      (slide?.slideRole && slide.slideRole !== 'bhajan') ||
-      typeof slide?.bhajanNumber === 'number',
-  );
-
   const sessionLayout = useMemo(
     () =>
       resolveSessionSlideLayout({
@@ -1033,8 +1063,12 @@ export function SlideshowOverlay({
         dualScript: Boolean(dualScript && secondarySet),
         lineCount: primarySet?.lines.filter((l) => l.trim().length > 0).length || 6,
         maxLineChars: (primarySet?.lines ?? []).reduce((m, l) => Math.max(m, l.length), 32),
+        safeInset: activePack || activeTemplate ? activeSafeInset : null,
       }),
     [
+      activePack,
+      activeSafeInset,
+      activeTemplate,
       dualScript,
       effectiveHeight,
       effectiveWidth,
@@ -2618,7 +2652,8 @@ export function SlideshowOverlay({
               'slideshow-box',
               aspectRatio !== 'auto' ? 'slideshow-box-framed' : '',
               activeTemplate ? `slideshow-archetype-${activeTemplate.archetype}` : '',
-              activeTemplate || activePack ? 'slideshow-box-templated' : '',
+              activeTemplate || activePack ? 'slideshow-box-templated slideshow-box-has-safe-inset' : '',
+              activePack ? 'slideshow-box-bg-fit' : '',
               isSessionCanvaMode ? 'slideshow-box-session-canva' : '',
               resolvedSwamiSide === 'left' ? 'slideshow-swami-left' : 'slideshow-swami-right',
               resolvedSlideRole ? `slideshow-role-${resolvedSlideRole}` : '',
@@ -2633,12 +2668,28 @@ export function SlideshowOverlay({
                     height: `${stageDims.frameHeightPx}px`,
                   }
                 : {}),
-              ...(resolvedPackBgUrl || activeTemplate?.backgroundUrl
+              ...(resolvedPackBgUrl
                 ? {
-                    backgroundImage: `url("${resolvedPackBgUrl || activeTemplate?.backgroundUrl}")`,
-                    backgroundSize: 'cover',
-                    backgroundPosition: 'center',
+                    backgroundImage: `url("${resolvedPackBgUrl}")`,
                   }
+                : activeTemplate?.backgroundUrl
+                  ? {
+                      backgroundImage: `url("${activeTemplate.backgroundUrl}")`,
+                      backgroundSize: 'cover',
+                      backgroundPosition: 'center',
+                    }
+                  : {}),
+              ...(activePack || activeTemplate
+                ? ({
+                    '--session-inset-top': `${stageDims.insetTopPx}px`,
+                    '--session-inset-right': `${stageDims.insetRightPx}px`,
+                    '--session-inset-bottom': `${stageDims.insetBottomPx}px`,
+                    '--session-inset-left': `${stageDims.insetLeftPx}px`,
+                    '--session-next-clearance': `${stageDims.nextChipClearancePx}px`,
+                    '--session-swami-max-h': `${stageDims.swamiMaxHeightPx}px`,
+                    '--session-swami-max-w': `${Math.max(160, stageDims.artworkColPx - 8)}px`,
+                    '--projector-art-col': `${stageDims.artworkColPx}px`,
+                  } as React.CSSProperties)
                 : {}),
               ...(activePack
                 ? ({
@@ -2654,12 +2705,8 @@ export function SlideshowOverlay({
                 : {}),
             }}
           >
-            {activePack ? (
-              <SlideOrnamentSvg kind={activePack.ornamentSvgId} color={activePack.accentHex} />
-            ) : (
-              activeTemplate && (
-                <SlideOrnamentSvg kind={activeTemplate.ornamentSvgId} color={activeTemplate.accentHex} />
-              )
+            {!activePack && activeTemplate && (
+              <SlideOrnamentSvg kind={activeTemplate.ornamentSvgId} color={activeTemplate.accentHex} />
             )}
             {effectiveAutoplayBlocked && !effectiveIsPlaying && !sessionMode && effectiveTogglePlay && (
               <button
@@ -2718,7 +2765,9 @@ export function SlideshowOverlay({
 
             {/* Title / First Nations / Prayer / Bhajan Layouts */}
             {resolvedSlideRole === 'title' ? (
-              <div className="slideshow-session-hero-grid">
+              <div
+                className={`slideshow-session-hero-grid${!resolvedSwamiPortraitUrl ? ' is-no-artwork' : ''}`}
+              >
                 <div className="slideshow-session-hero-copy">
                   <div className="slideshow-session-om-glyph" aria-hidden="true">ॐ</div>
                   <h1 className="slideshow-session-hero-title">{slide.title}</h1>
@@ -2740,7 +2789,9 @@ export function SlideshowOverlay({
                 )}
               </div>
             ) : resolvedSlideRole === 'first_nations' ? (
-              <div className="slideshow-session-prayer-grid">
+              <div
+                className={`slideshow-session-prayer-grid${!resolvedSwamiPortraitUrl ? ' is-no-artwork' : ''}`}
+              >
                 <div className="slideshow-session-prayer-copy">
                   {slide.subtitle && <div className="slideshow-session-kicker">{slide.subtitle}</div>}
                   <h1 className="slideshow-title">{slide.title}</h1>
@@ -2767,9 +2818,17 @@ export function SlideshowOverlay({
               </div>
             ) : resolvedSlideRole === 'opening_prayer' || resolvedSlideRole === 'closing_prayer' ? (
               <div
-                className={`slideshow-session-prayer-grid${resolvedSwamiSide === 'left' ? ' is-swami-left' : ''}`}
+                className={[
+                  'slideshow-session-prayer-grid',
+                  resolvedSwamiSide === 'left' && resolvedSwamiPortraitUrl ? 'is-swami-left' : '',
+                  !resolvedSwamiPortraitUrl ? 'is-no-artwork' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
               >
-                <div className="slideshow-session-prayer-copy">
+                <div
+                  className={`slideshow-session-prayer-copy${slide.showOmCenterpiece ? ' is-om-centerpiece' : ''}`}
+                >
                   {slide.subtitle && <div className="slideshow-session-kicker">{slide.subtitle}</div>}
                   <h1 className="slideshow-title">{slide.title}</h1>
                   {slide.showOmCenterpiece && (
@@ -2777,11 +2836,9 @@ export function SlideshowOverlay({
                   )}
                   <div
                     className="slideshow-session-prayer-lines"
-                    style={{
-                      fontSize: `${Math.min(34, Math.max(18, sessionLayout.recommendedFontSizePx - 2))}px`,
-                    }}
+                    style={{ fontSize: `${prayerFontSizePx}px` }}
                   >
-                    {(primarySet?.lines ?? []).map((line, i) =>
+                    {(activePage?.primaryColumns?.[0] ?? primarySet?.lines ?? []).map((line, i) =>
                       line.trim() ? (
                         <div key={`pr-${i}`} className="slideshow-lyric-line">
                           {line}
@@ -2792,7 +2849,7 @@ export function SlideshowOverlay({
                     )}
                   </div>
                   {showMeaning && slide.meaning && (
-                    <div className="slideshow-meaning" style={{ marginTop: '0.6rem' }}>
+                    <div className="slideshow-meaning">
                       <span>{slide.meaning}</span>
                     </div>
                   )}
@@ -2816,12 +2873,7 @@ export function SlideshowOverlay({
                   className="slideshow-head"
                   style={
                     isSessionCanvaMode && hasExplicitNext
-                      ? {
-                          paddingLeft: resolvedSwamiPortraitUrl && resolvedSwamiSide === 'left'
-                            ? `${sessionLayout.swamiWidthPx + 18}px`
-                            : '0',
-                          marginTop: '3.25rem',
-                        }
+                      ? { marginTop: `${stageDims.nextChipClearancePx}px` }
                       : isSessionCanvaMode && resolvedBhajanNumber !== null
                         ? { paddingRight: '4.5rem' }
                         : undefined
@@ -2845,6 +2897,7 @@ export function SlideshowOverlay({
                   className={[
                     'slideshow-split-layout',
                     stageDims.useSideBySideArtwork ? '' : 'slideshow-split-stacked',
+                    stageDims.artworkColPx === 0 ? 'slideshow-split-no-artwork' : '',
                     resolvedSwamiPortraitUrl && resolvedSwamiSide === 'right'
                       ? 'slideshow-split-swami-right'
                       : '',
@@ -2853,11 +2906,7 @@ export function SlideshowOverlay({
                     .join(' ')}
                   style={
                     {
-                      '--projector-art-col': `${
-                        resolvedSwamiPortraitUrl
-                          ? sessionLayout.swamiWidthPx
-                          : stageDims.artworkColPx
-                      }px`,
+                      '--projector-art-col': `${stageDims.artworkColPx}px`,
                       '--projector-art-size': `${stageDims.artworkSizePx}px`,
                     } as React.CSSProperties
                   }

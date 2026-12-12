@@ -8,6 +8,7 @@ import {
   formatDualPitchLabel,
   formatLyricsSetLabel,
   getOccasionPackById,
+  getSlideSafeInset,
   getSlideTemplateById,
   pickDefaultDeityMedallion,
   pickPreferredLyricsSetIndex,
@@ -601,6 +602,13 @@ export async function exportDeckToPptx(
   const slideH = isWide ? 7.5 : 6.667;
   const pack = plan.occasionPack;
   const activeTemplate = !pack ? getSlideTemplateById(config.templateId) : null;
+  const safeInset = getSlideSafeInset(pack, activeTemplate);
+  const marginL = +(slideW * (safeInset.leftPct / 100)).toFixed(2);
+  const marginR = +(slideW * (safeInset.rightPct / 100)).toFixed(2);
+  const marginT = +(slideH * (safeInset.topPct / 100)).toFixed(2);
+  const marginB = +(slideH * (safeInset.bottomPct / 100)).toFixed(2);
+  const innerW = +(slideW - marginL - marginR).toFixed(2);
+  const innerH = +(slideH - marginT - marginB).toFixed(2);
 
   const bgHex = hex6(pack?.surfaceHex ?? activeTemplate?.cardBgHex ?? plan.theme.bg);
   const surfaceHex = hex6(pack?.surfaceHex ?? activeTemplate?.cardBgHex ?? plan.theme.surface);
@@ -719,16 +727,18 @@ export async function exportDeckToPptx(
     cue: PlannedNextCue,
     currentLeadKey?: string,
   ) => {
-    const chipW = isWide ? 4.35 : 3.7;
+    const chipW = Math.min(isWide ? 4.35 : 3.6, +(innerW * 0.45).toFixed(2));
+    const chipX = marginL + 0.04;
+    const chipY = marginT + 0.02;
     const hasCurrent = Boolean(currentLeadKey);
-    const chipH = hasCurrent ? 0.76 : 0.56;
+    const chipH = hasCurrent ? 0.72 : 0.54;
     const trimmedTitle =
       cue.title.length > 34 ? `${cue.title.slice(0, 31).trimEnd()}…` : cue.title;
     const nextMeta = [cue.singerLabel, cue.keyLabel].filter(Boolean).join('  ·  ');
 
     slide.addShape('roundRect', {
-      x: 0.45,
-      y: 0.24,
+      x: chipX,
+      y: chipY,
       w: chipW,
       h: chipH,
       fill: { color: chipBgHex, transparency: 14 },
@@ -764,9 +774,9 @@ export async function exportDeckToPptx(
       });
     }
     slide.addText(runs, {
-      x: 0.58,
-      y: 0.28,
-      w: chipW - 0.26,
+      x: chipX + 0.12,
+      y: chipY + 0.04,
+      w: chipW - 0.24,
       h: chipH - 0.08,
       fontFace: 'Calibri',
       valign: 'middle',
@@ -790,12 +800,13 @@ export async function exportDeckToPptx(
       shape: SwamiPortraitFrameShape = swamiFrameShape,
     ) => {
       const isRoundSquare = shape === 'circle' || shape === 'square';
-      const artW = isRoundSquare ? (isWide ? 3.0 : 2.45) : (isWide ? 3.1 : 2.5);
-      const artH = isRoundSquare ? artW : (isWide ? 3.65 : 2.94);
-      const artX = side === 'left' ? 0.55 : slideW - artW - 0.55;
-      const footerReserve = s.etiquetteBannerText ? 0.62 : 0.25;
-      const topReserve = s.nextCue && side === 'left' ? 1.05 : 0.68;
-      const availableH = Math.max(artH, slideH - topReserve - footerReserve);
+      const footerReserve = marginB + (s.etiquetteBannerText ? 0.44 : 0.08);
+      const topReserve = marginT + (s.nextCue && side === 'left' ? 0.88 : 0.08);
+      const availableH = Math.max(1.8, slideH - topReserve - footerReserve);
+      const baseH = isRoundSquare ? (isWide ? 2.9 : 2.35) : (isWide ? 3.55 : 2.85);
+      const artH = Math.min(baseH, +(availableH * 0.88).toFixed(2));
+      const artW = isRoundSquare ? artH : +(artH * 0.85).toFixed(2);
+      const artX = side === 'left' ? marginL + 0.08 : slideW - marginR - artW - 0.08;
       const artY = topReserve + Math.max(0, (availableH - artH) / 2);
 
       const isCircleOrOval = shape === 'circle' || shape === 'oval';
@@ -826,19 +837,20 @@ export async function exportDeckToPptx(
 
     const drawEtiquetteFooter = (text?: string | null) => {
       if (!text) return;
+      const barY = slideH - marginB - 0.36;
       slide.addShape('roundRect', {
-        x: 0.5,
-        y: slideH - 0.46,
-        w: slideW - 1.0,
+        x: marginL + 0.08,
+        y: barY,
+        w: Math.max(2, innerW - 0.16),
         h: 0.32,
         fill: { color: chipBgHex, transparency: 18 },
         line: { color: borderHex, pt: 0.5 },
         rectRadius: 0.16,
       });
       slide.addText(text, {
-        x: 0.65,
-        y: slideH - 0.46,
-        w: slideW - 1.3,
+        x: marginL + 0.22,
+        y: barY,
+        w: Math.max(1.8, innerW - 0.44),
         h: 0.32,
         fontSize: 9.5,
         fontFace: 'Calibri',
@@ -851,24 +863,27 @@ export async function exportDeckToPptx(
     // 1. Ceremonial Title Slide
     if (s.slideRole === 'title') {
       const hasCutout = Boolean(swamiDataUrl);
-      const textW = hasCutout ? slideW - 4.35 : slideW - 1.6;
+      const artReserveW = hasCutout ? (isWide ? 3.3 : 2.7) : 0;
+      const textX = marginL + 0.08;
+      const textW = Math.max(2.6, innerW - 0.16 - artReserveW);
+      const titleTopY = marginT + Math.max(0.35, innerH * 0.12);
       slide.addText('ॐ   Om Sri Sai Ram', {
-        x: 0.75,
-        y: 1.05,
+        x: textX,
+        y: titleTopY,
         w: textW,
-        h: 0.45,
-        fontSize: 16,
+        h: 0.42,
+        fontSize: 15.5,
         bold: true,
         fontFace: 'Calibri',
         color: accentHex,
         align: hasCutout ? 'left' : 'center',
       });
       slide.addText(s.title, {
-        x: 0.75,
-        y: 1.65,
+        x: textX,
+        y: titleTopY + 0.52,
         w: textW,
-        h: 1.65,
-        fontSize: s.title.length > 34 ? 32 : 40,
+        h: 1.55,
+        fontSize: s.title.length > 34 ? 30 : 38,
         bold: true,
         fontFace: 'Georgia',
         color: inkHex,
@@ -877,11 +892,11 @@ export async function exportDeckToPptx(
       });
       if (s.subtitle) {
         slide.addText(s.subtitle, {
-          x: 0.75,
-          y: 3.45,
+          x: textX,
+          y: titleTopY + 2.15,
           w: textW,
-          h: 0.6,
-          fontSize: 16,
+          h: 0.55,
+          fontSize: 15,
           fontFace: 'Calibri',
           color: mutedHex,
           align: hasCutout ? 'left' : 'center',
@@ -890,11 +905,11 @@ export async function exportDeckToPptx(
       if (plan.cover.lineupLines.length > 0) {
         const previewLines = plan.cover.lineupLines.slice(0, 6).join('   •   ');
         slide.addText(previewLines, {
-          x: 0.75,
-          y: 4.35,
+          x: textX,
+          y: titleTopY + 2.9,
           w: textW,
-          h: 1.9,
-          fontSize: 11.5,
+          h: Math.max(0.9, slideH - marginB - (titleTopY + 2.95)),
+          fontSize: 11,
           fontFace: 'Calibri',
           color: mutedHex,
           align: hasCutout ? 'left' : 'center',
@@ -909,42 +924,47 @@ export async function exportDeckToPptx(
     // 2. First Nations Land Acknowledgement
     if (s.slideRole === 'first_nations') {
       const hasCutout = Boolean(swamiDataUrl);
-      const textW = hasCutout ? slideW - 4.35 : slideW - 1.5;
+      const artReserveW = hasCutout ? (isWide ? 3.3 : 2.7) : 0;
+      const textX = marginL + 0.08;
+      const textW = Math.max(2.6, innerW - 0.16 - artReserveW);
+      const topY = marginT + (s.nextCue ? 0.72 : 0.12);
       slide.addText(s.subtitle || 'Land Acknowledgement', {
-        x: 0.75,
-        y: s.nextCue ? 1.05 : 0.72,
+        x: textX,
+        y: topY,
         w: textW,
-        h: 0.35,
-        fontSize: 11.5,
+        h: 0.32,
+        fontSize: 11,
         bold: true,
         fontFace: 'Calibri',
         color: accentHex,
       });
       slide.addText(s.title, {
-        x: 0.75,
-        y: s.nextCue ? 1.42 : 1.1,
+        x: textX,
+        y: topY + 0.34,
         w: textW,
-        h: 0.75,
-        fontSize: 24,
+        h: 0.65,
+        fontSize: 22,
         bold: true,
         fontFace: 'Georgia',
         color: inkHex,
       });
+      const cardY = topY + 1.06;
+      const cardH = Math.max(1.8, slideH - marginB - 0.12 - cardY);
       slide.addShape('roundRect', {
-        x: 0.75,
-        y: 2.35,
+        x: textX,
+        y: cardY,
         w: textW,
-        h: slideH - 3.15,
+        h: cardH,
         fill: { color: surfaceHex, transparency: 18 },
         line: { color: borderHex, pt: 0.8 },
         rectRadius: 0.1,
       });
       slide.addText(s.primaryLines.join('\n\n'), {
-        x: 1.0,
-        y: 2.58,
-        w: textW - 0.5,
-        h: slideH - 3.6,
-        fontSize: 16.5,
+        x: textX + 0.22,
+        y: cardY + 0.18,
+        w: textW - 0.44,
+        h: cardH - 0.36,
+        fontSize: 15,
         fontFace: 'Georgia',
         color: inkHex,
         valign: 'middle',
@@ -957,54 +977,61 @@ export async function exportDeckToPptx(
     // 3. Opening / Closing Prayer Slides (supports Golden Om Centerpiece!)
     if (s.slideRole === 'opening_prayer' || s.slideRole === 'closing_prayer') {
       const hasCutout = Boolean(swamiDataUrl);
-      const artOffsetLeft = hasCutout && swamiSide === 'left' ? (isWide ? 3.55 : 2.9) : 0;
-      const artOffsetRight = hasCutout && swamiSide === 'right' ? (isWide ? 3.55 : 2.9) : 0;
-      const bodyX = 0.65 + artOffsetLeft;
-      const bodyW = slideW - 1.3 - artOffsetLeft - artOffsetRight;
+      const artColW = hasCutout ? (isWide ? 3.25 : 2.65) : 0;
+      const artOffsetLeft = hasCutout && swamiSide === 'left' ? artColW : 0;
+      const artOffsetRight = hasCutout && swamiSide === 'right' ? artColW : 0;
+      const bodyX = marginL + 0.08 + artOffsetLeft;
+      const bodyW = Math.max(2.6, innerW - 0.16 - artOffsetLeft - artOffsetRight);
+      const textAlign = s.showOmCenterpiece ? 'center' : hasCutout ? 'left' : 'center';
 
-      const titleTopY = s.nextCue ? 1.02 : 0.52;
+      const titleTopY = marginT + (s.nextCue ? 0.72 : 0.12);
+      const bottomLimit = slideH - marginB - (s.etiquetteBannerText ? 0.44 : 0.08);
+      const meaningReserve = s.meaning ? 0.72 : 0;
+
       slide.addText(s.title, {
         x: bodyX,
         y: titleTopY,
         w: bodyW,
-        h: 0.58,
-        fontSize: 24,
+        h: 0.54,
+        fontSize: 23,
         bold: true,
         fontFace: 'Georgia',
         color: inkHex,
-        align: hasCutout ? 'left' : 'center',
+        align: textAlign,
       });
       if (s.subtitle) {
         slide.addText(s.subtitle, {
           x: bodyX,
-          y: titleTopY + 0.56,
+          y: titleTopY + 0.52,
           w: bodyW,
-          h: 0.34,
-          fontSize: 12,
+          h: 0.3,
+          fontSize: 11.5,
           fontFace: 'Calibri',
           color: accentHex,
-          align: hasCutout ? 'left' : 'center',
+          align: textAlign,
         });
       }
 
       if (s.showOmCenterpiece) {
+        const omY = titleTopY + (s.subtitle ? 0.88 : 0.62);
         slide.addText('ॐ', {
           x: bodyX,
-          y: titleTopY + 1.05,
+          y: omY,
           w: bodyW,
-          h: 1.75,
-          fontSize: 82,
+          h: 1.45,
+          fontSize: 74,
           bold: true,
           fontFace: 'Georgia',
           color: accentHex,
           align: 'center',
           valign: 'middle',
         });
+        const linesY = omY + 1.5;
         slide.addText(s.primaryLines.join('\n'), {
           x: bodyX,
-          y: titleTopY + 2.85,
+          y: linesY,
           w: bodyW,
-          h: 1.65,
+          h: Math.max(1.0, bottomLimit - meaningReserve - linesY - 0.08),
           fontSize: 20,
           bold: true,
           fontFace: 'Georgia',
@@ -1014,6 +1041,7 @@ export async function exportDeckToPptx(
           paraSpaceAfter: 6,
         });
       } else {
+        const linesY = titleTopY + (s.subtitle ? 0.92 : 0.64);
         const fontSize = computePptxLyricsFontSize({
           lines: s.primaryLines,
           dualScript: false,
@@ -1023,36 +1051,38 @@ export async function exportDeckToPptx(
         });
         slide.addText(s.primaryLines.join('\n'), {
           x: bodyX,
-          y: titleTopY + 1.08,
+          y: linesY,
           w: bodyW,
-          h: slideH - titleTopY - (s.meaning ? 2.15 : 1.55),
-          fontSize,
+          h: Math.max(1.2, bottomLimit - meaningReserve - linesY - 0.08),
+          fontSize: Math.min(24, fontSize),
           fontFace: 'Georgia',
           color: inkHex,
-          align: hasCutout ? 'left' : 'center',
+          align: textAlign,
           valign: 'top',
           paraSpaceAfter: 6,
         });
       }
 
       if (s.meaning) {
+        const mY = bottomLimit - 0.68;
         slide.addShape('roundRect', {
           x: bodyX,
-          y: slideH - (s.etiquetteBannerText ? 1.28 : 0.92),
+          y: mY,
           w: bodyW,
-          h: 0.68,
+          h: 0.64,
           fill: { color: surfaceHex, transparency: 16 },
           line: { color: borderHex, pt: 0.7 },
           rectRadius: 0.08,
         });
         slide.addText(s.meaning, {
           x: bodyX + 0.16,
-          y: slideH - (s.etiquetteBannerText ? 1.24 : 0.88),
+          y: mY + 0.04,
           w: bodyW - 0.32,
-          h: 0.6,
-          fontSize: 10,
+          h: 0.56,
+          fontSize: 9.8,
           fontFace: 'Calibri',
           color: mutedHex,
+          align: textAlign,
           valign: 'middle',
         });
       }
@@ -1102,8 +1132,8 @@ export async function exportDeckToPptx(
 
       if (typeof s.bhajanNumber === 'number') {
         slide.addShape('roundRect', {
-          x: slideW - 1.18,
-          y: 0.24,
+          x: slideW - marginR - 0.78,
+          y: marginT + 0.02,
           w: 0.74,
           h: 0.42,
           fill: { color: badgeBgHex },
@@ -1111,8 +1141,8 @@ export async function exportDeckToPptx(
           rectRadius: 0.21,
         });
         slide.addText(`#${s.bhajanNumber}`, {
-          x: slideW - 1.18,
-          y: 0.24,
+          x: slideW - marginR - 0.78,
+          y: marginT + 0.02,
           w: 0.74,
           h: 0.42,
           fontSize: 13,
@@ -1125,18 +1155,19 @@ export async function exportDeckToPptx(
       }
 
       const hasCutout = Boolean(artDataUrl);
-      const artColW = isWide ? 3.55 : 2.85;
-      const contentX = 0.55 + (hasCutout && swamiSide === 'left' ? artColW : 0);
-      const contentW = slideW - 1.1 - (hasCutout ? artColW : 0);
-      const headerTop = hasNextChip ? 1.12 : 0.42;
+      const artColW = isWide ? 3.3 : 2.65;
+      const contentX = marginL + 0.08 + (hasCutout && swamiSide === 'left' ? artColW : 0);
+      const contentW = Math.max(2.6, innerW - 0.16 - (hasCutout ? artColW : 0));
+      const headerTop = marginT + (hasNextChip ? 0.84 : 0.08);
+      const bottomLimit = slideH - marginB - (s.etiquetteBannerText ? 0.44 : 0.08);
 
       const fullTitle = s.partLabel ? `${s.title} (${s.partLabel})` : s.title;
       slide.addText(fullTitle, {
         x: contentX,
         y: headerTop,
         w: contentW,
-        h: 0.52,
-        fontSize: fullTitle.length > 48 ? 19 : 23,
+        h: 0.5,
+        fontSize: fullTitle.length > 48 ? 18 : 22,
         bold: true,
         fontFace: 'Georgia',
         color: inkHex,
@@ -1148,19 +1179,19 @@ export async function exportDeckToPptx(
       if (pills.length > 0) {
         slide.addText(pills.join('  ·  '), {
           x: contentX,
-          y: headerTop + 0.5,
+          y: headerTop + 0.48,
           w: contentW,
-          h: 0.28,
-          fontSize: 11,
+          h: 0.26,
+          fontSize: 10.5,
           bold: true,
           fontFace: 'Calibri',
           color: accentHex,
         });
       }
 
-      const lyricsTop = headerTop + (pills.length > 0 ? 0.86 : 0.62);
-      const bottomRes = (s.etiquetteBannerText ? 0.62 : 0.24) + (s.meaning ? 0.82 : 0);
-      const lyricsH = Math.max(2.6, slideH - lyricsTop - bottomRes);
+      const lyricsTop = headerTop + (pills.length > 0 ? 0.82 : 0.58);
+      const meaningReserve = s.meaning ? 0.72 : 0;
+      const lyricsH = Math.max(1.8, bottomLimit - meaningReserve - lyricsTop - 0.08);
 
       const fontSize = computePptxLyricsFontSize({
         lines: s.primaryLines,
@@ -1215,20 +1246,21 @@ export async function exportDeckToPptx(
       }
 
       if (s.meaning) {
+        const mY = bottomLimit - 0.66;
         slide.addShape('roundRect', {
           x: contentX,
-          y: slideH - (s.etiquetteBannerText ? 1.24 : 0.88),
+          y: mY,
           w: contentW,
-          h: 0.64,
+          h: 0.62,
           fill: { color: surfaceHex, transparency: 18 },
           line: { color: borderHex, pt: 0.65 },
           rectRadius: 0.08,
         });
         slide.addText(`Meaning: ${s.meaning}`, {
           x: contentX + 0.14,
-          y: slideH - (s.etiquetteBannerText ? 1.2 : 0.84),
+          y: mY + 0.04,
           w: contentW - 0.28,
-          h: 0.56,
+          h: 0.54,
           fontSize: 9.8,
           fontFace: 'Calibri',
           color: mutedHex,

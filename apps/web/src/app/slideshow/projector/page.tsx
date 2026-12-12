@@ -7,6 +7,7 @@ import {
   formatDualPitchLabel,
   formatLyricsSetLabel,
   getOccasionPackById,
+  getSlideSafeInset,
   getSlideTemplateById,
   isSafeSketchMaskUrl,
   isValidCustomSketchId,
@@ -144,6 +145,30 @@ export default function ProjectorPage() {
       : null;
 
   const aspectRatio: ProjectorAspectRatio = state?.aspectRatio ?? 'auto';
+  const activePackEarly: OccasionThemePack | null = getOccasionPackById(state?.occasionPackId);
+  const activeTemplateEarly = activePackEarly ? null : getSlideTemplateById(state?.templateId);
+  const activeSafeInset = getSlideSafeInset(activePackEarly, activeTemplateEarly);
+  const earlySlideRole: SessionSlideRole = state?.slideRole ?? activeSlide?.slideRole ?? 'bhajan';
+  const earlyBhajanNumber = state?.bhajanNumber ?? activeSlide?.bhajanNumber ?? null;
+  const earlyEtiquetteBanner = state?.etiquetteBannerText ?? activeSlide?.etiquetteBannerText ?? null;
+  const earlyCustomImageUrl =
+    typeof state?.customImageUrl === 'string' &&
+    (state.customImageUrl.startsWith('data:image/') ||
+      state.customImageUrl.startsWith('/images/templates/') ||
+      state.customImageUrl.startsWith(`${SLIDE_TEMPLATE_CDN_BASE}/`))
+      ? state.customImageUrl
+      : null;
+  const earlySwamiPortraitUrl =
+    typeof state?.swamiPortraitUrl === 'string' &&
+    (state.swamiPortraitUrl.startsWith(`${SLIDE_TEMPLATE_CDN_BASE}/`) ||
+      state.swamiPortraitUrl.startsWith('data:image/') ||
+      state.swamiPortraitUrl.startsWith('/images/templates/'))
+      ? state.swamiPortraitUrl
+      : null;
+  const earlyHideSketch = Boolean(state?.hideSketch) && !earlyCustomImageUrl && !earlySwamiPortraitUrl;
+  const earlySessionCanvaMode = Boolean(
+    activePackEarly || earlySwamiPortraitUrl || earlySlideRole !== 'bhajan' || earlyBhajanNumber !== null,
+  );
   const stageDims = useMemo(
     () =>
       resolveProjectorStageDimensions({
@@ -154,13 +179,31 @@ export default function ProjectorPage() {
         hasMeaning: Boolean(state?.showMeaning && activeSlide?.meaning),
         dualScript: Boolean(secondary),
         lines: primary?.lines,
+        safeInset: activePackEarly || activeTemplateEarly ? activeSafeInset : null,
+        hasNextChip: Boolean(earlySessionCanvaMode && state?.showNextCue && (state.nextCue || state.nextTitle)),
+        hasEtiquetteBanner: Boolean(earlyEtiquetteBanner),
+        slideRole: earlySlideRole,
+        showOmCenterpiece: Boolean(activeSlide?.showOmCenterpiece),
+        hasArtwork: Boolean(earlySwamiPortraitUrl || !earlyHideSketch),
       }),
     [
+      activePackEarly,
+      activeSafeInset,
       activeSlide?.meaning,
+      activeSlide?.showOmCenterpiece,
+      activeTemplateEarly,
       aspectRatio,
+      earlyEtiquetteBanner,
+      earlyHideSketch,
+      earlySessionCanvaMode,
+      earlySlideRole,
+      earlySwamiPortraitUrl,
       primary?.lines,
       secondary,
+      state?.nextCue,
+      state?.nextTitle,
       state?.showMeaning,
+      state?.showNextCue,
       viewport.height,
       viewport.width,
     ],
@@ -298,7 +341,13 @@ export default function ProjectorPage() {
     lines: undefined as never,
     lineCount: primary?.lines.filter((l) => l.trim().length > 0).length || 6,
     maxLineChars: (primary?.lines ?? []).reduce((m, l) => Math.max(m, l.length), 32),
+    safeInset: activePack || activeTemplate ? activeSafeInset : null,
   } as Parameters<typeof resolveSessionSlideLayout>[0]);
+  const nonEmptyPrayerCount = (primary?.lines ?? []).filter((l) => l.trim().length > 0).length;
+  const prayerFontSizePx =
+    slide.showOmCenterpiece && nonEmptyPrayerCount <= 4
+      ? Math.max(28, Math.min(46, effectiveFontSizePx))
+      : Math.max(18, Math.min(46, effectiveFontSizePx));
   const activeSyncIdx =
     !state.slidesOnly && typeof state.activeSyncLineIndex === 'number'
       ? state.activeSyncLineIndex
@@ -344,7 +393,8 @@ export default function ProjectorPage() {
           'slideshow-box-projector',
           aspectRatio !== 'auto' ? 'slideshow-box-framed' : '',
           activeTemplate ? `slideshow-archetype-${activeTemplate.archetype}` : '',
-          activeTemplate || activePack ? 'slideshow-box-templated' : '',
+          activeTemplate || activePack ? 'slideshow-box-templated slideshow-box-has-safe-inset' : '',
+          activePack ? 'slideshow-box-bg-fit' : '',
           isSessionCanvaMode ? 'slideshow-box-session-canva' : '',
           swamiSide === 'left' ? 'slideshow-swami-left' : 'slideshow-swami-right',
           `slideshow-role-${slideRole}`,
@@ -359,12 +409,28 @@ export default function ProjectorPage() {
                 height: `${stageDims.frameHeightPx}px`,
               }
             : {}),
-          ...(resolvedPackBgUrl || activeTemplate?.backgroundUrl
+          ...(resolvedPackBgUrl
             ? {
-                backgroundImage: `url("${resolvedPackBgUrl || activeTemplate?.backgroundUrl}")`,
-                backgroundSize: 'cover',
-                backgroundPosition: 'center',
+                backgroundImage: `url("${resolvedPackBgUrl}")`,
               }
+            : activeTemplate?.backgroundUrl
+              ? {
+                  backgroundImage: `url("${activeTemplate.backgroundUrl}")`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
+                }
+              : {}),
+          ...(activePack || activeTemplate
+            ? ({
+                '--session-inset-top': `${stageDims.insetTopPx}px`,
+                '--session-inset-right': `${stageDims.insetRightPx}px`,
+                '--session-inset-bottom': `${stageDims.insetBottomPx}px`,
+                '--session-inset-left': `${stageDims.insetLeftPx}px`,
+                '--session-next-clearance': `${stageDims.nextChipClearancePx}px`,
+                '--session-swami-max-h': `${stageDims.swamiMaxHeightPx}px`,
+                '--session-swami-max-w': `${Math.max(160, stageDims.artworkColPx - 8)}px`,
+                '--projector-art-col': `${stageDims.artworkColPx}px`,
+              } as React.CSSProperties)
             : {}),
           ...(activePack
             ? ({
@@ -380,12 +446,8 @@ export default function ProjectorPage() {
             : {}),
         }}
       >
-        {activePack ? (
-          <SlideOrnamentSvg kind={activePack.ornamentSvgId} color={activePack.accentHex} />
-        ) : (
-          activeTemplate && (
-            <SlideOrnamentSvg kind={activeTemplate.ornamentSvgId} color={activeTemplate.accentHex} />
-          )
+        {!activePack && activeTemplate && (
+          <SlideOrnamentSvg kind={activeTemplate.ornamentSvgId} color={activeTemplate.accentHex} />
         )}
 
         {isSessionCanvaMode && state.showNextCue && (state.nextCue || state.nextTitle) && (
@@ -431,7 +493,7 @@ export default function ProjectorPage() {
         )}
 
         {slideRole === 'title' ? (
-          <div className="slideshow-session-hero-grid">
+          <div className={`slideshow-session-hero-grid${!swamiPortraitUrl ? ' is-no-artwork' : ''}`}>
             <div className="slideshow-session-hero-copy">
               <div className="slideshow-session-om-glyph" aria-hidden="true">ॐ</div>
               <h1 className="slideshow-session-hero-title">{slide.title}</h1>
@@ -447,7 +509,7 @@ export default function ProjectorPage() {
             )}
           </div>
         ) : slideRole === 'first_nations' ? (
-          <div className="slideshow-session-prayer-grid">
+          <div className={`slideshow-session-prayer-grid${!swamiPortraitUrl ? ' is-no-artwork' : ''}`}>
             <div className="slideshow-session-prayer-copy">
               {slide.subtitle && <div className="slideshow-session-kicker">{slide.subtitle}</div>}
               <h1 className="slideshow-title">{slide.title}</h1>
@@ -469,8 +531,18 @@ export default function ProjectorPage() {
             )}
           </div>
         ) : slideRole === 'opening_prayer' || slideRole === 'closing_prayer' ? (
-          <div className={`slideshow-session-prayer-grid${swamiSide === 'left' ? ' is-swami-left' : ''}`}>
-            <div className="slideshow-session-prayer-copy">
+          <div
+            className={[
+              'slideshow-session-prayer-grid',
+              swamiSide === 'left' && swamiPortraitUrl ? 'is-swami-left' : '',
+              !swamiPortraitUrl ? 'is-no-artwork' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+          >
+            <div
+              className={`slideshow-session-prayer-copy${slide.showOmCenterpiece ? ' is-om-centerpiece' : ''}`}
+            >
               {slide.subtitle && <div className="slideshow-session-kicker">{slide.subtitle}</div>}
               <h1 className="slideshow-title">{slide.title}</h1>
               {slide.showOmCenterpiece && (
@@ -478,9 +550,9 @@ export default function ProjectorPage() {
               )}
               <div
                 className="slideshow-session-prayer-lines"
-                style={{ fontSize: `${Math.min(34, Math.max(18, sessionLayout.recommendedFontSizePx - 2))}px` }}
+                style={{ fontSize: `${prayerFontSizePx}px` }}
               >
-                {(primary?.lines ?? []).map((line, i) =>
+                {(activePage?.primaryColumns?.[0] ?? primary?.lines ?? []).map((line, i) =>
                   line.trim() ? (
                     <div key={`pr-${i}`} className="slideshow-lyric-line">
                       {line}
@@ -491,7 +563,7 @@ export default function ProjectorPage() {
                 )}
               </div>
               {state.showMeaning && slide.meaning && (
-                <div className="slideshow-meaning" style={{ marginTop: '0.6rem' }}>
+                <div className="slideshow-meaning">
                   <span>{slide.meaning}</span>
                 </div>
               )}
@@ -511,12 +583,7 @@ export default function ProjectorPage() {
               className="slideshow-head"
               style={
                 isSessionCanvaMode && state.showNextCue && (state.nextCue || state.nextTitle)
-                  ? {
-                      paddingLeft: swamiPortraitUrl && swamiSide === 'left'
-                        ? `${sessionLayout.swamiWidthPx + 18}px`
-                        : '0',
-                      marginTop: '3.25rem',
-                    }
+                  ? { marginTop: `${stageDims.nextChipClearancePx}px` }
                   : isSessionCanvaMode && bhajanNumber !== null
                     ? { paddingRight: '4.5rem' }
                     : undefined
@@ -574,15 +641,14 @@ export default function ProjectorPage() {
               className={[
                 'slideshow-split-layout',
                 stageDims.useSideBySideArtwork ? '' : 'slideshow-split-stacked',
+                stageDims.artworkColPx === 0 ? 'slideshow-split-no-artwork' : '',
                 swamiPortraitUrl && swamiSide === 'right' ? 'slideshow-split-swami-right' : '',
               ]
                 .filter(Boolean)
                 .join(' ')}
               style={
                 {
-                  '--projector-art-col': `${
-                    swamiPortraitUrl ? sessionLayout.swamiWidthPx : stageDims.artworkColPx
-                  }px`,
+                  '--projector-art-col': `${stageDims.artworkColPx}px`,
                   '--projector-art-size': `${stageDims.artworkSizePx}px`,
                 } as React.CSSProperties
               }

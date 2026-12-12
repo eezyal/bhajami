@@ -7,6 +7,7 @@ import {
   pickSwamiPortraitForSlide,
   resolveSwamiFrameShape,
   type OccasionThemePack,
+  type SlideSafeInset,
   type SwamiFrameMode,
 } from './slide-templates';
 
@@ -589,36 +590,43 @@ export function resolveSessionSlideLayout(params: {
   dualScript: boolean;
   lineCount: number;
   maxLineChars: number;
+  safeInset?: SlideSafeInset | null;
 }): SessionSlideLayoutPlan {
   const W = Math.max(360, params.stageWidthPx);
   const H = Math.max(240, params.stageHeightPx);
-  const padX = Math.round(W * 0.04);
+  const inset = params.safeInset;
+  const marginL = inset ? Math.round(W * (inset.leftPct / 100)) : Math.round(W * 0.04);
+  const marginR = inset ? Math.round(W * (inset.rightPct / 100)) : Math.round(W * 0.04);
+  const marginT = inset ? Math.round(H * (inset.topPct / 100)) : Math.round(H * 0.04);
+  const marginB = inset ? Math.round(H * (inset.bottomPct / 100)) : Math.round(H * 0.04);
+  const innerW = Math.max(240, W - marginL - marginR);
+  const innerH = Math.max(150, H - marginT - marginB);
 
   const swamiWidthPx = params.hasSwamiCutout
-    ? Math.round(Math.min(W * 0.27, Math.max(150, W * 0.25)))
+    ? Math.round(Math.min(350, Math.max(150, innerW * 0.28)))
     : 0;
-  const swamiMaxHeightPx = params.hasSwamiCutout ? Math.round(H * 0.72) : 0;
+  const swamiMaxHeightPx = params.hasSwamiCutout ? Math.round(innerH * 0.84) : 0;
 
   const contentLeftPx =
     params.hasSwamiCutout && params.swamiSide === 'left'
-      ? padX + swamiWidthPx + Math.round(W * 0.025)
-      : padX;
+      ? marginL + swamiWidthPx + Math.round(innerW * 0.025)
+      : marginL;
   const contentRightPx =
     params.hasSwamiCutout && params.swamiSide === 'right'
-      ? padX + swamiWidthPx + Math.round(W * 0.025)
-      : padX;
+      ? marginR + swamiWidthPx + Math.round(innerW * 0.025)
+      : marginR;
   const contentWidthPx = Math.max(220, W - contentLeftPx - contentRightPx);
 
-  const headerTopPx = params.hasNextChip ? Math.round(Math.max(58, H * 0.115)) : Math.round(H * 0.045);
+  const headerTopPx = params.hasNextChip ? Math.round(Math.max(46, innerH * 0.11)) : 0;
   const bottomReservedPx =
-    (params.hasEtiquetteBanner ? 44 : 18) + (params.hasMeaning ? 54 : 0);
+    (params.hasEtiquetteBanner ? 42 : 12) + (params.hasMeaning ? 62 : 0);
 
-  const availLyricsH = Math.max(120, H - headerTopPx - bottomReservedPx - 78);
+  const availLyricsH = Math.max(110, innerH - headerTopPx - bottomReservedPx - 76);
   const safeLines = Math.max(1, params.lineCount);
-  const byHeight = Math.floor(availLyricsH / (safeLines * 1.42));
-  const colWidth = params.dualScript ? contentWidthPx * 0.47 : contentWidthPx * 0.92;
+  const byHeight = Math.floor(availLyricsH / (safeLines * 1.48));
+  const colWidth = params.dualScript ? contentWidthPx * 0.46 : contentWidthPx * 0.92;
   const chars = Math.max(18, params.maxLineChars);
-  const byWidth = Math.floor(colWidth / (chars * 0.54));
+  const byWidth = Math.floor(colWidth / (chars * 0.58));
 
   const recommendedFontSizePx = Math.max(18, Math.min(48, Math.min(byHeight, byWidth)));
 

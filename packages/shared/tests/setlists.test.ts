@@ -663,4 +663,46 @@ test('projector layout solver handles long meanings, auto dual-column, and dual-
   );
   assert.ok((dualHugePlan.pages[0].secondaryLines ?? []).length > 0);
   assert.ok((dualHugePlan.pages[dualHugePlan.pages.length - 1].secondaryLines ?? []).length > 0);
+
+  // Border-aware stage dimensions keep inner box, Swami portrait, and lyrics bounded on deep frames
+  const navaratriStage = resolveProjectorStageDimensions({
+    viewportWidth: 1440,
+    viewportHeight: 900,
+    aspectRatio: '16:9',
+    chromeHeightPx: 136,
+    hasMeaning: true,
+    dualScript: false,
+    lines: ['ॐ ॐ ॐ', 'Om · Om · Om'],
+    safeInset: { topPct: 14, rightPct: 9.5, bottomPct: 14, leftPct: 9.5 },
+    hasNextChip: false,
+    hasEtiquetteBanner: false,
+    slideRole: 'opening_prayer',
+    showOmCenterpiece: true,
+  });
+  assert.ok(navaratriStage.insetTopPx >= 100);
+  assert.ok(navaratriStage.insetLeftPx >= 120);
+  assert.ok(navaratriStage.innerWidthPx < navaratriStage.frameWidthPx - 230);
+  assert.ok(navaratriStage.swamiMaxHeightPx <= navaratriStage.innerHeightPx);
+
+  const longInDeepBorder = resolveProjectorStageDimensions({
+    viewportWidth: 1440,
+    viewportHeight: 900,
+    aspectRatio: '16:9',
+    chromeHeightPx: 136,
+    hasMeaning: true,
+    dualScript: false,
+    lines: hugeRoman.slice(0, 12),
+    safeInset: { topPct: 15, rightPct: 11.5, bottomPct: 14, leftPct: 11.5 },
+    hasNextChip: true,
+    hasEtiquetteBanner: true,
+    slideRole: 'bhajan',
+  });
+  const longDeepPlan = resolveProjectorLyricsPlan({
+    primaryLines: hugeRoman.slice(0, 12),
+    dualScript: false,
+    stageWidthPx: longInDeepBorder.lyricsWidthPx,
+    stageHeightPx: longInDeepBorder.lyricsHeightPx,
+  });
+  assert.ok(longInDeepBorder.nextChipClearancePx >= 44);
+  assert.ok(longDeepPlan.fontSizePx >= 16);
 });

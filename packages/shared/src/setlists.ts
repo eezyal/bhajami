@@ -1,6 +1,6 @@
 import { resolveBhajanLyricsSets } from './indic-script-convert';
 import type { SessionSlideRole } from './session-slides';
-import type { SwamiPortraitFrameShape } from './slide-templates';
+import type { SlideSafeInset, SwamiPortraitFrameShape } from './slide-templates';
 import { withHexAlpha } from './themes';
 import type { Bhajan, BhajanIndexEntry, LyricsSet } from './types';
 import {
@@ -685,6 +685,14 @@ export interface ProjectorStageDimensions {
   aspectRatio: ProjectorAspectRatio;
   frameWidthPx: number;
   frameHeightPx: number;
+  insetTopPx: number;
+  insetRightPx: number;
+  insetBottomPx: number;
+  insetLeftPx: number;
+  innerWidthPx: number;
+  innerHeightPx: number;
+  nextChipClearancePx: number;
+  swamiMaxHeightPx: number;
   artworkColPx: number;
   artworkSizePx: number;
   lyricsWidthPx: number;
@@ -693,9 +701,9 @@ export interface ProjectorStageDimensions {
 }
 
 /**
- * Computes framed projector dimensions and dynamically balances the left
- * borderless artwork width vs. right lyrics width from `auto`, `16:9`, and `6:4`
- * aspect ratios, dual-script mode, and the current bhajan's lyric density.
+ * Computes framed projector dimensions, safe inset padding, and dynamically balances
+ * the artwork column vs. lyrics width from `auto`, `16:9`, and `6:4` aspect ratios,
+ * dual-script mode, overlay chrome, and the current bhajan/prayer density.
  */
 export function resolveProjectorStageDimensions(params: {
   viewportWidth: number;
@@ -705,6 +713,12 @@ export function resolveProjectorStageDimensions(params: {
   hasMeaning?: boolean;
   dualScript?: boolean;
   lines?: readonly string[];
+  safeInset?: SlideSafeInset | null;
+  hasNextChip?: boolean;
+  hasEtiquetteBanner?: boolean;
+  slideRole?: SessionSlideRole;
+  showOmCenterpiece?: boolean;
+  hasArtwork?: boolean;
 }): ProjectorStageDimensions {
   const aspectRatio = params.aspectRatio;
   const vw = Math.max(320, Math.round(params.viewportWidth || 1280));
@@ -730,32 +744,90 @@ export function resolveProjectorStageDimensions(params: {
     frameHeightPx = availH;
   }
 
+  const inset = params.safeInset ?? null;
+  const insetTopPx = inset
+    ? Math.round(frameHeightPx * (inset.topPct / 100))
+    : frameHeightPx < 420
+      ? 11
+      : 28;
+  const insetBottomPx = inset
+    ? Math.round(frameHeightPx * (inset.bottomPct / 100))
+    : frameHeightPx < 420
+      ? 11
+      : 28;
+  const insetLeftPx = inset
+    ? Math.round(frameWidthPx * (inset.leftPct / 100))
+    : frameWidthPx < 760
+      ? 14
+      : 28;
+  const insetRightPx = inset
+    ? Math.round(frameWidthPx * (inset.rightPct / 100))
+    : frameWidthPx < 760
+      ? 14
+      : 28;
+
+  const innerWidthPx = Math.max(240, frameWidthPx - insetLeftPx - insetRightPx);
+  const innerHeightPx = Math.max(150, frameHeightPx - insetTopPx - insetBottomPx);
+
   const useSideBySideArtwork =
     aspectRatio !== 'auto'
       ? frameWidthPx >= 480
       : isLandscapeViewport
         ? frameWidthPx >= 480
         : frameWidthPx >= 720;
-  const headerReserve = frameHeightPx < 420 ? 54 : frameHeightPx < 520 ? 84 : 114;
-  const meaningReserve = params.hasMeaning ? (frameHeightPx < 420 ? 36 : 76) : 0;
-  const paddingReserve = frameHeightPx < 420 ? 22 : 56;
-  const bodyHeightPx = Math.max(130, frameHeightPx - headerReserve - meaningReserve - paddingReserve);
 
-  if (useSideBySideArtwork) {
+  const nextChipClearancePx = params.hasNextChip ? (innerHeightPx < 430 ? 44 : 58) : 0;
+  const etiquetteReserve = params.hasEtiquetteBanner ? 38 : 0;
+  const meaningReserve = params.hasMeaning ? (innerHeightPx < 420 ? 46 : 74) : 0;
+  const omReserve = params.showOmCenterpiece ? Math.round(Math.min(115, innerHeightPx * 0.22)) : 0;
+  const headerReserve =
+    params.slideRole === 'opening_prayer' || params.slideRole === 'closing_prayer'
+      ? innerHeightPx < 420
+        ? 52
+        : 76
+      : innerHeightPx < 420
+        ? 54
+        : innerHeightPx < 520
+          ? 80
+          : 104;
+
+  const bodyHeightPx = Math.max(
+    110,
+    innerHeightPx -
+      nextChipClearancePx -
+      headerReserve -
+      omReserve -
+      meaningReserve -
+      etiquetteReserve,
+  );
+  const isPrayerOrTitleRole =
+    params.slideRole === 'title' ||
+    params.slideRole === 'first_nations' ||
+    params.slideRole === 'opening_prayer' ||
+    params.slideRole === 'closing_prayer';
+  const swamiMaxHeightPx = isPrayerOrTitleRole
+    ? Math.max(160, Math.round((innerHeightPx - nextChipClearancePx - etiquetteReserve) * 0.88))
+    : Math.max(
+        150,
+        Math.round((innerHeightPx - nextChipClearancePx - headerReserve - etiquetteReserve) * 0.9),
+      );
+
+  const hasArtwork = params.hasArtwork !== false;
+
+  if (useSideBySideArtwork && hasArtwork) {
     const lyricsHeightPx = bodyHeightPx;
-    const minArtCol = frameWidthPx < 760 ? 120 : 170;
-    const colGapReserve = frameWidthPx < 760 ? 28 : 64;
-    const shares = params.dualScript ? [0.28, 0.24, 0.2] : [0.42, 0.37, 0.32, 0.27, 0.23];
+    const minArtCol = frameWidthPx < 760 ? 110 : 165;
+    const maxArtCol = Math.min(360, Math.round(innerWidthPx * 0.36));
+    const colGapReserve = frameWidthPx < 760 ? 18 : 28;
+    const shares = params.dualScript ? [0.25, 0.22, 0.19] : [0.34, 0.3, 0.26, 0.22];
     const calcForShare = (share: number) => {
-      const artCol = Math.round(Math.min(540, Math.max(minArtCol, frameWidthPx * share)));
-      const lyricsW = Math.max(220, frameWidthPx - artCol - colGapReserve);
+      const artCol = Math.round(Math.min(maxArtCol, Math.max(minArtCol, innerWidthPx * share)));
+      const lyricsW = Math.max(220, innerWidthPx - artCol - colGapReserve);
       return { artCol, lyricsW };
     };
 
     const hasLyrics = Boolean(params.lines?.some((line) => line.trim().length > 0));
-    let chosen = calcForShare(
-      params.dualScript ? 0.24 : aspectRatio === '6:4' ? 0.34 : 0.36,
-    );
+    let chosen = calcForShare(params.dualScript ? 0.22 : 0.3);
 
     if (hasLyrics && params.lines) {
       const minShare = calcForShare(shares[shares.length - 1]);
@@ -787,12 +859,20 @@ export function resolveProjectorStageDimensions(params: {
 
     const artworkColPx = chosen.artCol;
     const lyricsWidthPx = chosen.lyricsW;
-    const artworkSizePx = Math.round(Math.min(artworkColPx, bodyHeightPx * 0.94, 480));
+    const artworkSizePx = Math.round(Math.min(artworkColPx, bodyHeightPx * 0.92, 460));
 
     return {
       aspectRatio,
       frameWidthPx,
       frameHeightPx,
+      insetTopPx,
+      insetRightPx,
+      insetBottomPx,
+      insetLeftPx,
+      innerWidthPx,
+      innerHeightPx,
+      nextChipClearancePx,
+      swamiMaxHeightPx,
       artworkColPx,
       artworkSizePx,
       lyricsWidthPx,
@@ -802,14 +882,29 @@ export function resolveProjectorStageDimensions(params: {
   }
 
   const artworkColPx = 0;
-  const artworkSizePx = Math.round(Math.min(180, Math.max(110, frameWidthPx * 0.34)));
-  const lyricsWidthPx = Math.max(240, frameWidthPx - 40);
-  const lyricsHeightPx = Math.max(130, bodyHeightPx - (artworkSizePx + 14));
+  const artworkSizePx = hasArtwork
+    ? Math.round(Math.min(180, Math.max(110, innerWidthPx * 0.34)))
+    : 0;
+  const lyricsWidthPx = hasArtwork
+    ? Math.max(220, innerWidthPx - (useSideBySideArtwork ? 0 : 12))
+    : innerWidthPx;
+  const lyricsHeightPx =
+    !hasArtwork || useSideBySideArtwork
+      ? bodyHeightPx
+      : Math.max(130, bodyHeightPx - (artworkSizePx + 14));
 
   return {
     aspectRatio,
     frameWidthPx,
     frameHeightPx,
+    insetTopPx,
+    insetRightPx,
+    insetBottomPx,
+    insetLeftPx,
+    innerWidthPx,
+    innerHeightPx,
+    nextChipClearancePx,
+    swamiMaxHeightPx,
     artworkColPx,
     artworkSizePx,
     lyricsWidthPx,
@@ -1162,12 +1257,12 @@ function estimateColumnsFit(
 ): { fs: number; fits: boolean } {
   const minFs = options.minFs ?? 16;
   const maxFs = options.maxFs ?? 52;
-  const usableHeight = Math.max(110, stageHeightPx * 0.9);
+  const usableHeight = Math.max(100, stageHeightPx * 0.88);
   const labelReserve = options.hasColLabel ? 26 : 0;
   const safeColW = Math.max(140, colWidthPx);
 
   for (let fs = maxFs; fs >= minFs; fs -= 1) {
-    const charsPerLine = Math.max(10, Math.floor(safeColW / (fs * 0.58)));
+    const charsPerLine = Math.max(10, Math.floor(safeColW / (fs * 0.6)));
     let maxColHeight = 0;
     for (const col of columns) {
       const nonEmpty = col.map((l) => l.trim()).filter(Boolean);
@@ -1177,10 +1272,10 @@ function estimateColumnsFit(
         wrappedLines += Math.max(1, Math.ceil(line.length / charsPerLine));
       }
       if (nonEmpty.length === 0) wrappedLines = 1;
-      const colHeight = labelReserve + wrappedLines * fs * 1.48 + gapLines * fs * 0.62;
+      const colHeight = labelReserve + wrappedLines * fs * 1.52 + gapLines * fs * 0.62;
       if (colHeight > maxColHeight) maxColHeight = colHeight;
     }
-    if (maxColHeight <= usableHeight && fs * 0.58 * 10 <= safeColW) {
+    if (maxColHeight <= usableHeight && fs * 0.6 * 10 <= safeColW) {
       return { fs, fits: true };
     }
   }
