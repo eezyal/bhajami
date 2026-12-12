@@ -302,3 +302,608 @@ export function pickDefaultDeityMedallion(deity?: string | null, title?: string 
   }
   return DEITY_MEDALLION_ASSETS.find((m) => m.id === 'medallion-sai-lotus') ?? DEITY_MEDALLION_ASSETS[0];
 }
+
+export const SLIDE_TEMPLATE_CDN_BASE = 'https://cdn.bhajamisai.app/slide-templates';
+
+export interface SwamiPortraitCutout {
+  id: string;
+  label: string;
+  robeColor: 'orange' | 'white' | 'gold' | 'crimson';
+  mood: 'blessing' | 'smiling' | 'serene' | 'seated';
+  preferredSide: 'left' | 'right' | 'either';
+  imageUrl: string;
+}
+
+export const SWAMI_PORTRAIT_CUTOUTS: readonly SwamiPortraitCutout[] = [
+  {
+    id: 'swami-01',
+    label: 'White Robe Blessing Smile',
+    robeColor: 'white',
+    mood: 'blessing',
+    preferredSide: 'right',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-01.png`,
+  },
+  {
+    id: 'swami-02',
+    label: 'Abhaya Hasta Radiant Blessing',
+    robeColor: 'orange',
+    mood: 'blessing',
+    preferredSide: 'either',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-02.png`,
+  },
+  {
+    id: 'swami-03',
+    label: 'Lotus Smile Close-Up',
+    robeColor: 'orange',
+    mood: 'smiling',
+    preferredSide: 'either',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-03.png`,
+  },
+  {
+    id: 'swami-04',
+    label: 'Kulwant Throne Darshan',
+    robeColor: 'orange',
+    mood: 'seated',
+    preferredSide: 'either',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-04.png`,
+  },
+  {
+    id: 'swami-05',
+    label: 'Gentle Glance Portrait',
+    robeColor: 'orange',
+    mood: 'serene',
+    preferredSide: 'right',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-05.png`,
+  },
+  {
+    id: 'swami-06',
+    label: 'Silver Crown Affectionate Smile',
+    robeColor: 'crimson',
+    mood: 'smiling',
+    preferredSide: 'either',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-06.png`,
+  },
+  {
+    id: 'swami-07',
+    label: 'Warm Abhaya Hasta Portrait',
+    robeColor: 'orange',
+    mood: 'blessing',
+    preferredSide: 'either',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-07.png`,
+  },
+  {
+    id: 'swami-08',
+    label: 'Golden Robe Waving Blessing',
+    robeColor: 'gold',
+    mood: 'blessing',
+    preferredSide: 'either',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-08.png`,
+  },
+  {
+    id: 'swami-09',
+    label: 'Soft Blessing Gesture',
+    robeColor: 'orange',
+    mood: 'blessing',
+    preferredSide: 'left',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-09.png`,
+  },
+  {
+    id: 'swami-10',
+    label: 'Sai Deva Loving Gaze',
+    robeColor: 'orange',
+    mood: 'serene',
+    preferredSide: 'either',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-10.png`,
+  },
+  {
+    id: 'swami-11',
+    label: 'Double Abhaya Hasta White Robe',
+    robeColor: 'white',
+    mood: 'blessing',
+    preferredSide: 'either',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-11.png`,
+  },
+  {
+    id: 'swami-12',
+    label: 'Outstretched Hand of Grace',
+    robeColor: 'orange',
+    mood: 'smiling',
+    preferredSide: 'left',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-12.png`,
+  },
+  {
+    id: 'swami-13',
+    label: 'Beaming Joyful Darshan',
+    robeColor: 'orange',
+    mood: 'smiling',
+    preferredSide: 'right',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-13.png`,
+  },
+  {
+    id: 'swami-14',
+    label: 'Seated Serene Presence',
+    robeColor: 'orange',
+    mood: 'seated',
+    preferredSide: 'left',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-14.png`,
+  },
+  {
+    id: 'swami-15',
+    label: 'Vibrant Peace Close-Up',
+    robeColor: 'orange',
+    mood: 'serene',
+    preferredSide: 'either',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-15.png`,
+  },
+  {
+    id: 'swami-16',
+    label: 'Compassion Portrait',
+    robeColor: 'orange',
+    mood: 'serene',
+    preferredSide: 'right',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-16.png`,
+  },
+  {
+    id: 'swami-17',
+    label: 'Crimson Robe Blessing',
+    robeColor: 'crimson',
+    mood: 'blessing',
+    preferredSide: 'either',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-17.png`,
+  },
+  {
+    id: 'swami-18',
+    label: 'Attentive Bhajan Listener',
+    robeColor: 'orange',
+    mood: 'serene',
+    preferredSide: 'right',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-18.png`,
+  },
+  {
+    id: 'swami-19',
+    label: 'Sunlit Aureole Standing',
+    robeColor: 'orange',
+    mood: 'serene',
+    preferredSide: 'either',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-19.png`,
+  },
+  {
+    id: 'swami-20',
+    label: 'Seated Joyful Clasped Hands',
+    robeColor: 'orange',
+    mood: 'seated',
+    preferredSide: 'left',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-20.png`,
+  },
+  {
+    id: 'swami-21',
+    label: 'Seated Contemplative Bliss',
+    robeColor: 'orange',
+    mood: 'seated',
+    preferredSide: 'left',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-21.png`,
+  },
+  {
+    id: 'swami-22',
+    label: 'Calm Direct Darshan',
+    robeColor: 'orange',
+    mood: 'serene',
+    preferredSide: 'either',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-22.png`,
+  },
+  {
+    id: 'swami-23',
+    label: 'Luminous Humble Grace',
+    robeColor: 'orange',
+    mood: 'serene',
+    preferredSide: 'either',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-23.png`,
+  },
+  {
+    id: 'swami-24',
+    label: 'Royal Chair Darshan',
+    robeColor: 'orange',
+    mood: 'seated',
+    preferredSide: 'either',
+    imageUrl: `${SLIDE_TEMPLATE_CDN_BASE}/swami-portraits/swami-24.png`,
+  },
+];
+
+export interface OccasionThemePack {
+  id: string;
+  name: string;
+  shortName: string;
+  group: 'festival' | 'regular';
+  scheme: 'light' | 'dark';
+  themeId: DevotionalThemeId;
+  accentHex: string;
+  surfaceHex: string;
+  textHex: string;
+  mutedHex: string;
+  badgeBgHex: string;
+  badgeTextHex: string;
+  chipBgHex: string;
+  chipTextHex: string;
+  coverBgUrl: string;
+  prayerBgUrl: string;
+  bhajanBgUrl: string;
+  ornamentSvgId: SlideTemplateDefinition['ornamentSvgId'];
+  keywords: readonly string[];
+}
+
+function makePackUrls(id: string) {
+  return {
+    coverBgUrl: `${SLIDE_TEMPLATE_CDN_BASE}/occasions/${id}/cover.jpg`,
+    prayerBgUrl: `${SLIDE_TEMPLATE_CDN_BASE}/occasions/${id}/prayer.jpg`,
+    bhajanBgUrl: `${SLIDE_TEMPLATE_CDN_BASE}/occasions/${id}/bhajan.jpg`,
+  };
+}
+
+export const OCCASION_THEME_PACKS: readonly OccasionThemePack[] = [
+  {
+    id: 'akhanda-bhajan',
+    name: 'Akhanda Bhajan',
+    shortName: 'Akhanda',
+    group: 'festival',
+    scheme: 'dark',
+    themeId: 'evening-sanctuary',
+    accentHex: '#F3C969',
+    surfaceHex: '#132042',
+    textHex: '#FFFDF7',
+    mutedHex: '#D8DFEF',
+    badgeBgHex: '#F3C969',
+    badgeTextHex: '#121D38',
+    chipBgHex: '#1D2F5C',
+    chipTextHex: '#FFF8E6',
+    ...makePackUrls('akhanda-bhajan'),
+    ornamentSvgId: 'diya-crest',
+    keywords: ['akhanda', 'global', '24 hour', '24-hour', 'gab', 'vigil'],
+  },
+  {
+    id: 'swami-birthday',
+    name: "Swami's Birthday (Nov 23)",
+    shortName: 'Nov 23 Birthday',
+    group: 'festival',
+    scheme: 'dark',
+    themeId: 'evening-sanctuary',
+    accentHex: '#F6D37A',
+    surfaceHex: '#2B1547',
+    textHex: '#FFFDF8',
+    mutedHex: '#E8D9F6',
+    badgeBgHex: '#F6D37A',
+    badgeTextHex: '#27123E',
+    chipBgHex: '#3C2061',
+    chipTextHex: '#FFF9EA',
+    ...makePackUrls('swami-birthday'),
+    ornamentSvgId: 'temple-arch',
+    keywords: ['birthday', 'nov 23', 'november 23', '99th', '100th', 'advent', 'avatar'],
+  },
+  {
+    id: 'maha-shivaratri',
+    name: 'Maha Shivaratri',
+    shortName: 'Shivaratri',
+    group: 'festival',
+    scheme: 'dark',
+    themeId: 'prashanthi-dusk',
+    accentHex: '#B6D6F7',
+    surfaceHex: '#161F2D',
+    textHex: '#F8FBFF',
+    mutedHex: '#C2D1E3',
+    badgeBgHex: '#B6D6F7',
+    badgeTextHex: '#121A26',
+    chipBgHex: '#212E42',
+    chipTextHex: '#F0F7FF',
+    ...makePackUrls('maha-shivaratri'),
+    ornamentSvgId: 'diya-crest',
+    keywords: ['shivaratri', 'shivarathri', 'shiva', 'lingodbhava', 'rudram', 'overnight'],
+  },
+  {
+    id: 'guru-poornima',
+    name: 'Guru Poornima',
+    shortName: 'Guru Poornima',
+    group: 'festival',
+    scheme: 'dark',
+    themeId: 'evening-sanctuary',
+    accentHex: '#F4CE83',
+    surfaceHex: '#161E3C',
+    textHex: '#FFFDF8',
+    mutedHex: '#CFD8EE',
+    badgeBgHex: '#F4CE83',
+    badgeTextHex: '#161E3C',
+    chipBgHex: '#222E56',
+    chipTextHex: '#FFF7E4',
+    ...makePackUrls('guru-poornima'),
+    ornamentSvgId: 'lotus-corners',
+    keywords: ['guru poornima', 'guru purnima', 'purnima', 'poornima', 'vyasa', 'guru'],
+  },
+  {
+    id: 'navaratri-devi',
+    name: 'Navaratri / Devi',
+    shortName: 'Navaratri',
+    group: 'festival',
+    scheme: 'light',
+    themeId: 'prashanthi-dawn',
+    accentHex: '#8E2335',
+    surfaceHex: '#FCF4E6',
+    textHex: '#2B1519',
+    mutedHex: '#6E464D',
+    badgeBgHex: '#8E2335',
+    badgeTextHex: '#FFF9F0',
+    chipBgHex: '#F6E8D1',
+    chipTextHex: '#3A191F',
+    ...makePackUrls('navaratri-devi'),
+    ornamentSvgId: 'temple-arch',
+    keywords: ['navaratri', 'dasara', 'dussehra', 'devi', 'durga', 'lalitha', 'shakti'],
+  },
+  {
+    id: 'ganesh-chaturthi',
+    name: 'Ganesh Chaturthi',
+    shortName: 'Ganesh',
+    group: 'festival',
+    scheme: 'light',
+    themeId: 'dawn-warmth',
+    accentHex: '#B84A14',
+    surfaceHex: '#FDF5E6',
+    textHex: '#2B1B10',
+    mutedHex: '#6E4E39',
+    badgeBgHex: '#B84A14',
+    badgeTextHex: '#FFFDF9',
+    chipBgHex: '#F7E7C8',
+    chipTextHex: '#3A2112',
+    ...makePackUrls('ganesh-chaturthi'),
+    ornamentSvgId: 'temple-arch',
+    keywords: ['ganesh', 'ganesha', 'vinayaka', 'chaturthi', 'ganapathi'],
+  },
+  {
+    id: 'rama-navami',
+    name: 'Sri Rama Navami',
+    shortName: 'Rama Navami',
+    group: 'festival',
+    scheme: 'light',
+    themeId: 'heritage-reverence',
+    accentHex: '#9C561E',
+    surfaceHex: '#FAF2E1',
+    textHex: '#281C12',
+    mutedHex: '#6B523F',
+    badgeBgHex: '#9C561E',
+    badgeTextHex: '#FFFBF2',
+    chipBgHex: '#F2E3C6',
+    chipTextHex: '#332215',
+    ...makePackUrls('rama-navami'),
+    ornamentSvgId: 'double-hairline',
+    keywords: ['rama', 'ram navami', 'rama navami', 'ayodhya', 'sita'],
+  },
+  {
+    id: 'krishna-janmashtami',
+    name: 'Sri Krishna Janmashtami',
+    shortName: 'Janmashtami',
+    group: 'festival',
+    scheme: 'dark',
+    themeId: 'evening-sanctuary',
+    accentHex: '#ECC768',
+    surfaceHex: '#0F273B',
+    textHex: '#F8FBFF',
+    mutedHex: '#C2DAE8',
+    badgeBgHex: '#ECC768',
+    badgeTextHex: '#0F273B',
+    chipBgHex: '#183C59',
+    chipTextHex: '#FFF9E8',
+    ...makePackUrls('krishna-janmashtami'),
+    ornamentSvgId: 'lotus-corners',
+    keywords: ['krishna', 'janmashtami', 'gokulashtami', 'gokul', 'gopala', 'radha'],
+  },
+  {
+    id: 'christmas-sarva-dharma',
+    name: 'Christmas / Sarva Dharma',
+    shortName: 'Christmas',
+    group: 'festival',
+    scheme: 'dark',
+    themeId: 'prashanthi-dusk',
+    accentHex: '#F2CA6E',
+    surfaceHex: '#10261E',
+    textHex: '#FFFDF8',
+    mutedHex: '#CBE0D6',
+    badgeBgHex: '#F2CA6E',
+    badgeTextHex: '#10261E',
+    chipBgHex: '#18392D',
+    chipTextHex: '#FFF9EA',
+    ...makePackUrls('christmas-sarva-dharma'),
+    ornamentSvgId: 'diya-crest',
+    keywords: ['christmas', 'xmas', 'sarva dharma', 'interfaith', 'peace', 'harmony', 'new year'],
+  },
+  {
+    id: 'easwaramma-day',
+    name: "Easwaramma Day / Mother's Day",
+    shortName: 'Easwaramma',
+    group: 'festival',
+    scheme: 'light',
+    themeId: 'aethereal-lavender',
+    accentHex: '#9A4367',
+    surfaceHex: '#FCF2F5',
+    textHex: '#2D1A23',
+    mutedHex: '#6E4C5C',
+    badgeBgHex: '#9A4367',
+    badgeTextHex: '#FFFDF9',
+    chipBgHex: '#F7E1E8',
+    chipTextHex: '#3B1E2C',
+    ...makePackUrls('easwaramma-day'),
+    ornamentSvgId: 'lotus-corners',
+    keywords: ['easwaramma', 'mother', 'may 6', 'womens', 'ladies day', 'bal vikas', 'sse'],
+  },
+  {
+    id: 'dawn-suprabhatham',
+    name: 'Dawn Suprabhatham',
+    shortName: 'Dawn Orange',
+    group: 'regular',
+    scheme: 'light',
+    themeId: 'dawn-warmth',
+    accentHex: '#C25914',
+    surfaceHex: '#FFF7EA',
+    textHex: '#2C1D13',
+    mutedHex: '#6F523D',
+    badgeBgHex: '#C25914',
+    badgeTextHex: '#FFFDF8',
+    chipBgHex: '#FBE8CA',
+    chipTextHex: '#3B2212',
+    ...makePackUrls('dawn-suprabhatham'),
+    ornamentSvgId: 'clean-bar',
+    keywords: ['suprabhatham', 'morning', 'dawn', 'omkar', 'nagarsankirtan', 'sunrise'],
+  },
+  {
+    id: 'periwinkle-blossom',
+    name: 'Periwinkle Blossom Satsang',
+    shortName: 'Periwinkle',
+    group: 'regular',
+    scheme: 'light',
+    themeId: 'aethereal-lavender',
+    accentHex: '#465496',
+    surfaceHex: '#F3F5FC',
+    textHex: '#1B2142',
+    mutedHex: '#505B84',
+    badgeBgHex: '#465496',
+    badgeTextHex: '#FFFFFF',
+    chipBgHex: '#E5E9F8',
+    chipTextHex: '#1B2142',
+    ...makePackUrls('periwinkle-blossom'),
+    ornamentSvgId: 'lotus-corners',
+    keywords: ['sunday', 'thursday', 'satsang', 'regular', 'center', 'blossom', 'spring'],
+  },
+  {
+    id: 'afternoon-sandalwood',
+    name: 'Afternoon Sandalwood',
+    shortName: 'Sandalwood',
+    group: 'regular',
+    scheme: 'light',
+    themeId: 'stillness-minimal',
+    accentHex: '#845A32',
+    surfaceHex: '#F6F0E6',
+    textHex: '#241D17',
+    mutedHex: '#66584A',
+    badgeBgHex: '#845A32',
+    badgeTextHex: '#FFFDF8',
+    chipBgHex: '#ECE1CF',
+    chipTextHex: '#2C2117',
+    ...makePackUrls('afternoon-sandalwood'),
+    ornamentSvgId: 'double-hairline',
+    keywords: ['afternoon', 'classic', 'sandalwood', 'minimal', 'practice'],
+  },
+  {
+    id: 'evening-satsang',
+    name: 'Evening Sanctuary Satsang',
+    shortName: 'Evening',
+    group: 'regular',
+    scheme: 'dark',
+    themeId: 'evening-sanctuary',
+    accentHex: '#E8B85C',
+    surfaceHex: '#182136',
+    textHex: '#FAF6ED',
+    mutedHex: '#BEC7DC',
+    badgeBgHex: '#E8B85C',
+    badgeTextHex: '#182136',
+    chipBgHex: '#253252',
+    chipTextHex: '#FFF8EA',
+    ...makePackUrls('evening-satsang'),
+    ornamentSvgId: 'diya-crest',
+    keywords: ['evening', 'dusk', 'thursday evening', 'arati', 'twilight'],
+  },
+  {
+    id: 'midnight-plum-silk',
+    name: 'Midnight Plum Silk',
+    shortName: 'Midnight Plum',
+    group: 'regular',
+    scheme: 'dark',
+    themeId: 'evening-sanctuary',
+    accentHex: '#F0C578',
+    surfaceHex: '#2B1531',
+    textHex: '#FFFBF7',
+    mutedHex: '#DFC5E6',
+    badgeBgHex: '#F0C578',
+    badgeTextHex: '#2B1531',
+    chipBgHex: '#41204A',
+    chipTextHex: '#FFF6E8',
+    ...makePackUrls('midnight-plum-silk'),
+    ornamentSvgId: 'diya-crest',
+    keywords: ['overnight', 'night', 'midnight', 'vigil', 'plum'],
+  },
+  {
+    id: 'emerald-sanctuary',
+    name: 'Emerald Tulsi Sanctuary',
+    shortName: 'Emerald',
+    group: 'regular',
+    scheme: 'light',
+    themeId: 'olive-faithful',
+    accentHex: '#356649',
+    surfaceHex: '#F1F6F1',
+    textHex: '#1A2920',
+    mutedHex: '#4E6658',
+    badgeBgHex: '#356649',
+    badgeTextHex: '#FFFFFF',
+    chipBgHex: '#E1ECE2',
+    chipTextHex: '#1A2920',
+    ...makePackUrls('emerald-sanctuary'),
+    ornamentSvgId: 'tulsi-frame',
+    keywords: ['green', 'tulsi', 'nature', 'earth', 'eco', 'youth'],
+  },
+];
+
+export function getOccasionPackById(id?: string | null): OccasionThemePack | null {
+  if (!id || id === 'auto') return null;
+  return OCCASION_THEME_PACKS.find((p) => p.id === id) ?? null;
+}
+
+export function autoPickOccasionPack(opts?: {
+  occasionText?: string | null;
+  localHour?: number;
+}): OccasionThemePack {
+  const hay = (opts?.occasionText || '').trim().toLowerCase();
+  if (hay) {
+    for (const pack of OCCASION_THEME_PACKS) {
+      if (pack.keywords.some((kw) => hay.includes(kw))) {
+        return pack;
+      }
+    }
+  }
+  const hour =
+    typeof opts?.localHour === 'number' && Number.isFinite(opts.localHour)
+      ? opts.localHour
+      : new Date().getHours();
+  if (hour >= 5 && hour < 9) {
+    return getOccasionPackById('dawn-suprabhatham') ?? OCCASION_THEME_PACKS[0];
+  }
+  if (hour >= 9 && hour < 13) {
+    return getOccasionPackById('periwinkle-blossom') ?? OCCASION_THEME_PACKS[0];
+  }
+  if (hour >= 13 && hour < 17) {
+    return getOccasionPackById('afternoon-sandalwood') ?? OCCASION_THEME_PACKS[0];
+  }
+  if (hour >= 17 && hour < 21) {
+    return getOccasionPackById('evening-satsang') ?? OCCASION_THEME_PACKS[0];
+  }
+  return getOccasionPackById('midnight-plum-silk') ?? OCCASION_THEME_PACKS[0];
+}
+
+export function getSwamiPortraitById(id?: string | null): SwamiPortraitCutout | null {
+  if (!id) return null;
+  return SWAMI_PORTRAIT_CUTOUTS.find((p) => p.id === id) ?? null;
+}
+
+export function pickSwamiPortraitForSlide(
+  index: number,
+  mode?: string | null,
+  preferredSide?: 'left' | 'right',
+): SwamiPortraitCutout | null {
+  if (mode === 'none') return null;
+  if (mode && mode !== 'auto-cycle') {
+    const fixed = getSwamiPortraitById(mode);
+    if (fixed) return fixed;
+  }
+  if (SWAMI_PORTRAIT_CUTOUTS.length === 0) return null;
+  const sideMatches = preferredSide
+    ? SWAMI_PORTRAIT_CUTOUTS.filter(
+        (p) => p.preferredSide === preferredSide || p.preferredSide === 'either',
+      )
+    : SWAMI_PORTRAIT_CUTOUTS;
+  const pool = sideMatches.length > 0 ? sideMatches : SWAMI_PORTRAIT_CUTOUTS;
+  const safeIdx = ((index % pool.length) + pool.length) % pool.length;
+  return pool[safeIdx] ?? SWAMI_PORTRAIT_CUTOUTS[0];
+}

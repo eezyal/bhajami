@@ -1597,6 +1597,86 @@ class DuplicateCheckerTests(unittest.TestCase):
         self.assertIn("title=1.00", res["lyricsCheck"])
         self.assertEqual(res["defaultRecordingId"], "yt_ZtYpr9dvfos")
 
+    def test_chapter_recordings_and_divergent_shared_recording_veto(self) -> None:
+        # 1. Distinct chapter timestamps from the same volume video must NOT count as shared_recording
+        doc_ch1 = {
+            "id": "ganesha-one",
+            "slug": "ganesha-one",
+            "title": "Vighna Vinashaka Gananatha",
+            "raga": {"name": "Janasammohini"},
+            "lyricsSets": [
+                {
+                    "language": "Roman",
+                    "script": "roman",
+                    "lines": [
+                        "Vighna Vinashaka Gananatha",
+                        "Gajanana Hey Gajavadana",
+                        "Pranava Swaroopa Gananatha",
+                    ],
+                }
+            ],
+            "recordings": [
+                {
+                    "id": "yt_vol9_t0",
+                    "collection": "youtube_volume_chapter",
+                    "youtubeVideoId": "vol9Vid",
+                    "startSec": 0,
+                    "endSec": 210,
+                }
+            ],
+        }
+        doc_ch2 = {
+            "id": "ganesha-two",
+            "slug": "ganesha-two",
+            "title": "Mangala Dayaka Hey Gananatha",
+            "raga": {"name": "Natabhairavi"},
+            "lyricsSets": [
+                {
+                    "language": "Roman",
+                    "script": "roman",
+                    "lines": [
+                        "Mangala Dayaka Hey Gananatha",
+                        "Pranava Swaroopa Vighna Vinasha",
+                        "Parthi Pureeshwara Jagat Paripala",
+                    ],
+                }
+            ],
+            "recordings": [
+                {
+                    "id": "yt_vol9_t452",
+                    "collection": "youtube_volume_chapter",
+                    "youtubeVideoId": "vol9Vid",
+                    "startSec": 452,
+                    "endSec": 700,
+                }
+            ],
+        }
+        prep1 = dc.prepare_bhajan(doc_ch1)
+        prep2 = dc.prepare_bhajan(doc_ch2)
+        assert prep1 is not None and prep2 is not None
+        self.assertEqual(prep1.recording_keys, frozenset({"yt:vol9Vid@t0"}))
+        self.assertEqual(prep2.recording_keys, frozenset({"yt:vol9Vid@t452"}))
+        res_chap = dc.evaluate_duplicate_pair(prep1, prep2)
+        self.assertNotEqual(res_chap["status"], "flagged")
+
+        # 2. Even if sharing a non-chapter recording, dist=14 + lyrics=0.42 + different ragas MUST be vetoed
+        doc_shared_b = {
+            **doc_ch2,
+            "recordings": [{"id": "shared_x", "collection": "sssmediacentre_bhajan_a_day", "externalUrl": "https://example.com/x.mp3"}],
+        }
+        doc_shared_a = {
+            **doc_ch1,
+            "recordings": [{"id": "shared_x", "collection": "sssmediacentre_bhajan_a_day", "externalUrl": "https://example.com/x.mp3"}],
+        }
+        res_shared = dc.evaluate_duplicate_pair(dc.prepare_bhajan(doc_shared_a), dc.prepare_bhajan(doc_shared_b))
+        self.assertEqual(res_shared["status"], "vetoed")
+        self.assertEqual(res_shared["reason"], "shared_recording_different_bhajans")
+
+        # 3. Generic "Prasanthi Mandir Bhajans" title must be skipped
+        pmb_a = dc.prepare_bhajan({"id": "pmb-1", "title": "Prasanthi Mandir Bhajans", "recordings": []})
+        pmb_b = dc.prepare_bhajan({"id": "pmb-2", "title": "Prasanthi Mandir Bhajans", "recordings": []})
+        self.assertEqual(dc.evaluate_duplicate_pair(pmb_a, pmb_b)["status"], "skip")
+
 
 if __name__ == "__main__":
     unittest.main()

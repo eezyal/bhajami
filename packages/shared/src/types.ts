@@ -21,7 +21,8 @@ export type RecordingCollection =
   | 'community_upload'
   | 'youtube_prasanthi_mandir_live'
   | 'youtube_sss_bhajans'
-  | 'youtube_volume_chapter';
+  | 'youtube_volume_chapter'
+  | 'bhajan_tutor';
 
 export interface RecordingSource {
   id: string;
@@ -40,6 +41,7 @@ export interface RecordingSource {
   matchMethod?: string;
   lastVerifiedAt?: string;
   isDefault?: boolean;
+  isTutor?: boolean;
 }
 
 export type LyricsScriptKind =

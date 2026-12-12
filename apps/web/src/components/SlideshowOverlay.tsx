@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  autoPickOccasionPack,
   buildLyricSyncV3Url,
   buildSlideshowSlide,
   BUILTIN_DEVOTIONAL_SKETCHES,
@@ -15,19 +16,23 @@ import {
   formatDualPitchLabel,
   formatLyricsSetLabel,
   formatSlideshowNextCueText,
+  getOccasionPackById,
   getPreferredScriptFallbackNotice,
   getSlideTemplateById,
   hasDistinctSecondaryScript,
   isSyncTimelineCompatibleWithAudio,
+  OCCASION_THEME_PACKS,
   pickDefaultDeityMedallion,
   pickPreferredLyricsSetIndex,
   pickRandomSketchAsset,
   pickStreamRecording,
+  pickSwamiPortraitForSlide,
   resolveMobileProjectorViewport,
   resolveProjectorLyricsPlan,
   resolveProjectorPartForSyncLine,
   resolveProjectorStageDimensions,
   resolveSecondaryScriptIndex,
+  resolveSessionSlideLayout,
   searchBhajanIndexEntries,
   SLIDESHOW_BROADCAST_CHANNEL,
   truncateProjectorMeaning,
@@ -37,8 +42,10 @@ import {
   type DevotionalThemeId,
   type LyricSyncManifest,
   type LyricSyncTimeline,
+  type OccasionThemePack,
   type PreferredScriptPreference,
   type ProjectorAspectRatio,
+  type SessionSlideRole,
   type SetlistItem,
   type SlideshowBroadcastMessage,
   type SlideshowBroadcastPayload,
@@ -159,6 +166,7 @@ interface SlideshowOverlayProps {
   initialShowMeaning?: boolean;
   initialThemeId?: DevotionalThemeId | null;
   initialTemplateId?: string | null;
+  initialOccasionPackId?: string | null;
   activeStreamEntry?: BhajanIndexEntry | null;
   upcomingStreamEntries?: readonly BhajanIndexEntry[];
   streamPositionLabel?: string | null;
@@ -223,6 +231,7 @@ export function SlideshowOverlay({
   initialShowMeaning,
   initialThemeId = null,
   initialTemplateId = null,
+  initialOccasionPackId = null,
 }: SlideshowOverlayProps) {
   const effectiveTogglePlay = slidesOnly ? undefined : onTogglePlayPause;
   const effectiveSeek = slidesOnly ? undefined : onSeek;
@@ -242,6 +251,13 @@ export function SlideshowOverlay({
   const [overrideThemeId, setOverrideThemeId] = useState<DevotionalThemeId | null>(
     initialThemeId ?? null,
   );
+  const [overrideOccasionPackId, setOverrideOccasionPackId] = useState<string | null>(() => {
+    if (initialOccasionPackId) return initialOccasionPackId;
+    if (impromptuMode && !initialTemplateId) return autoPickOccasionPack().id;
+    return null;
+  });
+  const [quickQueueSinger, setQuickQueueSinger] = useState('');
+  const [quickQueueKey, setQuickQueueKey] = useState('');
   const [slideIndex, setSlideIndex] = useState(0);
   const [slidePartIdx, setSlidePartIdx] = useState(0);
   const [scriptIdx, setScriptIdx] = useState(0);
@@ -318,6 +334,11 @@ export function SlideshowOverlay({
   useEffect(() => {
     if (!open) return;
     setOverrideThemeId(initialThemeId ?? null);
+    setOverrideOccasionPackId(() => {
+      if (initialOccasionPackId) return initialOccasionPackId;
+      if (impromptuMode && !initialTemplateId) return autoPickOccasionPack().id;
+      return null;
+    });
     const bounded = Math.max(0, Math.min(items.length - 1, initialIndex));
     setSlideIndex(bounded);
     setSlidePartIdx(0);
@@ -327,8 +348,10 @@ export function SlideshowOverlay({
     setMobileControlsOpen(false);
     setLineupDrawerOpen(false);
     setQuickInsertQuery('');
+    setQuickQueueSinger('');
+    setQuickQueueKey('');
     setFontOffset(0);
-  }, [initialIndex, initialShowMeaning, items.length, open, showMeaningDefault]);
+  }, [impromptuMode, initialIndex, initialOccasionPackId, initialShowMeaning, initialTemplateId, initialThemeId, items.length, open, showMeaningDefault]);
 
   // Restore shared-link viewer state (dual script + aspect ratio) without overwriting the
   // recipient's saved aspect-ratio preference in localStorage.
@@ -545,12 +568,16 @@ export function SlideshowOverlay({
       if (!nextEntry) return null;
       return { title: nextEntry.title };
     }
+    if (activeItem && activeItem.nextCueOverride !== undefined) {
+      return activeItem.nextCueOverride ?? null;
+    }
     if (safeIdx + 1 >= deckItems.length) return null;
     const nextItem = deckItems[safeIdx + 1];
     const nextEntry = entryMap.get(nextItem.bhajanId);
-    const nextDetail = !nextItem.bhajanId.startsWith('custom:')
-      ? bhajanCache[nextItem.bhajanId]
-      : undefined;
+    const nextDetail =
+      !nextItem.bhajanId.startsWith('custom:') && !nextItem.bhajanId.startsWith('session:')
+        ? bhajanCache[nextItem.bhajanId]
+        : undefined;
     const title = nextDetail?.title || nextEntry?.title || nextItem.titleFallback || '';
     if (!title) return null;
     const rawPitch =
@@ -566,7 +593,7 @@ export function SlideshowOverlay({
       ...(rawPitch ? { customPitch: formatDualPitchLabel(rawPitch) || rawPitch } : {}),
       ...(nextItem.voice ? { voice: nextItem.voice } : {}),
     };
-  }, [bhajanCache, deckItems, entryMap, followStream, safeIdx, upcomingStreamEntries]);
+  }, [activeItem, bhajanCache, deckItems, entryMap, followStream, safeIdx, upcomingStreamEntries]);
 
   const nextTitle = nextCue?.title ?? null;
   const nextCueText = formatSlideshowNextCueText(nextCue, nextTitle);
@@ -577,7 +604,12 @@ export function SlideshowOverlay({
     !followStream && nextDeckKey && explicitDeckNextIds.includes(nextDeckKey);
   const hasExplicitNext = followStream
     ? Boolean(explicitNextEntry)
-    : Boolean(nextCue && (sessionMode || explicitNextDeckKey || slidesOnly));
+    : Boolean(
+        nextCue &&
+          (activeItem?.nextCueOverride !== undefined
+            ? Boolean(activeItem.nextCueOverride)
+            : sessionMode || explicitNextDeckKey || slidesOnly || impromptuMode),
+      );
   const broadcastNextCue: SlideshowNextCue | null = followStream
     ? explicitNextEntry
       ? { title: explicitNextEntry.title }
@@ -724,7 +756,34 @@ export function SlideshowOverlay({
   );
 
   const resolvedDeckTitle = streamPositionLabel || deckTitle;
-  const activeTemplate = useMemo(() => getSlideTemplateById(initialTemplateId), [initialTemplateId]);
+  const activePack: OccasionThemePack | null = useMemo(
+    () => getOccasionPackById(overrideOccasionPackId),
+    [overrideOccasionPackId],
+  );
+  const activeTemplate = useMemo(
+    () => (activePack ? null : getSlideTemplateById(initialTemplateId)),
+    [activePack, initialTemplateId],
+  );
+
+  const resolvedSlideRole: SessionSlideRole = slide?.slideRole ?? 'bhajan';
+  const resolvedSwamiSide: 'left' | 'right' =
+    slide?.swamiSide ?? (impromptuMode && safeIdx % 2 === 1 ? 'left' : 'right');
+  const resolvedBhajanNumber: number | null =
+    typeof slide?.bhajanNumber === 'number'
+      ? slide.bhajanNumber
+      : resolvedSlideRole === 'bhajan' && (Boolean(activePack) || impromptuMode) && !followStream
+        ? safeIdx + 1
+        : null;
+  const resolvedPackBgUrl: string | null = useMemo(() => {
+    if (!activePack) return null;
+    if (resolvedSlideRole === 'title' || resolvedSlideRole === 'first_nations') {
+      return activePack.coverBgUrl;
+    }
+    if (resolvedSlideRole === 'opening_prayer' || resolvedSlideRole === 'closing_prayer') {
+      return activePack.prayerBgUrl;
+    }
+    return activePack.bhajanBgUrl;
+  }, [activePack, resolvedSlideRole]);
 
   const primaryRomanLines = useMemo(
     () => extractSyncRomanLines(slide?.lyricsSets),
@@ -927,7 +986,67 @@ export function SlideshowOverlay({
     return null;
   }, [slide?.customImageDataUrl, slide?.deity, slide?.sketchId, slide?.title]);
 
-  const slideHideSketch = Boolean(slideCustomImageUrl) || slide?.sketchId === 'none';
+  const resolvedSwamiPortraitUrl = useMemo(() => {
+    if (slideCustomImageUrl) return null;
+    if (slide?.swamiPortraitUrl) return slide.swamiPortraitUrl;
+    if (slide?.swamiPortraitUrl === null || slide?.sketchId === 'none') return null;
+    if (activePack || impromptuMode) {
+      return (
+        pickSwamiPortraitForSlide(safeIdx, 'auto-cycle', resolvedSwamiSide)?.imageUrl ?? null
+      );
+    }
+    return null;
+  }, [
+    activePack,
+    impromptuMode,
+    resolvedSwamiSide,
+    safeIdx,
+    slide?.sketchId,
+    slide?.swamiPortraitUrl,
+    slideCustomImageUrl,
+  ]);
+
+  const slideHideSketch =
+    Boolean(slideCustomImageUrl) || Boolean(resolvedSwamiPortraitUrl) || slide?.sketchId === 'none';
+
+  const isSessionCanvaMode = Boolean(
+    activePack ||
+      resolvedSwamiPortraitUrl ||
+      (slide?.slideRole && slide.slideRole !== 'bhajan') ||
+      typeof slide?.bhajanNumber === 'number',
+  );
+
+  const sessionLayout = useMemo(
+    () =>
+      resolveSessionSlideLayout({
+        stageWidthPx: stageDims.frameWidthPx || effectiveWidth,
+        stageHeightPx: stageDims.frameHeightPx || effectiveHeight,
+        hasSwamiCutout: Boolean(resolvedSwamiPortraitUrl),
+        swamiSide: resolvedSwamiSide,
+        hasNextChip: Boolean(hasExplicitNext && isSessionCanvaMode),
+        hasEtiquetteBanner: Boolean(slide?.etiquetteBannerText),
+        hasMeaning: Boolean(showMeaning && slide?.meaning),
+        dualScript: Boolean(dualScript && secondarySet),
+        lineCount: primarySet?.lines.filter((l) => l.trim().length > 0).length || 6,
+        maxLineChars: (primarySet?.lines ?? []).reduce((m, l) => Math.max(m, l.length), 32),
+      }),
+    [
+      dualScript,
+      effectiveHeight,
+      effectiveWidth,
+      hasExplicitNext,
+      isSessionCanvaMode,
+      primarySet?.lines,
+      resolvedSwamiPortraitUrl,
+      resolvedSwamiSide,
+      secondarySet,
+      showMeaning,
+      slide?.etiquetteBannerText,
+      slide?.meaning,
+      stageDims.frameHeightPx,
+      stageDims.frameWidthPx,
+    ],
+  );
 
   const activeSlideSketch = useMemo(() => {
     if (!slide?.sketchId || slide.sketchId === 'none' || slide.sketchId === 'auto') {
@@ -1006,7 +1125,8 @@ export function SlideshowOverlay({
       isPlaying: effectiveIsPlaying,
       preferredPitchVoice,
       themeId,
-      templateId: initialTemplateId ?? null,
+      templateId: activeTemplate?.id ?? null,
+      occasionPackId: activePack?.id ?? null,
       sketchId: activeSlideSketch.id,
       sketchLightUrl: activeSlideSketch.lightUrl,
       sketchDarkUrl: activeSlideSketch.darkUrl,
@@ -1019,6 +1139,11 @@ export function SlideshowOverlay({
       activeSyncLineIndex: activeSyncLineIndex >= 0 ? activeSyncLineIndex : null,
       syncHighlightPrimary,
       syncHighlightSecondary,
+      slideRole: resolvedSlideRole,
+      bhajanNumber: resolvedBhajanNumber,
+      swamiPortraitUrl: resolvedSwamiPortraitUrl,
+      swamiSide: resolvedSwamiSide,
+      etiquetteBannerText: slide?.etiquetteBannerText ?? null,
     } satisfies SlideshowBroadcastPayload;
     lastBroadcastPayloadRef.current = payload;
     try {
@@ -1027,8 +1152,10 @@ export function SlideshowOverlay({
       // ignore
     }
   }, [
+    activePack?.id,
     activeSlideSketch,
     activeSyncLineIndex,
+    activeTemplate?.id,
     aspectRatio,
     blackout,
     broadcastNextCue,
@@ -1039,12 +1166,15 @@ export function SlideshowOverlay({
     followStream,
     fontSizePx,
     hasExplicitNext,
-    initialTemplateId,
     meaningModalOpen,
     open,
     overrideThemeId,
     preferredPitchVoice,
+    resolvedBhajanNumber,
     resolvedDeckTitle,
+    resolvedSlideRole,
+    resolvedSwamiPortraitUrl,
+    resolvedSwamiSide,
     safeIdx,
     safePartIdx,
     safeScriptIdx,
@@ -1104,12 +1234,40 @@ export function SlideshowOverlay({
     (newItem: SetlistItem, jumpImmediately = false) => {
       setDeckItems((prev) => {
         if (prev.length === 0) {
+          const initialEnriched: SetlistItem = {
+            ...newItem,
+            bhajanNumber: newItem.bhajanNumber ?? 1,
+            swamiSide: newItem.swamiSide ?? 'right',
+            swamiPortraitUrl:
+              newItem.swamiPortraitUrl ??
+              pickSwamiPortraitForSlide(0, 'auto-cycle', 'right')?.imageUrl ??
+              null,
+          };
           setSlideIndex(0);
-          return [newItem];
+          return [initialEnriched];
         }
         const next = [...prev];
         const insertAt = Math.min(next.length, safeIdx + 1);
-        next.splice(insertAt, 0, newItem);
+        const side: 'left' | 'right' = insertAt % 2 === 1 ? 'left' : 'right';
+        const bhajanNum =
+          newItem.bhajanNumber ??
+          next.filter((x) => !x.slideRole || x.slideRole === 'bhajan').length + 1;
+        const enriched: SetlistItem = {
+          ...newItem,
+          bhajanNumber: bhajanNum,
+          swamiSide: newItem.swamiSide ?? side,
+          swamiPortraitUrl:
+            newItem.swamiPortraitUrl ??
+            pickSwamiPortraitForSlide(insertAt, 'auto-cycle', side)?.imageUrl ??
+            null,
+        };
+        next.splice(insertAt, 0, enriched);
+        // Clear any frozen nextCueOverride on the currently visible slide so live queue updates its Next chip!
+        if (!jumpImmediately && next[safeIdx]?.nextCueOverride !== undefined) {
+          const cur = { ...next[safeIdx] };
+          delete cur.nextCueOverride;
+          next[safeIdx] = cur;
+        }
         if (jumpImmediately) {
           setSlideIndex(insertAt);
         }
@@ -1118,7 +1276,7 @@ export function SlideshowOverlay({
       if (jumpImmediately) {
         setBlackout(false);
       }
-      if (!newItem.bhajanId.startsWith('custom:')) {
+      if (!newItem.bhajanId.startsWith('custom:') && !newItem.bhajanId.startsWith('session:')) {
         void ensureDetail(newItem.bhajanId);
       }
     },
@@ -1623,6 +1781,22 @@ export function SlideshowOverlay({
         <strong style={{ fontSize: '0.84rem', display: 'block', marginBottom: '0.35rem' }}>
           Search Catalog to Queue Next or Project
         </strong>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.35rem', marginBottom: '0.35rem' }}>
+          <input
+            type="text"
+            className="input-control"
+            placeholder="Next singer (optional)"
+            value={quickQueueSinger}
+            onChange={(e) => setQuickQueueSinger(e.target.value)}
+          />
+          <input
+            type="text"
+            className="input-control"
+            placeholder="Key / Pitch (e.g. D#)"
+            value={quickQueueKey}
+            onChange={(e) => setQuickQueueKey(e.target.value)}
+          />
+        </div>
         <input
           ref={quickInsertInputRef}
           type="search"
@@ -1661,6 +1835,8 @@ export function SlideshowOverlay({
                               ragaName: entry.ragaName,
                               beat: entry.beat,
                               tempo: entry.tempo,
+                              ...(quickQueueSinger.trim() ? { singerLabel: quickQueueSinger.trim() } : {}),
+                              ...(quickQueueKey.trim() ? { customPitch: quickQueueKey.trim() } : {}),
                             },
                             false,
                           );
@@ -1669,6 +1845,8 @@ export function SlideshowOverlay({
                           );
                         }
                         setQuickInsertQuery('');
+                        setQuickQueueSinger('');
+                        setQuickQueueKey('');
                         setLineupDrawerOpen(false);
                       }}
                     >
@@ -1689,11 +1867,15 @@ export function SlideshowOverlay({
                               ragaName: entry.ragaName,
                               beat: entry.beat,
                               tempo: entry.tempo,
+                              ...(quickQueueSinger.trim() ? { singerLabel: quickQueueSinger.trim() } : {}),
+                              ...(quickQueueKey.trim() ? { customPitch: quickQueueKey.trim() } : {}),
                             },
                             true,
                           );
                         }
                         setQuickInsertQuery('');
+                        setQuickQueueSinger('');
+                        setQuickQueueKey('');
                         setLineupDrawerOpen(false);
                       }}
                     >
@@ -2288,6 +2470,21 @@ export function SlideshowOverlay({
             {isFullscreen ? 'Exit Full' : 'Fullscreen'}
           </button>
 
+          <select
+            className="slideshow-script-select"
+            aria-label="Occasion slide theme pack"
+            title="Switch Occasion Slide Pack live"
+            value={activePack?.id ?? ''}
+            onChange={(e) => setOverrideOccasionPackId(e.currentTarget.value || null)}
+          >
+            <option value="">Theme: Default</option>
+            {OCCASION_THEME_PACKS.map((p) => (
+              <option key={p.id} value={p.id}>
+                Pack: {p.shortName}
+              </option>
+            ))}
+          </select>
+
           <button type="button" className="btn btn-sm btn-danger" onClick={renderCloseHandler}>
             ✕ Close
           </button>
@@ -2323,10 +2520,29 @@ export function SlideshowOverlay({
               <div className="slideshow-impromptu-om" aria-hidden="true">ॐ</div>
               <h1 style={{ margin: 0, fontSize: '1.35rem' }}>Impromptu Bhajan Session</h1>
               <p className="field-hint" style={{ margin: 0 }}>
+                {activePack
+                  ? `Auto-picked ${activePack.name} pack · `
+                  : ''}
                 {projectorWindowActive
                   ? 'Projector Window is showing Om (Audio Off). Search any bhajan below and click Project Now.'
                   : 'Open Projector Window for the hall screen, then search any bhajan below to project immediately.'}
               </p>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem' }}>
+                <input
+                  type="text"
+                  className="input-control"
+                  placeholder="Singer name (optional)"
+                  value={quickQueueSinger}
+                  onChange={(e) => setQuickQueueSinger(e.target.value)}
+                />
+                <input
+                  type="text"
+                  className="input-control"
+                  placeholder="Key / Pitch (e.g. D#)"
+                  value={quickQueueKey}
+                  onChange={(e) => setQuickQueueKey(e.target.value)}
+                />
+              </div>
               <input
                 ref={impromptuInputRef}
                 type="search"
@@ -2362,10 +2578,14 @@ export function SlideshowOverlay({
                                   ragaName: entry.ragaName,
                                   beat: entry.beat,
                                   tempo: entry.tempo,
+                                  ...(quickQueueSinger.trim() ? { singerLabel: quickQueueSinger.trim() } : {}),
+                                  ...(quickQueueKey.trim() ? { customPitch: quickQueueKey.trim() } : {}),
                                 },
                                 true,
                               );
                               setQuickInsertQuery('');
+                              setQuickQueueSinger('');
+                              setQuickQueueKey('');
                             }}
                           >
                             Project Now
@@ -2389,10 +2609,14 @@ export function SlideshowOverlay({
               'slideshow-box',
               aspectRatio !== 'auto' ? 'slideshow-box-framed' : '',
               activeTemplate ? `slideshow-archetype-${activeTemplate.archetype}` : '',
-              activeTemplate ? 'slideshow-box-templated' : '',
+              activeTemplate || activePack ? 'slideshow-box-templated' : '',
+              isSessionCanvaMode ? 'slideshow-box-session-canva' : '',
+              resolvedSwamiSide === 'left' ? 'slideshow-swami-left' : 'slideshow-swami-right',
+              resolvedSlideRole ? `slideshow-role-${resolvedSlideRole}` : '',
             ]
               .filter(Boolean)
               .join(' ')}
+            data-session-scheme={activePack?.scheme}
             style={{
               ...(aspectRatio !== 'auto'
                 ? {
@@ -2400,17 +2624,33 @@ export function SlideshowOverlay({
                     height: `${stageDims.frameHeightPx}px`,
                   }
                 : {}),
-              ...(activeTemplate
+              ...(resolvedPackBgUrl || activeTemplate?.backgroundUrl
                 ? {
-                    backgroundImage: `url("${activeTemplate.backgroundUrl}")`,
+                    backgroundImage: `url("${resolvedPackBgUrl || activeTemplate?.backgroundUrl}")`,
                     backgroundSize: 'cover',
                     backgroundPosition: 'center',
                   }
                 : {}),
+              ...(activePack
+                ? ({
+                    '--session-text': activePack.textHex,
+                    '--session-muted': activePack.mutedHex,
+                    '--session-accent': activePack.accentHex,
+                    '--session-surface': activePack.surfaceHex,
+                    '--session-chip-bg': activePack.chipBgHex,
+                    '--session-chip-text': activePack.chipTextHex,
+                    '--session-badge-bg': activePack.badgeBgHex,
+                    '--session-badge-text': activePack.badgeTextHex,
+                  } as React.CSSProperties)
+                : {}),
             }}
           >
-            {activeTemplate && (
-              <SlideOrnamentSvg kind={activeTemplate.ornamentSvgId} color={activeTemplate.accentHex} />
+            {activePack ? (
+              <SlideOrnamentSvg kind={activePack.ornamentSvgId} color={activePack.accentHex} />
+            ) : (
+              activeTemplate && (
+                <SlideOrnamentSvg kind={activeTemplate.ornamentSvgId} color={activeTemplate.accentHex} />
+              )
             )}
             {effectiveAutoplayBlocked && !effectiveIsPlaying && !sessionMode && effectiveTogglePlay && (
               <button
@@ -2423,55 +2663,232 @@ export function SlideshowOverlay({
               </button>
             )}
 
-            <div className="slideshow-head">
-              <h1 className="slideshow-title">{slide.title}</h1>
-              {renderMetaPills()}
-              {slide.notes && (
-                <p className="field-hint" style={{ margin: '0.25rem 0 0' }}>
-                  {slide.notes}
-                </p>
-              )}
-              {scriptFallbackNotice && (
-                <p className="field-hint" style={{ margin: '0.25rem 0 0', fontSize: '0.78rem' }}>
-                  {scriptFallbackNotice}
-                </p>
-              )}
-            </div>
-
-            <div
-              className={`slideshow-split-layout${stageDims.useSideBySideArtwork ? '' : ' slideshow-split-stacked'}`}
-              style={
-                {
-                  '--projector-art-col': `${stageDims.artworkColPx}px`,
-                  '--projector-art-size': `${stageDims.artworkSizePx}px`,
-                } as React.CSSProperties
-              }
-            >
-              {renderArtworkMedallion()}
-
-              <div className="slideshow-content-pane">
-                {renderLyricsBody()}
-              </div>
-            </div>
-
-            {showMeaning && slide.meaning && meaningBlurb.text && (
-              <div className="slideshow-meaning">
-                <span>
-                  <strong>Meaning:</strong> {meaningBlurb.text}
-                </span>
-                {meaningBlurb.isTruncated && (
-                  <button
-                    type="button"
-                    className="slideshow-meaning-more-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setMeaningModalOpen(true);
-                    }}
-                  >
-                    Read more
-                  </button>
+            {/* Top-Left Translucent Next Chip + Current Lead/Key (Session Canva Mode) */}
+            {isSessionCanvaMode && hasExplicitNext && (broadcastNextCue || broadcastNextTitle) && (
+              <div className="slideshow-session-next-chip" aria-label="Up next">
+                <div className="slideshow-session-next-row">
+                  <span className="slideshow-session-next-label">Next</span>
+                  <strong className="slideshow-session-next-title">
+                    {broadcastNextCue?.title || broadcastNextTitle}
+                  </strong>
+                </div>
+                {(broadcastNextCue?.singerLabel || broadcastNextCue?.customPitch) && (
+                  <div className="slideshow-session-next-meta">
+                    {[
+                      broadcastNextCue.singerLabel ? `Next: ${broadcastNextCue.singerLabel}` : '',
+                      broadcastNextCue.customPitch
+                        ? `[${formatDualPitchLabel(broadcastNextCue.customPitch) || broadcastNextCue.customPitch}]`
+                        : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                  </div>
+                )}
+                {resolvedSlideRole === 'bhajan' && (slide.singerLabel || slide.customPitch) && (
+                  <div className="slideshow-session-current-meta">
+                    Now:{' '}
+                    {[
+                      slide.singerLabel || '',
+                      slide.customPitch
+                        ? formatDualPitchLabel(slide.customPitch) || slide.customPitch
+                        : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
                 )}
               </div>
+            )}
+
+            {/* Top-Right #N Slide Number Badge */}
+            {resolvedSlideRole === 'bhajan' && resolvedBhajanNumber !== null && (
+              <div className="slideshow-session-num-badge" aria-label={`Bhajan ${resolvedBhajanNumber}`}>
+                #{resolvedBhajanNumber}
+              </div>
+            )}
+
+            {/* Title / First Nations / Prayer / Bhajan Layouts */}
+            {resolvedSlideRole === 'title' ? (
+              <div className="slideshow-session-hero-grid">
+                <div className="slideshow-session-hero-copy">
+                  <div className="slideshow-session-om-glyph" aria-hidden="true">ॐ</div>
+                  <h1 className="slideshow-session-hero-title">{slide.title}</h1>
+                  {slide.subtitle && (
+                    <p className="slideshow-session-hero-sub">{slide.subtitle}</p>
+                  )}
+                </div>
+                {resolvedSwamiPortraitUrl && (
+                  <div className="slideshow-swami-cutout-pane">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={resolvedSwamiPortraitUrl}
+                      alt="Sri Sathya Sai Baba"
+                      className="slideshow-swami-cutout-img"
+                    />
+                  </div>
+                )}
+              </div>
+            ) : resolvedSlideRole === 'first_nations' ? (
+              <div className="slideshow-session-prayer-grid">
+                <div className="slideshow-session-prayer-copy">
+                  {slide.subtitle && <div className="slideshow-session-kicker">{slide.subtitle}</div>}
+                  <h1 className="slideshow-title">{slide.title}</h1>
+                  <div className="slideshow-session-ack-card">
+                    {(primarySet?.lines ?? []).map((line, i) => (
+                      <p key={`fn-${i}`} style={{ margin: '0 0 0.65rem' }}>
+                        {line}
+                      </p>
+                    ))}
+                  </div>
+                </div>
+                {resolvedSwamiPortraitUrl && (
+                  <div className="slideshow-swami-cutout-pane">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={resolvedSwamiPortraitUrl}
+                      alt="Sri Sathya Sai Baba"
+                      className="slideshow-swami-cutout-img"
+                    />
+                  </div>
+                )}
+              </div>
+            ) : resolvedSlideRole === 'opening_prayer' || resolvedSlideRole === 'closing_prayer' ? (
+              <div
+                className={`slideshow-session-prayer-grid${resolvedSwamiSide === 'left' ? ' is-swami-left' : ''}`}
+              >
+                <div className="slideshow-session-prayer-copy">
+                  {slide.subtitle && <div className="slideshow-session-kicker">{slide.subtitle}</div>}
+                  <h1 className="slideshow-title">{slide.title}</h1>
+                  {slide.showOmCenterpiece && (
+                    <div className="slideshow-session-om-hero" aria-hidden="true">ॐ</div>
+                  )}
+                  <div
+                    className="slideshow-session-prayer-lines"
+                    style={{
+                      fontSize: `${Math.min(38, Math.max(20, sessionLayout.recommendedFontSizePx))}px`,
+                    }}
+                  >
+                    {(primarySet?.lines ?? []).map((line, i) =>
+                      line.trim() ? (
+                        <div key={`pr-${i}`} className="slideshow-lyric-line">
+                          {line}
+                        </div>
+                      ) : (
+                        <div key={`pr-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
+                      ),
+                    )}
+                  </div>
+                  {showMeaning && slide.meaning && (
+                    <div className="slideshow-meaning" style={{ marginTop: '0.6rem' }}>
+                      <span>{slide.meaning}</span>
+                    </div>
+                  )}
+                </div>
+                {resolvedSwamiPortraitUrl && (
+                  <div className="slideshow-swami-cutout-pane">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={resolvedSwamiPortraitUrl}
+                      alt="Sri Sathya Sai Baba"
+                      className="slideshow-swami-cutout-img"
+                    />
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
+                <div
+                  className="slideshow-head"
+                  style={
+                    isSessionCanvaMode && hasExplicitNext
+                      ? {
+                          paddingLeft: resolvedSwamiPortraitUrl && resolvedSwamiSide === 'left'
+                            ? `${sessionLayout.swamiWidthPx + 18}px`
+                            : '0',
+                          marginTop: '3.25rem',
+                        }
+                      : isSessionCanvaMode && resolvedBhajanNumber !== null
+                        ? { paddingRight: '4.5rem' }
+                        : undefined
+                  }
+                >
+                  <h1 className="slideshow-title">{slide.title}</h1>
+                  {renderMetaPills()}
+                  {slide.notes && (
+                    <p className="field-hint" style={{ margin: '0.25rem 0 0' }}>
+                      {slide.notes}
+                    </p>
+                  )}
+                  {scriptFallbackNotice && (
+                    <p className="field-hint" style={{ margin: '0.25rem 0 0', fontSize: '0.78rem' }}>
+                      {scriptFallbackNotice}
+                    </p>
+                  )}
+                </div>
+
+                <div
+                  className={[
+                    'slideshow-split-layout',
+                    stageDims.useSideBySideArtwork ? '' : 'slideshow-split-stacked',
+                    resolvedSwamiPortraitUrl && resolvedSwamiSide === 'right'
+                      ? 'slideshow-split-swami-right'
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  style={
+                    {
+                      '--projector-art-col': `${
+                        resolvedSwamiPortraitUrl
+                          ? sessionLayout.swamiWidthPx
+                          : stageDims.artworkColPx
+                      }px`,
+                      '--projector-art-size': `${stageDims.artworkSizePx}px`,
+                    } as React.CSSProperties
+                  }
+                >
+                  {resolvedSwamiPortraitUrl ? (
+                    <div className="slideshow-swami-cutout-pane">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={resolvedSwamiPortraitUrl}
+                        alt="Sri Sathya Sai Baba"
+                        className="slideshow-swami-cutout-img"
+                      />
+                    </div>
+                  ) : (
+                    renderArtworkMedallion()
+                  )}
+
+                  <div className="slideshow-content-pane">
+                    {renderLyricsBody()}
+                  </div>
+                </div>
+
+                {showMeaning && slide.meaning && meaningBlurb.text && (
+                  <div className="slideshow-meaning">
+                    <span>
+                      <strong>Meaning:</strong> {meaningBlurb.text}
+                    </span>
+                    {meaningBlurb.isTruncated && (
+                      <button
+                        type="button"
+                        className="slideshow-meaning-more-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setMeaningModalOpen(true);
+                        }}
+                      >
+                        Read more
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+
+            {slide.etiquetteBannerText && (
+              <div className="slideshow-etiquette-bar">{slide.etiquetteBannerText}</div>
             )}
 
             {meaningModalOpen && slide.meaning && (
@@ -2504,7 +2921,7 @@ export function SlideshowOverlay({
                 </div>
               </div>
             )}
-            {hasExplicitNext && (broadcastNextCue || broadcastNextTitle) && !isCompactMobile && (
+            {!isSessionCanvaMode && hasExplicitNext && (broadcastNextCue || broadcastNextTitle) && !isCompactMobile && (
               <div className="projector-next-card" aria-label="Up next">
                 <div className="projector-next-card-head">
                   <span className="projector-next-eyebrow">Next Up</span>

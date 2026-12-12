@@ -83,7 +83,18 @@ def _extract_recording_keys(doc: Mapping[str, Any]) -> set[str]:
     for rec in recs:
         if not isinstance(rec, Mapping):
             continue
+        if rec.get("isTutor") is True or str(rec.get("collection") or "") == "bhajan_tutor":
+            continue
         yt_id = str(rec.get("youtubeVideoId") or "").strip()
+        is_chapter = (
+            str(rec.get("collection") or "") == "youtube_volume_chapter"
+            or rec.get("startSec") is not None
+            or rec.get("endSec") is not None
+        )
+        if is_chapter:
+            if yt_id:
+                keys.add(f"yt:{yt_id}@t{int(rec.get('startSec') or 0)}")
+            continue
         if yt_id:
             keys.add(f"yt:{yt_id}")
         ext_url = str(rec.get("externalUrl") or "").strip()
@@ -164,6 +175,7 @@ _GENERIC_NON_BHAJAN_CANONICALS = {
     "medley",
     "special",
     "sama",
+    "prasanthi mandir bhajans",
 }
 
 
@@ -636,12 +648,14 @@ def evaluate_duplicate_pair(
 
     if has_both_lyrics:
         assert lyrics_sim is not None
-        if shared_recording and lyrics_sim < 0.40 and best_title_prox < 0.70:
-            return {
-                "status": "vetoed",
-                "reason": "shared_recording_different_bhajans",
-                "lyricsSim": round(lyrics_sim, 4),
-            }
+        if shared_recording and best_title_prox < 0.70:
+            raga_ok = _are_ragas_compatible(prep_a.raga_key, prep_b.raga_key)
+            if lyrics_sim < 0.65 or (not raga_ok and lyrics_sim < 0.80):
+                return {
+                    "status": "vetoed",
+                    "reason": "shared_recording_different_bhajans",
+                    "lyricsSim": round(lyrics_sim, 4),
+                }
         if lyrics_sim >= 0.55:
             composite = max(
                 best_title_prox,

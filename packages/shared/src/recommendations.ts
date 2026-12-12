@@ -198,6 +198,8 @@ export function isSpecialOrInstrumentalTrack(item: {
   return Boolean(item.title && SPECIAL_TRACK_TITLE_RE.test(item.title));
 }
 
+const TUTOR_RECORDING_RE = /\b(?:bhajan\s+tutor|bhajan\s+classroom)\b/i;
+
 /**
  * Returns true when an individual recording inside a bhajan entry is karaoke or instrumental.
  */
@@ -207,6 +209,17 @@ export function isKaraokeOrInstrumentalRecording(
   if (!rec) return false;
   const text = `${rec.label || ''} ${rec.externalUrl || ''} ${rec.localPath || ''}`;
   return SPECIAL_RECORDING_RE.test(text);
+}
+
+/**
+ * Returns true when an individual recording is a Bhajan Tutor or Classroom instructional track.
+ */
+export function isTutorRecording(
+  rec: Pick<RecordingSource, 'collection' | 'isTutor' | 'label'> | null | undefined,
+): boolean {
+  if (!rec) return false;
+  if (rec.isTutor === true || rec.collection === 'bhajan_tutor') return true;
+  return Boolean(rec.label && TUTOR_RECORDING_RE.test(rec.label));
 }
 
 export interface BhajanRecommendation {
@@ -765,10 +778,20 @@ export function pickStreamRecording(
   const vocalPreferred = !isSpecialOrInstrumentalTrack(bhajan ?? {});
   const candidateRecs = vocalPreferred
     ? (() => {
-        const nonSpecial = recs.filter((r) => !isKaraokeOrInstrumentalRecording(r));
-        return nonSpecial.length > 0 ? nonSpecial : recs;
+        const nonSpecial = recs.filter(
+          (r) => !isKaraokeOrInstrumentalRecording(r) && !isTutorRecording(r),
+        );
+        if (nonSpecial.length > 0) return nonSpecial;
+        const nonTutor = recs.filter((r) => !isTutorRecording(r));
+        return nonTutor.length > 0 ? nonTutor : recs;
       })()
     : recs;
+
+  const effectiveDefault =
+    playableDefault &&
+    (!isTutorRecording(playableDefault) || candidateRecs.every((r) => isTutorRecording(r)))
+      ? playableDefault
+      : null;
 
   const sssmcAudio =
     candidateRecs.find(
@@ -782,12 +805,12 @@ export function pickStreamRecording(
   const preferred = userPicked
     ? userPicked
     : mediaMode === 'video'
-      ? (playableDefault && isYouTubeRecording(playableDefault) ? playableDefault : null) ??
+      ? (effectiveDefault && isYouTubeRecording(effectiveDefault) ? effectiveDefault : null) ??
         anyYt ??
-        playableDefault ??
+        effectiveDefault ??
         directAudio ??
         candidateRecs[0]
-      : playableDefault ?? directAudio ?? anyYt ?? candidateRecs[0];
+      : effectiveDefault ?? directAudio ?? anyYt ?? candidateRecs[0];
 
   return {
     recording: preferred,

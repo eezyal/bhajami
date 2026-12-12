@@ -6,7 +6,7 @@ import {
   DEFAULT_SKETCH_ID,
   formatDualPitchLabel,
   formatLyricsSetLabel,
-  formatSlideshowNextCueText,
+  getOccasionPackById,
   getSlideTemplateById,
   isSafeSketchMaskUrl,
   isValidCustomSketchId,
@@ -14,9 +14,13 @@ import {
   resolveProjectorLyricsPlan,
   resolveProjectorPartForSyncLine,
   resolveProjectorStageDimensions,
+  resolveSessionSlideLayout,
   SLIDESHOW_BROADCAST_CHANNEL,
+  SLIDE_TEMPLATE_CDN_BASE,
   truncateProjectorMeaning,
+  type OccasionThemePack,
   type ProjectorAspectRatio,
+  type SessionSlideRole,
   type SlideshowBroadcastMessage,
   type SlideshowBroadcastPayload,
 } from '@bhajami/shared';
@@ -248,11 +252,47 @@ export default function ProjectorPage() {
   const customImageUrl =
     typeof state.customImageUrl === 'string' &&
     (state.customImageUrl.startsWith('data:image/') ||
-      state.customImageUrl.startsWith('/images/templates/'))
+      state.customImageUrl.startsWith('/images/templates/') ||
+      state.customImageUrl.startsWith(`${SLIDE_TEMPLATE_CDN_BASE}/`))
       ? state.customImageUrl
       : null;
-  const hideSketch = Boolean(state.hideSketch) && !customImageUrl;
-  const activeTemplate = getSlideTemplateById(state.templateId);
+  const swamiPortraitUrl =
+    typeof state.swamiPortraitUrl === 'string' &&
+    (state.swamiPortraitUrl.startsWith(`${SLIDE_TEMPLATE_CDN_BASE}/`) ||
+      state.swamiPortraitUrl.startsWith('data:image/') ||
+      state.swamiPortraitUrl.startsWith('/images/templates/'))
+      ? state.swamiPortraitUrl
+      : null;
+  const activePack: OccasionThemePack | null = getOccasionPackById(state.occasionPackId);
+  const slideRole: SessionSlideRole = state.slideRole ?? slide.slideRole ?? 'bhajan';
+  const swamiSide: 'left' | 'right' = state.swamiSide ?? slide.swamiSide ?? 'right';
+  const bhajanNumber = state.bhajanNumber ?? slide.bhajanNumber ?? null;
+  const etiquetteBannerText = state.etiquetteBannerText ?? slide.etiquetteBannerText ?? null;
+  const hideSketch = Boolean(state.hideSketch) && !customImageUrl && !swamiPortraitUrl;
+  const activeTemplate = activePack ? null : getSlideTemplateById(state.templateId);
+  const resolvedPackBgUrl = activePack
+    ? slideRole === 'title' || slideRole === 'first_nations'
+      ? activePack.coverBgUrl
+      : slideRole === 'opening_prayer' || slideRole === 'closing_prayer'
+        ? activePack.prayerBgUrl
+        : activePack.bhajanBgUrl
+    : null;
+  const isSessionCanvaMode = Boolean(
+    activePack || swamiPortraitUrl || slideRole !== 'bhajan' || bhajanNumber !== null,
+  );
+  const sessionLayout = resolveSessionSlideLayout({
+    stageWidthPx: stageDims.frameWidthPx || viewport.width,
+    stageHeightPx: stageDims.frameHeightPx || viewport.height,
+    hasSwamiCutout: Boolean(swamiPortraitUrl),
+    swamiSide,
+    hasNextChip: Boolean(state.showNextCue && (state.nextCue || state.nextTitle) && isSessionCanvaMode),
+    hasEtiquetteBanner: Boolean(etiquetteBannerText),
+    hasMeaning: Boolean(state.showMeaning && slide.meaning),
+    dualScript: Boolean(secondary),
+    lines: undefined as never,
+    lineCount: primary?.lines.filter((l) => l.trim().length > 0).length || 6,
+    maxLineChars: (primary?.lines ?? []).reduce((m, l) => Math.max(m, l.length), 32),
+  } as Parameters<typeof resolveSessionSlideLayout>[0]);
   const activeSyncIdx =
     !state.slidesOnly && typeof state.activeSyncLineIndex === 'number'
       ? state.activeSyncLineIndex
@@ -298,10 +338,14 @@ export default function ProjectorPage() {
           'slideshow-box-projector',
           aspectRatio !== 'auto' ? 'slideshow-box-framed' : '',
           activeTemplate ? `slideshow-archetype-${activeTemplate.archetype}` : '',
-          activeTemplate ? 'slideshow-box-templated' : '',
+          activeTemplate || activePack ? 'slideshow-box-templated' : '',
+          isSessionCanvaMode ? 'slideshow-box-session-canva' : '',
+          swamiSide === 'left' ? 'slideshow-swami-left' : 'slideshow-swami-right',
+          `slideshow-role-${slideRole}`,
         ]
           .filter(Boolean)
           .join(' ')}
+        data-session-scheme={activePack?.scheme}
         style={{
           ...(aspectRatio !== 'auto'
             ? {
@@ -309,180 +353,349 @@ export default function ProjectorPage() {
                 height: `${stageDims.frameHeightPx}px`,
               }
             : {}),
-          ...(activeTemplate
+          ...(resolvedPackBgUrl || activeTemplate?.backgroundUrl
             ? {
-                backgroundImage: `url("${activeTemplate.backgroundUrl}")`,
+                backgroundImage: `url("${resolvedPackBgUrl || activeTemplate?.backgroundUrl}")`,
                 backgroundSize: 'cover',
                 backgroundPosition: 'center',
               }
             : {}),
+          ...(activePack
+            ? ({
+                '--session-text': activePack.textHex,
+                '--session-muted': activePack.mutedHex,
+                '--session-accent': activePack.accentHex,
+                '--session-surface': activePack.surfaceHex,
+                '--session-chip-bg': activePack.chipBgHex,
+                '--session-chip-text': activePack.chipTextHex,
+                '--session-badge-bg': activePack.badgeBgHex,
+                '--session-badge-text': activePack.badgeTextHex,
+              } as React.CSSProperties)
+            : {}),
         }}
       >
-        {activeTemplate && (
-          <SlideOrnamentSvg kind={activeTemplate.ornamentSvgId} color={activeTemplate.accentHex} />
+        {activePack ? (
+          <SlideOrnamentSvg kind={activePack.ornamentSvgId} color={activePack.accentHex} />
+        ) : (
+          activeTemplate && (
+            <SlideOrnamentSvg kind={activeTemplate.ornamentSvgId} color={activeTemplate.accentHex} />
+          )
         )}
-        <div className="slideshow-head">
-          <h1 className="slideshow-title">{slide.title}</h1>
-          <div className="slideshow-meta-row">
-            {state.slidesOnly ? (
-              <>
-                {slide.beat && <span className="badge">Beat: {slide.beat}</span>}
-                {slide.singerLabel && (
-                  <span className="badge badge-verified">Lead: {slide.singerLabel}</span>
-                )}
-                {slide.customPitch && (
-                  <span className="badge badge-verified">
-                    Key: {formatDualPitchLabel(slide.customPitch) || slide.customPitch}
-                  </span>
-                )}
-              </>
-            ) : (
-              <>
-                {slide.singerLabel && (
-                  <span className="badge badge-verified">Lead: {slide.singerLabel}</span>
-                )}
-                {slide.deity && <span className="badge">{slide.deity}</span>}
-                {slide.ragaName && <span className="badge">Raga: {slide.ragaName}</span>}
-                {slide.beat && <span className="badge">Beat: {slide.beat}</span>}
-                {slide.tempo && <span className="badge">{slide.tempo}</span>}
-                {slide.hasThirdSpeed && <span className="badge badge-pending">3rd Speed</span>}
-                {slide.customPitch && (
-                  <span className="badge badge-verified">
-                    Pitch: {formatDualPitchLabel(slide.customPitch) || slide.customPitch}
-                  </span>
-                )}
-                {!slide.customPitch && slide.gentsPitchRaw && (
-                  <span
-                    className={`badge${state.preferredPitchVoice === 'gents' ? ' badge-verified' : ''}`}
-                  >
-                    Gents: {slide.gentsPitchRaw}
-                  </span>
-                )}
-                {!slide.customPitch && slide.ladiesPitchRaw && (
-                  <span
-                    className={`badge${state.preferredPitchVoice === 'ladies' ? ' badge-verified' : ''}`}
-                  >
-                    Ladies: {slide.ladiesPitchRaw}
-                  </span>
-                )}
-              </>
+
+        {isSessionCanvaMode && state.showNextCue && (state.nextCue || state.nextTitle) && (
+          <div className="slideshow-session-next-chip" aria-label="Up next">
+            <div className="slideshow-session-next-row">
+              <span className="slideshow-session-next-label">Next</span>
+              <strong className="slideshow-session-next-title">
+                {state.nextCue?.title || state.nextTitle}
+              </strong>
+            </div>
+            {(state.nextCue?.singerLabel || state.nextCue?.customPitch) && (
+              <div className="slideshow-session-next-meta">
+                {[
+                  state.nextCue.singerLabel ? `Next: ${state.nextCue.singerLabel}` : '',
+                  state.nextCue.customPitch
+                    ? `[${formatDualPitchLabel(state.nextCue.customPitch) || state.nextCue.customPitch}]`
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+              </div>
+            )}
+            {slideRole === 'bhajan' && (slide.singerLabel || slide.customPitch) && (
+              <div className="slideshow-session-current-meta">
+                Now:{' '}
+                {[
+                  slide.singerLabel || '',
+                  slide.customPitch
+                    ? formatDualPitchLabel(slide.customPitch) || slide.customPitch
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </div>
             )}
           </div>
-        </div>
+        )}
 
-        <div
-          className={`slideshow-split-layout${stageDims.useSideBySideArtwork ? '' : ' slideshow-split-stacked'}`}
-          style={
-            {
-              '--projector-art-col': `${stageDims.artworkColPx}px`,
-              '--projector-art-size': `${stageDims.artworkSizePx}px`,
-            } as React.CSSProperties
-          }
-        >
-          {!hideSketch && (
-            <div className="slideshow-artwork-pane">
-              <div className="slideshow-artwork-medallion slideshow-artwork-medallion-static">
-                {customImageUrl ? (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img
-                    src={customImageUrl}
-                    alt={slide.title ? `${slide.title} artwork` : 'Slide artwork'}
-                    style={{
-                      width: '100%',
-                      height: '100%',
-                      objectFit: 'contain',
-                      borderRadius: '14px',
-                    }}
-                  />
-                ) : (
-                  <span
-                    className="slideshow-artwork-portrait"
-                    style={
-                      {
-                        '--projector-sketch-light': `url("${sketchLightUrl}")`,
-                        '--projector-sketch-dark': `url("${sketchDarkUrl}")`,
-                      } as React.CSSProperties
+        {slideRole === 'bhajan' && bhajanNumber !== null && (
+          <div className="slideshow-session-num-badge" aria-label={`Bhajan ${bhajanNumber}`}>
+            #{bhajanNumber}
+          </div>
+        )}
+
+        {slideRole === 'title' ? (
+          <div className="slideshow-session-hero-grid">
+            <div className="slideshow-session-hero-copy">
+              <div className="slideshow-session-om-glyph" aria-hidden="true">ॐ</div>
+              <h1 className="slideshow-session-hero-title">{slide.title}</h1>
+              {slide.subtitle && <p className="slideshow-session-hero-sub">{slide.subtitle}</p>}
+            </div>
+            {swamiPortraitUrl && (
+              <div className="slideshow-swami-cutout-pane">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={swamiPortraitUrl} alt="Sri Sathya Sai Baba" className="slideshow-swami-cutout-img" />
+              </div>
+            )}
+          </div>
+        ) : slideRole === 'first_nations' ? (
+          <div className="slideshow-session-prayer-grid">
+            <div className="slideshow-session-prayer-copy">
+              {slide.subtitle && <div className="slideshow-session-kicker">{slide.subtitle}</div>}
+              <h1 className="slideshow-title">{slide.title}</h1>
+              <div className="slideshow-session-ack-card">
+                {(primary?.lines ?? []).map((line, i) => (
+                  <p key={`fn-${i}`} style={{ margin: '0 0 0.65rem' }}>
+                    {line}
+                  </p>
+                ))}
+              </div>
+            </div>
+            {swamiPortraitUrl && (
+              <div className="slideshow-swami-cutout-pane">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={swamiPortraitUrl} alt="Sri Sathya Sai Baba" className="slideshow-swami-cutout-img" />
+              </div>
+            )}
+          </div>
+        ) : slideRole === 'opening_prayer' || slideRole === 'closing_prayer' ? (
+          <div className={`slideshow-session-prayer-grid${swamiSide === 'left' ? ' is-swami-left' : ''}`}>
+            <div className="slideshow-session-prayer-copy">
+              {slide.subtitle && <div className="slideshow-session-kicker">{slide.subtitle}</div>}
+              <h1 className="slideshow-title">{slide.title}</h1>
+              {slide.showOmCenterpiece && (
+                <div className="slideshow-session-om-hero" aria-hidden="true">ॐ</div>
+              )}
+              <div
+                className="slideshow-session-prayer-lines"
+                style={{ fontSize: `${Math.min(38, Math.max(20, sessionLayout.recommendedFontSizePx))}px` }}
+              >
+                {(primary?.lines ?? []).map((line, i) =>
+                  line.trim() ? (
+                    <div key={`pr-${i}`} className="slideshow-lyric-line">
+                      {line}
+                    </div>
+                  ) : (
+                    <div key={`pr-gap-${i}`} className="slideshow-lyric-gap" aria-hidden="true" />
+                  ),
+                )}
+              </div>
+              {state.showMeaning && slide.meaning && (
+                <div className="slideshow-meaning" style={{ marginTop: '0.6rem' }}>
+                  <span>{slide.meaning}</span>
+                </div>
+              )}
+            </div>
+            {swamiPortraitUrl && (
+              <div className="slideshow-swami-cutout-pane">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={swamiPortraitUrl} alt="Sri Sathya Sai Baba" className="slideshow-swami-cutout-img" />
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            <div
+              className="slideshow-head"
+              style={
+                isSessionCanvaMode && state.showNextCue && (state.nextCue || state.nextTitle)
+                  ? {
+                      paddingLeft: swamiPortraitUrl && swamiSide === 'left'
+                        ? `${sessionLayout.swamiWidthPx + 18}px`
+                        : '0',
+                      marginTop: '3.25rem',
                     }
-                    aria-hidden="true"
-                  />
+                  : isSessionCanvaMode && bhajanNumber !== null
+                    ? { paddingRight: '4.5rem' }
+                    : undefined
+              }
+            >
+              <h1 className="slideshow-title">{slide.title}</h1>
+              <div className="slideshow-meta-row">
+                {state.slidesOnly ? (
+                  <>
+                    {slide.beat && <span className="badge">Beat: {slide.beat}</span>}
+                    {slide.singerLabel && (
+                      <span className="badge badge-verified">Lead: {slide.singerLabel}</span>
+                    )}
+                    {slide.customPitch && (
+                      <span className="badge badge-verified">
+                        Key: {formatDualPitchLabel(slide.customPitch) || slide.customPitch}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {slide.singerLabel && (
+                      <span className="badge badge-verified">Lead: {slide.singerLabel}</span>
+                    )}
+                    {slide.deity && <span className="badge">{slide.deity}</span>}
+                    {slide.ragaName && <span className="badge">Raga: {slide.ragaName}</span>}
+                    {slide.beat && <span className="badge">Beat: {slide.beat}</span>}
+                    {slide.tempo && <span className="badge">{slide.tempo}</span>}
+                    {slide.hasThirdSpeed && <span className="badge badge-pending">3rd Speed</span>}
+                    {slide.customPitch && (
+                      <span className="badge badge-verified">
+                        Pitch: {formatDualPitchLabel(slide.customPitch) || slide.customPitch}
+                      </span>
+                    )}
+                    {!slide.customPitch && slide.gentsPitchRaw && (
+                      <span
+                        className={`badge${state.preferredPitchVoice === 'gents' ? ' badge-verified' : ''}`}
+                      >
+                        Gents: {slide.gentsPitchRaw}
+                      </span>
+                    )}
+                    {!slide.customPitch && slide.ladiesPitchRaw && (
+                      <span
+                        className={`badge${state.preferredPitchVoice === 'ladies' ? ' badge-verified' : ''}`}
+                      >
+                        Ladies: {slide.ladiesPitchRaw}
+                      </span>
+                    )}
+                  </>
                 )}
               </div>
             </div>
-          )}
 
-          <div className="slideshow-content-pane">
-            {primary && primary.lines.length > 0 && activePage ? (
-              <div className="slideshow-lyrics-inner">
-                <div
-                  className={[
-                    'slideshow-lyrics-grid',
-                    secondary && activePage.secondaryLines ? 'slideshow-lyrics-dual' : '',
-                    !secondary && lyricsPlan.isAutoDualColumn && activePage.primaryColumns.length > 1
-                      ? 'slideshow-lyrics-auto-columns'
-                      : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                  data-projector-layout={lyricsPlan.mode}
-                >
-                  {secondary && activePage.secondaryLines ? (
-                    <>
-                      <div className="slideshow-lyrics-col" style={{ fontSize: `${effectiveFontSizePx}px` }}>
-                        <div className="slideshow-col-label">{formatLyricsSetLabel(primary, 'full')}</div>
-                        {renderSyncedLines(
-                          activePage.primaryColumns[0] ?? [],
-                          'p',
-                          activeOffsets.pageStartLineIdx,
-                          syncPrimaryEnabled,
-                        )}
-                      </div>
-                      <div className="slideshow-lyrics-col" style={{ fontSize: `${effectiveFontSizePx}px` }}>
-                        <div className="slideshow-col-label">{formatLyricsSetLabel(secondary, 'full')}</div>
-                        {renderSyncedLines(
-                          activePage.secondaryLines,
-                          's',
-                          activeOffsets.secondaryStartLineIdx,
-                          syncSecondaryEnabled,
-                        )}
-                      </div>
-                    </>
-                  ) : (
-                    activePage.primaryColumns.map((colLines, colIdx) => (
-                      <div
-                        key={`pcol-${safePartIdx}-${colIdx}`}
-                        className={`slideshow-lyrics-col${colIdx > 0 ? ' slideshow-lyrics-col-continued' : ''}`}
-                        style={{ fontSize: `${effectiveFontSizePx}px` }}
-                      >
-                        {renderSyncedLines(
-                          colLines,
-                          `p-${colIdx}`,
-                          activeOffsets.columnStartLineIndices[colIdx] ?? activeOffsets.pageStartLineIdx,
-                          syncPrimaryEnabled,
-                        )}
-                      </div>
-                    ))
-                  )}
+            <div
+              className={[
+                'slideshow-split-layout',
+                stageDims.useSideBySideArtwork ? '' : 'slideshow-split-stacked',
+                swamiPortraitUrl && swamiSide === 'right' ? 'slideshow-split-swami-right' : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              style={
+                {
+                  '--projector-art-col': `${
+                    swamiPortraitUrl ? sessionLayout.swamiWidthPx : stageDims.artworkColPx
+                  }px`,
+                  '--projector-art-size': `${stageDims.artworkSizePx}px`,
+                } as React.CSSProperties
+              }
+            >
+              {swamiPortraitUrl ? (
+                <div className="slideshow-swami-cutout-pane">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={swamiPortraitUrl}
+                    alt="Sri Sathya Sai Baba"
+                    className="slideshow-swami-cutout-img"
+                  />
                 </div>
-                {totalParts > 1 && (
-                  <div className="slideshow-part-bar">
-                    <span className="slideshow-part-indicator">
-                      Part {safePartIdx + 1} of {totalParts}
-                    </span>
+              ) : (
+                !hideSketch && (
+                  <div className="slideshow-artwork-pane">
+                    <div className="slideshow-artwork-medallion slideshow-artwork-medallion-static">
+                      {customImageUrl ? (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={customImageUrl}
+                          alt={slide.title ? `${slide.title} artwork` : 'Slide artwork'}
+                          style={{
+                            width: '100%',
+                            height: '100%',
+                            objectFit: 'contain',
+                            borderRadius: '14px',
+                          }}
+                        />
+                      ) : (
+                        <span
+                          className="slideshow-artwork-portrait"
+                          style={
+                            {
+                              '--projector-sketch-light': `url("${sketchLightUrl}")`,
+                              '--projector-sketch-dark': `url("${sketchDarkUrl}")`,
+                            } as React.CSSProperties
+                          }
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
                   </div>
+                )
+              )}
+
+              <div className="slideshow-content-pane">
+                {primary && primary.lines.length > 0 && activePage ? (
+                  <div className="slideshow-lyrics-inner">
+                    <div
+                      className={[
+                        'slideshow-lyrics-grid',
+                        secondary && activePage.secondaryLines ? 'slideshow-lyrics-dual' : '',
+                        !secondary && lyricsPlan.isAutoDualColumn && activePage.primaryColumns.length > 1
+                          ? 'slideshow-lyrics-auto-columns'
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      data-projector-layout={lyricsPlan.mode}
+                    >
+                      {secondary && activePage.secondaryLines ? (
+                        <>
+                          <div className="slideshow-lyrics-col" style={{ fontSize: `${effectiveFontSizePx}px` }}>
+                            <div className="slideshow-col-label">{formatLyricsSetLabel(primary, 'full')}</div>
+                            {renderSyncedLines(
+                              activePage.primaryColumns[0] ?? [],
+                              'p',
+                              activeOffsets.pageStartLineIdx,
+                              syncPrimaryEnabled,
+                            )}
+                          </div>
+                          <div className="slideshow-lyrics-col" style={{ fontSize: `${effectiveFontSizePx}px` }}>
+                            <div className="slideshow-col-label">{formatLyricsSetLabel(secondary, 'full')}</div>
+                            {renderSyncedLines(
+                              activePage.secondaryLines,
+                              's',
+                              activeOffsets.secondaryStartLineIdx,
+                              syncSecondaryEnabled,
+                            )}
+                          </div>
+                        </>
+                      ) : (
+                        activePage.primaryColumns.map((colLines, colIdx) => (
+                          <div
+                            key={`pcol-${safePartIdx}-${colIdx}`}
+                            className={`slideshow-lyrics-col${colIdx > 0 ? ' slideshow-lyrics-col-continued' : ''}`}
+                            style={{ fontSize: `${effectiveFontSizePx}px` }}
+                          >
+                            {renderSyncedLines(
+                              colLines,
+                              `p-${colIdx}`,
+                              activeOffsets.columnStartLineIndices[colIdx] ?? activeOffsets.pageStartLineIdx,
+                              syncPrimaryEnabled,
+                            )}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                    {totalParts > 1 && (
+                      <div className="slideshow-part-bar">
+                        <span className="slideshow-part-indicator">
+                          Part {safePartIdx + 1} of {totalParts}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="slideshow-empty">Lyrics are not available for this bhajan yet.</div>
                 )}
               </div>
-            ) : (
-              <div className="slideshow-empty">Lyrics are not available for this bhajan yet.</div>
-            )}
-          </div>
-        </div>
+            </div>
 
-        {state.showMeaning && slide.meaning && meaningBlurb.text && (
-          <div className="slideshow-meaning">
-            <span>
-              <strong>Meaning:</strong> {meaningBlurb.text}
-            </span>
-          </div>
+            {state.showMeaning && slide.meaning && meaningBlurb.text && (
+              <div className="slideshow-meaning">
+                <span>
+                  <strong>Meaning:</strong> {meaningBlurb.text}
+                </span>
+              </div>
+            )}
+          </>
+        )}
+
+        {etiquetteBannerText && (
+          <div className="slideshow-etiquette-bar">{etiquetteBannerText}</div>
         )}
 
         {state.meaningExpanded && slide.meaning && (
@@ -497,7 +710,7 @@ export default function ProjectorPage() {
         )}
       </div>
 
-      {state.showNextCue && (state.nextCue || state.nextTitle) && (
+      {!isSessionCanvaMode && state.showNextCue && (state.nextCue || state.nextTitle) && (
         <footer className="projector-next-footer" aria-label="Up next">
           <div className="projector-next-card-head">
             <span className="projector-next-eyebrow">Next Up</span>

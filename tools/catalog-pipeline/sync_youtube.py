@@ -43,8 +43,13 @@ DEFAULT_MAX_FIRESTORE_WRITES = 4000
 DEFAULT_INDEX_JSON = SHARED_DATA_DIR / "catalog-index.v1.json"
 
 VOLUME_TITLE_RE = re.compile(
-    r"\b(?:medley|collection|jukebox|non[\s-]*stop|vol\.?\s*\d+|volume\s*\d+|marathon|compilation|continuous)\b"
-    r"|\b\d+\s+(?:best|top|popular|divine|non[\s-]*stop|sai|sathya\s+sai|devotional|shiva|krishna|rama|ganesha|devi|hanuman|guru)?\s*bhajans?\b",
+    r"\b(?:medley|collection|jukebox|non[\s-]*stop|vol\.?(?:\s*[-–:]\s*|\s+)\d+|volume(?:\s*[-–:]\s*|\s+)\d+|marathon|compilation|continuous|akhanda\s+nama\s+sankeertanam)\b"
+    r"|\b\d+\s+(?:best|top|popular|must\s+listen|soothing|energetic|divine|vibrant|melodious|non[\s-]*stop|sai|sathya\s+sai|devotional|shiva|krishna|rama|ganesha|devi|hanuman|guru)(?:\s+\w+){0,2}\s*bhajans?\b",
+    re.I,
+)
+
+TUTOR_TITLE_RE = re.compile(
+    r"^(?:short\s+bhajan\s+tutor|radio\s+sai\s+bhajan\s+classroom)\s*[-–:]\s*(?:\d+\s*[-–:]\s*)?(.+)$",
     re.I,
 )
 
@@ -426,10 +431,23 @@ def classify_youtube_video(
         clean_youtube_display_title(raw_title or "", raw_description or "", track_type=track_type)
         or (raw_title or "").strip()
     )
+    tutor_match = TUTOR_TITLE_RE.match(cleaned_title) or TUTOR_TITLE_RE.match((raw_title or "").strip())
+    is_tutor = bool(tutor_match)
+    if tutor_match:
+        tutor_bhajan_title = (
+            clean_youtube_display_title(tutor_match.group(1), track_type="bhajan")
+            or tutor_match.group(1).strip()
+        )
+    else:
+        tutor_bhajan_title = ""
+    if is_tutor and classification == "ambiguous_long":
+        classification = "tutor"
     return {
         "classification": classification,
         "trackType": track_type,
         "cleanedTitle": cleaned_title,
+        "isTutor": is_tutor,
+        "tutorBhajanTitle": tutor_bhajan_title,
         "chapters": [
             {
                 "title": clean_youtube_display_title(c["title"], track_type="bhajan") or c["title"],
@@ -844,7 +862,9 @@ def process_youtube_videos(
 
         lyrics = extract_mandir_lyrics(str(video.get("rawDescription") or ""))
         track_type = str(cls.get("trackType") or "bhajan")
-        raw_shortlist = cand_index.shortlist(cleaned_title, entity_aliases=entity_aliases)
+        is_tutor = bool(cls.get("isTutor"))
+        match_query_title = str(cls.get("tutorBhajanTitle") or "").strip() if is_tutor else cleaned_title
+        raw_shortlist = cand_index.shortlist(match_query_title, entity_aliases=entity_aliases)
         # Only match regular vocal bhajans against other regular vocal bhajans
         shortlist = [
             c
@@ -862,7 +882,7 @@ def process_youtube_videos(
             }
         else:
             eval_res = phonetics.evaluate_match_candidate(
-                cleaned_title,
+                match_query_title,
                 shortlist,
                 query_lyrics=lyrics,
                 query_id=f"yt_{vid}",
@@ -875,7 +895,7 @@ def process_youtube_videos(
                 and eval_res.get("matchStatus") == "verified"
                 and eval_res.get("reason") != "entity_alias"
             ):
-                q_canon = phonetics.canonicalize_phrase(cleaned_title)
+                q_canon = phonetics.canonicalize_phrase(match_query_title)
                 same_title_cands = [
                     c for c in shortlist if phonetics.canonicalize_phrase(str(c.get("title") or "")) == q_canon
                 ]
@@ -900,8 +920,8 @@ def process_youtube_videos(
         rec_label_prefix = "Prasanthi Mandir Live" if source_key == "youtube_mandir_live" else "SSS Bhajans"
         recording: dict[str, Any] = {
             "id": f"yt_{vid}",
-            "label": f"{rec_label_prefix}: {cleaned_title}",
-            "collection": collection,
+            "label": cleaned_title if is_tutor else f"{rec_label_prefix}: {cleaned_title}",
+            "collection": "bhajan_tutor" if is_tutor else collection,
             "externalUrl": f"https://www.youtube.com/watch?v={vid}",
             "youtubeVideoId": vid,
             "embeddable": embeddable,
@@ -910,12 +930,13 @@ def process_youtube_videos(
             "matchScore": round(best_score, 4),
             "matchMethod": match_method,
             "lastVerifiedAt": ts_now,
+            **({"isTutor": True} if is_tutor else {}),
         }
 
         linked_ids: list[str] = []
         if (
             track_type == "bhajan"
-            and classification == "single"
+            and classification in ("single", "tutor")
             and eval_res.get("matchStatus") == "verified"
             and eval_res.get("bestTargetId")
         ):
@@ -933,7 +954,7 @@ def process_youtube_videos(
                 bhajans_state[target_id] = _build_matched_youtube_stub(
                     target_id=target_id,
                     candidate_title=str((cand or {}).get("title") or ""),
-                    fallback_title=cleaned_title,
+                    fallback_title=match_query_title,
                     lyrics=lyrics,
                     recording=recording,
                     collection=collection,
@@ -942,6 +963,25 @@ def process_youtube_videos(
                 stats["matchedAuto"] += 1
             updated_ids.add(target_id)
             linked_ids.append(target_id)
+        elif is_tutor:
+            provenance_docs[vid] = {
+                "videoId": vid,
+                "channelId": channel_id,
+                **({"playlistId": playlist_id} if playlist_id else {}),
+                "rawTitle": str(video.get("rawTitle") or ""),
+                "rawDescription": str(video.get("rawDescription") or ""),
+                "cleanedTitle": cleaned_title,
+                "durationSec": duration_sec,
+                "publishedAt": pub_norm,
+                "classification": "tutor",
+                "excluded": True,
+                "exclusionReason": "Unmatched tutor video kept out of bhajans search",
+                "embeddable": embeddable,
+                "linkedBhajanIds": [],
+                "lastVerifiedAt": ts_now,
+                "ingestedAt": ts_now,
+            }
+            continue
         else:
             stub_id = f"yt_{vid}"
             if track_type != "bhajan":

@@ -7,8 +7,8 @@ const baseConfig = require('./app.json');
  * service files (`google-services.json` / `GoogleService-Info.plist`) and Google
  * OAuth Web Client ID without hardcoding secrets in tracked JSON.
  */
-module.exports = () => {
-  const expo = baseConfig.expo || {};
+module.exports = ({ config } = {}) => {
+  const expo = config && Object.keys(config).length > 0 ? config : baseConfig.expo || {};
   const localAndroidServices = path.join(__dirname, 'google-services.json');
   const localIosServices = path.join(__dirname, 'GoogleService-Info.plist');
 

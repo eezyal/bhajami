@@ -3,19 +3,26 @@ import {
   DEFAULT_LIGHT_THEME_ID,
   DEITY_MEDALLION_ASSETS,
   DEVOTIONAL_THEMES,
+  buildSessionSlideSequence,
+  createDefaultSessionBlueprint,
   formatDualPitchLabel,
   formatLyricsSetLabel,
+  getOccasionPackById,
   getSlideTemplateById,
   pickDefaultDeityMedallion,
   pickPreferredLyricsSetIndex,
   resolveBhajanLyricsSets,
+  resolveBlueprintOccasionPack,
   resolveSecondaryScriptIndex,
   type Bhajan,
   type BhajanIndexEntry,
   type DevotionalSketchAsset,
   type DevotionalThemeDefinition,
   type DevotionalThemeId,
+  type OccasionThemePack,
   type PreferredScriptPreference,
+  type SessionDeckBlueprint,
+  type SessionSlideRole,
   type SetlistItem,
 } from '@bhajami/shared';
 
@@ -26,6 +33,8 @@ export interface MakeSlidesDeckConfig {
   title: string;
   themeId: DevotionalThemeId;
   templateId?: string | null;
+  occasionPackId?: string | null;
+  blueprint?: SessionDeckBlueprint;
   preferredScript: PreferredScriptPreference;
   dualScript: boolean;
   showMeaning: boolean;
@@ -52,6 +61,8 @@ export interface PlannedNextCue {
 
 export interface PlannedExportSlide {
   bhajanId: string;
+  slideRole: SessionSlideRole;
+  bhajanNumber?: number;
   title: string;
   subtitle: string;
   beatLabel?: string;
@@ -66,11 +77,16 @@ export interface PlannedExportSlide {
   partLabel?: string;
   sketchId?: string | null;
   customImageDataUrl?: string | null;
+  showOmCenterpiece?: boolean;
+  swamiPortraitUrl?: string | null;
+  swamiSide?: 'left' | 'right';
+  etiquetteBannerText?: string | null;
   nextCue: PlannedNextCue | null;
 }
 
 export interface MakeSlidesExportPlan {
   theme: DevotionalThemeDefinition;
+  occasionPack: OccasionThemePack | null;
   cover: {
     title: string;
     subtitle: string;
@@ -101,6 +117,8 @@ export function createEmptySlideDeck(
     title: index <= 1 ? 'Sai Bhajan Session Slides' : `Sai Bhajan Slides ${index}`,
     themeId: defaults?.themeId ?? DEFAULT_LIGHT_THEME_ID,
     templateId: defaults?.templateId ?? null,
+    occasionPackId: defaults?.occasionPackId ?? 'auto',
+    blueprint: defaults?.blueprint ?? createDefaultSessionBlueprint({ occasionPackId: defaults?.occasionPackId ?? 'auto' }),
     preferredScript: defaults?.preferredScript ?? 'roman',
     dualScript: defaults?.dualScript ?? false,
     showMeaning: defaults?.showMeaning ?? false,
@@ -258,8 +276,9 @@ export function computePptxLyricsFontSize(params: {
 }
 
 /**
- * Builds a deterministic, split-aware slide deck plan with beat-only metadata,
- * structured next-bhajan cues, and optional dual-script + custom artwork overrides.
+ * Builds a deterministic, split-aware slide deck plan supporting full Session Blueprints
+ * (Title -> First Nations -> Opening Prayers -> Bhajans -> Closing Prayers), beat-only
+ * metadata, `Next:` chips, and alternating Left/Right Swami Darshan cutouts.
  */
 export function buildMakeSlidesExportPlan(
   config: MakeSlidesDeckConfig,
@@ -267,6 +286,50 @@ export function buildMakeSlidesExportPlan(
 ): MakeSlidesExportPlan {
   const theme = resolveThemeDefinition(config.themeId);
   const deckTitle = config.title.trim() || 'Sai Bhajan Session Slides';
+
+  const occasionPack: OccasionThemePack | null = config.blueprint
+    ? resolveBlueprintOccasionPack(config.blueprint, deckTitle)
+    : config.occasionPackId
+      ? getOccasionPackById(config.occasionPackId) ??
+        resolveBlueprintOccasionPack(
+          createDefaultSessionBlueprint({ occasionPackId: config.occasionPackId }),
+          deckTitle,
+        )
+      : null;
+
+  const entryByBhajanId = new Map<string, MakeSlidesExportItem>();
+  for (const e of entries) {
+    entryByBhajanId.set(e.item.bhajanId, e);
+    if (e.item.slotId) entryByBhajanId.set(`slot:${e.item.slotId}`, e);
+  }
+
+  const compiledItems: SetlistItem[] = config.blueprint
+    ? buildSessionSlideSequence({
+        deckTitle,
+        blueprint: config.blueprint,
+        bhajanItems: entries.map((e) => e.item),
+        resolveBhajanMeta: (item) => {
+          const match =
+            (item.slotId ? entryByBhajanId.get(`slot:${item.slotId}`) : undefined) ??
+            entryByBhajanId.get(item.bhajanId);
+          const bhajan = match?.bhajan ?? null;
+          const entry = match?.entry ?? null;
+          const pitchRaw =
+            item.customPitch?.trim() ||
+            (item.voice === 'ladies'
+              ? bhajan?.ladiesPitch?.raw
+              : item.voice === 'gents'
+                ? bhajan?.gentsPitch?.raw
+                : '') ||
+            '';
+          return {
+            title: bhajan?.title || entry?.title || item.titleFallback || item.bhajanId,
+            singerLabel: item.singerLabel?.trim(),
+            keyLabel: pitchRaw,
+          };
+        },
+      })
+    : entries.map((e) => e.item);
 
   const lineupLines = entries.map(({ item, bhajan, entry }, idx) => {
     const title = bhajan?.title || entry?.title || item.titleFallback || item.bhajanId;
@@ -279,8 +342,74 @@ export function buildMakeSlidesExportPlan(
 
   const slides: PlannedExportSlide[] = [];
 
-  for (let entryIdx = 0; entryIdx < entries.length; entryIdx++) {
-    const { item, bhajan, entry } = entries[entryIdx];
+  for (let idx = 0; idx < compiledItems.length; idx++) {
+    const item = compiledItems[idx];
+    const slideRole: SessionSlideRole = item.slideRole ?? 'bhajan';
+    const isSessionSpecial = item.bhajanId.startsWith('session:') || slideRole !== 'bhajan';
+    const matched =
+      !isSessionSpecial
+        ? (item.slotId ? entryByBhajanId.get(`slot:${item.slotId}`) : undefined) ??
+          entryByBhajanId.get(item.bhajanId)
+        : undefined;
+    const bhajan = matched?.bhajan ?? null;
+    const entry = matched?.entry ?? null;
+
+    if (slideRole === 'title') {
+      slides.push({
+        bhajanId: item.bhajanId,
+        slideRole: 'title',
+        title: item.titleFallback || deckTitle,
+        subtitle: item.subtitle || `${entries.length} ${entries.length === 1 ? 'Bhajan' : 'Bhajans'}`,
+        singerKeyLabel: '',
+        primaryScriptLabel: 'Title',
+        primaryLines: lineupLines,
+        showOmCenterpiece: item.showOmCenterpiece !== false,
+        swamiPortraitUrl: item.swamiPortraitUrl ?? null,
+        swamiSide: item.swamiSide ?? 'right',
+        sketchId: item.sketchId,
+        nextCue: item.nextCueOverride
+          ? {
+              title: item.nextCueOverride.title,
+              ...(item.nextCueOverride.singerLabel ? { singerLabel: `Lead: ${item.nextCueOverride.singerLabel}` } : {}),
+              ...(item.nextCueOverride.customPitch ? { keyLabel: `Key: ${item.nextCueOverride.customPitch}` } : {}),
+            }
+          : null,
+      });
+      continue;
+    }
+
+    if (slideRole === 'first_nations' || slideRole === 'opening_prayer' || slideRole === 'closing_prayer') {
+      const nextCue: PlannedNextCue | null = item.nextCueOverride
+        ? {
+            title: item.nextCueOverride.title,
+            ...(item.nextCueOverride.singerLabel
+              ? { singerLabel: `Lead: ${item.nextCueOverride.singerLabel}` }
+              : {}),
+            ...(item.nextCueOverride.customPitch
+              ? { keyLabel: `Key: ${item.nextCueOverride.customPitch}` }
+              : {}),
+          }
+        : null;
+      slides.push({
+        bhajanId: item.bhajanId,
+        slideRole,
+        title: item.titleFallback || 'Prayer',
+        subtitle: item.subtitle || '',
+        singerKeyLabel: '',
+        primaryScriptLabel: 'Session',
+        primaryLines: item.customLyrics ?? [],
+        ...(config.showMeaning && item.notes ? { meaning: item.notes } : {}),
+        ...(item.notes && slideRole !== 'first_nations' ? { meaning: item.notes } : {}),
+        showOmCenterpiece: Boolean(item.showOmCenterpiece),
+        swamiPortraitUrl: item.swamiPortraitUrl ?? null,
+        swamiSide: item.swamiSide ?? 'right',
+        etiquetteBannerText: item.etiquetteBannerText ?? null,
+        sketchId: item.sketchId,
+        nextCue,
+      });
+      continue;
+    }
+
     const title = bhajan?.title || entry?.title || item.titleFallback || item.bhajanId;
     const beatLabel = resolveBeatLabel(item, bhajan, entry);
     const singerLabel = resolveSingerLabel(item);
@@ -288,22 +417,38 @@ export function buildMakeSlidesExportPlan(
     const subtitle = [beatLabel, singerLabel, keyLabel].filter(Boolean).join(' · ');
     const singerKeyLabel = formatSingerAndKey(item, bhajan);
 
-    const nextEntryItem = entryIdx + 1 < entries.length ? entries[entryIdx + 1] : null;
-    const nextCue: PlannedNextCue | null = nextEntryItem
-      ? {
+    let nextCue: PlannedNextCue | null = null;
+    if (item.nextCueOverride !== undefined) {
+      nextCue = item.nextCueOverride
+        ? {
+            title: item.nextCueOverride.title,
+            ...(item.nextCueOverride.singerLabel
+              ? { singerLabel: `Lead: ${item.nextCueOverride.singerLabel}` }
+              : {}),
+            ...(item.nextCueOverride.customPitch
+              ? { keyLabel: `Key: ${item.nextCueOverride.customPitch}` }
+              : {}),
+          }
+        : null;
+    } else {
+      const nextItem = idx + 1 < compiledItems.length ? compiledItems[idx + 1] : null;
+      if (nextItem) {
+        const nextMatch =
+          (nextItem.slotId ? entryByBhajanId.get(`slot:${nextItem.slotId}`) : undefined) ??
+          entryByBhajanId.get(nextItem.bhajanId);
+        nextCue = {
           title:
-            nextEntryItem.bhajan?.title ||
-            nextEntryItem.entry?.title ||
-            nextEntryItem.item.titleFallback ||
-            nextEntryItem.item.bhajanId,
-          ...(resolveSingerLabel(nextEntryItem.item)
-            ? { singerLabel: resolveSingerLabel(nextEntryItem.item) }
+            nextMatch?.bhajan?.title ||
+            nextMatch?.entry?.title ||
+            nextItem.titleFallback ||
+            nextItem.bhajanId,
+          ...(resolveSingerLabel(nextItem) ? { singerLabel: resolveSingerLabel(nextItem) } : {}),
+          ...(resolveKeyLabel(nextItem, nextMatch?.bhajan ?? null)
+            ? { keyLabel: resolveKeyLabel(nextItem, nextMatch?.bhajan ?? null) }
             : {}),
-          ...(resolveKeyLabel(nextEntryItem.item, nextEntryItem.bhajan)
-            ? { keyLabel: resolveKeyLabel(nextEntryItem.item, nextEntryItem.bhajan) }
-            : {}),
-        }
-      : null;
+        };
+      }
+    }
 
     const customLines = Array.isArray(item.customLyrics)
       ? item.customLyrics.filter((l) => typeof l === 'string')
@@ -355,6 +500,8 @@ export function buildMakeSlidesExportPlan(
 
       slides.push({
         bhajanId: item.bhajanId,
+        slideRole: 'bhajan',
+        ...(typeof item.bhajanNumber === 'number' ? { bhajanNumber: item.bhajanNumber } : {}),
         title,
         subtitle,
         ...(beatLabel ? { beatLabel } : {}),
@@ -378,6 +525,9 @@ export function buildMakeSlidesExportPlan(
         ...(totalParts > 1 ? { partLabel: `Part ${partIdx + 1} of ${totalParts}` } : {}),
         ...(item.sketchId !== undefined ? { sketchId: item.sketchId } : {}),
         ...(item.customImageDataUrl ? { customImageDataUrl: item.customImageDataUrl } : {}),
+        swamiPortraitUrl: item.swamiPortraitUrl ?? null,
+        swamiSide: item.swamiSide ?? 'right',
+        etiquetteBannerText: item.etiquetteBannerText ?? null,
         nextCue,
       });
     }
@@ -385,6 +535,7 @@ export function buildMakeSlidesExportPlan(
 
   return {
     theme,
+    occasionPack,
     cover: {
       title: deckTitle,
       subtitle: `${entries.length} ${entries.length === 1 ? 'Bhajan' : 'Bhajans'} · Generated with bhaJamISai`,
@@ -398,7 +549,7 @@ async function fetchImageAsDataUrl(url: string): Promise<string | null> {
   if (!url) return null;
   if (url.startsWith('data:image/')) return url;
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { mode: 'cors' });
     if (!res.ok) return null;
     const blob = await res.blob();
     return await new Promise<string | null>((resolve) => {
@@ -414,8 +565,8 @@ async function fetchImageAsDataUrl(url: string): Promise<string | null> {
 }
 
 /**
- * Generates and downloads an editorial-styled `.pptx` deck compatible with
- * Google Slides, Canva import, PowerPoint, and Apple Keynote.
+ * Generates and downloads a richly styled, fully editable `.pptx` session deck
+ * compatible with Google Slides, Canva import, PowerPoint, and Apple Keynote.
  */
 export async function exportDeckToPptx(
   config: MakeSlidesDeckConfig,
@@ -436,101 +587,623 @@ export async function exportDeckToPptx(
 
   const slideW = isWide ? 13.333 : 10;
   const slideH = isWide ? 7.5 : 6.667;
-  const activeTemplate = getSlideTemplateById(config.templateId);
-  const bgHex = hex6(activeTemplate?.cardBgHex ?? plan.theme.bg);
-  const surfaceHex = hex6(activeTemplate?.cardBgHex ?? plan.theme.surface);
-  const inkHex = hex6(activeTemplate?.textHex ?? plan.theme.text);
-  const mutedHex = hex6(activeTemplate?.mutedHex ?? plan.theme.textMuted);
-  const accentHex = hex6(activeTemplate?.accentHex ?? plan.theme.accent);
-  const borderHex = hex6(plan.theme.border);
-  const templateBgDataUrl = activeTemplate?.backgroundUrl
-    ? await fetchImageAsDataUrl(activeTemplate.backgroundUrl)
+  const pack = plan.occasionPack;
+  const activeTemplate = !pack ? getSlideTemplateById(config.templateId) : null;
+
+  const bgHex = hex6(pack?.surfaceHex ?? activeTemplate?.cardBgHex ?? plan.theme.bg);
+  const surfaceHex = hex6(pack?.surfaceHex ?? activeTemplate?.cardBgHex ?? plan.theme.surface);
+  const inkHex = hex6(pack?.textHex ?? activeTemplate?.textHex ?? plan.theme.text);
+  const mutedHex = hex6(pack?.mutedHex ?? activeTemplate?.mutedHex ?? plan.theme.textMuted);
+  const accentHex = hex6(pack?.accentHex ?? activeTemplate?.accentHex ?? plan.theme.accent);
+  const borderHex = hex6(pack ? pack.accentHex : plan.theme.border);
+  const chipBgHex = hex6(pack?.chipBgHex ?? surfaceHex);
+  const chipTextHex = hex6(pack?.chipTextHex ?? inkHex);
+  const badgeBgHex = hex6(pack?.badgeBgHex ?? accentHex);
+  const badgeTextHex = hex6(pack?.badgeTextHex ?? 'FFFFFF');
+  const isDarkPack = (pack?.scheme ?? activeTemplate?.scheme ?? plan.theme.scheme) === 'dark';
+
+  const imgCache = new Map<string, string | null>();
+  const getCachedImage = async (url?: string | null): Promise<string | null> => {
+    if (!url) return null;
+    if (!imgCache.has(url)) {
+      imgCache.set(url, await fetchImageAsDataUrl(url));
+    }
+    return imgCache.get(url) ?? null;
+  };
+
+  const legacyTplBg = activeTemplate?.backgroundUrl
+    ? await getCachedImage(activeTemplate.backgroundUrl)
     : null;
+
+  const resolveBgForRole = async (role: SessionSlideRole): Promise<string | null> => {
+    if (pack) {
+      const targetUrl =
+        role === 'title' || role === 'first_nations'
+          ? pack.coverBgUrl
+          : role === 'opening_prayer' || role === 'closing_prayer'
+            ? pack.prayerBgUrl
+            : pack.bhajanBgUrl;
+      return getCachedImage(targetUrl);
+    }
+    return legacyTplBg;
+  };
 
   pptx.title = plan.cover.title;
   pptx.author = 'bhaJamISai';
   pptx.company = 'bhaJamISai';
 
-  // Cover / Lineup slide
-  const cover = pptx.addSlide();
-  cover.background = templateBgDataUrl ? { data: templateBgDataUrl } : { color: bgHex };
-  cover.addShape('rect', {
-    x: 0,
-    y: 0,
-    w: slideW,
-    h: 0.08,
-    fill: { color: accentHex },
-    line: { type: 'none' },
-  });
-  cover.addText('ॐ  Sai Bhajan Session', {
-    x: 0.75,
-    y: 0.52,
-    w: slideW - 1.5,
-    h: 0.36,
-    fontSize: 13,
-    bold: true,
-    fontFace: 'Calibri',
-    color: accentHex,
-  });
-  cover.addText(plan.cover.title, {
-    x: 0.75,
-    y: 0.94,
-    w: slideW - 1.5,
-    h: 0.8,
-    fontSize: 30,
-    bold: true,
-    fontFace: 'Georgia',
-    color: inkHex,
-  });
-  cover.addText(plan.cover.subtitle, {
-    x: 0.75,
-    y: 1.76,
-    w: slideW - 1.5,
-    h: 0.36,
-    fontSize: 12.5,
-    fontFace: 'Calibri',
-    color: mutedHex,
-  });
-  if (plan.cover.lineupLines.length > 0) {
-    cover.addShape('roundRect', {
-      x: 0.75,
-      y: 2.3,
-      w: slideW - 1.5,
-      h: slideH - 2.85,
-      fill: { color: surfaceHex },
-      line: { color: borderHex, pt: 0.9 },
-      rectRadius: 0.06,
-    });
-    cover.addShape('roundRect', {
-      x: 0.9,
-      y: 2.5,
-      w: 0.06,
-      h: slideH - 3.25,
-      fill: { color: accentHex },
-      line: { type: 'none' },
-      rectRadius: 0.03,
-    });
-    cover.addText(plan.cover.lineupLines.slice(0, 14).join('\n'), {
-      x: 1.12,
-      y: 2.48,
-      w: slideW - 2.1,
-      h: slideH - 3.2,
-      fontSize: plan.cover.lineupLines.length > 8 ? 13 : 15.5,
-      fontFace: 'Calibri',
-      color: inkHex,
-      valign: 'top',
-      paraSpaceAfter: 6,
-    });
-  }
-
-  // Content slides
-  const sketchImageCache = new Map<string, string | null>();
   const resolvedPool = sketchPool.length > 0 ? sketchPool : BUILTIN_DEVOTIONAL_SKETCHES;
   const fallbackSketch = resolvedPool[0];
+  const hasExplicitTitleSlide = plan.slides.some((s) => s.slideRole === 'title');
+
+  // If no Session Blueprint title slide exists (legacy mode), emit classic lineup cover slide
+  if (!hasExplicitTitleSlide) {
+    const cover = pptx.addSlide();
+    const coverBgData = await resolveBgForRole('title');
+    cover.background = coverBgData ? { data: coverBgData } : { color: bgHex };
+    cover.addShape('rect', {
+      x: 0,
+      y: 0,
+      w: slideW,
+      h: 0.08,
+      fill: { color: accentHex },
+      line: { type: 'none' },
+    });
+    cover.addText('ॐ  Sai Bhajan Session', {
+      x: 0.75,
+      y: 0.52,
+      w: slideW - 1.5,
+      h: 0.36,
+      fontSize: 13,
+      bold: true,
+      fontFace: 'Calibri',
+      color: accentHex,
+    });
+    cover.addText(plan.cover.title, {
+      x: 0.75,
+      y: 0.94,
+      w: slideW - 1.5,
+      h: 0.8,
+      fontSize: 30,
+      bold: true,
+      fontFace: 'Georgia',
+      color: inkHex,
+    });
+    cover.addText(plan.cover.subtitle, {
+      x: 0.75,
+      y: 1.76,
+      w: slideW - 1.5,
+      h: 0.36,
+      fontSize: 12.5,
+      fontFace: 'Calibri',
+      color: mutedHex,
+    });
+    if (plan.cover.lineupLines.length > 0) {
+      cover.addShape('roundRect', {
+        x: 0.75,
+        y: 2.3,
+        w: slideW - 1.5,
+        h: slideH - 2.85,
+        fill: { color: surfaceHex, transparency: pack ? 20 : 0 },
+        line: { color: borderHex, pt: 0.9 },
+        rectRadius: 0.06,
+      });
+      cover.addText(plan.cover.lineupLines.slice(0, 14).join('\n'), {
+        x: 1.05,
+        y: 2.48,
+        w: slideW - 2.0,
+        h: slideH - 3.2,
+        fontSize: plan.cover.lineupLines.length > 8 ? 13 : 15.5,
+        fontFace: 'Calibri',
+        color: inkHex,
+        valign: 'top',
+        paraSpaceAfter: 6,
+      });
+    }
+  }
+
+  const drawNextChipTopLeft = (
+    slide: ReturnType<typeof pptx.addSlide>,
+    cue: PlannedNextCue,
+    currentLeadKey?: string,
+  ) => {
+    const chipW = isWide ? 4.35 : 3.7;
+    const hasCurrent = Boolean(currentLeadKey);
+    const chipH = hasCurrent ? 0.76 : 0.56;
+    const trimmedTitle =
+      cue.title.length > 34 ? `${cue.title.slice(0, 31).trimEnd()}…` : cue.title;
+    const nextMeta = [cue.singerLabel, cue.keyLabel].filter(Boolean).join('  ·  ');
+
+    slide.addShape('roundRect', {
+      x: 0.45,
+      y: 0.24,
+      w: chipW,
+      h: chipH,
+      fill: { color: chipBgHex, transparency: 14 },
+      line: { color: accentHex, pt: 0.9 },
+      rectRadius: 0.1,
+    });
+
+    const runs: Array<{ text: string; options: Record<string, unknown> }> = [
+      {
+        text: 'NEXT  ',
+        options: { bold: true, fontSize: 8.5, color: accentHex },
+      },
+      {
+        text: trimmedTitle,
+        options: {
+          bold: true,
+          fontSize: 10.5,
+          color: chipTextHex,
+          breakLine: Boolean(nextMeta || hasCurrent),
+        },
+      },
+    ];
+    if (nextMeta) {
+      runs.push({
+        text: nextMeta,
+        options: { fontSize: 9, color: mutedHex, breakLine: hasCurrent },
+      });
+    }
+    if (hasCurrent && currentLeadKey) {
+      runs.push({
+        text: `Now: ${currentLeadKey}`,
+        options: { fontSize: 8.5, color: accentHex },
+      });
+    }
+    slide.addText(runs, {
+      x: 0.58,
+      y: 0.28,
+      w: chipW - 0.26,
+      h: chipH - 0.08,
+      fontFace: 'Calibri',
+      valign: 'middle',
+    });
+  };
 
   for (const s of plan.slides) {
     const slide = pptx.addSlide();
-    slide.background = templateBgDataUrl ? { data: templateBgDataUrl } : { color: bgHex };
+    const bgData = await resolveBgForRole(s.slideRole);
+    slide.background = bgData ? { data: bgData } : { color: bgHex };
+
+    const swamiDataUrl = s.swamiPortraitUrl ? await getCachedImage(s.swamiPortraitUrl) : null;
+    const swamiSide: 'left' | 'right' = s.swamiSide === 'left' ? 'left' : 'right';
+
+    const drawBottomSwamiCutout = (dataUrl: string, side: 'left' | 'right') => {
+      const artW = isWide ? 3.25 : 2.6;
+      const artH = isWide ? 4.95 : 4.2;
+      const artX = side === 'left' ? 0.45 : slideW - artW - 0.45;
+      const artY = slideH - artH - (s.etiquetteBannerText ? 0.52 : 0.12);
+      slide.addImage({
+        data: dataUrl,
+        x: artX,
+        y: artY,
+        w: artW,
+        h: artH,
+        sizing: { type: 'contain', w: artW, h: artH },
+      });
+    };
+
+    const drawEtiquetteFooter = (text?: string | null) => {
+      if (!text) return;
+      slide.addShape('roundRect', {
+        x: 0.5,
+        y: slideH - 0.46,
+        w: slideW - 1.0,
+        h: 0.32,
+        fill: { color: chipBgHex, transparency: 18 },
+        line: { color: borderHex, pt: 0.5 },
+        rectRadius: 0.16,
+      });
+      slide.addText(text, {
+        x: 0.65,
+        y: slideH - 0.46,
+        w: slideW - 1.3,
+        h: 0.32,
+        fontSize: 9.5,
+        fontFace: 'Calibri',
+        color: chipTextHex,
+        align: 'center',
+        valign: 'middle',
+      });
+    };
+
+    // 1. Ceremonial Title Slide
+    if (s.slideRole === 'title') {
+      const hasCutout = Boolean(swamiDataUrl);
+      const textW = hasCutout ? slideW - 4.35 : slideW - 1.6;
+      slide.addText('ॐ   Om Sri Sai Ram', {
+        x: 0.75,
+        y: 1.05,
+        w: textW,
+        h: 0.45,
+        fontSize: 16,
+        bold: true,
+        fontFace: 'Calibri',
+        color: accentHex,
+        align: hasCutout ? 'left' : 'center',
+      });
+      slide.addText(s.title, {
+        x: 0.75,
+        y: 1.65,
+        w: textW,
+        h: 1.65,
+        fontSize: s.title.length > 34 ? 32 : 40,
+        bold: true,
+        fontFace: 'Georgia',
+        color: inkHex,
+        align: hasCutout ? 'left' : 'center',
+        valign: 'top',
+      });
+      if (s.subtitle) {
+        slide.addText(s.subtitle, {
+          x: 0.75,
+          y: 3.45,
+          w: textW,
+          h: 0.6,
+          fontSize: 16,
+          fontFace: 'Calibri',
+          color: mutedHex,
+          align: hasCutout ? 'left' : 'center',
+        });
+      }
+      if (plan.cover.lineupLines.length > 0) {
+        const previewLines = plan.cover.lineupLines.slice(0, 6).join('   •   ');
+        slide.addText(previewLines, {
+          x: 0.75,
+          y: 4.35,
+          w: textW,
+          h: 1.9,
+          fontSize: 11.5,
+          fontFace: 'Calibri',
+          color: mutedHex,
+          align: hasCutout ? 'left' : 'center',
+          valign: 'top',
+        });
+      }
+      if (swamiDataUrl) drawBottomSwamiCutout(swamiDataUrl, 'right');
+      if (s.nextCue) drawNextChipTopLeft(slide, s.nextCue);
+      continue;
+    }
+
+    // 2. First Nations Land Acknowledgement
+    if (s.slideRole === 'first_nations') {
+      const hasCutout = Boolean(swamiDataUrl);
+      const textW = hasCutout ? slideW - 4.35 : slideW - 1.5;
+      slide.addText(s.subtitle || 'Land Acknowledgement', {
+        x: 0.75,
+        y: s.nextCue ? 1.05 : 0.72,
+        w: textW,
+        h: 0.35,
+        fontSize: 11.5,
+        bold: true,
+        fontFace: 'Calibri',
+        color: accentHex,
+      });
+      slide.addText(s.title, {
+        x: 0.75,
+        y: s.nextCue ? 1.42 : 1.1,
+        w: textW,
+        h: 0.75,
+        fontSize: 24,
+        bold: true,
+        fontFace: 'Georgia',
+        color: inkHex,
+      });
+      slide.addShape('roundRect', {
+        x: 0.75,
+        y: 2.35,
+        w: textW,
+        h: slideH - 3.15,
+        fill: { color: surfaceHex, transparency: 18 },
+        line: { color: borderHex, pt: 0.8 },
+        rectRadius: 0.1,
+      });
+      slide.addText(s.primaryLines.join('\n\n'), {
+        x: 1.0,
+        y: 2.58,
+        w: textW - 0.5,
+        h: slideH - 3.6,
+        fontSize: 16.5,
+        fontFace: 'Georgia',
+        color: inkHex,
+        valign: 'middle',
+      });
+      if (swamiDataUrl) drawBottomSwamiCutout(swamiDataUrl, 'right');
+      if (s.nextCue) drawNextChipTopLeft(slide, s.nextCue);
+      continue;
+    }
+
+    // 3. Opening / Closing Prayer Slides (supports Golden Om Centerpiece!)
+    if (s.slideRole === 'opening_prayer' || s.slideRole === 'closing_prayer') {
+      const hasCutout = Boolean(swamiDataUrl);
+      const artOffsetLeft = hasCutout && swamiSide === 'left' ? (isWide ? 3.55 : 2.9) : 0;
+      const artOffsetRight = hasCutout && swamiSide === 'right' ? (isWide ? 3.55 : 2.9) : 0;
+      const bodyX = 0.65 + artOffsetLeft;
+      const bodyW = slideW - 1.3 - artOffsetLeft - artOffsetRight;
+
+      const titleTopY = s.nextCue ? 1.02 : 0.52;
+      slide.addText(s.title, {
+        x: bodyX,
+        y: titleTopY,
+        w: bodyW,
+        h: 0.58,
+        fontSize: 24,
+        bold: true,
+        fontFace: 'Georgia',
+        color: inkHex,
+        align: hasCutout ? 'left' : 'center',
+      });
+      if (s.subtitle) {
+        slide.addText(s.subtitle, {
+          x: bodyX,
+          y: titleTopY + 0.56,
+          w: bodyW,
+          h: 0.34,
+          fontSize: 12,
+          fontFace: 'Calibri',
+          color: accentHex,
+          align: hasCutout ? 'left' : 'center',
+        });
+      }
+
+      if (s.showOmCenterpiece) {
+        slide.addText('ॐ', {
+          x: bodyX,
+          y: titleTopY + 1.05,
+          w: bodyW,
+          h: 1.75,
+          fontSize: 82,
+          bold: true,
+          fontFace: 'Georgia',
+          color: accentHex,
+          align: 'center',
+          valign: 'middle',
+        });
+        slide.addText(s.primaryLines.join('\n'), {
+          x: bodyX,
+          y: titleTopY + 2.85,
+          w: bodyW,
+          h: 1.65,
+          fontSize: 20,
+          bold: true,
+          fontFace: 'Georgia',
+          color: inkHex,
+          align: 'center',
+          valign: 'top',
+          paraSpaceAfter: 6,
+        });
+      } else {
+        const fontSize = computePptxLyricsFontSize({
+          lines: s.primaryLines,
+          dualScript: false,
+          hasArtwork: hasCutout,
+          hasMeaning: Boolean(s.meaning),
+          isWide,
+        });
+        slide.addText(s.primaryLines.join('\n'), {
+          x: bodyX,
+          y: titleTopY + 1.08,
+          w: bodyW,
+          h: slideH - titleTopY - (s.meaning ? 2.15 : 1.55),
+          fontSize,
+          fontFace: 'Georgia',
+          color: inkHex,
+          align: hasCutout ? 'left' : 'center',
+          valign: 'top',
+          paraSpaceAfter: 6,
+        });
+      }
+
+      if (s.meaning) {
+        slide.addShape('roundRect', {
+          x: bodyX,
+          y: slideH - (s.etiquetteBannerText ? 1.28 : 0.92),
+          w: bodyW,
+          h: 0.68,
+          fill: { color: surfaceHex, transparency: 16 },
+          line: { color: borderHex, pt: 0.7 },
+          rectRadius: 0.08,
+        });
+        slide.addText(s.meaning, {
+          x: bodyX + 0.16,
+          y: slideH - (s.etiquetteBannerText ? 1.24 : 0.88),
+          w: bodyW - 0.32,
+          h: 0.6,
+          fontSize: 10,
+          fontFace: 'Calibri',
+          color: mutedHex,
+          valign: 'middle',
+        });
+      }
+
+      if (s.nextCue) drawNextChipTopLeft(slide, s.nextCue);
+      if (swamiDataUrl) drawBottomSwamiCutout(swamiDataUrl, swamiSide);
+      drawEtiquetteFooter(s.etiquetteBannerText);
+      continue;
+    }
+
+    // 4. Bhajan Slides (#1..#N) — Space-aware Canva Session layout OR Classic Legacy layout
+    let artDataUrl: string | null = null;
+    const isCustomPhoto = Boolean(
+      s.customImageDataUrl && s.customImageDataUrl.startsWith('data:image/'),
+    );
+    if (isCustomPhoto && s.customImageDataUrl) {
+      artDataUrl = s.customImageDataUrl;
+    } else if (swamiDataUrl) {
+      artDataUrl = swamiDataUrl;
+    } else if (s.sketchId !== 'none') {
+      let artUrl: string | undefined;
+      if (s.sketchId === 'auto-deity') {
+        artUrl = pickDefaultDeityMedallion(s.subtitle, s.title).imageUrl;
+      } else if (s.sketchId && s.sketchId.startsWith('medallion-')) {
+        artUrl = DEITY_MEDALLION_ASSETS.find((m) => m.id === s.sketchId)?.imageUrl;
+      } else if (!pack) {
+        const targetSketch =
+          s.sketchId && s.sketchId !== 'auto'
+            ? resolvedPool.find((k) => k.id === s.sketchId) ||
+              BUILTIN_DEVOTIONAL_SKETCHES.find((k) => k.id === s.sketchId) ||
+              fallbackSketch
+            : fallbackSketch;
+        artUrl = isDarkPack ? targetSketch?.darkUrl : targetSketch?.lightUrl;
+      }
+      if (artUrl) {
+        artDataUrl = await getCachedImage(artUrl);
+      }
+    }
+
+    const useSwamiSessionChrome = Boolean(pack || typeof s.bhajanNumber === 'number' || swamiDataUrl);
+
+    if (useSwamiSessionChrome) {
+      const hasNextChip = Boolean(s.nextCue);
+      if (s.nextCue) {
+        drawNextChipTopLeft(slide, s.nextCue, s.singerKeyLabel || undefined);
+      }
+
+      if (typeof s.bhajanNumber === 'number') {
+        slide.addShape('roundRect', {
+          x: slideW - 1.18,
+          y: 0.24,
+          w: 0.74,
+          h: 0.42,
+          fill: { color: badgeBgHex },
+          line: { type: 'none' },
+          rectRadius: 0.21,
+        });
+        slide.addText(`#${s.bhajanNumber}`, {
+          x: slideW - 1.18,
+          y: 0.24,
+          w: 0.74,
+          h: 0.42,
+          fontSize: 13,
+          bold: true,
+          fontFace: 'Calibri',
+          color: badgeTextHex,
+          align: 'center',
+          valign: 'middle',
+        });
+      }
+
+      const hasCutout = Boolean(artDataUrl);
+      const artColW = isWide ? 3.55 : 2.85;
+      const contentX = 0.55 + (hasCutout && swamiSide === 'left' ? artColW : 0);
+      const contentW = slideW - 1.1 - (hasCutout ? artColW : 0);
+      const headerTop = hasNextChip ? 1.12 : 0.42;
+
+      const fullTitle = s.partLabel ? `${s.title} (${s.partLabel})` : s.title;
+      slide.addText(fullTitle, {
+        x: contentX,
+        y: headerTop,
+        w: contentW,
+        h: 0.52,
+        fontSize: fullTitle.length > 48 ? 19 : 23,
+        bold: true,
+        fontFace: 'Georgia',
+        color: inkHex,
+        valign: 'middle',
+      });
+
+      const pills = [s.beatLabel, !hasNextChip ? s.singerLabel : undefined, !hasNextChip ? s.keyLabel : undefined]
+        .filter((v): v is string => Boolean(v));
+      if (pills.length > 0) {
+        slide.addText(pills.join('  ·  '), {
+          x: contentX,
+          y: headerTop + 0.5,
+          w: contentW,
+          h: 0.28,
+          fontSize: 11,
+          bold: true,
+          fontFace: 'Calibri',
+          color: accentHex,
+        });
+      }
+
+      const lyricsTop = headerTop + (pills.length > 0 ? 0.86 : 0.62);
+      const bottomRes = (s.etiquetteBannerText ? 0.62 : 0.24) + (s.meaning ? 0.82 : 0);
+      const lyricsH = Math.max(2.6, slideH - lyricsTop - bottomRes);
+
+      const fontSize = computePptxLyricsFontSize({
+        lines: s.primaryLines,
+        dualScript: Boolean(s.secondaryLines && s.secondaryLines.length > 0),
+        hasArtwork: hasCutout,
+        hasMeaning: Boolean(s.meaning),
+        isWide,
+      });
+      const toStyledRuns = (lines: readonly string[], colorDefault: string) =>
+        lines.map((line) => ({
+          text: line.trim().length > 0 ? line : ' ',
+          options: {
+            breakLine: true,
+            bold: isRefrainLine(line, s.title),
+            color: isRefrainLine(line, s.title) ? accentHex : colorDefault,
+          },
+        }));
+
+      if (s.secondaryLines && s.secondaryLines.length > 0) {
+        const colW = (contentW - 0.25) / 2;
+        slide.addText(toStyledRuns(s.primaryLines, inkHex), {
+          x: contentX,
+          y: lyricsTop,
+          w: colW,
+          h: lyricsH,
+          fontSize,
+          fontFace: 'Calibri',
+          valign: 'top',
+          paraSpaceAfter: 4,
+        });
+        slide.addText(toStyledRuns(s.secondaryLines, mutedHex), {
+          x: contentX + colW + 0.25,
+          y: lyricsTop,
+          w: colW,
+          h: lyricsH,
+          fontSize,
+          fontFace: 'Calibri',
+          valign: 'top',
+          paraSpaceAfter: 4,
+        });
+      } else {
+        slide.addText(toStyledRuns(s.primaryLines, inkHex), {
+          x: contentX,
+          y: lyricsTop,
+          w: contentW,
+          h: lyricsH,
+          fontSize: Math.min(24, fontSize + 1),
+          fontFace: 'Calibri',
+          valign: 'top',
+          paraSpaceAfter: 6,
+        });
+      }
+
+      if (s.meaning) {
+        slide.addShape('roundRect', {
+          x: contentX,
+          y: slideH - (s.etiquetteBannerText ? 1.24 : 0.88),
+          w: contentW,
+          h: 0.64,
+          fill: { color: surfaceHex, transparency: 18 },
+          line: { color: borderHex, pt: 0.65 },
+          rectRadius: 0.08,
+        });
+        slide.addText(`Meaning: ${s.meaning}`, {
+          x: contentX + 0.14,
+          y: slideH - (s.etiquetteBannerText ? 1.2 : 0.84),
+          w: contentW - 0.28,
+          h: 0.56,
+          fontSize: 9.8,
+          fontFace: 'Calibri',
+          color: mutedHex,
+          valign: 'middle',
+        });
+      }
+
+      if (artDataUrl) {
+        drawBottomSwamiCutout(artDataUrl, swamiSide);
+      }
+      drawEtiquetteFooter(s.etiquetteBannerText);
+      continue;
+    }
+
+    // Legacy non-pack fallback layout (preserves existing style identically)
     slide.addShape('rect', {
       x: 0,
       y: 0,
@@ -555,7 +1228,6 @@ export async function exportDeckToPptx(
       valign: 'middle',
     });
 
-    // Pill metadata row: Beat, Lead, Key ONLY
     const pills = [s.beatLabel, s.singerLabel, s.keyLabel].filter(
       (v): v is string => Boolean(v),
     );
@@ -587,36 +1259,6 @@ export async function exportDeckToPptx(
       pillX += pillW + 0.14;
     }
 
-    // Resolve artwork image
-    let artDataUrl: string | null = null;
-    const isCustomPhoto = Boolean(
-      s.customImageDataUrl && s.customImageDataUrl.startsWith('data:image/'),
-    );
-    if (isCustomPhoto && s.customImageDataUrl) {
-      artDataUrl = s.customImageDataUrl;
-    } else if (s.sketchId !== 'none') {
-      let artUrl: string | undefined;
-      if (s.sketchId === 'auto-deity') {
-        artUrl = pickDefaultDeityMedallion(s.subtitle, s.title).imageUrl;
-      } else if (s.sketchId && s.sketchId.startsWith('medallion-')) {
-        artUrl = DEITY_MEDALLION_ASSETS.find((m) => m.id === s.sketchId)?.imageUrl;
-      } else {
-        const targetSketch =
-          s.sketchId && s.sketchId !== 'auto'
-            ? resolvedPool.find((k) => k.id === s.sketchId) ||
-              BUILTIN_DEVOTIONAL_SKETCHES.find((k) => k.id === s.sketchId) ||
-              fallbackSketch
-            : fallbackSketch;
-        artUrl = plan.theme.scheme === 'dark' ? targetSketch?.darkUrl : targetSketch?.lightUrl;
-      }
-      if (artUrl) {
-        if (!sketchImageCache.has(artUrl)) {
-          sketchImageCache.set(artUrl, await fetchImageAsDataUrl(artUrl));
-        }
-        artDataUrl = sketchImageCache.get(artUrl) ?? null;
-      }
-    }
-
     const hasArtwork = Boolean(artDataUrl);
     const hasMeaning = Boolean(s.meaning);
     const hasNextCue = Boolean(s.nextCue);
@@ -626,7 +1268,6 @@ export async function exportDeckToPptx(
     const rightColW = isWide ? 3.85 : 3.05;
     const cardW = hasArtwork ? slideW - 0.65 - rightColW - 0.35 : slideW - 1.3;
 
-    // Elevated rounded lyrics card with left vertical accent bar
     slide.addShape('roundRect', {
       x: 0.65,
       y: cardTop,
@@ -701,7 +1342,6 @@ export async function exportDeckToPptx(
       });
     }
 
-    // Circular artwork medallion in right column
     if (artDataUrl) {
       const rightColLeft = 0.65 + cardW + 0.32;
       const maxAvailW = slideW - rightColLeft - 0.48;
@@ -734,7 +1374,6 @@ export async function exportDeckToPptx(
       });
     }
 
-    // Optional Meaning bar (left-aligned when Next Up is shown, full width otherwise)
     if (s.meaning) {
       const meaningW = hasNextCue ? slideW - 1.3 - 3.75 : slideW - 1.3;
       slide.addShape('roundRect', {
@@ -758,7 +1397,6 @@ export async function exportDeckToPptx(
       });
     }
 
-    // Bottom-right NEXT UP card (Next Bhajan, Next Singer, Key)
     if (s.nextCue) {
       const cueW = isWide ? 3.65 : 3.25;
       const cueH = 0.78;
@@ -781,38 +1419,16 @@ export async function exportDeckToPptx(
         line: { color: borderHex, pt: 0.85 },
         rectRadius: 0.08,
       });
-      slide.addShape('roundRect', {
-        x: cueX + 0.1,
-        y: cueY + 0.13,
-        w: 0.055,
-        h: cueH - 0.26,
-        fill: { color: accentHex },
-        line: { type: 'none' },
-        rectRadius: 0.03,
-      });
       slide.addText(
         [
-          {
-            text: 'NEXT UP  ',
-            options: { bold: true, fontSize: 8.5, color: accentHex },
-          },
-          {
-            text: trimmedNextTitle,
-            options: { bold: true, fontSize: 10.5, color: inkHex, breakLine: Boolean(nextSub) },
-          },
-          ...(nextSub
-            ? [
-                {
-                  text: nextSub,
-                  options: { bold: false, fontSize: 9, color: mutedHex },
-                },
-              ]
-            : []),
+          { text: 'NEXT UP  ', options: { bold: true, fontSize: 8.5, color: accentHex } },
+          { text: trimmedNextTitle, options: { bold: true, fontSize: 10.5, color: inkHex, breakLine: Boolean(nextSub) } },
+          ...(nextSub ? [{ text: nextSub, options: { bold: false, fontSize: 9, color: mutedHex } }] : []),
         ],
         {
-          x: cueX + 0.23,
+          x: cueX + 0.18,
           y: cueY + 0.07,
-          w: cueW - 0.34,
+          w: cueW - 0.3,
           h: cueH - 0.14,
           fontFace: 'Calibri',
           valign: 'middle',
@@ -843,6 +1459,8 @@ export function buildMakeSlidesDeckJson(
   const payload = {
     deckTitle: config.title.trim() || 'Sai Bhajan Session Slides',
     themeId: config.themeId,
+    occasionPackId: config.occasionPackId ?? 'auto',
+    blueprint: config.blueprint ?? null,
     preferredScript: config.preferredScript,
     dualScript: config.dualScript,
     showMeaning: config.showMeaning,

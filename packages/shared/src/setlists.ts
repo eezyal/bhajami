@@ -1,4 +1,5 @@
 import { resolveBhajanLyricsSets } from './indic-script-convert';
+import type { SessionSlideRole } from './session-slides';
 import { withHexAlpha } from './themes';
 import type { Bhajan, BhajanIndexEntry, LyricsSet } from './types';
 import {
@@ -30,6 +31,15 @@ export interface SetlistItem {
   sketchId?: string | null;
   /** Optional client-side custom image data URL (`data:image/...`) for this slide. */
   customImageDataUrl?: string | null;
+  /** Session Slide Studio extensions (all optional for full backward compatibility). */
+  slideRole?: SessionSlideRole;
+  bhajanNumber?: number;
+  subtitle?: string;
+  showOmCenterpiece?: boolean;
+  swamiPortraitUrl?: string | null;
+  swamiSide?: 'left' | 'right';
+  etiquetteBannerText?: string | null;
+  nextCueOverride?: SlideshowNextCue | null;
 }
 
 export interface UserSetlist {
@@ -82,6 +92,14 @@ export interface SlideshowSlide {
   loaded: boolean;
   sketchId?: string | null;
   customImageDataUrl?: string | null;
+  slideRole?: SessionSlideRole;
+  bhajanNumber?: number;
+  subtitle?: string;
+  showOmCenterpiece?: boolean;
+  swamiPortraitUrl?: string | null;
+  swamiSide?: 'left' | 'right';
+  etiquetteBannerText?: string | null;
+  nextCueOverride?: SlideshowNextCue | null;
 }
 
 export type ProjectorAspectRatio = 'auto' | '16:9' | '6:4';
@@ -104,6 +122,7 @@ export interface SlideshowBroadcastPayload {
   preferredPitchVoice: UserPitchVoicePreference;
   themeId?: string;
   templateId?: string | null;
+  occasionPackId?: string | null;
   sketchId?: string;
   sketchLightUrl?: string;
   sketchDarkUrl?: string;
@@ -119,6 +138,11 @@ export interface SlideshowBroadcastPayload {
   showNextCue?: boolean;
   /** When true, Make Slides mode runs strictly without audio and shows Beat/Lead/Key metadata only. */
   slidesOnly?: boolean;
+  slideRole?: SessionSlideRole;
+  bhajanNumber?: number | null;
+  swamiPortraitUrl?: string | null;
+  swamiSide?: 'left' | 'right';
+  etiquetteBannerText?: string | null;
 }
 
 export type SlideshowBroadcastMessage =
@@ -1441,7 +1465,7 @@ export function buildSlideshowSlide(params: {
     language: detail?.language ?? entry?.language ?? null,
   });
 
-  const isCustomUnlisted = bhajanId.startsWith('custom:');
+  const isCustomUnlisted = bhajanId.startsWith('custom:') || bhajanId.startsWith('session:');
 
   return {
     bhajanId,
@@ -1459,12 +1483,22 @@ export function buildSlideshowSlide(params: {
     hasThirdSpeed: item?.hasThirdSpeed,
     notes: item?.notes,
     lyricsSets,
-    meaning: detail?.meaning ?? undefined,
+    meaning: detail?.meaning ?? (bhajanId.startsWith('session:') ? item?.notes : undefined),
     loaded: Boolean(detail) || hasCustomLyrics || isCustomUnlisted,
     ...(item?.sketchId !== undefined ? { sketchId: item.sketchId } : {}),
     ...(item?.customImageDataUrl !== undefined
       ? { customImageDataUrl: item.customImageDataUrl }
       : {}),
+    ...(item?.slideRole ? { slideRole: item.slideRole } : {}),
+    ...(typeof item?.bhajanNumber === 'number' ? { bhajanNumber: item.bhajanNumber } : {}),
+    ...(item?.subtitle ? { subtitle: item.subtitle } : {}),
+    ...(item?.showOmCenterpiece ? { showOmCenterpiece: true } : {}),
+    ...(item?.swamiPortraitUrl !== undefined ? { swamiPortraitUrl: item.swamiPortraitUrl } : {}),
+    ...(item?.swamiSide ? { swamiSide: item.swamiSide } : {}),
+    ...(item?.etiquetteBannerText !== undefined
+      ? { etiquetteBannerText: item.etiquetteBannerText }
+      : {}),
+    ...(item?.nextCueOverride !== undefined ? { nextCueOverride: item.nextCueOverride } : {}),
   };
 }
 

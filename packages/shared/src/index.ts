@@ -18,4 +18,5 @@ export * from './voice-commands';
 export * from './voice-lexicon';
 export * from './raga-musicology';
 export * from './slide-templates';
+export * from './session-slides';
 export * from './lyric-sync';

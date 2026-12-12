@@ -421,6 +421,38 @@ describe('Similar-Raga Recommendations & Stream Queue Engine', () => {
       ],
     } as unknown as Bhajan;
     assert.equal(pickStreamRecording(withKaraokeFirst, 'audio').recording?.id, 'sair_vocal');
+
+    // pickStreamRecording avoids choosing Bhajan Tutor / Classroom tracks ahead of standard vocal recordings
+    // unless explicitly requested via preferredRecordingId
+    const withTutorFirst = {
+      id: 'dasaratha-ram',
+      title: 'Dasaratha Ram Janaki Ram',
+      trackType: 'bhajan',
+      defaultRecordingId: 'tutor_rec',
+      recordings: [
+        {
+          id: 'tutor_rec',
+          label: 'Radio Sai Bhajan Classroom - Dasaratha Ram Janaki Ram',
+          collection: 'bhajan_tutor',
+          isTutor: true,
+          isDefault: true,
+          durationSec: 3516,
+          externalUrl: 'https://cdn.bhajamisai.app/classroom.mp3',
+        },
+        {
+          id: 'sssmc_vocal',
+          label: 'SSS Media Centre — A Bhajan A Day',
+          collection: 'sssmediacentre_bhajan_a_day',
+          durationSec: 210,
+          externalUrl: 'https://cdn.bhajamisai.app/vocal.mp3',
+        },
+      ],
+    } as unknown as Bhajan;
+    assert.equal(pickStreamRecording(withTutorFirst, 'audio').recording?.id, 'sssmc_vocal');
+    assert.equal(
+      pickStreamRecording(withTutorFirst, 'audio', 'tutor_rec').recording?.id,
+      'tutor_rec',
+    );
   });
 
   it('matches both Hanuman and legacy Anjaneya deity entries under Hanuman filter', () => {

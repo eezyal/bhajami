@@ -627,6 +627,19 @@ class YouTubeClassifierAndTwoPassTests(unittest.TestCase):
         self.assertFalse(updates["vid_deleted"]["embeddable"])
         self.assertTrue(updates["vid_deleted"]["unavailable"])
 
+    def test_volume_hyphen_and_tutor_classification_guards(self) -> None:
+        cls_vol = yt.classify_youtube_video("5 Popular Ganesha Bhajans Vol - 9", "", 1161)
+        self.assertEqual(cls_vol["classification"], "volume")
+
+        cls_tutor = yt.classify_youtube_video(
+            "Radio Sai Bhajan Classroom - Dasaratha Ram Janaki Ram",
+            "",
+            3516,
+        )
+        self.assertEqual(cls_tutor["classification"], "tutor")
+        self.assertTrue(cls_tutor["isTutor"])
+        self.assertEqual(cls_tutor["tutorBhajanTitle"], "Dasaratha Ram Janaki Ram")
+
 
 if __name__ == "__main__":
     unittest.main()

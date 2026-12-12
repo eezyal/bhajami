@@ -122,7 +122,12 @@
       "@react-native-google-signin/google-signin"
     ],
     "extra": {
-      "firebaseProjectId": "saibhajanverse"
-    }
+      "firebaseProjectId": "saibhajanverse",
+      "googleWebClientId": "",
+      "eas": {
+        "projectId": "9cba3e9e-2311-4db7-81a6-4d585b588216"
+      }
+    },
+    "owner": "pschax"
   }
 }

@@ -457,6 +457,7 @@ export function JamStudioClient({
     initialShowMeaning?: boolean;
     initialThemeId?: DevotionalThemeId | null;
     initialTemplateId?: string | null;
+    initialOccasionPackId?: string | null;
     initialPreferredScript?: PreferredScriptPreference;
     slidesOnly?: boolean;
   } | null>(null);
@@ -5741,6 +5742,7 @@ export function JamStudioClient({
         initialShowMeaning={slideshowState?.initialShowMeaning}
         initialThemeId={slideshowState?.initialThemeId ?? null}
         initialTemplateId={slideshowState?.initialTemplateId ?? null}
+        initialOccasionPackId={slideshowState?.initialOccasionPackId ?? null}
         onSelectRecording={
           slideshowState?.slidesOnly
             ? undefined
@@ -5786,6 +5788,7 @@ export function JamStudioClient({
             initialIndex: 0,
             initialThemeId: opts.themeId,
             initialTemplateId: opts.templateId ?? null,
+            initialOccasionPackId: opts.occasionPackId ?? null,
             initialDualScript: opts.dualScript,
             initialAspectRatio: opts.aspectRatio,
             initialShowMeaning: opts.showMeaning,

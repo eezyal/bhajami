@@ -2,16 +2,24 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BUILTIN_CLOSING_PRAYER_PRESETS,
   BUILTIN_DEVOTIONAL_SKETCHES,
+  BUILTIN_OPENING_PRAYER_PRESETS,
   CHROMATIC_PITCHES,
   DEFAULT_LIGHT_THEME_ID,
   DEITY_MEDALLION_ASSETS,
   DEVOTIONAL_THEMES,
+  OCCASION_THEME_PACKS,
+  SLIDE_TEMPLATES,
+  SWAMI_PORTRAIT_CUTOUTS,
+  buildSessionSlideSequence,
+  createDefaultSessionBlueprint,
   formatDualPitchLabel,
   getSlideTemplateById,
   reorderSetlistItems,
+  resolveBlueprintOccasionPack,
+  sanitizeSessionDeckBlueprint,
   searchBhajanIndexEntries,
-  SLIDE_TEMPLATES,
   suggestDevotionalOrder,
   type Bhajan,
   type BhajanIndexEntry,
@@ -20,6 +28,8 @@ import {
   type DevotionalThemeId,
   type PreferredScriptPreference,
   type ProjectorAspectRatio,
+  type SessionDeckBlueprint,
+  type SessionPrayerSlide,
   type SetlistItem,
   type SlideTemplateDefinition,
 } from '@bhajami/shared';
@@ -54,6 +64,7 @@ interface MakeSlidesModalProps {
     options: {
       themeId: DevotionalThemeId;
       templateId?: string | null;
+      occasionPackId?: string | null;
       dualScript: boolean;
       aspectRatio: ProjectorAspectRatio;
       showMeaning: boolean;
@@ -112,11 +123,21 @@ function sanitizeStoredDecks(
       typeof d.themeId === 'string' && validThemeIds.has(d.themeId as DevotionalThemeId)
         ? (d.themeId as DevotionalThemeId)
         : (fallbackDefaults.themeId ?? DEFAULT_LIGHT_THEME_ID);
+    const blueprint = sanitizeSessionDeckBlueprint(d.blueprint);
+    const occasionPackId =
+      typeof d.occasionPackId === 'string' && d.occasionPackId.trim()
+        ? d.occasionPackId
+        : blueprint.occasionPackId;
     out.push({
       id: typeof d.id === 'string' && d.id ? d.id : `deck_restored_${i}`,
       title: typeof d.title === 'string' && d.title.trim() ? d.title : `Sai Bhajan Slides ${i + 1}`,
       themeId,
-      templateId: typeof d.templateId === 'string' && getSlideTemplateById(d.templateId) ? d.templateId : null,
+      templateId:
+        typeof d.templateId === 'string' && getSlideTemplateById(d.templateId)
+          ? d.templateId
+          : null,
+      occasionPackId,
+      blueprint: { ...blueprint, occasionPackId },
       preferredScript:
         typeof d.preferredScript === 'string' && d.preferredScript
           ? d.preferredScript
@@ -170,6 +191,14 @@ async function resizeImageFileToDataUrl(file: File): Promise<string | null> {
   });
 }
 
+function moveItemInArray<T>(arr: readonly T[], from: number, to: number): T[] {
+  if (to < 0 || to >= arr.length || from === to) return [...arr];
+  const copy = [...arr];
+  const [moved] = copy.splice(from, 1);
+  copy.splice(to, 0, moved);
+  return copy;
+}
+
 export function MakeSlidesModal({
   open,
   onClose,
@@ -218,6 +247,26 @@ export function MakeSlidesModal({
     [activeDeckId],
   );
 
+  const activeBlueprint: SessionDeckBlueprint = useMemo(
+    () => activeDeck?.blueprint ?? createDefaultSessionBlueprint({ occasionPackId: activeDeck?.occasionPackId ?? 'auto' }),
+    [activeDeck],
+  );
+
+  const updateBlueprint = useCallback(
+    (updater: (prev: SessionDeckBlueprint) => SessionDeckBlueprint) => {
+      updateActiveDeck((d) => {
+        const cur = d.blueprint ?? createDefaultSessionBlueprint({ occasionPackId: d.occasionPackId ?? 'auto' });
+        const next = updater(cur);
+        return {
+          ...d,
+          blueprint: next,
+          occasionPackId: next.occasionPackId,
+        };
+      });
+    },
+    [updateActiveDeck],
+  );
+
   const [searchQuery, setSearchQuery] = useState('');
   const [exportingPptx, setExportingPptx] = useState(false);
   const [launchingSlides, setLaunchingSlides] = useState(false);
@@ -225,6 +274,12 @@ export function MakeSlidesModal({
     kind: 'pptx' | 'info' | 'error';
     text: string;
   } | null>(null);
+
+  const [packTab, setPackTab] = useState<'festival' | 'regular' | 'legacy'>('festival');
+  const [packGalleryOpen, setPackGalleryOpen] = useState(false);
+  const [templateCategory, setTemplateCategory] = useState<'All' | SlideTemplateDefinition['category']>('All');
+  const [ritualsExpanded, setRitualsExpanded] = useState(false);
+  const [editingPrayerKey, setEditingPrayerKey] = useState<string | null>(null);
 
   const resolvedSketches = useMemo(() => {
     const merged = new Map<string, DevotionalSketchAsset>();
@@ -246,7 +301,6 @@ export function MakeSlidesModal({
     return map;
   }, [catalogEntries]);
 
-  // Load saved decks for current user/guest storage key (migrating legacy draft v1)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     loadedStorageKeyRef.current = null;
@@ -261,7 +315,10 @@ export function MakeSlidesModal({
         if (legacyRaw) {
           const parsed = JSON.parse(legacyRaw) as LegacySavedSlidesDraft;
           const base = createEmptySlideDeck(1, {
-            title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title : 'Sai Bhajan Session Slides',
+            title:
+              typeof parsed.title === 'string' && parsed.title.trim()
+                ? parsed.title
+                : 'Sai Bhajan Session Slides',
             themeId: parsed.themeId ?? defaultThemeId,
             preferredScript: parsed.preferredScript ?? defaultScript,
             dualScript: Boolean(parsed.dualScript),
@@ -292,7 +349,6 @@ export function MakeSlidesModal({
     }
   }, [defaultScript, defaultThemeId, maxDecks, storageKey]);
 
-  // Persist decks safely in localStorage whenever edited
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (loadedStorageKeyRef.current !== storageKey) return;
@@ -312,7 +368,6 @@ export function MakeSlidesModal({
     }
   }, [decks, maxDecks, storageKey]);
 
-  // Sync <dialog> open/close state
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -324,7 +379,6 @@ export function MakeSlidesModal({
     }
   }, [open]);
 
-  // Pre-add initialBhajanId when opened from /bhajans -> "Slides"
   useEffect(() => {
     if (!open || !initialBhajanId) return;
     if (consumedInitialIdRef.current === initialBhajanId) return;
@@ -345,7 +399,7 @@ export function MakeSlidesModal({
             ragaName: entry?.ragaName,
             beat: entry?.beat,
             tempo: entry?.tempo,
-            sketchId: 'auto',
+            sketchId: null,
           },
         ],
       };
@@ -419,7 +473,7 @@ export function MakeSlidesModal({
             ragaName: entry.ragaName,
             beat: entry.beat,
             tempo: entry.tempo,
-            sketchId: 'auto',
+            sketchId: null,
           },
         ],
       }));
@@ -502,27 +556,47 @@ export function MakeSlidesModal({
   }, [entryMap, updateActiveDeck]);
 
   const deckItems = activeDeck?.items ?? [];
+  const resolvedPack = useMemo(
+    () =>
+      activeDeck?.templateId
+        ? null
+        : resolveBlueprintOccasionPack(activeBlueprint, activeDeck?.title),
+    [activeBlueprint, activeDeck?.templateId, activeDeck?.title],
+  );
+
   const config: MakeSlidesDeckConfig = useMemo(
     () => ({
       title: activeDeck?.title ?? 'Sai Bhajan Session Slides',
-      themeId: activeDeck?.themeId ?? DEFAULT_LIGHT_THEME_ID,
+      themeId: resolvedPack?.themeId ?? activeDeck?.themeId ?? DEFAULT_LIGHT_THEME_ID,
       templateId: activeDeck?.templateId ?? null,
+      occasionPackId: resolvedPack ? activeBlueprint.occasionPackId : null,
+      blueprint: activeBlueprint,
       preferredScript: activeDeck?.preferredScript ?? 'roman',
       dualScript: Boolean(activeDeck?.dualScript),
       showMeaning: Boolean(activeDeck?.showMeaning),
       aspectRatio: activeDeck?.aspectRatio ?? '16:9',
     }),
-    [activeDeck],
+    [activeBlueprint, activeDeck, resolvedPack],
   );
-  const [templateCategory, setTemplateCategory] = useState<'All' | SlideTemplateDefinition['category']>('All');
-  const [templateGalleryOpen, setTemplateGalleryOpen] = useState(false);
-  const activeTemplate = useMemo(() => getSlideTemplateById(config.templateId), [config.templateId]);
+
+  const activeTemplate = useMemo(
+    () => getSlideTemplateById(config.templateId),
+    [config.templateId],
+  );
   const visibleTemplates = useMemo(
     () =>
       templateCategory === 'All'
         ? SLIDE_TEMPLATES
         : SLIDE_TEMPLATES.filter((t) => t.category === templateCategory),
     [templateCategory],
+  );
+  const festivalPacks = useMemo(
+    () => OCCASION_THEME_PACKS.filter((p) => p.group === 'festival'),
+    [],
+  );
+  const regularPacks = useMemo(
+    () => OCCASION_THEME_PACKS.filter((p) => p.group === 'regular'),
+    [],
   );
 
   const preloadDeckDetails = useCallback(async (): Promise<MakeSlidesExportItem[]> => {
@@ -541,14 +615,46 @@ export function MakeSlidesModal({
   }, [bhajanCache, deckItems, ensureDetail, entryMap]);
 
   const handleLaunch = async () => {
-    if (deckItems.length === 0) return;
+    const hasRituals =
+      activeBlueprint.includeTitleSlide ||
+      activeBlueprint.includeFirstNations ||
+      activeBlueprint.openingPrayers.some((p) => p.enabled) ||
+      activeBlueprint.closingPrayers.some((p) => p.enabled);
+    if (deckItems.length === 0 && !hasRituals) return;
     setLaunchingSlides(true);
     setStatusNotice(null);
     try {
-      await preloadDeckDetails();
-      onLaunchSlideshow(config.title.trim() || 'Sai Bhajan Session Slides', deckItems, {
+      const resolved = await preloadDeckDetails();
+      const byKey = new Map<string, MakeSlidesExportItem>();
+      for (const r of resolved) {
+        if (r.item.slotId) byKey.set(`slot:${r.item.slotId}`, r);
+        byKey.set(r.item.bhajanId, r);
+      }
+      const sequence = buildSessionSlideSequence({
+        deckTitle: config.title.trim() || 'Sai Bhajan Session Slides',
+        blueprint: activeBlueprint,
+        bhajanItems: deckItems,
+        resolveBhajanMeta: (item) => {
+          const hit = (item.slotId ? byKey.get(`slot:${item.slotId}`) : undefined) ?? byKey.get(item.bhajanId);
+          const pitchRaw =
+            item.customPitch?.trim() ||
+            (item.voice === 'ladies'
+              ? hit?.bhajan?.ladiesPitch?.raw ?? hit?.entry?.ladiesPitchRaw
+              : item.voice === 'gents'
+                ? hit?.bhajan?.gentsPitch?.raw ?? hit?.entry?.gentsPitchRaw
+                : '') ||
+            '';
+          return {
+            title: hit?.bhajan?.title || hit?.entry?.title || item.titleFallback || item.bhajanId,
+            singerLabel: item.singerLabel?.trim(),
+            keyLabel: pitchRaw,
+          };
+        },
+      });
+      onLaunchSlideshow(config.title.trim() || 'Sai Bhajan Session Slides', sequence, {
         themeId: config.themeId,
         templateId: config.templateId ?? null,
+        occasionPackId: resolvedPack?.id ?? null,
         dualScript: config.dualScript,
         aspectRatio: config.aspectRatio,
         showMeaning: config.showMeaning,
@@ -633,6 +739,224 @@ export function MakeSlidesModal({
   );
 
   const canCreateMore = canCreateSlideshow(decks.length, isSignedIn);
+  const enabledOpenCount = activeBlueprint.openingPrayers.filter((p) => p.enabled).length;
+  const enabledCloseCount = activeBlueprint.closingPrayers.filter((p) => p.enabled).length;
+  const lastEnabledOpeningIdx = useMemo(() => {
+    let last = -1;
+    activeBlueprint.openingPrayers.forEach((p, idx) => {
+      if (p.enabled) last = idx;
+    });
+    return last;
+  }, [activeBlueprint.openingPrayers]);
+
+  const addPrayerToList = (kind: 'opening' | 'closing', presetId: string) => {
+    const presets = kind === 'opening' ? BUILTIN_OPENING_PRAYER_PRESETS : BUILTIN_CLOSING_PRAYER_PRESETS;
+    const found = presets.find((p) => p.id === presetId);
+    const created: SessionPrayerSlide = found
+      ? {
+          ...found,
+          id: `${found.id}_${Date.now().toString(36).slice(-4)}`,
+          lines: [...found.lines],
+          enabled: true,
+        }
+      : {
+          id: `custom_${kind}_${Date.now().toString(36).slice(-5)}`,
+          title: kind === 'opening' ? 'Custom Opening Prayer' : 'Custom Closing Prayer',
+          subtitle: kind === 'opening' ? 'Opening Invocation' : 'Closing Blessing',
+          lines: ['Om Sri Sai Ram'],
+          enabled: true,
+        };
+    updateBlueprint((bp) => ({
+      ...bp,
+      openingPrayers: kind === 'opening' ? [...bp.openingPrayers, created] : bp.openingPrayers,
+      closingPrayers: kind === 'closing' ? [...bp.closingPrayers, created] : bp.closingPrayers,
+    }));
+  };
+
+  const renderPrayerSection = (
+    kind: 'opening' | 'closing',
+    heading: string,
+    prayers: readonly SessionPrayerSlide[],
+    presets: readonly SessionPrayerSlide[],
+  ) => (
+    <div style={{ display: 'grid', gap: '0.4rem', padding: '0.5rem', borderRadius: '10px', border: '1px solid var(--border)', background: 'var(--bg)' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
+        <strong style={{ fontSize: '0.82rem' }}>{heading} ({prayers.filter((p) => p.enabled).length} enabled)</strong>
+        <select
+          className="select-control"
+          aria-label={`Add ${kind} prayer`}
+          value=""
+          onChange={(e) => {
+            if (!e.target.value) return;
+            addPrayerToList(kind, e.target.value);
+          }}
+          style={{ width: 'auto', minWidth: '185px', fontSize: '0.78rem' }}
+        >
+          <option value="">+ Add {kind === 'opening' ? 'Opening' : 'Closing'} Prayer…</option>
+          {presets.map((pr) => (
+            <option key={pr.id} value={pr.id}>
+              {pr.title}
+            </option>
+          ))}
+          <option value="__custom__">Custom Blank Prayer Slide…</option>
+        </select>
+      </div>
+
+      <div style={{ display: 'grid', gap: '0.35rem' }}>
+        {prayers.map((prayer, pIdx) => {
+          const editKey = `${kind}:${prayer.id}`;
+          const isEditing = editingPrayerKey === editKey;
+          const carriesNextForBhajan1 =
+            kind === 'opening' &&
+            activeBlueprint.showNextChip &&
+            pIdx === lastEnabledOpeningIdx &&
+            deckItems.length > 0;
+          const updatePrayer = (patch: Partial<SessionPrayerSlide>) => {
+            updateBlueprint((bp) => ({
+              ...bp,
+              [kind === 'opening' ? 'openingPrayers' : 'closingPrayers']: (
+                kind === 'opening' ? bp.openingPrayers : bp.closingPrayers
+              ).map((it, idx) => (idx === pIdx ? { ...it, ...patch } : it)),
+            }));
+          };
+
+          return (
+            <div
+              key={prayer.id}
+              style={{
+                display: 'grid',
+                gap: '0.35rem',
+                padding: '0.38rem 0.5rem',
+                borderRadius: '8px',
+                border: '1px solid var(--border)',
+                background: 'var(--surface)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.82rem', fontWeight: 600, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={prayer.enabled}
+                    onChange={(e) => updatePrayer({ enabled: e.target.checked })}
+                  />
+                  <span>{pIdx + 1}. {prayer.title}</span>
+                  {carriesNextForBhajan1 && (
+                    <span className="badge badge-verified" style={{ fontSize: '0.68rem' }}>
+                      Next chip → Bhajan #1
+                    </span>
+                  )}
+                </label>
+
+                <div style={{ display: 'inline-flex', gap: '0.25rem' }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setEditingPrayerKey(isEditing ? null : editKey)}
+                  >
+                    {isEditing ? 'Done' : 'Edit'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={pIdx === 0}
+                    onClick={() =>
+                      updateBlueprint((bp) => ({
+                        ...bp,
+                        [kind === 'opening' ? 'openingPrayers' : 'closingPrayers']: moveItemInArray(
+                          kind === 'opening' ? bp.openingPrayers : bp.closingPrayers,
+                          pIdx,
+                          pIdx - 1,
+                        ),
+                      }))
+                    }
+                    aria-label={`Move ${prayer.title} up`}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={pIdx === prayers.length - 1}
+                    onClick={() =>
+                      updateBlueprint((bp) => ({
+                        ...bp,
+                        [kind === 'opening' ? 'openingPrayers' : 'closingPrayers']: moveItemInArray(
+                          kind === 'opening' ? bp.openingPrayers : bp.closingPrayers,
+                          pIdx,
+                          pIdx + 1,
+                        ),
+                      }))
+                    }
+                    aria-label={`Move ${prayer.title} down`}
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() =>
+                      updateBlueprint((bp) => ({
+                        ...bp,
+                        [kind === 'opening' ? 'openingPrayers' : 'closingPrayers']: (
+                          kind === 'opening' ? bp.openingPrayers : bp.closingPrayers
+                        ).filter((_, idx) => idx !== pIdx),
+                      }))
+                    }
+                    aria-label={`Remove ${prayer.title}`}
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+
+              {isEditing && (
+                <div style={{ display: 'grid', gap: '0.35rem', paddingTop: '0.25rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.35rem' }}>
+                    <input
+                      type="text"
+                      className="text-input"
+                      value={prayer.title}
+                      onChange={(e) => updatePrayer({ title: e.target.value })}
+                      placeholder="Prayer Title"
+                    />
+                    <input
+                      type="text"
+                      className="text-input"
+                      value={prayer.subtitle || ''}
+                      onChange={(e) => updatePrayer({ subtitle: e.target.value })}
+                      placeholder="Subtitle (optional)"
+                    />
+                  </div>
+                  <textarea
+                    className="text-input"
+                    rows={3}
+                    value={prayer.lines.join('\n')}
+                    onChange={(e) => updatePrayer({ lines: e.target.value.split('\n') })}
+                    placeholder="Prayer verses (one line per row)"
+                  />
+                  <input
+                    type="text"
+                    className="text-input"
+                    value={prayer.meaning || ''}
+                    onChange={(e) => updatePrayer({ meaning: e.target.value })}
+                    placeholder="Meaning / reflection (optional)"
+                  />
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.78rem' }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(prayer.showOmCenterpiece)}
+                      onChange={(e) => updatePrayer({ showOmCenterpiece: e.target.checked })}
+                    />
+                    <span>Show Radiant Golden ॐ Centerpiece</span>
+                  </label>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 
   return (
     <dialog
@@ -644,15 +968,15 @@ export function MakeSlidesModal({
         e.preventDefault();
         onClose();
       }}
-      style={{ width: 'min(940px, 96vw)', maxHeight: '92vh' }}
+      style={{ width: 'min(980px, 96vw)', maxHeight: '92vh' }}
     >
-      <div className="dialog-inner" style={{ display: 'grid', gap: '0.85rem' }}>
+      <div className="dialog-inner" style={{ display: 'grid', gap: '0.8rem' }}>
         <div className="dialog-header">
           <div>
-            <h2 id="make-slides-title">Make Bhajan Slides</h2>
+            <h2 id="make-slides-title">Session Slide Studio</h2>
             <span className="field-hint">
-              Slides-only mode (no audio) · {decks.length}/{maxDecks} slideshows saved{' '}
-              {isSignedIn ? 'to your account on this device' : '(guest limit 3 · sign in for 5)'}
+              Slides-only mode (no audio) · 16 Occasion Theme Packs · 24 Verified Swami Darshan Cutouts ·{' '}
+              {decks.length}/{maxDecks} decks saved
             </span>
           </div>
           <button
@@ -698,13 +1022,6 @@ export function MakeSlidesModal({
                 className="btn btn-sm btn-primary"
                 disabled={!canCreateMore}
                 onClick={handleCreateNewDeck}
-                title={
-                  canCreateMore
-                    ? 'Create another slideshow deck'
-                    : isSignedIn
-                      ? 'Maximum 5 saved slideshows reached'
-                      : 'Guest limit 3 reached — sign in for up to 5'
-                }
               >
                 + New Slideshow
               </button>
@@ -770,8 +1087,8 @@ export function MakeSlidesModal({
           </div>
         </section>
 
-        {/* Deck Settings */}
-        <section className="control-box" style={{ display: 'grid', gap: '0.7rem' }}>
+        {/* Deck Settings & Occasion Theme Pack Picker */}
+        <section className="control-box" style={{ display: 'grid', gap: '0.65rem' }}>
           <div
             style={{
               display: 'grid',
@@ -780,7 +1097,7 @@ export function MakeSlidesModal({
             }}
           >
             <label style={{ display: 'grid', gap: '0.25rem', fontSize: '0.82rem' }}>
-              <span>Deck Title</span>
+              <span>Session / Deck Title</span>
               <input
                 type="text"
                 className="text-input"
@@ -789,7 +1106,7 @@ export function MakeSlidesModal({
                   const val = e.target.value;
                   updateActiveDeck((d) => ({ ...d, title: val }));
                 }}
-                placeholder="Sunday Bhajan Slides"
+                placeholder="Sunday Sai Bhajan Session"
               />
             </label>
 
@@ -827,109 +1144,92 @@ export function MakeSlidesModal({
             </label>
           </div>
 
-          <div style={{ display: 'grid', gap: '0.35rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
-              <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
-                Slide Theme: {activeTheme?.name}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap', fontSize: '0.82rem' }}>
+              <strong>Occasion Theme Pack:</strong>
+              <span className="badge badge-verified">
+                {activeBlueprint.occasionPackId === 'auto' && resolvedPack
+                  ? `Auto ✨ · ${resolvedPack.name}`
+                  : resolvedPack
+                    ? resolvedPack.name
+                    : activeTemplate
+                      ? activeTemplate.name
+                      : activeTheme.name}
               </span>
-              <div style={{ display: 'flex', gap: '0.85rem', flexWrap: 'wrap', fontSize: '0.84rem' }}>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={config.dualScript}
-                    onChange={(e) => {
-                      const val = e.target.checked;
-                      updateActiveDeck((d) => ({ ...d, dualScript: val }));
-                    }}
-                  />
-                  <span>Dual Script</span>
-                </label>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={config.showMeaning}
-                    onChange={(e) => {
-                      const val = e.target.checked;
-                      updateActiveDeck((d) => ({ ...d, showMeaning: val }));
-                    }}
-                  />
-                  <span>Show Meaning</span>
-                </label>
-              </div>
             </div>
-
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }} role="group" aria-label="Slide theme">
-              {DEVOTIONAL_THEMES.map((t) => {
-                const selected = t.id === config.themeId && !config.templateId;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => updateActiveDeck((d) => ({ ...d, themeId: t.id, templateId: null }))}
-                    aria-pressed={selected}
-                    title={`${t.name} (${t.scheme})`}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.35rem',
-                      padding: '0.28rem 0.6rem',
-                      borderRadius: '999px',
-                      border: `2px solid ${selected ? 'var(--accent)' : 'var(--border)'}`,
-                      background: t.bg,
-                      color: t.text,
-                      fontSize: '0.76rem',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        width: 10,
-                        height: 10,
-                        borderRadius: '50%',
-                        background: t.accent,
-                        display: 'inline-block',
-                      }}
-                    />
-                    {t.shortName}
-                  </button>
-                );
-              })}
+            <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', alignItems: 'center', fontSize: '0.82rem' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={config.dualScript}
+                  onChange={(e) => {
+                    const val = e.target.checked;
+                    updateActiveDeck((d) => ({ ...d, dualScript: val }));
+                  }}
+                />
+                <span>Dual Script</span>
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={config.showMeaning}
+                  onChange={(e) => {
+                    const val = e.target.checked;
+                    updateActiveDeck((d) => ({ ...d, showMeaning: val }));
+                  }}
+                />
+                <span>Show Meaning</span>
+              </label>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  updateBlueprint((bp) => ({ ...bp, occasionPackId: 'auto' }));
+                  updateActiveDeck((d) => ({ ...d, templateId: null }));
+                }}
+              >
+                ✨ Auto-Pick
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm${packGalleryOpen ? ' btn-primary' : ''}`}
+                aria-expanded={packGalleryOpen}
+                onClick={() => setPackGalleryOpen((v) => !v)}
+              >
+                {packGalleryOpen ? 'Hide Theme Packs' : '🎨 Browse 16 Occasion Packs'}
+              </button>
             </div>
+          </div>
 
-            <div className="make-slides-template-bar">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem' }}>
-                <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
-                  Slide Template ({SLIDE_TEMPLATES.length}):{' '}
-                  <span style={{ color: 'var(--accent)' }}>
-                    {activeTemplate ? activeTemplate.name : 'Plain Theme Color (None)'}
-                  </span>
-                </span>
-                <div style={{ display: 'flex', gap: '0.35rem' }}>
-                  {activeTemplate && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => updateActiveDeck((d) => ({ ...d, templateId: null }))}
-                    >
-                      Clear Template
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className={`btn btn-sm${templateGalleryOpen ? ' btn-primary' : ''}`}
-                    aria-expanded={templateGalleryOpen}
-                    onClick={() => setTemplateGalleryOpen((v) => !v)}
-                  >
-                    {templateGalleryOpen ? 'Hide Templates' : `🎨 Browse ${SLIDE_TEMPLATES.length} Templates`}
-                  </button>
-                </div>
+          {packGalleryOpen && (
+            <div className="make-slides-template-gallery-wrap">
+              <div className="make-slides-template-cats" role="group" aria-label="Theme pack categories">
+                <button
+                  type="button"
+                  className={`btn btn-sm${packTab === 'festival' ? ' btn-primary' : ''}`}
+                  onClick={() => setPackTab('festival')}
+                >
+                  Festival &amp; Special (10)
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm${packTab === 'regular' ? ' btn-primary' : ''}`}
+                  onClick={() => setPackTab('regular')}
+                >
+                  Regular &amp; Time of Day (6)
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm${packTab === 'legacy' ? ' btn-primary' : ''}`}
+                  onClick={() => setPackTab('legacy')}
+                >
+                  Classic Templates ({SLIDE_TEMPLATES.length})
+                </button>
               </div>
 
-              {templateGalleryOpen && (
-                <div className="make-slides-template-gallery-wrap">
-                  <div className="make-slides-template-cats" role="group" aria-label="Filter slide templates">
+              {packTab === 'legacy' ? (
+                <>
+                  <div className="make-slides-template-cats" role="group" aria-label="Filter classic templates">
                     {(['All', 'Classic', 'Sanctuary', 'Festival', 'Dark Mandir', 'Dual-Script', 'Minimal'] as const).map((cat) => (
                       <button
                         key={cat}
@@ -963,10 +1263,7 @@ export function MakeSlidesModal({
                             className="make-slides-template-thumb"
                             style={{ backgroundImage: `url("${tpl.backgroundUrl}")` }}
                           >
-                            <span
-                              className="make-slides-template-swatch"
-                              style={{ background: tpl.accentHex }}
-                            />
+                            <span className="make-slides-template-swatch" style={{ background: tpl.accentHex }} />
                             <span className="make-slides-template-arch">{tpl.category}</span>
                           </span>
                           <span className="make-slides-template-name">{tpl.shortName}</span>
@@ -974,9 +1271,222 @@ export function MakeSlidesModal({
                       );
                     })}
                   </div>
+                </>
+              ) : (
+                <div className="make-slides-template-grid">
+                  {(packTab === 'festival' ? festivalPacks : regularPacks).map((pack) => {
+                    const isPicked =
+                      !config.templateId &&
+                      (activeBlueprint.occasionPackId === pack.id ||
+                        (activeBlueprint.occasionPackId === 'auto' && resolvedPack?.id === pack.id));
+                    return (
+                      <button
+                        key={pack.id}
+                        type="button"
+                        className={`make-slides-template-card${isPicked ? ' is-selected' : ''}`}
+                        aria-pressed={isPicked}
+                        onClick={() => {
+                          updateActiveDeck((d) => ({
+                            ...d,
+                            templateId: null,
+                            themeId: pack.themeId,
+                            occasionPackId: pack.id,
+                            blueprint: {
+                              ...(d.blueprint ?? createDefaultSessionBlueprint()),
+                              occasionPackId: pack.id,
+                            },
+                          }));
+                        }}
+                        title={`${pack.name} (${pack.scheme} theme · Cover + Prayer + Bhajan canvases)`}
+                      >
+                        <span
+                          className="make-slides-template-thumb"
+                          style={{
+                            backgroundColor: pack.surfaceHex,
+                            backgroundImage: `url("${pack.coverBgUrl}")`,
+                          }}
+                        >
+                          <span className="make-slides-template-swatch" style={{ background: pack.accentHex }} />
+                          <span className="make-slides-template-arch">
+                            {pack.scheme === 'dark' ? 'Dark' : 'Light'}
+                          </span>
+                        </span>
+                        <span className="make-slides-template-name">{pack.shortName}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
+          )}
+
+          {/* Session Structure Summary + Expandable Builder */}
+          <div className="make-slides-template-bar">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', fontSize: '0.8rem', alignItems: 'center' }}>
+                <strong>Session Structure:</strong>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={activeBlueprint.includeTitleSlide}
+                    onChange={(e) => updateBlueprint((bp) => ({ ...bp, includeTitleSlide: e.target.checked }))}
+                  />
+                  <span>Title</span>
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={activeBlueprint.includeFirstNations}
+                    onChange={(e) => updateBlueprint((bp) => ({ ...bp, includeFirstNations: e.target.checked }))}
+                  />
+                  <span>First Nations</span>
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={activeBlueprint.showNextChip}
+                    onChange={(e) => updateBlueprint((bp) => ({ ...bp, showNextChip: e.target.checked }))}
+                  />
+                  <span>Next Chip</span>
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={activeBlueprint.showEtiquetteBanner}
+                    onChange={(e) => updateBlueprint((bp) => ({ ...bp, showEtiquetteBanner: e.target.checked }))}
+                  />
+                  <span>Etiquette Bar</span>
+                </label>
+                <span className="field-hint" style={{ margin: 0 }}>
+                  · Opening: {enabledOpenCount} · Closing: {enabledCloseCount}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                className={`btn btn-sm${ritualsExpanded ? ' btn-primary' : ''}`}
+                aria-expanded={ritualsExpanded}
+                onClick={() => setRitualsExpanded((v) => !v)}
+              >
+                {ritualsExpanded ? 'Hide Rituals & Prayers' : 'ॐ Edit Prayers, First Nations & Swami'}
+              </button>
+            </div>
+
+            {ritualsExpanded && (
+              <div style={{ display: 'grid', gap: '0.55rem', paddingTop: '0.35rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '0.45rem' }}>
+                  <label style={{ display: 'grid', gap: '0.2rem', fontSize: '0.78rem' }}>
+                    <span>Occasion Heading (Cover Slide)</span>
+                    <input
+                      type="text"
+                      className="text-input"
+                      value={activeBlueprint.occasionTitle}
+                      onChange={(e) => updateBlueprint((bp) => ({ ...bp, occasionTitle: e.target.value }))}
+                      placeholder={config.title || 'e.g. Akhanda Bhajan 2026'}
+                    />
+                  </label>
+                  <label style={{ display: 'grid', gap: '0.2rem', fontSize: '0.78rem' }}>
+                    <span>Center / Subtitle</span>
+                    <input
+                      type="text"
+                      className="text-input"
+                      value={activeBlueprint.occasionSubtitle}
+                      onChange={(e) => updateBlueprint((bp) => ({ ...bp, occasionSubtitle: e.target.value }))}
+                      placeholder="Sri Sathya Sai Center"
+                    />
+                  </label>
+                  <label style={{ display: 'grid', gap: '0.2rem', fontSize: '0.78rem' }}>
+                    <span>Session Date (optional)</span>
+                    <input
+                      type="text"
+                      className="text-input"
+                      value={activeBlueprint.sessionDateLabel}
+                      onChange={(e) => updateBlueprint((bp) => ({ ...bp, sessionDateLabel: e.target.value }))}
+                      placeholder="e.g. Sunday, Nov 23"
+                    />
+                  </label>
+                  <label style={{ display: 'grid', gap: '0.2rem', fontSize: '0.78rem' }}>
+                    <span>Swami Darshan Cutouts</span>
+                    <select
+                      className="select-control"
+                      value={activeBlueprint.swamiPortraitMode}
+                      onChange={(e) => updateBlueprint((bp) => ({ ...bp, swamiPortraitMode: e.target.value }))}
+                    >
+                      <option value="auto-cycle">Auto-Cycle (24 Verified Portraits)</option>
+                      <option value="none">No Swami Portrait</option>
+                      {SWAMI_PORTRAIT_CUTOUTS.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          Fixed: {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.8rem', fontSize: '0.78rem' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={activeBlueprint.alternateSwamiSide}
+                      onChange={(e) => updateBlueprint((bp) => ({ ...bp, alternateSwamiSide: e.target.checked }))}
+                    />
+                    <span>Alternate Swami Left / Right</span>
+                  </label>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={activeBlueprint.showSlideNumberBadge}
+                      onChange={(e) => updateBlueprint((bp) => ({ ...bp, showSlideNumberBadge: e.target.checked }))}
+                    />
+                    <span>Show #N Slide Badge</span>
+                  </label>
+                </div>
+
+                {activeBlueprint.includeFirstNations && (
+                  <div style={{ display: 'grid', gap: '0.35rem', padding: '0.5rem', borderRadius: '10px', border: '1px solid var(--border)', background: 'var(--bg)' }}>
+                    <strong style={{ fontSize: '0.8rem' }}>First Nations / Land Acknowledgement</strong>
+                    <input
+                      type="text"
+                      className="text-input"
+                      value={activeBlueprint.firstNationsTitle}
+                      onChange={(e) => updateBlueprint((bp) => ({ ...bp, firstNationsTitle: e.target.value }))}
+                      placeholder="Acknowledgement of Traditional Custodians"
+                    />
+                    <textarea
+                      className="text-input"
+                      rows={2}
+                      value={activeBlueprint.firstNationsText}
+                      onChange={(e) => updateBlueprint((bp) => ({ ...bp, firstNationsText: e.target.value }))}
+                    />
+                  </div>
+                )}
+
+                {activeBlueprint.showEtiquetteBanner && (
+                  <label style={{ display: 'grid', gap: '0.2rem', fontSize: '0.78rem' }}>
+                    <span>Bottom Etiquette Banner Text</span>
+                    <input
+                      type="text"
+                      className="text-input"
+                      value={activeBlueprint.etiquetteBannerText}
+                      onChange={(e) => updateBlueprint((bp) => ({ ...bp, etiquetteBannerText: e.target.value }))}
+                    />
+                  </label>
+                )}
+
+                {renderPrayerSection(
+                  'opening',
+                  'Opening Prayers (Om -> Veda / Prarthana 1..N)',
+                  activeBlueprint.openingPrayers,
+                  BUILTIN_OPENING_PRAYER_PRESETS,
+                )}
+                {renderPrayerSection(
+                  'closing',
+                  'Closing Prayers (Arati / Samastha Lokah 1..N)',
+                  activeBlueprint.closingPrayers,
+                  BUILTIN_CLOSING_PRAYER_PRESETS,
+                )}
+              </div>
+            )}
           </div>
         </section>
 
@@ -1108,21 +1618,21 @@ export function MakeSlidesModal({
         {/* Slide Lineup */}
         <section className="control-box" style={{ display: 'grid', gap: '0.6rem' }}>
           <strong style={{ fontSize: '0.9rem' }}>
-            2. Slide Lineup ({deckItems.length}) — Assign Singer, Key &amp; Slide Picture
+            2. Bhajan Lineup ({deckItems.length}) — Assign Singer, Key &amp; Swami Picture
           </strong>
           <div
             style={{
               display: 'grid',
               gap: '0.55rem',
-              minHeight: '140px',
-              maxHeight: '250px',
+              minHeight: '130px',
+              maxHeight: '240px',
               overflowY: 'auto',
               alignContent: 'start',
             }}
           >
             {deckItems.length === 0 ? (
               <p className="field-hint" style={{ margin: '0.6rem 0' }}>
-                Add bhajans above to start building your deck.
+                Add bhajans above to start building your session deck (Title &amp; Prayer slides can already launch!).
               </p>
             ) : (
               deckItems.map((item, idx) => {
@@ -1155,7 +1665,7 @@ export function MakeSlidesModal({
                       }}
                     >
                       <strong style={{ fontSize: '0.9rem' }}>
-                        {idx + 1}. {title}
+                        #{idx + 1} · {title}
                       </strong>
                       <div style={{ display: 'flex', gap: '0.3rem' }}>
                         <button
@@ -1243,18 +1753,25 @@ export function MakeSlidesModal({
                             const val = e.target.value;
                             if (val === 'custom') return;
                             updateSlideAt(idx, {
-                              sketchId: val,
+                              sketchId: val === 'auto' ? null : val,
                               customImageDataUrl: null,
                             });
                           }}
                           style={{ flex: 1 }}
                         >
-                          <option value="auto">Picture: Auto Sketch</option>
+                          <option value="auto">Picture: Auto Swami Cutout</option>
                           <option value="auto-deity">Medallion: Auto by Deity</option>
                           <option value="none">No Picture</option>
                           {item.customImageDataUrl && (
                             <option value="custom">Uploaded Photo</option>
                           )}
+                          <optgroup label="Swami Darshan (24 Verified Portraits)">
+                            {SWAMI_PORTRAIT_CUTOUTS.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                Swami: {p.label}
+                              </option>
+                            ))}
+                          </optgroup>
                           <optgroup label="Deity & Sacred Medallions">
                             {DEITY_MEDALLION_ASSETS.map((med) => (
                               <option key={med.id} value={med.id}>
@@ -1262,7 +1779,7 @@ export function MakeSlidesModal({
                               </option>
                             ))}
                           </optgroup>
-                          <optgroup label="Swami Sketches">
+                          <optgroup label="Swami Line-Art Sketches">
                             {resolvedSketches.map((sk) => (
                               <option key={sk.id} value={sk.id}>
                                 {sk.label}
@@ -1316,7 +1833,7 @@ export function MakeSlidesModal({
                               className="btn btn-sm"
                               title="Clear uploaded photo"
                               onClick={() =>
-                                updateSlideAt(idx, { customImageDataUrl: null, sketchId: 'auto' })
+                                updateSlideAt(idx, { customImageDataUrl: null, sketchId: null })
                               }
                             >
                               ✕
@@ -1386,10 +1903,10 @@ export function MakeSlidesModal({
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              disabled={deckItems.length === 0 || launchingSlides}
+              disabled={launchingSlides}
               onClick={() => void handleLaunch()}
             >
-              {launchingSlides ? 'Preparing…' : '▶ Launch Slideshow'}
+              {launchingSlides ? 'Preparing…' : '▶ Launch Session Slides'}
             </button>
             <button
               type="button"
@@ -1397,7 +1914,7 @@ export function MakeSlidesModal({
               disabled={deckItems.length === 0 || exportingPptx}
               onClick={() => void handleExportPptx()}
             >
-              {exportingPptx ? 'Exporting .pptx…' : '⬇ Export .pptx'}
+              {exportingPptx ? 'Exporting .pptx…' : '⬇ Export Full .pptx'}
             </button>
             <button
               type="button"
